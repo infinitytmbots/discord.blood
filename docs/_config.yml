@@ -1,5 +1,5 @@
 title: "discord: Discord bot library for Blood"
-description: "discord is a library for Discord bots in the Blood programming language, with slash commands, components, rate limits, resuming and sharding."
+description: "A strongly typed Discord API library for Blood with automatic sharding and support for distributed workers."
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
 url: https://infinitytmbots.github.io

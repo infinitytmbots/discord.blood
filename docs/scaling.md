@@ -1,22 +1,26 @@
 ---
 title: Scaling
-description: "Run a large Discord bot in Blood: what shards are, how to handle many events at once, several processes with Redis, workers, and the cache."
+description: "Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently."
 nav_order: 6
 ---
 
 # Scaling
 
+Start with `discord.Live` and `client.run`, as in the [ping bot](index.html#first-program). The client runs each shard in its own task, keeps state in memory and passes typed events to one handler.
+
+You can scale the gateway and your handlers independently. If a slow database call makes commands queue up, [run more handlers](#handle-several-events-at-once). If one machine is doing too much gateway work, [divide the shards](#several-processes). If you want to deploy handlers while the gateway stays connected, [use Redis workers](#events-for-other-processes).
+
 ## Shards
 
 Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
 
-`Shards.Auto` asks Discord for the recommended shard count at startup. The client starts a task for each shard and respects Discord's login concurrency limit. The shard count stays fixed until restart.
+`Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count. The count stays fixed until restart.
 
 The client rejects configurations above 200 shards per process. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
 
 ## Handle several events at once
 
-`client.run` handles one event after the other. Shards stay connected meanwhile, but the events wait. To use several tasks, take the loop into your own hands:
+`client.run` handles events in order. To process independent events concurrently, run `client.connect()` in one task and let several tasks pull from `client.next_event()`. Each calls the same `handle(client, event)` function as the starter bot.
 
 ```rust
 fn run_wide(client: discord.Client) needs { discord.Io, std.sys.Stdio } fails { discord.model.Error } {
@@ -35,11 +39,11 @@ fn work(client: discord.Client) needs { discord.Io, std.sys.Stdio } {
 }
 ```
 
-Up to eight handlers can run concurrently. Two messages from one channel can finish out of order.
+This example limits concurrency to eight handlers. Two messages from one channel can finish out of order. If order matters, serialize work for that channel. For a slow slash command, [defer the reply](commands.html#answer-in-time) before starting the work.
 
 ## Several processes
 
-Give each process a part of the shards, with the same `total` everywhere:
+For a bot with 16 shards, one process can run shards 0–7 and another can run 8–15. Give both the same `total` and assign each shard to exactly one process. These are the options for the second process.
 
 ```rust
 fn part_two() -> discord.ClientOptions {
@@ -47,29 +51,42 @@ fn part_two() -> discord.ClientOptions {
 }
 ```
 
-They share one bot, so they must agree on who logs in next, how many requests they send per second together, and which limits are used up. Provide a store that all of them reach:
+Both processes use the same bot token. Give them a shared store to coordinate session starts, REST request counts and rate-limit pauses. With the optional [`discord.redis` package](reference/discord-redis.html), replace `discord.Live` with the following providers. Use a Redis address reachable from every process.
 
 ```rust
 provide { discord.Host, discord.redis.Live("redis://localhost:6379") } { .. }
 ```
 
-`discord.redis` is a package of its own, in the folder `redis`. Bots that don't need it don't get it.
+If Redis becomes unavailable, REST clients continue enforcing their local limits. Shards wait up to a minute for the store to recover. If they still can't reserve a session start, the login fails with `Error.Store`.
 
-If Redis fails, requests continue with what each process knows. Logging in waits, and gives up after a minute, because too many logins make Discord reset the token.
+## Event queues
+
+When handlers fall behind, shards pause reads and keep sending scheduled heartbeats. They resume checking acknowledgments when reads continue.
+
+| Buffer | Limit |
+|---|---|
+| Shared event queue | 1,024 events |
+| Extra events held by a shard while collectors are active | 4,096 events per shard |
+| Queued uncompressed frames | Reads pause at about 64 MiB across the client. In-flight frames and decoded objects take additional memory. |
+| Collector history | Up to 10,000 events or about 64 MiB. A slow collector can miss older events. |
+
+Use `ignore_events: ["TYPING_START"]` to skip unwanted dispatches before decoding. Skipped events also bypass collectors and caches. `READY`, `RESUMED`, `GUILD_CREATE` and `GUILD_DELETE` always pass through.
+
+Check the boolean result of gateway commands such as `set_presence` and `request_guild_members`. A full queue, invalid member request, oversized command or shard owned by another process can return `false` while the rest of the bot continues running.
 
 ## Resume after a restart
 
-With `resume_after_restart: true` and a persistent store the client tries to continue the gateway session, including the bot identity and guild IDs. Discord can require a fresh session. A clean `stop()` keeps already queued events available to `next_event()`. Drain until it returns `.None`. The saved sequence tracks receipt, so a crash, outage or failed publish can lose or repeat events. Use the interaction or message ID to make writes idempotent.
+With `resume_after_restart: true` and a persistent store, the client restores the bot identity and guild IDs and tries to resume the gateway session. Discord can require a fresh session. After a clean `stop()`, drain queued events with `next_event()` until it returns `.None`.
 
-The main channel holds 1,024 events. A shard can buffer up to 4,096 more while collectors are active. Shards pause reads around 64 MiB of queued uncompressed frames across the client. In-flight frames and decoded objects use additional memory. Collectors have a separate rolling log of up to 10,000 events or about 64 MiB. A slow collector can miss old events. During backpressure the shard keeps sending scheduled heartbeats. It resumes checking acknowledgments when it reads again.
-
-Use `ignore_events: ["TYPING_START"]` to skip unneeded dispatches before decoding. Skipped dispatches also bypass collectors and caches. READY, RESUMED, GUILD_CREATE and GUILD_DELETE still run. Commands such as `set_presence` and `request_guild_members` return false when rejected. A full queue, invalid member request, oversized command or nonlocal shard leaves the rest of the bot running.
+The saved sequence advances when the client receives an event. Your handler may still be processing it. A crash, outage or failed publish can lose or repeat events. Use the interaction or message ID to make writes idempotent.
 
 ## Events for other processes
 
-Restarting a bot with many shards takes a while, because Discord lets them log in slowly. If you deploy often, split the bot: one process keeps the connection, and workers handle the events. Workers can come and go.
+Keep the gateway connections open while you roll out new commands or add workers. Gateway processes publish events to a Redis stream. Workers in the same consumer group divide the events among themselves and reply through REST.
 
-Use one stream per bot and restrict Redis access to its keys. Both processes below use the same example application ID. The publisher uses `raw: true`. It logs publish failures and moves on, so the stream can have gaps. Monitor these failures.
+### Gateway process
+
+Set `raw: true` in `ClientOptions` to receive each dispatch as a name and JSON payload. Use one stream per bot and restrict Redis access to its keys. This example logs publish failures and moves on, so monitor the logs for gaps.
 
 ```rust
 fn forward(events: discord.redis.Publisher, event: discord.model.Event) needs { discord.redis.Io, std.sys.Stdio } {
@@ -85,7 +102,9 @@ defer events.close()
 client.run { event => forward(events, event) }?
 ```
 
-The worker uses REST without a gateway connection. It acknowledges successes and releases failed jobs for redelivery. For non-idempotent actions, reconcile uncertain outcomes before retrying.
+### Worker process
+
+Create a client with the same token, but leave the gateway connection to the publisher. The worker decodes the event, calls your handler and acknowledges a successful delivery. If a request may already have succeeded, [check the outcome](errors.html) before retrying it.
 
 ```rust
 fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
@@ -107,31 +126,33 @@ defer events.close()
 while true { handle_next(events, client)? }
 ```
 
-- Each event goes to one worker of a group. If a worker doesn't `ack` it within 30 seconds, another one gets it, up to three times. So an event can come twice.
+- By default, an event becomes eligible for redelivery after 30 seconds without an acknowledgment. The limit is three attempts in total.
 - Give each worker a unique name. `retry(delivery)` releases the local claim. A worker can reclaim that delivery after the idle timeout. Choose a timeout longer than the slowest handler.
 - `max_open` bounds unacknowledged work per subscriber. `dropped()` counts exhausted deliveries retired by that subscriber. Save failed work separately if it must survive the retry limit.
-- The stream keeps about the last 10,000 events. If the workers fall further behind, they miss some.
-- With the same store, `intents` and `cache` in all of them, workers can read what the first process keeps in the cache.
-- `wait_for`, `fetch_members` and `set_presence` need the connection, so they don't work in a worker.
+- The publisher retains about 10,000 events by default. Workers that fall further behind can miss events.
+- Give workers and gateway processes the same store, `intents` and `cache` settings so workers can read entries populated by the gateway.
+- Keep `wait_for`, `fetch_members` and `set_presence` in a gateway process. They require an active connection.
 
 ## A proxy for requests
 
-Processes sharing a store coordinate logins, per-second counts, global pauses, route cooldowns and depleted routes. In-flight reservations and learned bucket aliases stay local. Use the same `rest.egress` across bots sharing a public IP. When the store fails, each client enforces only its local limits. If yours isn't the only program that uses the token, you can put a proxy such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy) in front of Discord, and set `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }`. For an address with `http://`, provide `discord.rest.ProxyHost`: see the [reference](reference/discord-rest.html#proxyhost). The token then travels unencrypted, so the proxy must be on the same machine or in a private network.
+The shared store coordinates per-second counts, global pauses and route cooldowns. In-flight reservations and learned bucket aliases stay local. Use the same `rest.egress` across bots sharing a public IP.
+
+If other programs use the same token, you can route requests through a proxy such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy). Set `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }`. Plain HTTP requires [`discord.rest.ProxyHost`](reference/discord-rest.html#proxyhost) and sends the token unencrypted. Keep the proxy on the same machine or a private network.
 
 ## The cache
 
-The client keeps what the option `cache` lists, and events keep it current:
+Choose which records the client updates from gateway events with `ClientOptions.cache`. The default selects guilds and channels. Enable the corresponding [intents](messages.html#intents) to receive those events.
 
 | `cache` | Read it with | Needs the intent |
 |---|---|---|
-| `.Guilds`, on from the start | `client.guild(id)`, with roles and emojis | `Guilds` |
-| `.Channels`, on from the start | `client.channel(id)` | `Guilds` |
+| `.Guilds` | `client.guild(id)`, with roles and emojis | `Guilds` |
+| `.Channels` | `client.channel(id)` | `Guilds` |
 | `.Members` | `client.member(guild, user)` | `GuildMembers` |
 | `.Messages` | `client.message(channel, id)`, for an hour | those for the messages |
 | `.VoiceStates` | `client.voice_state(guild, user)` | `GuildVoiceStates` |
 | `.Presences` | `client.presence(guild, user)` | `GuildPresences` |
 
-What isn't there is asked for, except for presences. `client.guild_ids()` always works. `client.fetch_members(guild)` gets everyone, or those you name.
+On a cache miss, the client queries Discord for the record. Presences are the exception and return `.None` on a miss. `client.guild_ids()` lists the servers on this process's shards even with caching disabled.
 
 `fetch_members` returns matching chunks directly to the caller. They still update enabled caches and reach active collectors. They do not occupy the handler’s event queue, so a large response can complete while a handler waits. The returned vector takes memory proportional to the number of members. For individual `GuildMembersChunk` events in the main loop, use `client.request_guild_members` and check its boolean return value.
 

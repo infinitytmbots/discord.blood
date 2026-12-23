@@ -1,17 +1,17 @@
 # discord: Discord bot library for Blood
 
-> discord is a library for Discord bots in the Blood programming language, with slash commands, components, rate limits, resuming and sharding.
+> A strongly typed Discord API library for Blood with automatic sharding and support for distributed workers.
 
 Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full.txt
 
 ## Guides
 
-- [Get started](https://infinitytmbots.github.io/discord.blood/): Install the Discord bot library for the Blood programming language, and write a bot that answers a slash command.
+- [Get started](https://infinitytmbots.github.io/discord.blood/): A Discord API library for Blood with typed events, automatic sharding and built-in rate limiting.
 - [Messages](https://infinitytmbots.github.io/discord.blood/messages.html): Send, reply to, edit and delete Discord messages in Blood, with embeds, layouts, files, webhooks and safe mentions.
 - [Commands](https://infinitytmbots.github.io/discord.blood/commands.html): Slash commands, options, autocomplete, buttons, select menus and modals for Discord bots in Blood.
 - [Errors](https://infinitytmbots.github.io/discord.blood/errors.html): What each error of the Discord library for Blood means, what is retried, and when a request may have worked although it failed.
-- [Testing](https://infinitytmbots.github.io/discord.blood/testing.html): Test Discord bots in Blood without a network or a token: script answers with discord.Fake, break connections and check what was sent.
-- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Run a large Discord bot in Blood: what shards are, how to handle many events at once, several processes with Redis, workers, and the cache.
+- [Testing](https://infinitytmbots.github.io/discord.blood/testing.html): Test a command handler without a token, simulate gateway reconnects and check worker redelivery with a local Redis server.
+- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently.
 - [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a gateway connection, and check Discord's signatures.
 - [Individual packages](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
 - [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.

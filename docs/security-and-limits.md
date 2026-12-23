@@ -35,8 +35,10 @@ Restrict Redis access to the bot and its workers. Readers can see cached data an
 | Test environment | Coverage |
 |---|---|
 | Discord, Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
-| Simulated gateway | Disconnect recovery and session resume have only been tested here. |
-| Redis 7 in CI | Store operations, event delivery and worker redelivery. Discord events in these tests are simulated. |
+| Simulated gateway | Tests dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
+| Redis 7 in CI | Tests send simulated Discord events through a real Redis stream, check the worker's REST request and verify redelivery after a failed handler. |
+
+[Run the shard and worker tests](testing.html#testing-shards-and-workers) to check routing and concurrency locally. Throughput on a live bot depends on the mix of events, cache settings and handler latency. See [Scaling](scaling.html) for the queue limits and worker configuration.
 
 ### Connections and API coverage
 

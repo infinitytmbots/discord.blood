@@ -1,13 +1,15 @@
 ---
 title: Get started
-description: "Install the Discord bot library for the Blood programming language, and write a bot that answers a slash command."
+description: "A Discord API library for Blood with typed events, automatic sharding and built-in rate limiting."
 nav_order: 1
 permalink: /
 ---
 
 # discord
 
-The example bot answers `/ping` in a single test server. You can run its tests before creating a Discord application.
+**discord** is a strongly typed [Blood](https://blood-lang.org/) library for the Discord API.
+
+The client handles gateway sessions, sharding and rate limits. You can run a bot in one process or [split its shards across machines](scaling.html#several-processes) and run the same event handlers on [Redis workers](scaling.html#events-for-other-processes).
 
 {: .warning }
 > **Not for production yet.** [Blood 0.0.20](https://blood-lang.org/) uses unaudited TLS and cryptography. Use a dedicated test bot. See [Security and limits](security-and-limits.html).
@@ -16,7 +18,7 @@ The example bot answers `/ping` in a single test server. You can run its tests b
 
 ### Run the included bot
 
-Run the offline tests from the repository root. They check the reply and the registration route without a Discord token.
+The included bot replies to `/ping` with `Pong!`. It runs in one process with an in-memory store and needs no privileged intents. From the repository root, test the handler and command registration without a Discord token.
 
 ```sh
 blood pkg lock
@@ -26,7 +28,7 @@ blood test examples/ping
 #### Create a bot on Discord
 
 1. Create an app in the [Developer Portal](https://discord.com/developers/applications).
-2. Under **Installation**, add the `bot` scope and open the link to invite the bot to your server. The example needs no privileged intents.
+2. Under **Installation**, add the `bot` scope and open the link to invite the bot to your server.
 3. Set `DISCORD_TOKEN` in the environment using the token on the **Bot** page. Set `DISCORD_GUILD_ID` to the ID of your test server.
 
 Register the command, then start the bot.
@@ -125,13 +127,15 @@ fn register_ping(client: discord.Client, guild: discord.model.GuildId) needs { d
 
 Set `DISCORD_TOKEN` in the environment and `DISCORD_GUILD_ID` to a test server ID. Run `blood run app.main -- register` once to create or update just `/ping` in that server. Start the bot with `blood run app.main`. Normal startup never modifies commands. Keep the token out of shell history and source control.
 
-## Handling other events
+## Growing beyond `/ping`
 
-Declare `needs { discord.Io }` in functions that use the client. Event types live in `discord.model`. To handle messages, match `.MessageCreate(m)` and enable the [intents](messages.html#intents) for the events and content you need. Keep `defer client.close()` in the code that owns the client.
+The example separates the event loop in `start` from the command logic in `handle`. You can pass that same handler to an [offline test](testing.html) or call it from [several tasks](scaling.html#handle-several-events-at-once) sharing one client.
+
+To handle messages, match `.MessageCreate(m)` and enable the [intents](messages.html#intents) for the events and content you need. Event types live in `discord.model`. Declare `needs { discord.Io }` in functions that use the client and keep `defer client.close()` in the function that owns it.
 
 - [Slash commands, buttons and forms](commands.html) and [worked examples](examples.html)
 - [Messages, embeds and files](messages.html)
-- [API errors](errors.html) and [testing without Discord](testing.html)
-- [Shards, workers and caching](scaling.html)
+- [Rate limits, retries and API errors](errors.html)
+- [Shards, shared caches and worker processes](scaling.html)
 - [Interactions over HTTP](http-interactions.html)
 - [Using individual packages](parts.html) and [API reference](reference/)
