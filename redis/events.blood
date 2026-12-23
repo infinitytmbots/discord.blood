@@ -1,0 +1,256 @@
+/// Events for other processes, through a Redis stream.
+namespace discord.redis
+
+/// The stream that is used if you don't name another.
+pub const STREAM: str = "discord:events"
+
+/// Puts events into a stream, for [[Subscriber]]s in other processes.
+///
+/// ```blood
+/// let events = discord.redis.Publisher.new(url)
+/// defer events.close()
+/// client.run { event => forward(events, event) }?
+/// ```
+///
+/// Use it with a client whose options have `raw: true`, which doesn't read events but passes on
+/// their name and JSON. Tasks can share a publisher.
+pub struct Publisher { priv line: std.sync.Mutex<Line>, priv stream: str, priv max_length: u64 }
+
+/// Prepares a publisher for the server at `url`. The stream keeps about the last `max_length`
+/// events: if workers fall further behind, they miss some. It connects when it is first used.
+pub fn Publisher.new(url: str, stream: str = STREAM, max_length: u64 = 10_000) -> Publisher { Publisher { line: new_line(url), stream: stream.clone(), max_length } }
+
+/// Adds an event. `name` is Discord's, such as `MESSAGE_CREATE`.
+///
+/// If the connection breaks at the wrong moment, the event can be there twice.
+pub fn Publisher.publish(p: Publisher, name: str, json: str) needs { Io } fails { discord.store.Error } {
+    let _ = ask(p.line, .Command(["XADD", p.stream.clone(), "MAXLEN", "~", "${p.max_length}", "*", "name", name.clone(), "data", json.clone()]))?
+}
+
+pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll } {
+    let Publisher { line, .. } = move p
+    hang_up(move line)
+}
+
+/// How a [[Subscriber]] reads.
+@derive(Eq, Show)
+pub struct SubscriberOptions {
+    pub stream: str = STREAM,
+    /// Each group gets every event, and each event goes to one worker of the group.
+    pub group: str = "workers",
+    /// After how long without [[Subscriber.ack]] another worker gets the event, because this one may
+    /// have crashed. Longer than handling an event ever takes.
+    pub retry_after_ms: u64 = 30_000,
+    /// How often an event is handed out before it is dropped, so that one that crashes every worker
+    /// doesn't come back forever.
+    pub max_tries: u64 = 3,
+    /// Stop fetching until this worker acknowledges or releases some of its deliveries.
+    pub max_open: u64 = 1024,
+}
+
+/// An event from the stream. `discord.model.Event.from_json` reads it.
+@derive(Eq)
+pub struct Delivery {
+    /// Its place in the stream.
+    pub id: str,
+    /// Such as `MESSAGE_CREATE`.
+    pub name: str,
+    pub json: str,
+}
+
+impl std.Show for Delivery { fn show(d: Self, mut out: str) { out.push("${d.id} ${d.name}") } }
+
+/// Takes events out of the stream that a [[Publisher]] fills.
+///
+/// ```blood
+/// let events = discord.redis.Subscriber.new(url, "worker-1")
+/// defer events.close()
+/// while true {
+///     let delivery = events.next(5000)? ?? continue
+///     handle(client, discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json)))
+///     events.ack(delivery)?
+/// }
+/// ```
+///
+/// An event can come twice, after a crash or a broken connection. Tasks can share a subscriber.
+pub struct Subscriber {
+    priv options: SubscriberOptions,
+    priv name: str,
+    priv desk: std.sync.Mutex<Desk>,
+    /// A connection of its own, because the other one waits for events.
+    priv acks: std.sync.Mutex<Line>,
+    /// The ids of what this process is working on.
+    priv open: std.sync.Mutex<Vec<str>>,
+}
+
+priv struct Desk {
+    line: Line,
+    /// Read, but not handed out yet.
+    fetched: std.VecDeque<Delivery> = std.VecDeque.new(),
+    joined: bool = false,
+    /// When to look for events that others have left.
+    look_at: u64 = 0,
+    pending_start: str = "-",
+    dropped: u64 = 0,
+}
+
+/// Prepares a subscriber for the server at `url`. `name` must be different in every process of the
+/// group, and best stays the same after a restart. It connects when it is first used.
+pub fn Subscriber.new(url: str, name: str, options: SubscriberOptions = SubscriberOptions {}) -> Subscriber {
+    Subscriber {
+        options: options.clone(), name: name.clone(), desk: std.sync.Mutex.new(Desk { line: Line { url: url.clone(), client: .None } }), acks: new_line(url), open: std.sync.Mutex.new<Vec<str>>([]),
+    }
+}
+
+pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll } {
+    let Subscriber { desk, acks, open, .. } = move s
+    let Desk { line, .. } = std.sync.Mutex.into_inner(move desk)
+    let Line { client, .. } = move line
+    close_client(move client)
+    hang_up(move acks)
+    let _ = std.sync.Mutex.into_inner(move open)
+}
+
+/// Waits up to `wait_ms` for an event. Call [[Subscriber.ack]] when it is done.
+pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery> needs { Io } fails { discord.store.Error } {
+    let deadline = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(1_000_000))
+    loop {
+        let got: Result<Option<Delivery>, redis.Error> = s.desk.with { mut d =>
+            if at_capacity(s) { return .Ok(.None) }
+            let result = fetch(s, mut d, deadline)
+            if result is .Ok(.Some(found)) { mark_open(s, found.id) }
+            result
+        }
+        match move got {
+            .Err(e) => fail discord.store.Error { reason: reason_of(e) },
+            .Ok(.Some(found)) => return .Some(found),
+            .Ok(.None) => if std.sys.Clock.now() >= deadline || at_capacity(s) { return .None },
+        }
+    }
+}
+
+priv fn mark_open(s: Subscriber, id: str) { s.open.with { mut ids => ids.push(id.clone()) } }
+
+priv fn at_capacity(s: Subscriber) -> bool { s.open.with { mut ids => ids.len() >= std.num.max(s.options.max_open, 1) } }
+
+/// Says that an event is done, so that no other worker gets it.
+pub fn Subscriber.ack(s: Subscriber, d: Delivery) needs { Io } fails { discord.store.Error } {
+    let result = try ask(s.acks, .Command(["XACK", s.options.stream.clone(), s.options.group.clone(), d.id.clone()]))
+    s.retry(d)
+    if result is .Err(e) { fail e.clone() }
+}
+
+/// How many exhausted deliveries this subscriber has retired.
+pub fn Subscriber.dropped(s: Subscriber) -> u64 { s.desk.with { mut desk => desk.dropped } }
+
+/// Leave the event pending for another attempt, including by this same worker.
+pub fn Subscriber.retry(s: Subscriber, d: Delivery) {
+    s.open.with { mut ids => release_id(mut ids, d.id) }
+}
+
+priv fn release_id(mut ids: Vec<str>, done: str) {
+    ids.retain { id => id != done }
+}
+
+/// How long one question to Redis waits for events.
+priv const BLOCK_MS: u64 = 1000
+
+/// How many events to read at once.
+priv const BATCH: str = "10"
+
+/// The next event, asking Redis at most once for new ones.
+priv fn fetch(s: Subscriber, mut d: Desk, deadline: u64) -> Result<Option<Delivery>, redis.Error> needs { Io } {
+    try {
+        if d.fetched.pop_front() is .Some(found) { return .Ok(.Some(found)) }
+        if !d.joined { join(s, mut d)? }
+        let now = std.sys.Clock.now()
+        if now >= d.look_at {
+            d.look_at = now + std.num.min(s.options.retry_after_ms, 5000) * 1_000_000
+            take_over(s, mut d)?
+            if d.fetched.pop_front() is .Some(found) { return .Ok(.Some(found)) }
+        }
+        // 0 would wait forever.
+        let block = std.num.clamp(deadline.saturating_sub(now) / 1_000_000, 1, BLOCK_MS)
+        let answer = send(mut d.line, ["XREADGROUP", "GROUP", s.options.group.clone(), s.name.clone(), "COUNT", BATCH.clone(), "BLOCK", "$block", "STREAMS", s.options.stream.clone(), ">"])
+        if answer is .Err(.Server(e)) && e.code() == "NOGROUP" {
+            // Redis has forgotten the stream, as after a restart without persistence.
+            d.joined = false
+            return .Ok(.None)
+        }
+        for stream in items(answer?) { if items(stream).len() == 2 { for entry in items(items(stream)[1]) { keep(mut d, entry) } } }
+        .Ok(d.fetched.pop_front())
+    } catch { e => .Err(e) }
+}
+
+/// Makes the group, unless it exists.
+priv fn join(s: Subscriber, mut d: Desk) needs { Io } fails { redis.Error } {
+    match send(mut d.line, ["XGROUP", "CREATE", s.options.stream.clone(), s.options.group.clone(), "0", "MKSTREAM"]) {
+        .Err(.Server(e)) if e.code() == "BUSYGROUP" => (),
+        .Err(e) => fail e.clone(),
+        .Ok(_) => (),
+    }
+    d.joined = true
+}
+
+/// Takes over events that a worker has left lying, perhaps because it crashed.
+priv fn take_over(s: Subscriber, mut d: Desk) needs { Io } fails { redis.Error } {
+    let (stream, group) = (s.options.stream.clone(), s.options.group.clone())
+    // `fetched` is empty here.
+    let working_on = s.open.with { mut ids => ids.clone() }
+    let page = items(send(mut d.line, ["XPENDING", stream.clone(), group.clone(), d.pending_start.clone(), "+", "100"])?)
+    d.pending_start = "-"
+    for entry in page {
+        // The id, the worker, how long ago it got the event, and how often it was handed out.
+        let parts = items(entry)
+        if parts.len() < 4 { continue }
+        let id = text(parts[0])
+        if page.len() == 100 { d.pending_start = "($id" }
+        if count(parts[2]) < s.options.retry_after_ms || working_on.contains(id) { continue }
+        // Claim first so a concurrent worker that won the race cannot lose its delivery.
+        let claimed = items(send(mut d.line, ["XCLAIM", stream.clone(), group.clone(), s.name.clone(), "${s.options.retry_after_ms}", id.clone()])?)
+        if !claimed.is_empty() && count(parts[3]) >= s.options.max_tries {
+            let _ = send(mut d.line, ["XACK", stream.clone(), group.clone(), id])?
+            d.dropped += 1
+        } else {
+            for c in claimed { keep(mut d, c) }
+        }
+    }
+}
+
+/// Reads an entry: its id, and a list of names and values.
+priv fn keep(mut d: Desk, entry: redis.Value) {
+    let parts = items(entry)
+    if parts.len() != 2 { return }
+    let fields = items(parts[1])
+    let found = Delivery { id: text(parts[0]), name: "", json: "" }
+    for i in 0..fields.len() / 2 {
+        match text(fields[i * 2]) {
+            "name" => found.name = text(fields[i * 2 + 1]),
+            "data" => found.json = text(fields[i * 2 + 1]),
+            _ => (),
+        }
+    }
+    d.fetched.push_back(found)
+}
+
+/// Sends a command, once more if the connection was broken.
+priv fn send(mut l: Line, words: Vec<str>) -> Result<redis.Value, redis.Error> needs { Io } {
+    match ask_twice(mut l, .Command(words.clone())) {
+        .Ok(.Value(v)) => .Ok(v),
+        .Ok(_) => .Ok(.Null),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// A list. A map is a list of pairs, as in Redis's older protocol.
+priv fn items(v: redis.Value) -> Vec<redis.Value> {
+    match v {
+        .Array(list) | .Set(list) | .Push(list) => list.clone(),
+        .Map(entries) => [redis.Value.Array([e.key.clone(), e.value.clone()]) for e in entries],
+        _ => [],
+    }
+}
+
+priv fn text(v: redis.Value) -> str { match v { .Bulk(bytes) => std.text.from_utf8_lossy(bytes), .SimpleString(s) => s.clone(), _ => "" } }
+
+priv fn count(v: redis.Value) -> u64 { match v { .Int(n) if n > 0 => n.to_u64(), _ => 0 } }

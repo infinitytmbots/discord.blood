@@ -1,0 +1,164 @@
+/// Auto moderation: rules that Discord applies to messages and profiles.
+namespace discord.model
+
+/// What a rule reacts to.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationTrigger {
+    Keyword,
+    Spam,
+    /// Words from Discord's own lists.
+    KeywordPreset,
+    MentionSpam,
+    MemberProfile,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+priv fn auto_moderation_trigger_code(k: AutoModerationTrigger) -> u64 {
+    match k {
+        .Keyword => 1, .Spam => 3, .KeywordPreset => 4, .MentionSpam => 5, .MemberProfile => 6, .Other(n) => n,
+    }
+}
+
+priv fn auto_moderation_trigger_of(n: u64) -> AutoModerationTrigger {
+    match n {
+        1 => .Keyword, 3 => .Spam, 4 => .KeywordPreset, 5 => .MentionSpam, 6 => .MemberProfile, _ => .Other(n),
+    }
+}
+
+impl std.Json for AutoModerationTrigger {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { auto_moderation_trigger_code(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { auto_moderation_trigger_of(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { auto_moderation_trigger_of(std.Json.absent()?) }
+}
+
+/// What a rule does.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationActionType {
+    BlockMessage,
+    SendAlertMessage,
+    Timeout,
+    BlockMemberInteraction,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+priv fn auto_moderation_action_type_code(k: AutoModerationActionType) -> u64 {
+    match k {
+        .BlockMessage => 1, .SendAlertMessage => 2, .Timeout => 3, .BlockMemberInteraction => 4, .Other(n) => n,
+    }
+}
+
+priv fn auto_moderation_action_type_of(n: u64) -> AutoModerationActionType {
+    match n {
+        1 => .BlockMessage, 2 => .SendAlertMessage, 3 => .Timeout, 4 => .BlockMemberInteraction, _ => .Other(n),
+    }
+}
+
+impl std.Json for AutoModerationActionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { auto_moderation_action_type_code(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { auto_moderation_action_type_of(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { auto_moderation_action_type_of(std.Json.absent()?) }
+}
+
+/// A rule.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationRule {
+    pub id: AutoModerationRuleId,
+    pub guild_id: GuildId,
+    pub name: str = "",
+    pub creator_id: UserId,
+    /// 1 when a message is sent or edited, 2 when a member changes their profile.
+    pub event_type: u64 = 1,
+    pub trigger_type: AutoModerationTrigger,
+    pub trigger_metadata: AutoModerationFilter = AutoModerationFilter {},
+    pub actions: Vec<AutoModerationAction> = [],
+    pub enabled: bool = false,
+    pub exempt_roles: Vec<RoleId> = [],
+    pub exempt_channels: Vec<ChannelId> = [],
+}
+
+/// What a rule looks for. Which fields count depends on the trigger.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationFilter {
+    /// Words, with `*` for any other letters: `cat*`, `*cat`, `*cat*`.
+    @std.Json(omit_empty)
+    pub keyword_filter: Vec<str> = [],
+    /// Regular expressions, as in Rust.
+    @std.Json(omit_empty)
+    pub regex_patterns: Vec<str> = [],
+    /// Discord's own lists: 1 swearing, 2 sexual content, 3 slurs.
+    @std.Json(omit_empty)
+    pub presets: Vec<u64> = [],
+    /// Words that are fine after all.
+    @std.Json(omit_empty)
+    pub allow_list: Vec<str> = [],
+    /// Different users and roles that one message may mention.
+    @std.Json(omit_empty)
+    pub mention_total_limit: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub mention_raid_protection_enabled: Option<bool> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationAction {
+    @std.Json(rename: "type")
+    pub kind: AutoModerationActionType,
+    pub metadata: AutoModerationActionOptions = AutoModerationActionOptions {},
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationActionOptions {
+    /// Where to send alerts.
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+    /// Of a timeout, at most four weeks.
+    @std.Json(omit_empty)
+    pub duration_seconds: Option<u64> = .None,
+    /// Shown to someone whose message was blocked.
+    @std.Json(omit_empty)
+    pub custom_message: Option<str> = .None,
+}
+
+/// A rule to make, or changes to one. `.None` leaves a part as it is.
+///
+/// A new one needs `name`, `event_type`, `trigger_type` and `actions`. The trigger can't be changed later.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationRuleOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub event_type: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub trigger_type: Option<AutoModerationTrigger> = .None,
+    @std.Json(omit_empty)
+    pub trigger_metadata: Option<AutoModerationFilter> = .None,
+    @std.Json(omit_empty)
+    pub actions: Option<Vec<AutoModerationAction>> = .None,
+    @std.Json(omit_empty)
+    pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub exempt_roles: Option<Vec<RoleId>> = .None,
+    @std.Json(omit_empty)
+    pub exempt_channels: Option<Vec<ChannelId>> = .None,
+}
+
+/// A rule did something.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationExecution {
+    pub guild_id: GuildId,
+    pub action: AutoModerationAction,
+    pub rule_id: AutoModerationRuleId,
+    pub rule_trigger_type: AutoModerationTrigger,
+    pub user_id: UserId,
+    pub channel_id: Option<ChannelId> = .None,
+    /// Missing if the message was blocked.
+    pub message_id: Option<MessageId> = .None,
+    pub alert_system_message_id: Option<MessageId> = .None,
+    /// Empty without the [[Intent.MessageContent]] intent.
+    pub content: str = "",
+    pub matched_keyword: Option<str> = .None,
+    pub matched_content: Option<str> = .None,
+}

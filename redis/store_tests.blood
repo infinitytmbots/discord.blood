@@ -1,0 +1,67 @@
+/// These need a Redis server that may be written to. Set `DISCORD_TEST_REDIS` to its address, such as
+/// `redis://127.0.0.1:6399`. Without it, only the last test does anything.
+namespace discord.redis_tests
+
+priv fn server() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("DISCORD_TEST_REDIS") }
+
+test "Redis: entries, locks and counts, with time limits" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let p = "discord:test:${std.sys.Clock.now()}"
+        provide { discord.redis.Live(url) } {
+            assert discord.store.Store.get("$p:a")? is .None
+            discord.store.Store.set("$p:a", "ä\r\n\"1\"", 60_000)?
+            assert discord.store.Store.get("$p:a")? == .Some("ä\r\n\"1\"")
+            discord.store.Store.delete("$p:a")?
+            assert discord.store.Store.get("$p:a")? is .None
+            assert discord.store.Store.set_if_absent("$p:l", "x", 300)? && !discord.store.Store.set_if_absent("$p:l", "y", 300)?
+            assert discord.store.Store.increment("$p:n", 300)? == 1 && discord.store.Store.increment("$p:n", 300)? == 2
+            std.sys.Clock.sleep(std.time.nanos(400_000_000))
+            assert discord.store.Store.set_if_absent("$p:l", "y", 300)? && discord.store.Store.increment("$p:n", 300)? == 1
+        }
+    }
+}
+
+test "Redis: many tasks, one winner and an exact count" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let url = server() ?? return
+        let p = "discord:test:${std.sys.Clock.now()}"
+        provide { discord.redis.Live(url) } {
+            let wins = std.sync.Atomic.new(0u64)
+            std.tasks.for_n_unordered(8, 8) { _ =>
+                if discord.store.Store.set_if_absent("$p:l", "x", 60_000) ?? false { let _ = wins.fetch_add(1, .SeqCst) }
+                for _ in 0..50 { let _ = discord.store.Store.increment("$p:n", 60_000) ?? 0 }
+            }
+            assert wins.load(.SeqCst) == 1 && discord.store.Store.increment("$p:n", 60_000)? == 401
+        }
+    }
+}
+
+test "Redis: a server that can't be reached is an error, without the password" {
+    provide { std.sys.Host } {
+        for bad in ["redis://:pass-word@127.0.0.1:1", "http://:pass-word@x", ""] {
+            provide { discord.redis.Live(bad) } {
+                match (try discord.store.Store.get("x")) {
+                    .Ok(_) => assert false,
+                    .Err(e) => assert !"$e".contains("pass-word"),
+                }
+            }
+        }
+    }
+}
+
+test "Redis: counter floors and a pipeline of cache entries" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        provide { discord.redis.Live(url) } {
+            let prefix = "discord:test:${std.sys.Clock.now()}"
+            assert discord.store.Store.increment_from(prefix, 5000, 4)? == 5
+            assert discord.store.Store.increment_from(prefix, 5000, 2)? == 6
+            assert discord.store.Store.increment_from(prefix, 5000, 10)? == 11
+            let entries = [("$prefix:$n", "value$n") for n in 0..128]
+            discord.store.Store.set_many(entries, 5000)?
+            assert discord.store.Store.get("$prefix:0")? == .Some("value0")
+            assert discord.store.Store.get("$prefix:127")? == .Some("value127")
+        }
+    }
+}

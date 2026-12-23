@@ -1,0 +1,117 @@
+/// The rate limiter, routes and headers, without a clock or a network.
+namespace discord.rest
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn seen(limit: u64, remaining: u64, reset_after_ns: u64) -> Option<Seen> { .Some(Seen { bucket: "abcd", limit, remaining, reset_after_ns }) }
+
+test "routes: ids are placeholders, except for the first channel, server or webhook" {
+    let a = route_of(.Get, "/channels/1/messages/2?limit=5")
+    assert a.key == "GET /channels/:id/messages/:id" && a.major == "1" && a.shown == "GET /channels/1/messages/2"
+    assert a.path == "/channels/1/messages/2?limit=5" && !a.exempt
+    let b = route_of(.Put, "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me")
+    assert b.key == "PUT /channels/:id/messages/:id/:reaction".replace("/:reaction", "/reactions/:reaction")
+    assert route_of(.Get, "/users/5").major == ""
+    assert route_of(.Get, "/invites/abc").key == "GET /invites/:code"
+    // Otherwise every code would get a limit of its own, which is never forgotten.
+    assert route_of(.Get, "/guilds/templates/abc").key == "GET /guilds/templates/:code" && route_of(.Get, "/guilds/templates/abc").major == ""
+    assert route_of(.Put, "/guilds/1/templates/abc").key == "PUT /guilds/:id/templates/:code"
+    assert route_of(.Get, "/applications/1/activity-instances/i-1").key == "GET /applications/:id/activity-instances/:code"
+}
+
+test "routes: tokens never reach a message or a key" {
+    let hook = route_of(.Patch, "/webhooks/5/se-cret/messages/@original")
+    assert hook.major == "5/se-cret" && !hook.shown.contains("se-cret") && !hook.key.contains("se-cret")
+    let i = route_of(.Post, "/interactions/7/se-cret/callback?with_response=true")
+    assert i.exempt && i.shown == "POST /interactions/7/:token/callback"
+}
+
+test "one request goes out until its limit is known, then as many as remain" {
+    let l = Limiter {}
+    let r = route_of(.Post, "/channels/1/messages")
+    assert admit(mut l, r, 0) == .Go && admit(mut l, r, 0) == .WaitForOthers
+    // Another channel has a limit of its own.
+    assert admit(mut l, route_of(.Post, "/channels/2/messages"), 0) == .Go
+    let first = "${r.key}|1"
+    finish(mut l, r, first, seen(5, 2, SECOND), true, 0)
+    assert bucket_key(l, r) == "abcd|1"
+    assert admit(mut l, r, 1) == .Go && admit(mut l, r, 1) == .Go
+    assert admit(mut l, r, 1) == .WaitForOthers
+    finish(mut l, r, "abcd|1", seen(5, 1, SECOND - 1), true, 1)
+    finish(mut l, r, "abcd|1", seen(5, 0, SECOND - 1), true, 1)
+    assert admit(mut l, r, 1) == .Wait(SECOND - 1)
+    // A new window: all five again.
+    for _ in 0..5 { assert admit(mut l, r, SECOND) == .Go }
+    assert admit(mut l, r, SECOND) == .WaitForOthers
+}
+
+test "answers that overtake each other don't give requests back" {
+    let l = Limiter {}
+    let r = route_of(.Post, "/channels/1/messages")
+    let _ = admit(mut l, r, 0)
+    finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), true, 0)
+    let _ = admit(mut l, r, 0)
+    let _ = admit(mut l, r, 0)
+    finish(mut l, r, "abcd|1", seen(5, 2, SECOND), true, 0)
+    finish(mut l, r, "abcd|1", seen(5, 3, SECOND), true, 0)
+    assert admit(mut l, r, 0) == .Go && admit(mut l, r, 0) == .Go && !(admit(mut l, r, 0) is .Go)
+}
+
+test "a route without a limit isn't held back" {
+    let l = Limiter {}
+    let r = route_of(.Get, "/gateway/bot")
+    let _ = admit(mut l, r, 0)
+    finish(mut l, r, bucket_key(l, r), .None, true, 0)
+    for _ in 0..50 { assert admit(mut l, r, 0) == .Go }
+}
+
+test "a request without an answer frees its place, and teaches nothing" {
+    let l = Limiter {}
+    let r = route_of(.Get, "/users/1")
+    let _ = admit(mut l, r, 0)
+    finish(mut l, r, bucket_key(l, r), .None, false, 0)
+    assert admit(mut l, r, 0) == .Go && admit(mut l, r, 0) == .WaitForOthers
+}
+
+test "refusals stop one route, or all of them, but never answers to interactions" {
+    let l = Limiter {}
+    let r = route_of(.Get, "/users/1")
+    block(mut l, r, 3 * SECOND, 0)
+    assert admit(mut l, r, 0) == .Wait(3 * SECOND) && admit(mut l, route_of(.Get, "/guilds/1"), 0) == .Go
+    block_all(mut l, 2 * SECOND, 0)
+    assert admit(mut l, route_of(.Get, "/guilds/2"), SECOND) == .Wait(SECOND)
+    assert admit(mut l, route_of(.Post, "/interactions/1/t/callback"), 0) == .Go
+    assert admit(mut l, r, 3 * SECOND) == .Go
+    // Even a limit of zero lets one try through later, and nobody waits for years.
+    block_all(mut l, std.u64.MAX, 0)
+    assert admit(mut l, r, 0) == .Wait(MAX_WAIT_NS)
+}
+
+test "idle limits are forgotten" {
+    let l = Limiter {}
+    for i in 0..10_000 {
+        let r = route_of(.Get, "/channels/$i")
+        let _ = admit(mut l, r, i * SECOND)
+        finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), true, i * SECOND)
+    }
+    assert l.buckets.len() <= MAX_BUCKETS
+}
+
+test "headers that make no sense are ignored" {
+    assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: "1.5" }) == .Some(Seen { bucket: "b", limit: 5, remaining: 4, reset_after_ns: 1_501_000_000 })
+    for bad in ["", "NaN", "inf", "-1", "1e999", "soon"] { assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: bad.clone() }) is .None }
+    assert make_seen(Headers { bucket: "b", limit: "-5", remaining: "4", reset_after: "1" }) is .None && make_seen(Headers { bucket: "b", limit: "5", remaining: "99999999999999999999", reset_after: "1" }) is .None && make_seen(Headers { bucket: "", limit: "5", remaining: "4", reset_after: "1" }) is .None
+    assert seconds_to_ns("1e300") == .Some(MAX_WAIT_NS + 1_000_000)
+}
+
+test "the body says more exactly when to try again than the header" {
+    let body = std.bytes.of_str(r#"{"message":"You are being rate limited.","retry_after":0.5,"global":false}"#)
+    assert retry_after(.Some("1"), body) == .Some(501_000_000)
+    assert retry_after(.Some("65"), std.bytes.of_str("<html>banned</html>")) == .Some(65_001_000_000)
+    assert retry_after(.None, []) is .None
+}
+
+test "uploads: a file name can't break out of its header" {
+    let body = std.text.from_utf8_lossy(multipart_body("B", "{}", [discord.model.File.new("a\"\r\nX: y.png", std.bytes.of_str("DATA"))]))
+    assert body == "--B\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--B\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"a%22%0D%0AX: y.png\"\r\nContent-Type: application/octet-stream\r\n\r\nDATA\r\n--B--\r\n"
+}

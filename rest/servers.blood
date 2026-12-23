@@ -1,0 +1,138 @@
+/// Settings of a server, and its channels.
+namespace discord.rest
+
+@derive(std.Json)
+priv struct WireVanity { code: Option<str> = .None }
+
+pub fn Client.edit_guild(c: Client, guild: discord.model.GuildId, options: discord.model.GuildEdit, reason: str = "") -> discord.model.Guild
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild"), std.json.encode(options), reason, true)?
+}
+
+/// Also works for servers the bot isn't in, if they can be discovered.
+pub fn Client.get_guild_preview(c: Client, guild: discord.model.GuildId) -> discord.model.GuildPreview needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/preview")?
+}
+
+pub fn Client.create_channel(c: Client, guild: discord.model.GuildId, options: discord.model.ChannelOptions, reason: str = "") -> discord.model.Channel
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/channels"), std.json.encode(options), reason, false)?
+}
+
+/// Moves channels in the list.
+pub fn Client.set_channel_positions(c: Client, guild: discord.model.GuildId, positions: Vec<discord.model.ChannelPosition>, reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/channels"), std.json.encode(positions), reason, true)?
+}
+
+pub fn Client.get_guild_invites(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.Invite> needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/invites")?
+}
+
+/// The code of the server's own invite, if it has one.
+pub fn Client.get_vanity_url(c: Client, guild: discord.model.GuildId) -> Option<str> needs { Io } fails { discord.model.Error } {
+    fetch<WireVanity>(c, "/guilds/$guild/vanity-url")?.code
+}
+
+pub fn Client.get_guild_integrations(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.Integration> needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/integrations")?
+}
+
+/// Removes an integration, with its webhooks and its bot.
+pub fn Client.delete_guild_integration(c: Client, guild: discord.model.GuildId, integration: discord.model.IntegrationId, reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/integrations/$integration"), "", reason, true)?
+}
+
+pub fn Client.get_widget_settings(c: Client, guild: discord.model.GuildId) -> discord.model.WidgetSettings needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/widget")?
+}
+
+pub fn Client.edit_widget_settings(c: Client, guild: discord.model.GuildId, settings: discord.model.WidgetSettings, reason: str = "") -> discord.model.WidgetSettings
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/widget"), std.json.encode(settings), reason, true)?
+}
+
+pub fn Client.get_widget(c: Client, guild: discord.model.GuildId) -> discord.model.Widget needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/widget.json")?
+}
+
+pub fn Client.get_welcome_screen(c: Client, guild: discord.model.GuildId) -> discord.model.WelcomeScreen needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/welcome-screen")?
+}
+
+pub fn Client.edit_welcome_screen(c: Client, guild: discord.model.GuildId, options: discord.model.WelcomeScreenEdit, reason: str = "") -> discord.model.WelcomeScreen
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/welcome-screen"), std.json.encode(options), reason, true)?
+}
+
+pub fn Client.get_onboarding(c: Client, guild: discord.model.GuildId) -> discord.model.Onboarding needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/onboarding")?
+}
+
+/// Replaces the questions that new members answer.
+pub fn Client.edit_onboarding(c: Client, guild: discord.model.GuildId, onboarding: discord.model.Onboarding, reason: str = "") -> discord.model.Onboarding
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/onboarding"), onboarding.to_body(), reason, true)?
+}
+
+/// Stops invites or direct messages for a while, against a raid.
+pub fn Client.edit_incident_actions(c: Client, guild: discord.model.GuildId, actions: discord.model.IncidentActions) -> discord.model.IncidentActions
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/incident-actions"), std.json.encode(actions), "", true)?
+}
+
+pub fn Client.get_guild_voice_regions(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.VoiceRegion> needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/regions")?
+}
+
+pub fn Client.get_voice_regions(c: Client) -> Vec<discord.model.VoiceRegion> needs { Io } fails { discord.model.Error } { fetch(c, "/voice/regions")? }
+
+/// The bot's own.
+pub fn Client.get_current_voice_state(c: Client, guild: discord.model.GuildId) -> discord.model.VoiceState needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/voice-states/@me")?
+}
+
+/// Fails with `is_not_found` if the user isn't in a voice channel.
+pub fn Client.get_voice_state(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.VoiceState
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/voice-states/$user")?
+}
+
+/// Moves the bot between a stage's speakers and its audience.
+pub fn Client.edit_current_voice_state(c: Client, guild: discord.model.GuildId, suppress: bool) needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/voice-states/@me"), "{\"suppress\":$suppress}", "", true)?
+}
+
+/// Moves someone between a stage's speakers and its audience.
+pub fn Client.edit_voice_state(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, channel: discord.model.ChannelId, suppress: bool)
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/voice-states/$user"), "{\"channel_id\":\"$channel\",\"suppress\":$suppress}", "", true)?
+}
+
+pub fn Client.get_template(c: Client, code: str) -> discord.model.GuildTemplate needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/templates/${encoded(code)}")?
+}
+
+pub fn Client.get_guild_templates(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.GuildTemplate> needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/templates")?
+}
+
+pub fn Client.create_guild_template(c: Client, guild: discord.model.GuildId, name: str, description: str = "") -> discord.model.GuildTemplate
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/templates"), "{\"name\":${std.json.encode(name)},\"description\":${std.json.encode(description)}}", "", false)?
+}
+
+/// Takes over what has changed in the server.
+pub fn Client.sync_guild_template(c: Client, guild: discord.model.GuildId, code: str) -> discord.model.GuildTemplate needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/templates/${encoded(code)}"), "", "", true)?
+}
+
+pub fn Client.edit_guild_template(c: Client, guild: discord.model.GuildId, code: str, name: str, description: str = "") -> discord.model.GuildTemplate
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/templates/${encoded(code)}"), "{\"name\":${std.json.encode(name)},\"description\":${std.json.encode(description)}}", "", true)?
+}
+
+pub fn Client.delete_guild_template(c: Client, guild: discord.model.GuildId, code: str) needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/templates/${encoded(code)}"), "", "", true)?
+}

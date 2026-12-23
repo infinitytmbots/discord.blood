@@ -1,0 +1,48 @@
+/// Checks that an HTTP request with an interaction comes from Discord.
+namespace discord.model
+
+/// Checks signatures, for bots that get interactions over HTTP instead of the gateway.
+///
+/// Discord regularly sends requests with wrong signatures, and turns the address off if they aren't
+/// answered with status 401.
+///
+/// ```blood
+/// let verifier = discord.model.Verifier.new(public_key)?
+/// if !verifier.verify(signature, timestamp, body) { return http.Response.status_json(401) }
+/// let interaction = discord.model.Interaction.from_json(body)?
+/// ```
+@derive(Copy)
+pub struct Verifier { priv key: [u8; 32] }
+
+/// Takes the public key from the app's page in the Developer Portal, or `verify_key` of
+/// [[Application]].
+pub fn Verifier.new(public_key: str) -> Verifier fails { Error } {
+    let wrong = Error.Config("a public key has 64 hexadecimal digits")
+    if public_key.len() != 64 { fail wrong }
+    let bytes = std.enc.hex_decode_vec(public_key) catch { std.Malformed { .. } => fail wrong }
+    let key: [u8; 32] = [0u8; 32]
+    for i in 0..32 { key[i] = bytes[i] }
+    Verifier { key }
+}
+
+/// True if Discord signed this request. `signature` and `timestamp` are the headers
+/// `X-Signature-Ed25519` and `X-Signature-Timestamp`, and `body` is the body as it arrived, before
+/// any decoding.
+pub fn Verifier.verify(v: Verifier, signature: str, timestamp: str, body: [u8]) -> bool {
+    if signature.len() != 128 { return false }
+    let sig = std.enc.hex_decode_vec(signature) catch { std.Malformed { .. } => return false }
+    let message = std.bytes.Bytes.with_capacity(timestamp.len() + body.len())
+    message.push_str(timestamp)
+    message.push_bytes(body)
+    std.crypto.ed25519_verify_bytes(v.key, message, sig) is .Valid
+}
+
+/// Also require the signed Unix timestamp to be close to the server's clock.
+/// Deduplicate interaction IDs separately before performing side effects.
+pub fn Verifier.verify_at(v: Verifier, signature: str, timestamp: str, body: [u8], now: std.time.Timestamp, tolerance_seconds: u64 = 300) -> bool {
+    if timestamp.is_empty() || timestamp.len() > 20 || now.ns < 0 { return false }
+    let sent = std.num.parse_u64(timestamp) ?? return false
+    let seconds = (now.ns / 1_000_000_000).to_u64()
+    if std.num.max(sent, seconds) - std.num.min(sent, seconds) > tolerance_seconds { return false }
+    v.verify(signature, timestamp, body)
+}

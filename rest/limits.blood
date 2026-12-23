@@ -1,0 +1,153 @@
+/// Rate limits, learned from Discord's answers. Does no I/O.
+namespace discord.rest
+
+/// What an answer says about its rate limit.
+@derive(Eq, Show)
+priv struct Seen {
+    /// Discord's name for the limit. Several routes can share one.
+    bucket: str,
+    limit: u64,
+    remaining: u64,
+    reset_after_ns: u64,
+}
+
+/// One limit, for one channel, server or webhook.
+@derive(Copy)
+priv struct Bucket {
+    /// `.None` until an answer has told.
+    limit: Option<u64> = .None,
+    remaining: u64 = 0,
+    reset_at: u64 = 0,
+    /// Requests without an answer yet.
+    in_flight: u64 = 0,
+    /// True if Discord answered without naming a limit.
+    unlimited: bool = false,
+}
+
+/// What to do with a request.
+@derive(Copy, Eq, Show)
+priv enum Verdict {
+    /// Send it. Report the answer with `finish`.
+    Go,
+    /// Ask again after this many nanoseconds.
+    Wait(u64),
+    /// Ask again when another request has finished.
+    WaitForOthers,
+}
+
+priv struct Limiter {
+    /// The limit's name for each route.
+    names: Map<str, str> = Map.new(),
+    /// By the limit's name and the channel, server or webhook.
+    buckets: Map<str, Bucket> = Map.new(),
+    /// Nothing may be sent before this.
+    global_until: u64 = 0,
+    requests: u64 = 0,
+    request_reset: u64 = 0,
+    invalid: std.VecDeque<u64> = std.VecDeque.new(),
+    /// Webhooks that Discord doesn't know, by id and token.
+    gone: Set<str> = Set.new(),
+}
+
+/// Remembers that a webhook doesn't exist.
+priv fn remember_gone(mut l: Limiter, r: Route) {
+    if l.gone.len() >= MAX_BUCKETS { l.gone = Set.new() }
+    let _ = l.gone.insert(r.major.clone())
+}
+
+/// Limits to remember. Idle ones are dropped beyond this.
+priv const MAX_BUCKETS: u64 = 4096
+
+/// Discord's windows last seconds, rarely minutes. More than a day is a mistake.
+priv const MAX_WAIT_NS: u64 = 86_400_000_000_000
+
+priv fn bucket_key(l: Limiter, r: Route) -> str {
+    match l.names.get_view(r.key) {
+        .Some(name) => "$name|${r.major}",
+        .None => "${r.key}|${r.major}",
+    }
+}
+
+/// Asks whether `r` may be sent at `now`.
+///
+/// While a limit is unknown only one request goes out, because sending more could already be too
+/// many. After that as many go out as Discord said remain.
+priv fn admit(mut l: Limiter, r: Route, now: u64) -> Verdict {
+    if r.exempt { return .Go }
+    if now < l.global_until { return .Wait(l.global_until - now) }
+    if l.buckets.len() >= MAX_BUCKETS { l.forget_idle(now) }
+    let key = bucket_key(l, r)
+    let b = l.buckets.lookup(key) ?? Bucket {}
+    if b.limit is .Some(limit) {
+        if b.in_flight == 0 && now >= b.reset_at { b.remaining = std.num.max(limit, 1) }
+        if b.in_flight >= b.remaining {
+            if b.in_flight > 0 && b.remaining > 0 { return .WaitForOthers }
+            return if now < b.reset_at { .Wait(b.reset_at - now) } else { .WaitForOthers }
+        }
+    } else if !b.unlimited && b.in_flight > 0 { return .WaitForOthers }
+    b.in_flight += 1
+    l.buckets.insert(key, b)
+    .Go
+}
+
+/// Reports that a request `admit` let through was answered, or failed if there is nothing to tell.
+/// `was` is the key it went out under.
+priv fn finish(mut l: Limiter, r: Route, was: str, seen: Option<Seen>, answered: bool, now: u64) {
+    if r.exempt { return }
+    let b = l.buckets.lookup(was) ?? Bucket { in_flight: 1 }
+    b.in_flight = b.in_flight.saturating_sub(1)
+    let .Some(s) = seen else {
+        if answered && b.limit is .None { b.unlimited = true }
+        l.buckets.insert(was.clone(), b)
+        return
+    }
+    let key = "${s.bucket}|${r.major}"
+    if key != was {
+        // The limit has a name now. Requests still out under the old one report back to it.
+        if b.in_flight == 0 { let _ = l.buckets.remove(was) } else { l.buckets.insert(was.clone(), b) }
+        l.names.insert(r.key.clone(), s.bucket.clone())
+        b = l.buckets.lookup(key) ?? Bucket {}
+    }
+    let reset_at = now.saturating_add(std.num.min(s.reset_after_ns, MAX_WAIT_NS))
+    // Answers can overtake each other. Within a window the lowest count is the latest.
+    let same_window = b.limit.is_some() && now < b.reset_at
+    b.remaining = if same_window { std.num.min(b.remaining, s.remaining) } else { s.remaining }
+    b.reset_at = if same_window { std.num.max(b.reset_at, reset_at) } else { reset_at }
+    b.limit = .Some(s.limit)
+    b.unlimited = false
+    l.buckets.insert(key, b)
+}
+
+/// Stops requests to `r` for `wait_ns`, after Discord refused one.
+priv fn block(mut l: Limiter, r: Route, wait_ns: u64, now: u64) {
+    if r.exempt { return }
+    let key = bucket_key(l, r)
+    let b = l.buckets.lookup(key) ?? Bucket {}
+    b.limit = .Some(b.limit ?? 1)
+    b.remaining = 0
+    b.reset_at = std.num.max(b.reset_at, now.saturating_add(std.num.min(wait_ns, MAX_WAIT_NS)))
+    l.buckets.insert(key, b)
+}
+
+/// Stops every request for `wait_ns`.
+priv fn block_all(mut l: Limiter, wait_ns: u64, now: u64) {
+    l.global_until = std.num.max(l.global_until, now.saturating_add(std.num.min(wait_ns, MAX_WAIT_NS)))
+}
+
+priv fn Limiter.forget_idle(mut l: Limiter, now: u64) {
+    let kept: Map<str, Bucket> = Map.new()
+    for key in l.buckets.keys() {
+        let b = l.buckets.lookup(key) ?? continue
+        if b.in_flight > 0 || now < b.reset_at { kept.insert(key.clone(), b) }
+    }
+    l.buckets = kept
+    if l.names.len() >= MAX_BUCKETS { l.names = Map.new() }
+}
+
+/// Seconds, as Discord writes them, in nanoseconds. Anything that isn't a sensible time is `.None`.
+priv fn seconds_to_ns(text: str) -> Option<u64> {
+    let s = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
+    if !std.f64.is_finite(s) || s < 0.0 { return .None }
+    // A bit more than told, because clocks differ and Discord counts in milliseconds.
+    .Some((std.num.min(s, 86_400.0) * 1_000_000_000.0).to_u64() + 1_000_000)
+}

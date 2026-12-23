@@ -1,0 +1,289 @@
+/// A whole bot against a fake Discord.
+namespace discord.tests
+
+/// A small bot, written the way the README shows.
+priv fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io } fails { discord.model.Error } {
+    match event {
+        .MessageCreate(m) if m.content == "!ping" => { let _ = client.reply(m, "Pong!")? },
+        .MessageCreate(m) if m.content == "!stop" => client.stop(),
+        .MessageCreate(m) if m.content == "!like" => client.react(m, "👍")?,
+        .InteractionCreate(i) => {
+            let .Command(c) = i.data else { return }
+            match c.name {
+                "ping" => { let _ = client.reply(i, "Pong!")? },
+                "slow" => {
+                    client.defer_reply(i, true)?
+                    let _ = client.edit_reply(i, "done")?
+                    let _ = client.follow_up(i, discord.model.Embed.new().with_title("more"))?
+                },
+                _ => (),
+            }
+        },
+        _ => (),
+    }
+}
+
+test "a bot replies to messages and commands" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        handle(fake.client(), fake.message("!ping"))?
+        handle(fake.client(), fake.message("hello"))?
+        handle(fake.client(), fake.command("ping"))?
+        handle(fake.client(), fake.message("!like"))?
+        handle(fake.client(), fake.command("slow"))?
+        let sent = fake.sent()
+        assert [s.route.clone() for s in sent] == [
+            "POST /channels/100/messages", "POST /interactions/9002/token-9002/callback", "PUT /channels/100/messages/9003/reactions/%F0%9F%91%8D/@me",
+            "POST /interactions/9004/token-9004/callback", "PATCH /webhooks/1/token-9004/messages/@original", "POST /webhooks/1/token-9004",
+        ]
+        assert sent[0].body.contains(r#""content":"Pong!""#) && sent[0].body.contains(r#""message_reference":{"message_id":"9000"}"#)
+        assert sent[3].body == r#"{"type":5,"data":{"flags":64}}"#
+    }
+}
+
+priv fn note(names: std.sync.Mutex<Vec<str>>, name: str) { names.with { mut n => n.push(name.clone()) } }
+
+test "a bot runs until it is stopped, through broken connections" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new(discord.ClientOptions { intents: [.GuildMessages, .MessageContent] })?
+        defer fake.close()
+        let say = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada"},"content":"!ping"}"#
+        fake.gateway().emit("MESSAGE_CREATE", say)
+        let pings = std.sync.Atomic.new(0u64)
+        let names = std.sync.Mutex.new<Vec<str>>([])
+        let client = fake.client()
+        let ended = try client.run { event =>
+            let name = match event { .Ready(_) => "ready", .Resumed { .. } => "resumed", .Disconnected { .. } => "disconnected", .MessageCreate(_) => "message", _ => "other" }
+            note(names, name)
+            if (try handle(client, event)) is .Err(_) { client.stop() }
+            if event is .MessageCreate(_) {
+                if pings.fetch_add(1, .SeqCst) == 0 {
+                    fake.gateway().fail_with(.Break)
+                } else { client.stop() }
+            }
+            if event is .Disconnected { .. } { fake.gateway().emit("MESSAGE_CREATE", say) }
+        }
+        // The second message and `Resumed` can come in either order.
+        assert std.sync.Mutex.into_inner(move names).view_of()[0..3] == ["ready", "message", "disconnected"]
+        assert ended is .Ok(_) && pings.load(.SeqCst) == 2
+        let .Some(me) = client.user() else { assert false; return }
+        assert me.username == "fake"
+        assert [s.clone() for s in fake.sent() if s.route == "POST /channels/2/messages"].len() == 2
+    }
+}
+
+test "a refused token ends the bot with an error" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let client = fake.client()
+        let ended = try client.run { event => if event is .Ready(_) { fake.gateway().fail_with(.Close(4004)) } }
+        assert ended is .Err(.Unauthorized)
+        fake.api().reply("GET /gateway/bot", .Status { status: 401, json: "{}" })
+    }
+}
+
+test "a bot that has connected too often today doesn't connect" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.api().reply("GET /gateway/bot", .Json(r#"{"url":"wss://gateway.discord.gg","shards":2,"session_start_limit":{"total":1000,"remaining":1,"reset_after":5000,"max_concurrency":1}}"#))
+        assert (try fake.client().run { _ => () }) is .Err(.SessionLimit { reset_after_ms: 5000 })
+        assert fake.gateway().sent().is_empty()
+    }
+}
+
+test "many shards in one process, handled by many tasks" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new(discord.ClientOptions { shards: .Count(64) })?
+        defer fake.close()
+        fake.api().reply("GET /gateway/bot", .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":64}}"#))
+        for id in 0..64 { fake.gateway().emit("MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}", id) }
+        let client = fake.client()
+        let ready = std.sync.Atomic.new(0u64)
+        let messages = std.sync.Atomic.new(0u64)
+        scope {
+            let shards = fork { client.connect()? }
+            std.tasks.for_n_unordered(8, 8) { _ =>
+                while client.next_event() is .Some(event) {
+                    if event is .Ready(_) { let _ = ready.fetch_add(1, .SeqCst) }
+                    if event is .MessageCreate(_) && messages.fetch_add(1, .SeqCst) == 63 { client.stop() }
+                }
+            }
+            assert shards.join() is .Ok(_)
+        }
+        assert ready.load(.SeqCst) == 64 && messages.load(.SeqCst) == 64
+        assert discord.shard_of(discord.model.GuildId.new(5 << 22), 4) == 1
+    }
+}
+
+test "one process holds many shards, and says so when asked for too many" {
+    provide { discord.Live } {
+        let limits = r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":10000,"remaining":10000,"reset_after":0,"max_concurrency":200}}"#
+        let fake = discord.Fake.new(discord.ClientOptions { shards: .Count(100) })?
+        defer fake.close()
+        fake.api().reply("GET /gateway/bot", .Json(limits.clone()))
+        let client = fake.client()
+        let ready = std.sync.Atomic.new(0u64)
+        client.run { event => if event is .Ready(_) && ready.fetch_add(1, .SeqCst) == 99 { client.stop() } }?
+        assert ready.load(.SeqCst) == 100
+        let more = discord.Fake.new(discord.ClientOptions { shards: .Count(201) })?
+        defer more.close()
+        more.api().reply("GET /gateway/bot", .Json(limits))
+        assert (try more.client().run { _ => () }) is .Err(.Config(_))
+    }
+}
+
+test "a process can run a part of the shards" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new(discord.ClientOptions { shards: .Range { first: 4, count: 2, total: 8 } })?
+        defer fake.close()
+        fake.api().reply("GET /gateway/bot", .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":16}}"#))
+        let client = fake.client()
+        let seen = std.sync.Atomic.new(0u64)
+        client.run { event =>
+            if event is .Ready(r) && r.shard[1] == 8 { let _ = seen.fetch_add(r.shard[0], .SeqCst) }
+            if seen.load(.SeqCst) == 9 { client.stop() }
+        }?
+        assert seen.load(.SeqCst) == 9
+        let wrong = discord.Fake.new(discord.ClientOptions { shards: .Range { first: 7, count: 2, total: 8 } })?
+        defer wrong.close()
+        assert (try wrong.client().run { _ => () }) is .Err(.Config(_))
+    }
+}
+
+test "the cache follows events, and asks Discord only once" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new(discord.ClientOptions { intents: [.Guilds] })?
+        defer fake.close()
+        let g = fake.gateway()
+        g.emit("GUILD_CREATE", r#"{"id":"200","name":"Home","owner_id":"1","member_count":3,"roles":[{"id":"200","name":"@everyone"}],"channels":[{"id":"100","type":0,"name":"general"}],"threads":[]}"#)
+        g.emit("GUILD_ROLE_CREATE", r#"{"guild_id":"200","role":{"id":"7","name":"mods"}}"#)
+        g.emit("GUILD_UPDATE", r#"{"id":"200","name":"Home 2","owner_id":"1","roles":[{"id":"200","name":"@everyone"},{"id":"7","name":"mods"}]}"#)
+        g.emit("CHANNEL_CREATE", r#"{"id":"101","type":0,"guild_id":"200","name":"new"}"#)
+        g.emit("CHANNEL_DELETE", r#"{"id":"100","type":0,"guild_id":"200"}"#)
+        g.emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+        let client = fake.client()
+        client.run { event => if event is .TypingStart(_) { client.stop() } }?
+        let home = client.guild(discord.model.GuildId.new(200))?
+        assert home.name == "Home 2" && home.roles.len() == 2 && home.member_count == .Some(3)
+        let new = client.channel(discord.model.ChannelId.new(101))?
+        assert new.name == .Some("new") && fake.sent().len() == 1
+        fake.api().reply("GET /channels/100", .Json(r#"{"id":"100","type":0,"guild_id":"200","name":"back"}"#))
+        assert client.channel(discord.model.ChannelId.new(100))?.name == .Some("back")
+        assert client.channel(discord.model.ChannelId.new(100))?.name == .Some("back") && fake.sent().len() == 2
+    }
+}
+
+test "without the Guilds intent nothing is cached, because it would go stale" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        for name in ["one", "two"] { fake.api().reply("GET /channels/100", .Json("{\"id\":\"100\",\"type\":0,\"guild_id\":\"200\",\"name\":\"$name\"}")) }
+        assert fake.client().channel(discord.model.ChannelId.new(100))?.name == .Some("one")
+        assert fake.client().channel(discord.model.ChannelId.new(100))?.name == .Some("two")
+    }
+}
+
+test "a slow bot doesn't lose its connection" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        for i in 0..3000 { fake.gateway().emit("MESSAGE_CREATE", "{\"id\":\"$i\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"}}") }
+        let client = fake.client()
+        let count = std.sync.Atomic.new(0u64)
+        client.run { event =>
+            // Long enough for the queue to fill up.
+            if event is .Ready(_) { std.sys.Clock.sleep(std.time.nanos(300_000_000)) }
+            if event is .Disconnected { .. } { client.stop() }
+            if event is .MessageCreate(m) {
+                // In order, and none missing.
+                if m.id.get() != count.fetch_add(1, .SeqCst) || m.id.get() == 2999 { client.stop() }
+            }
+        }?
+        assert count.load(.SeqCst) == 3000
+    }
+}
+
+test "commands reach the shard they are for" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let client = fake.client()
+        client.run { event =>
+            if event is .Ready(_) {
+                let _ = client.set_presence(discord.model.Presence.new(.Idle))
+                let _ = client.request_guild_members(discord.model.GuildId.new(200))
+                fake.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+            }
+            if event is .TypingStart(_) {
+                std.sys.Clock.sleep(std.time.nanos(600_000_000))
+                client.stop()
+            }
+        }?
+        let sent = fake.gateway().sent()
+        assert [f.clone() for f in sent if f.contains("\"op\":3")].len() == 1 && [f.clone() for f in sent if f.contains("\"op\":8")].len() == 1
+        fake.api().reply("PUT /applications/1/commands", .Json(r#"[{"id":"8","type":1,"name":"ping","description":"Replies"}]"#))
+        assert client.set_commands([discord.model.Command.new("ping", "Replies")])?[0].name == "ping"
+        assert fake.sent()[fake.sent().len() - 1].route == "PUT /applications/1/commands"
+    }
+}
+
+test "guild removal invalidates child cache entries" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new(discord.ClientOptions { intents: [.Guilds, .GuildMembers], cache: [.Guilds, .Channels, .Members] })?
+        defer fake.close()
+        let g = fake.gateway()
+        g.emit("GUILD_CREATE", r#"{"id":"200","channels":[{"id":"100","type":0,"name":"general"}],"members":[{"user":{"id":"8"},"roles":["77"]}]}"#)
+        g.emit("GUILD_DELETE", r#"{"id":"200"}"#)
+        let client = fake.client()
+        client.run { event => if event is .GuildDelete(_) { client.stop() } }?
+        assert client.guild_ids().is_empty()
+        let ch = try client.channel(discord.model.ChannelId.new(100))
+        let m = try client.member(discord.model.GuildId.new(200), discord.model.UserId.new(8))
+        if ch.is_ok() && m.is_ok() { std.sys.Stdio.eprintln("Channel and member both returned after removal") }
+        assert ch.is_err() && m.is_err()
+    }
+}
+
+test "command registration handles nullable Discord response fields" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let client = fake.client()
+        fake.api().reply("PUT /applications/1/commands", .Json(r#"[{"id":"3","application_id":"1","type":1,"name":"ping","name_localizations":null,"description":"Ping","description_localizations":null,"version":"4","default_member_permissions":null}]"#))
+        let registered = client.set_commands([discord.model.Command.new("ping", "Ping")]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+        assert registered[0].name == "ping"
+    }
+}
+
+test "default fake supports quickstart set_commands" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let client = fake.client()
+        let registered = client.set_commands([discord.model.Command.new("ping", "Ping")]) catch { e => { std.sys.Stdio.eprintln("$e"); fail e } }
+        assert registered[0].name == "ping"
+    }
+}
+
+test "a rejected command does not terminate all gateway processing" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let c = fake.client()
+        let rejected = std.sync.Atomic.new(false)
+        let ended = try c.run { event =>
+            if event is .Ready(_) {
+                rejected.store(!c.request_guild_members(discord.model.GuildId.new(1), discord.gateway.MemberRequest { query: "a".repeat(4100), limit: 1 }), .Release)
+                fake.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+            }
+            if event is .TypingStart(_) { c.stop() }
+            if event is .Disconnected { .. } { c.stop() }
+        }
+        if ended is .Err(e) { std.sys.Stdio.eprintln("$e") }
+        assert ended.is_ok()
+        assert rejected.load(.Acquire)
+    }
+}

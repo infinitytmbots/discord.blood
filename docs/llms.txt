@@ -1,0 +1,27 @@
+# discord: Discord bot library for Blood
+
+> discord is a library for Discord bots in the Blood programming language, with slash commands, components, rate limits, resuming and sharding.
+
+Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full.txt
+
+## Guides
+
+- [Get started](https://infinitytmbots.github.io/discord.blood/): Install the Discord bot library for the Blood programming language, and write a bot that answers a slash command.
+- [Messages](https://infinitytmbots.github.io/discord.blood/messages.html): Send, reply to, edit and delete Discord messages in Blood, with embeds, layouts, files, webhooks and safe mentions.
+- [Commands](https://infinitytmbots.github.io/discord.blood/commands.html): Slash commands, options, autocomplete, buttons, select menus and modals for Discord bots in Blood.
+- [Errors](https://infinitytmbots.github.io/discord.blood/errors.html): What each error of the Discord library for Blood means, what is retried, and when a request may have worked although it failed.
+- [Testing](https://infinitytmbots.github.io/discord.blood/testing.html): Test Discord bots in Blood without a network or a token: script answers with discord.Fake, break connections and check what was sent.
+- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Run a large Discord bot in Blood: what shards are, how to handle many events at once, several processes with Redis, workers, and the cache.
+- [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a gateway connection, and check Discord's signatures.
+- [The parts](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
+- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): Security advice for Discord bots in Blood, and what the library does not do yet, such as voice and IPv6.
+
+## Reference
+
+- [Reference](https://infinitytmbots.github.io/discord.blood/reference/): Every public function and type of the Discord library for the Blood programming language.
+- [discord](https://infinitytmbots.github.io/discord.blood/reference/discord.html): Reference for discord in Blood: the client that most bots use, and its fake for tests.
+- [discord.model](https://infinitytmbots.github.io/discord.blood/reference/discord-model.html): Reference for discord.model in Blood: messages, embeds, components, commands, events and permissions.
+- [discord.rest](https://infinitytmbots.github.io/discord.blood/reference/discord-rest.html): Reference for discord.rest in Blood: Discord's HTTP API with rate limits, retries and uploads.
+- [discord.gateway](https://infinitytmbots.github.io/discord.blood/reference/discord-gateway.html): Reference for discord.gateway in Blood: one gateway shard with login, heartbeats and resuming.
+- [discord.store](https://infinitytmbots.github.io/discord.blood/reference/discord-store.html): Reference for discord.store in Blood: what a bot remembers, in memory.
+- [discord.redis](https://infinitytmbots.github.io/discord.blood/reference/discord-redis.html): Reference for discord.redis in Blood: what the processes of a bot share, and events for workers, in Redis.

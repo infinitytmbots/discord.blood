@@ -1,0 +1,132 @@
+/// Where a bot keeps what it must remember: the cache, and what several processes have to agree on.
+namespace discord.store
+
+/// A small key-value store.
+///
+/// The client keeps servers and channels in it, and what processes of one bot must share: how many
+/// requests were sent this second, who may connect next, and where a session left off.
+/// [[Memory]] is enough for one process. The `discord.redis` package has one for several.
+///
+/// To write your own, implement these operations as a layer. Each key update must be atomic. Entries
+/// disappear after `ttl_ms` milliseconds, and may disappear earlier if room is needed, but those
+/// made with `set_if_absent` and `increment` must stay until then.
+pub shareable service Store {
+    fn get(key: str) -> Option<str> fails { Error }
+    fn set(key: str, value: str, ttl_ms: u64) fails { Error }
+    /// Writes independent cache entries with one lifetime. They may be pipelined.
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { Error }
+    /// Returns false, and changes nothing, if the key is there.
+    fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { Error }
+    /// Adds one and returns the result. The first call starts at 1, and sets when the key disappears.
+    fn increment(key: str, ttl_ms: u64) -> u64 fails { Error }
+    /// Like `increment`, counting from at least `used`, without extending the window.
+    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error }
+    fn delete(key: str) fails { Error }
+}
+
+/// The store couldn't be reached, or refused.
+@derive(Eq)
+pub struct Error { pub reason: str }
+
+impl std.Show for Error { fn show(e: Self, mut out: str) { out.push("the store failed: ${e.reason}") } }
+
+/// How much [[Bounded]] holds before it drops what was used least recently.
+@derive(Copy, Eq, Show)
+pub struct Config {
+    pub max_entries: u64 = 100_000,
+    /// Keys and values together, without overhead.
+    pub max_bytes: u64 = 67_108_864,
+}
+
+/// Counters and locks are few and short-lived. They have their own room, so that a full cache can't
+/// push them out.
+priv const MAX_LOCKS: u64 = 10_000
+
+priv struct Shelves { entries: cache.Cache<str, str>, locks: cache.Cache<str, str> }
+
+priv fn new_shelves(config: Config) -> std.sync.Mutex<Shelves> {
+    std.sync.Mutex.new(Shelves {
+        entries: new_cache(cache.Config { max_entries: config.max_entries, max_weight: config.max_bytes }),
+        locks: new_cache(cache.Config { max_entries: MAX_LOCKS }),
+    })
+}
+
+/// A cache with `config`, or one with room for a single entry if its limits make no sense.
+priv fn new_cache(config: cache.Config) -> cache.Cache<str, str> {
+    cache.Cache.new(config) catch { cache.Error.InvalidConfig => new_cache(cache.Config { max_entries: 1 }) }
+}
+
+/// Keeps everything in this process's memory, up to the limits in [[Config]].
+pub layer Memory: Store needs { std.sys.Clock } {
+    let shelves: std.sync.Mutex<Shelves> = new_shelves(Config {})
+    fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool { shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) {
+        let now = std.sys.Clock.now()
+        for entry in entries { shelf_set(shelves, entry.0, entry.1, ttl_ms, now) }
+    }
+    fn increment(key: str, ttl_ms: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), 0) }
+    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) }
+    fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
+}
+
+/// Like [[Memory]], with your own limits.
+pub layer Bounded(config: Config): Store needs { std.sys.Clock } {
+    let shelves: std.sync.Mutex<Shelves> = new_shelves(config)
+    fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool { shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) {
+        let now = std.sys.Clock.now()
+        for entry in entries { shelf_set(shelves, entry.0, entry.1, ttl_ms, now) }
+    }
+    fn increment(key: str, ttl_ms: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), 0) }
+    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) }
+    fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
+}
+
+priv fn ttl_ns(ttl_ms: u64) -> u64 { std.num.max(ttl_ms, 1).saturating_mul(1_000_000) }
+
+priv fn shelf_get(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) -> Option<str> {
+    shelves.with { mut s =>
+        let held = s.locks.get_at(key, now)
+        if held.is_some() { held } else { s.entries.get_at(key, now) }
+    }
+}
+
+priv fn shelf_set(shelves: std.sync.Mutex<Shelves>, key: str, value: str, ttl_ms: u64, now: u64) {
+    shelves.with { mut s =>
+        let _ = s.locks.remove_at(key, now)
+        let _ = s.entries.put_weighted_with_ttl(key.clone(), value.clone(), key.len() + value.len(), ttl_ns(ttl_ms), now)
+    }
+}
+
+priv fn shelf_set_if_absent(shelves: std.sync.Mutex<Shelves>, key: str, value: str, ttl_ms: u64, now: u64) -> bool {
+    shelves.with { mut s =>
+        if s.locks.contains_at(key, now) || s.entries.contains_at(key, now) { return false }
+        let _ = s.locks.put_with_ttl(key.clone(), value.clone(), ttl_ns(ttl_ms), now)
+        true
+    }
+}
+
+priv fn shelf_increment(shelves: std.sync.Mutex<Shelves>, key: str, ttl_ms: u64, now: u64, used: u64) -> u64 {
+    shelves.with { mut s =>
+        let next: Option<u64> = s.locks.with_get_mut_at(key, now) { mut count =>
+            let n: u64 = std.num.max(used, std.num.parse_u64(count) ?? 0).saturating_add(1)
+            count = "$n"
+            n
+        }
+        if next is .Some(n) { return n }
+        let initial = used.saturating_add(1)
+        let _ = s.locks.put_with_ttl(key.clone(), "$initial", ttl_ns(ttl_ms), now)
+        initial
+    }
+}
+
+priv fn shelf_delete(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) {
+    shelves.with { mut s =>
+        let _ = s.locks.remove_at(key, now)
+        let _ = s.entries.remove_at(key, now)
+    }
+}

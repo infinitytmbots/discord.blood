@@ -1,0 +1,206 @@
+/// Waiting for certain events, next to the usual handling of all of them.
+namespace discord
+
+/// The latest events, for as long as somebody collects.
+priv struct Log {
+    events: std.VecDeque<Queued> = std.VecDeque.new(),
+    bytes: u64 = 0,
+    /// The number of the first one in `events`.
+    first: u64 = 0,
+    /// The number of the next event that each collector will look at.
+    places: Map<u64, u64> = Map.new(),
+    /// A fetch owns its response so the handler need not drain its own event queue.
+    fetches: Map<str, MemberFetch> = Map.new(),
+    last_id: u64 = 0,
+    ended: bool = false,
+}
+
+/// A collector that falls further behind than this misses events.
+priv const MAX_LOG: u64 = 10_000
+
+/// How often a collector looks for new events.
+priv const COLLECT_NS: u64 = 20_000_000
+
+/// Sees every event from the moment it was made, as the bot's own handling does.
+///
+/// ```blood
+/// let votes = client.collector()
+/// defer votes.close()
+/// while votes.next(60_000) { event => is_vote(event, poll) } is .Some(vote) { .. }
+/// ```
+///
+/// Look at [[Client.wait_for]] if one event is enough.
+pub struct Collector { priv log: std.sync.Shared<std.sync.Mutex<Log>>, priv id: u64 }
+
+/// Starts to collect events. They still reach [[Client.run]] and [[Client.next_event]] too.
+pub fn Client.collector(c: Client) -> Collector {
+    let id = std.sync.Shared.with_mutex(c.log) { mut log =>
+        log.last_id += 1
+        log.places.insert(log.last_id, log.first + log.events.len())
+        log.last_id
+    }
+    Collector { log: c.log.share(), id }
+}
+
+/// Waits up to `timeout_ms` for an event that `filter` accepts, and skips the others. `.None` if
+/// there was none, or if the client has stopped. The filter runs outside the shared lock.
+pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.model.Event -> bool) -> Option<discord.model.Event> needs { std.sys.Clock } {
+    let deadline = std.sys.Clock.now().saturating_add(timeout_ms.saturating_mul(1_000_000))
+    loop {
+        let (found, ended) = std.sync.Shared.with_mutex(k.log) { mut log =>
+            let at = std.num.max(log.places.lookup(k.id) ?? log.first, log.first)
+            let end = log.first + log.events.len()
+            if at >= end { return (Option<discord.model.Event>.None, log.ended) }
+            let event = log.events.get(at - log.first)
+            let copy = if event is .Some(e) { Option<discord.model.Event>.Some(e.event.clone()) } else { Option<discord.model.Event>.None }
+            log.places.insert(k.id, at + 1)
+            (copy, log.ended)
+        }
+        if found is .Some(event) {
+            if filter(event) { return found }
+            if timeout_ms > 0 && std.sys.Clock.now() >= deadline { return .None }
+            continue
+        }
+        if ended { return .None }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .None }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, COLLECT_NS)))
+    }
+}
+
+pub fn Collector.close(move k: Collector) {
+    let Collector { log, id } = move k
+    std.sync.Shared.with_mutex(log) { mut l =>
+        let _ = l.places.remove(id)
+        trim(mut l)
+    }
+    std.sync.Shared.release_mutex(move log)
+}
+
+/// Waits up to `timeout_ms` for an event that `filter` accepts, such as the answer to a question or
+/// a click on a button that was just sent. `.None` if there was none.
+///
+/// ```blood
+/// let answer = client.wait_for(60_000) { event => is_from(event, user) }
+/// ```
+///
+/// Events from before the call don't count. If something could happen between two calls, use
+/// [[Client.collector]]. Inside [[Client.run]] this works too, but the bot does nothing else until
+/// it returns.
+pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.model.Event -> bool) -> Option<discord.model.Event> needs { std.sys.Clock } {
+    let k = c.collector()
+    let found = k.next(timeout_ms, filter)
+    k.close()
+    found
+}
+
+/// Drops the events that every collector has seen.
+priv fn trim(mut log: Log) {
+    let end = log.first + log.events.len()
+    let least = end
+    for at in log.places.values() { least = std.num.min(least, at) }
+    if end - least > MAX_LOG { least = end - MAX_LOG }
+    while log.first < least || log.bytes > QUEUE_BYTES {
+        if log.events.pop_front() is .Some(item) { log.bytes -= item.bytes }
+        log.first += 1
+    }
+}
+
+/// Returns whether a collector is active and whether the event belongs to a fetch.
+priv fn collect(c: Client, item: Queued) -> (bool, bool) {
+    std.sync.Shared.with_mutex(c.log) { mut log =>
+        let claimed = !log.fetches.is_empty() && accept_chunk(mut log, item.event)
+        if !log.places.is_empty() {
+            log.events.push_back(item.clone())
+            log.bytes += item.bytes
+            if log.events.len() % 64 == 0 || log.bytes > QUEUE_BYTES { trim(mut log) }
+        }
+        (!log.places.is_empty() || !log.fetches.is_empty(), claimed)
+    }
+}
+
+priv fn is_collecting(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.places.is_empty() || !log.fetches.is_empty() } }
+
+/// Lets every collector return.
+priv fn end_collecting(c: Client) { std.sync.Shared.with_mutex(c.log) { mut log => log.ended = true } }
+
+priv struct MemberFetch {
+    guild: discord.model.GuildId,
+    parts: Map<u64, Vec<discord.model.Member>> = Map.new(),
+    expected: u64 = 0,
+    retry_ms: Option<u64> = .None,
+}
+
+/// Keep manual requests and other guilds on the normal event path. Index parts so
+/// replaying a chunk neither duplicates its members nor completes the fetch early.
+priv fn accept_chunk(mut log: Log, event: discord.model.Event) -> bool {
+    let nonce = match event {
+        .GuildMembersChunk(part) => part.nonce.clone(),
+        .RateLimited(limit) if limit.opcode == 8 => limit.meta.nonce.clone(),
+        _ => return false,
+    }
+    let fetch = log.fetches.remove(nonce) ?? return false
+    let claimed = false
+    match event {
+        .GuildMembersChunk(part) if part.guild_id == fetch.guild && part.chunk_index < part.chunk_count => {
+            if fetch.expected == 0 { fetch.expected = part.chunk_count }
+            if fetch.expected == part.chunk_count && !fetch.parts.contains(part.chunk_index) {
+                fetch.parts.insert(part.chunk_index, part.members.clone())
+            }
+            claimed = true
+        },
+        .RateLimited(limit) if limit.meta.guild_id.is_none() || limit.meta.guild_id == .Some(fetch.guild) => {
+            fetch.retry_ms = .Some((limit.retry_after * 1000.0).to_u64())
+        },
+        _ => (),
+    }
+    log.fetches.insert(nonce, fetch)
+    claimed
+}
+
+priv fn forget_fetch(c: Client, nonce: str) {
+    let _ = std.sync.Shared.with_mutex(c.log) { mut log => log.fetches.remove(nonce) }
+}
+
+/// Asks for members of a server and waits for them. Without a `request` it is everyone, which needs
+/// the `GuildMembers` intent, and which Discord allows once in 30 seconds for each server.
+///
+/// The client must be connected, and run the server's shard. `timeout_ms` is for each part of up to
+/// 1000 members. See `discord.rest` for `search_members` and `list_members`, which work without a
+/// connection. Matching chunks go to the caller and any active collectors. To receive
+/// chunks in the ordinary event loop instead, use [[Client.request_guild_members]].
+pub fn Client.fetch_members(c: Client, guild: discord.model.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}, timeout_ms: u64 = 30_000) -> Vec<discord.model.Member>
+    needs { std.sys.Clock } fails { discord.model.Error } {
+    if c.options.raw { fail .Config("a client with `raw` can't read the answer") }
+    if c.options.ignore_events.contains("GUILD_MEMBERS_CHUNK") { fail .Config("member chunks are disabled by ignore_events") }
+    let (nonce, here) = c.state.with { mut s =>
+        s.last_nonce += 1
+        let shard = shard_of(guild, s.total_shards)
+        ("m${s.last_nonce}", s.running.contains(shard))
+    }
+    if !here { fail .Config("the shard of server $guild isn't running in this process") }
+    std.sync.Shared.with_mutex(c.log) { mut log => log.fetches.insert(nonce.clone(), MemberFetch { guild }) }
+    defer forget_fetch(c, nonce)
+    if !c.request_guild_members(guild, discord.gateway.MemberRequest { nonce: nonce.clone(), ..request.clone() }) { fail .Config("member request too large or gateway queue full") }
+    let wait = timeout_ms.saturating_mul(1_000_000)
+    let deadline = std.sys.Clock.now().saturating_add(wait)
+    let received: u64 = 0
+    loop {
+        let (count, ended, ready) = std.sync.Shared.with_mutex(c.log) { mut log =>
+            let .Some(f) = log.fetches.get_view(nonce) else { return (0u64, true, Option<MemberFetch>.None) }
+            let n = f.parts.len()
+            let done = f.retry_ms.is_some() || (n > 0 && n == f.expected)
+            (n, log.ended, if done { log.fetches.remove(nonce) } else { Option<MemberFetch>.None })
+        }
+        if ready is .Some(fetch) {
+            if fetch.retry_ms is .Some(ms) { fail .RateLimited { route: "request guild members", retry_after_ms: ms } }
+            let members: Vec<discord.model.Member> = []
+            for index in 0..count { members.append_move(fetch.parts.remove(index) ?? []) }
+            return members
+        }
+        let now = std.sys.Clock.now()
+        if count > received { received = count; deadline = now.saturating_add(wait) }
+        if ended || now >= deadline { fail .Network { reason: "Discord didn't send the members in time", sent: true } }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, COLLECT_NS)))
+    }
+}

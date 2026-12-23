@@ -1,0 +1,51 @@
+/// Compressed connections.
+namespace discord.gateway
+
+/// One stream, as libzstd writes it: a greeting, an acknowledgement and a message.
+priv const PACKED: [str; 3] = [
+    "28b52ffd0058e001007b2274223a6e756c6c2c2273223a6e756c6c2c226f70223a31302c2264223a7b226865617274626561745f696e74657276616c223a34313235307d7d",
+    "a40000507b3174223a6e756c6c7d0300476800ed1aa6d8",
+    "b4010054027b2274223a224d4553534147455f43524541544522322c636f6e74656e74223a2c20227d7d0500371eae31dd8a04043cfc6d3113",
+]
+
+priv fn from_hex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..text.len() / 2 { out.push((std.num.parse_u64_radix(text[i * 2..i * 2 + 2], 16) ?? 0).to_u8()) }
+    out
+}
+
+test "compressed frames are read with one decoder per connection" {
+    let u = unpacker()
+    let texts: Vec<str> = []
+    for hex in PACKED { texts.push(unpack(mut u, from_hex(hex))?) }
+    assert texts[0] == r#"{"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}}"#
+    assert texts[1] == r#"{"op":11,"d":null,"s":null,"t":null}"#
+    assert texts[2] == r#"{"t":"MESSAGE_CREATE","s":2,"op":0,"d":{"content":"heartbeat_interval, heartbeat_interval"}}"#
+    // The second frame means nothing without the first.
+    let other = unpacker()
+    assert (try unpack(mut other, from_hex(PACKED[1]))) is .Err(_)
+}
+
+test "a small frame can't unpack into a huge one" {
+    let zeros = Vec.zeroed_u8(70_000_000)
+    let u = unpacker()
+    let small = std.compress.zstd.compress(zeros)
+    assert small.len() < 100_000 && (try unpack(mut u, small)) is .Err(_)
+}
+
+test "a shard whose compression fails goes on without it" {
+    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory } {
+        let gateway = FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(Config {})?
+        defer shard.close()
+        let _ = shard.next_event(600_000)?
+        assert address("wss://gateway.discord.gg/", compresses(shard)) == "wss://gateway.discord.gg/?v=10&encoding=json&compress=zstd-stream"
+        emit_packed(gateway, from_hex("00ff00ff"))
+        let .Some(.Disconnected { reason, .. }) = shard.next_event(1000)? else { assert false; return }
+        assert reason.contains("compress") && !compresses(shard)
+        assert address("wss://gateway.discord.gg", compresses(shard)) == "wss://gateway.discord.gg/?v=10&encoding=json"
+        gateway.emit("TYPING_START", r#"{"channel_id":"2","user_id":"3"}"#)
+        assert shard.next_event(1000)? is .Some(.TypingStart(_))
+    }
+}

@@ -1,0 +1,58 @@
+/// Which rate limit a request falls under.
+namespace discord.rest
+
+/// A request's address, split up for rate limits and error messages.
+@derive(Eq, Show)
+priv struct Route {
+    method: http.Method,
+    /// The path as sent, after `/api/v10`.
+    path: str,
+    /// The method and path for error messages, without tokens.
+    shown: str,
+    /// The method and path without ids: requests with the same one share a limit.
+    key: str,
+    /// The channel, server or webhook. Each has limits of its own.
+    major: str,
+    /// Answers to interactions don't count towards any of the bot's limits.
+    exempt: bool,
+}
+
+priv fn method_name(m: http.Method) -> str {
+    match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE", _ => "OTHER" }
+}
+
+/// Reads `path` the way Discord counts it: ids are placeholders, except for the first channel,
+/// server or webhook.
+priv fn route_of(method: http.Method, path: str) -> Route {
+    let bare = path.split("?")[0].clone()
+    let parts = bare.split("/")
+    // A path starts with a slash, so `parts[0]` is empty.
+    let top = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let key = ""
+    let shown = ""
+    let major = ""
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        let secret = i == 3 && (top == "webhooks" || top == "interactions")
+        let is_id = !part.is_empty() && all_digits(part)
+        if i == 2 && is_id && (top == "channels" || top == "guilds" || top == "webhooks") { major = part.clone() }
+        if secret && top == "webhooks" { major.push("/$part") }
+        // Every emoji of a message shares one limit.
+        if i > 2 && parts[i - 1] == "reactions" {
+            key.push("/:reaction")
+            shown.push("/:reaction")
+            break
+        }
+        // Free text, of which there is no end.
+        let code = i > 1 && (parts[i - 1] == "invites" && i == 2 || parts[i - 1] == "templates" || parts[i - 1] == "activity-instances")
+        key.push(if secret { "/:token" } else if is_id { "/:id" } else if code { "/:code" } else { "/$part" })
+        shown.push(if secret { "/:token" } else { "/$part" })
+    }
+    let name = method_name(method)
+    Route { method, path: path.clone(), shown: "$name $shown", key: "$name $key", major, exempt: top == "interactions" }
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}

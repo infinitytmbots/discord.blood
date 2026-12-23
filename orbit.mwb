@@ -1,0 +1,32 @@
+line 34 10 19 15 white
+line 19 15 13 26 white
+line 13 26 10 40 white
+line 10 40 11 53 white
+line 11 53 19 58 white
+line 19 58 27 61 white
+line 27 61 31 55 white
+line 31 55 26 52 white
+line 26 52 35 55 white
+line 35 55 44 56 white
+line 44 56 53 55 white
+line 53 55 62 52 white
+line 62 52 57 55 white
+line 57 55 61 61 white
+line 61 61 69 58 white
+line 69 58 77 53 white
+line 77 53 78 40 white
+line 78 40 75 26 white
+line 75 26 69 15 white
+line 69 15 54 10 white
+line 54 10 52 14 white
+line 52 14 44 13 white
+line 44 13 36 14 white
+line 36 14 34 10 white
+dot 33 38 6 white
+dot 55 38 6 white
+dot 76 40 1 red
+dot 76 43 3 red
+dot 76 47 5 red
+dot 76 51 7 red
+dot 76 57 10 red
+dot 72 60 2 white

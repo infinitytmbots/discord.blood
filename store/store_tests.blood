@@ -1,0 +1,56 @@
+/// The in-memory store.
+namespace discord.store_tests
+
+test "entries come back until their time is up" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        discord.store.Store.set("a", "1", 1000)?
+        assert discord.store.Store.get("a")? == .Some("1") && discord.store.Store.get("b")? is .None
+        std.sys.Clock.Test.advance(std.time.nanos(999_000_000))
+        assert discord.store.Store.get("a")? == .Some("1")
+        std.sys.Clock.Test.advance(std.time.nanos(2_000_000))
+        assert discord.store.Store.get("a")? is .None
+        discord.store.Store.set("a", "2", 1000)?
+        discord.store.Store.delete("a")?
+        assert discord.store.Store.get("a")? is .None
+    }
+}
+
+test "only the first gets the lock, until it runs out" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        assert discord.store.Store.set_if_absent("lock", "x", 5000)?
+        assert !discord.store.Store.set_if_absent("lock", "y", 5000)?
+        assert discord.store.Store.get("lock")? == .Some("x")
+        std.sys.Clock.Test.advance(std.time.nanos(5_001_000_000))
+        assert discord.store.Store.set_if_absent("lock", "y", 5000)?
+    }
+}
+
+test "a count starts over when its first entry runs out" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        assert discord.store.Store.increment("n", 1000)? == 1
+        std.sys.Clock.Test.advance(std.time.nanos(600_000_000))
+        assert discord.store.Store.increment("n", 1000)? == 2
+        std.sys.Clock.Test.advance(std.time.nanos(600_000_000))
+        assert discord.store.Store.increment("n", 1000)? == 1
+    }
+}
+
+test "a full store drops old entries, but never locks or counts" {
+    provide { std.sys.Clock.Test, discord.store.Bounded(discord.store.Config { max_entries: 10, max_bytes: 100 }) } {
+        assert discord.store.Store.set_if_absent("lock", "x", 60_000)?
+        assert discord.store.Store.increment("count", 60_000)? == 1
+        for i in 0..1000 { discord.store.Store.set("key$i", "value", 60_000)? }
+        assert discord.store.Store.get("key0")? is .None && discord.store.Store.get("key999")? == .Some("value")
+        discord.store.Store.set("huge", "x".repeat(1000), 60_000)?
+        assert discord.store.Store.get("huge")? is .None
+        assert !discord.store.Store.set_if_absent("lock", "y", 60_000)?
+        assert discord.store.Store.increment("count", 60_000)? == 2
+    }
+}
+
+test "tasks count together" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, discord.store.Memory } {
+        std.tasks.for_n_unordered(8, 8) { _ => for _ in 0..500 { let _ = discord.store.Store.increment("n", 60_000) ?? 0 } }
+        assert discord.store.Store.increment("n", 60_000)? == 4001
+    }
+}

@@ -1,0 +1,74 @@
+/// A stand-in for Discord, for testing bots.
+namespace discord
+
+/// Discord without the network: a real [[Client]] that is connected to a scripted server.
+///
+/// Hand its client and an event to your own code, and look at what was sent:
+///
+/// ```blood
+/// let fake = discord.Fake.new()?
+/// defer fake.close()
+/// handle(fake.client(), fake.message("!ping"))
+/// assert fake.sent()[0].route == "POST /channels/100/messages"
+/// ```
+///
+/// Rate limits, retries and reconnects run the same code as in production. `api` and `gateway` make
+/// things go wrong.
+pub struct Fake {
+    priv api: discord.rest.FakeApi,
+    priv gateway: discord.gateway.FakeGateway,
+    priv client: Client,
+    priv last_id: std.sync.Atomic<u64>,
+}
+
+/// The user that a fake's messages and interactions come from.
+priv const PERSON: str = r#"{"id":"500","username":"ada","global_name":"Ada"}"#
+
+pub fn Fake.new(options: ClientOptions = ClientOptions {}, strict: bool = false) -> Fake fails { discord.model.Error } {
+    let api = discord.rest.FakeApi.new(strict)
+    errdefer api.close()
+    let http_client = api.client(options.rest)?
+    let gateway = discord.gateway.FakeGateway.new()
+    let client = assemble(std.Redacted.new("MQ.fake.token"), options, discord.model.UserId.new(1), move http_client, .Some(gateway.share()))
+    Fake { api, gateway, client, last_id: std.sync.Atomic.new(9000) }
+}
+
+pub fn Fake.close(move f: Fake) {
+    let Fake { api, gateway, client, .. } = move f
+    client.close()
+    gateway.close()
+    api.close()
+}
+
+/// The client to hand to the code under test.
+pub fn Fake.client(f: Fake) -> view Client from { f } { f.client }
+
+/// The HTTP side, to set answers with `reply`.
+pub fn Fake.api(f: Fake) -> view discord.rest.FakeApi from { f } { f.api }
+
+/// The gateway side, to send events with `emit` and break connections with `fail_with`.
+pub fn Fake.gateway(f: Fake) -> view discord.gateway.FakeGateway from { f } { f.gateway }
+
+/// Every request the client made, oldest first.
+pub fn Fake.sent(f: Fake) -> Vec<discord.rest.SentRequest> { f.api.sent() }
+
+priv fn Fake.next_id(f: Fake) -> u64 { f.last_id.fetch_add(1, .Relaxed) }
+
+/// The event of a person writing `content` in channel 100 of server 200.
+pub fn Fake.message(f: Fake, content: str) -> discord.model.Event {
+    discord.model.Event.from_json("MESSAGE_CREATE", std.bytes.of_str("{\"id\":\"${f.next_id()}\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":$PERSON,\"content\":${std.json.encode(content)}}"))
+}
+
+/// The event of that person using a slash command. `options` are as Discord sends them, such as
+/// `[{"name":"text","type":3,"value":"hi"}]`.
+pub fn Fake.command(f: Fake, name: str, options: str = "[]") -> discord.model.Event { f.interaction(2, "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$options}") }
+
+/// The event of that person clicking a button, or picking `values` in a menu.
+pub fn Fake.click(f: Fake, custom_id: str, values: Vec<str> = []) -> discord.model.Event {
+    f.interaction(3, "{\"custom_id\":${std.json.encode(custom_id)},\"component_type\":2,\"values\":${std.json.encode(values)}}")
+}
+
+priv fn Fake.interaction(f: Fake, kind: u64, data: str) -> discord.model.Event {
+    let id = f.next_id()
+    discord.model.Event.from_json("INTERACTION_CREATE", std.bytes.of_str("{\"id\":\"$id\",\"application_id\":\"1\",\"type\":$kind,\"token\":\"token-$id\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"member\":{\"user\":$PERSON,\"roles\":[],\"permissions\":\"0\"},\"data\":$data}"))
+}

@@ -1,0 +1,79 @@
+/// Roles, and members of a server.
+namespace discord.rest
+
+@derive(std.Json)
+priv struct WireRoleCounts { @std.Json(raw: true) raw: str = "{}" }
+
+/// Lets a user join a server with an access token.
+@derive(std.Json)
+priv struct WireJoin {
+    access_token: discord.model.Token,
+    @std.Json(omit_empty)
+    nick: str = "",
+    @std.Json(omit_empty)
+    roles: Vec<discord.model.RoleId> = [],
+}
+
+pub fn Client.get_role(c: Client, guild: discord.model.GuildId, role: discord.model.RoleId) -> discord.model.Role needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/roles/$role")?
+}
+
+pub fn Client.create_role(c: Client, guild: discord.model.GuildId, options: discord.model.RoleOptions, reason: str = "") -> discord.model.Role
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/roles"), std.json.encode(options), reason, false)?
+}
+
+pub fn Client.edit_role(c: Client, guild: discord.model.GuildId, role: discord.model.RoleId, options: discord.model.RoleOptions, reason: str = "") -> discord.model.Role
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/roles/$role"), std.json.encode(options), reason, true)?
+}
+
+pub fn Client.delete_role(c: Client, guild: discord.model.GuildId, role: discord.model.RoleId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/roles/$role"), "", reason, true)?
+}
+
+/// Moves roles in the list. The higher ones win.
+pub fn Client.set_role_positions(c: Client, guild: discord.model.GuildId, positions: Vec<discord.model.RolePosition>, reason: str = "") -> Vec<discord.model.Role>
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/roles"), std.json.encode(positions), reason, true)?
+}
+
+/// How many members each role has, by the role's id.
+pub fn Client.get_role_member_counts(c: Client, guild: discord.model.GuildId) -> std.Map<str, u64> needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/roles/member-counts")?
+}
+
+/// What a member may do in the server, worked out by Discord.
+pub fn Client.get_guild_member_permissions(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.Permissions
+    needs { Io } fails { discord.model.Error } {
+    fetch<WirePermissions>(c, "/guilds/$guild/permissions/member/$user")?.permissions
+}
+
+pub fn Client.get_guild_role_permissions(c: Client, guild: discord.model.GuildId, role: discord.model.RoleId) -> discord.model.Permissions
+    needs { Io } fails { discord.model.Error } {
+    fetch<WirePermissions>(c, "/guilds/$guild/permissions/role/$role")?.permissions
+}
+
+/// Members whose name or nickname starts with `query`.
+pub fn Client.search_members(c: Client, guild: discord.model.GuildId, query: str, limit: u64 = 100) -> Vec<discord.model.Member>
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/members/search?query=${encoded(query)}&limit=$limit")?
+}
+
+/// Changes nickname, roles, timeout or voice channel in one go.
+pub fn Client.edit_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, options: discord.model.MemberEdit, reason: str = "") -> discord.model.Member
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/members/$user"), std.json.encode(options), reason, true)?
+}
+
+/// Changes the bot's own profile in a server.
+pub fn Client.edit_current_member(c: Client, guild: discord.model.GuildId, options: discord.model.CurrentMemberEdit, reason: str = "") -> discord.model.Member
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/members/@me"), std.json.encode(options), reason, true)?
+}
+
+/// Adds a user who has allowed it, with an access token that has the `guilds.join` scope.
+pub fn Client.add_guild_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, access_token: discord.model.Token, nick: str = "", roles: Vec<discord.model.RoleId> = [])
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Put, "/guilds/$guild/members/$user"), std.json.encode(WireJoin { access_token: access_token.clone(), nick: nick.clone(), roles: roles.clone() }), "", true)?
+}

@@ -1,0 +1,99 @@
+/// Servers, members, roles and users.
+namespace discord.rest
+
+pub fn Client.get_guild(c: Client, guild: discord.model.GuildId) -> discord.model.Guild needs { Io } fails { discord.model.Error } { fetch(c, "/guilds/$guild?with_counts=true")? }
+
+/// The server's channels, without threads.
+pub fn Client.get_guild_channels(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.Channel> needs { Io } fails { discord.model.Error } { fetch(c, "/guilds/$guild/channels")? }
+
+pub fn Client.get_guild_roles(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.Role> needs { Io } fails { discord.model.Error } { fetch(c, "/guilds/$guild/roles")? }
+
+pub fn Client.get_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.Member needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/members/$user")?
+}
+
+/// Up to 1000 members, in the order of their ids. For the next ones pass the last id as `after`.
+/// Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
+pub fn Client.list_members(c: Client, guild: discord.model.GuildId, limit: u64 = 1000, after: discord.model.UserId = discord.model.UserId.new(0)) -> Vec<discord.model.Member>
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/members?limit=$limit&after=$after")?
+}
+
+pub fn Client.add_member_role(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, role: discord.model.RoleId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Put, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
+}
+
+pub fn Client.remove_member_role(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, role: discord.model.RoleId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Sets a member's nickname. An empty one removes it.
+pub fn Client.set_nickname(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, nick: str, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let json = "{\"nick\":${std.json.encode(nick)}}"
+    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json, reason: reason.clone() }, true)?
+}
+
+/// Keeps a member from talking until a time, at most 28 days ahead. `.None` ends a timeout.
+pub fn Client.timeout_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, until: Option<std.time.Timestamp>, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let when = match until { .Some(t) => std.json.encode(std.time.format_rfc3339(t)), .None => "null" }
+    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json: "{\"communication_disabled_until\":$when}", reason: reason.clone() }, true)?
+}
+
+/// Removes a member, who can join again.
+pub fn Client.kick_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
+pub fn Client.ban_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, delete_message_seconds: u64 = 0, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Put, "/guilds/$guild/bans/$user"), Payload { json: "{\"delete_message_seconds\":$delete_message_seconds}", reason: reason.clone() }, true)?
+}
+
+pub fn Client.unban_member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/bans/$user"), Payload { reason: reason.clone() }, true)?
+}
+
+pub fn Client.get_user(c: Client, user: discord.model.UserId) -> discord.model.User needs { Io } fails { discord.model.Error } { fetch(c, "/users/$user")? }
+
+/// The bot itself.
+pub fn Client.get_current_user(c: Client) -> discord.model.User needs { Io } fails { discord.model.Error } { fetch(c, "/users/@me")? }
+
+/// How to connect to the gateway.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SessionStartLimit {
+    /// Connections allowed per day.
+    pub total: u64,
+    pub remaining: u64,
+    /// Milliseconds until `remaining` is `total` again.
+    pub reset_after: u64,
+    /// How many shards may connect every five seconds.
+    pub max_concurrency: u64 = 1,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GatewayBot {
+    pub url: str,
+    /// How many shards Discord recommends.
+    pub shards: u64,
+    pub session_start_limit: SessionStartLimit,
+}
+
+/// Where to connect, with how many shards, and how often.
+pub fn Client.get_gateway_bot(c: Client) -> GatewayBot needs { Io } fails { discord.model.Error } { fetch(c, "/gateway/bot")? }
+
+/// Lists applications to join the server. For pending applications use `SUBMITTED`.
+pub fn Client.get_guild_join_requests(c: Client, guild: discord.model.GuildId, status: str = "SUBMITTED", page: Page = Page {}) -> discord.model.GuildJoinRequests needs { Io } fails { discord.model.Error } {
+    fetch(c, paged("/guilds/$guild/requests", page, "status=${encoded(status)}"))?
+}
+
+@derive(Eq, Show)
+pub enum JoinDecision { Approve, Reject(str) }
+
+/// Reviews one application. A rejection can include a reason.
+pub fn Client.review_guild_join_request(c: Client, guild: discord.model.GuildId, request: discord.model.Snowflake, decision: JoinDecision) -> discord.model.GuildJoinRequest needs { Io } fails { discord.model.Error } {
+    let body = match decision {
+        .Approve => r#"{"action":"APPROVED"}"#,
+        .Reject(reason) => "{\"action\":\"REJECTED\",\"rejection_reason\":${std.json.encode(reason)}}",
+    }
+    change(c, route_of(.Patch, "/guilds/$guild/requests/$request"), body, "", false)?
+}

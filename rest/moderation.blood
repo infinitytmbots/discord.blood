@@ -1,0 +1,87 @@
+/// Bans, auto moderation and the audit log.
+namespace discord.rest
+
+/// Which entries [[Client.get_audit_log]] returns.
+@derive(Eq, Show)
+pub struct AuditLogQuery {
+    /// Only changes by this user.
+    pub user_id: Option<discord.model.UserId> = .None,
+    pub action_type: Option<discord.model.AuditLogAction> = .None,
+    /// 1 to 100. `before` and `after` are ids of entries.
+    pub page: Page = Page {},
+}
+
+priv fn audit_query(path: str, q: AuditLogQuery) -> str {
+    let more = ""
+    if q.user_id is .Some(id) { more.push("&user_id=$id") }
+    if q.action_type is .Some(a) { more.push("&action_type=${std.json.encode(a)}") }
+    paged(path, q.page, more)
+}
+
+@derive(Copy, std.Json)
+priv struct WirePruned { pruned: Option<u64> = .None }
+
+priv fn prune_path(path: str, days: u64, roles: Vec<discord.model.RoleId>) -> str {
+    let out = "$path?days=$days"
+    if !roles.is_empty() { out.push("&include_roles=${std.text.join(["$r" for r in roles], ",")}") }
+    out
+}
+
+/// Needs the `ViewAuditLog` permission.
+pub fn Client.get_audit_log(c: Client, guild: discord.model.GuildId, query: AuditLogQuery = AuditLogQuery {}) -> discord.model.AuditLog
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, audit_query("/guilds/$guild/audit-logs", query))?
+}
+
+/// Up to 1000 bans, in the order of the users' ids.
+pub fn Client.get_bans(c: Client, guild: discord.model.GuildId, page: Page = Page {}) -> Vec<discord.model.Ban> needs { Io } fails { discord.model.Error } {
+    fetch(c, paged("/guilds/$guild/bans", page))?
+}
+
+/// Fails with `is_not_found` if the user isn't banned.
+pub fn Client.get_ban(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.Ban needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/bans/$user")?
+}
+
+/// Bans up to 200 users at once.
+pub fn Client.bulk_ban(c: Client, guild: discord.model.GuildId, users: Vec<discord.model.UserId>, delete_message_seconds: u64 = 0, reason: str = "") -> discord.model.BulkBan
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/bulk-ban"), "{\"user_ids\":${std.json.encode(users)},\"delete_message_seconds\":$delete_message_seconds}", reason, true)?
+}
+
+/// How many members [[Client.begin_prune]] would remove.
+pub fn Client.get_prune_count(c: Client, guild: discord.model.GuildId, days: u64 = 7, roles: Vec<discord.model.RoleId> = []) -> Option<u64>
+    needs { Io } fails { discord.model.Error } {
+    fetch<WirePruned>(c, prune_path("/guilds/$guild/prune", days, roles))?.pruned
+}
+
+/// Removes members who haven't been online for `days`, 1 to 30, and have no roles but these.
+pub fn Client.begin_prune(c: Client, guild: discord.model.GuildId, days: u64 = 7, roles: Vec<discord.model.RoleId> = [], reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Post, "/guilds/$guild/prune"), "{\"days\":$days,\"compute_prune_count\":false,\"include_roles\":${std.json.encode(roles)}}", reason, true)?
+}
+
+pub fn Client.get_auto_moderation_rules(c: Client, guild: discord.model.GuildId) -> Vec<discord.model.AutoModerationRule>
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/auto-moderation/rules")?
+}
+
+pub fn Client.get_auto_moderation_rule(c: Client, guild: discord.model.GuildId, rule: discord.model.AutoModerationRuleId) -> discord.model.AutoModerationRule
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, "/guilds/$guild/auto-moderation/rules/$rule")?
+}
+
+pub fn Client.create_auto_moderation_rule(c: Client, guild: discord.model.GuildId, options: discord.model.AutoModerationRuleOptions, reason: str = "") -> discord.model.AutoModerationRule
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/auto-moderation/rules"), std.json.encode(options), reason, false)?
+}
+
+pub fn Client.edit_auto_moderation_rule(c: Client, guild: discord.model.GuildId, rule: discord.model.AutoModerationRuleId, options: discord.model.AutoModerationRuleOptions, reason: str = "") -> discord.model.AutoModerationRule
+    needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/auto-moderation/rules/$rule"), std.json.encode(options), reason, true)?
+}
+
+pub fn Client.delete_auto_moderation_rule(c: Client, guild: discord.model.GuildId, rule: discord.model.AutoModerationRuleId, reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/auto-moderation/rules/$rule"), "", reason, true)?
+}

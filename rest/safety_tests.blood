@@ -1,0 +1,184 @@
+/// Protection against bans, other addresses, and clients that aren't bots.
+namespace discord.rest_tests
+
+priv bundle Simulated = { std.sys.Clock.Test, std.sys.Random.Fixed, discord.store.Memory }
+
+priv fn invalid(status: u64) -> discord.rest.FakeReply { .Status { status, json: r#"{"message":"no","code":50013}"# } }
+
+test "the client stops before Discord bans its address for invalid requests" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { max_invalid_requests: 5, max_wait_ms: 1000 })?
+        defer client.close()
+        for _ in 0..3 { api.reply("GET /channels/7", invalid(403)) }
+        for _ in 0..3 { assert failure(try client.get_channel(discord.model.ChannelId.new(7))) is .Api(_) }
+        // Refusals for the rate limit count too, except for shared ones.
+        api.reply("GET /channels/7", .TooManyRequests { retry_after_ms: 1, global: false })
+        api.reply("GET /channels/7", .TooManyRequests { retry_after_ms: 1, global: false })
+        api.reply("GET /channels/7", .Json(r#"{"id":"7","type":0}"#))
+        let before = api.sent().len()
+        let e = failure(try client.get_channel(discord.model.ChannelId.new(7)))
+        assert e is .RateLimited { .. } && api.sent().len() == before + 2
+        assert failure(try client.get_user(discord.model.UserId.new(1))) is .RateLimited { .. } && api.sent().len() == before + 2
+        // Ten minutes later it goes on.
+        std.sys.Clock.Test.advance(std.time.nanos(601_000_000_000))
+        assert client.get_channel(discord.model.ChannelId.new(7))?.id.get() == 7
+    }
+}
+
+test "other failures don't count as invalid requests" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { max_invalid_requests: 2 })?
+        defer client.close()
+        for status in [400u64, 404, 404, 409, 404] {
+            api.reply("GET /channels/7", invalid(status))
+            assert failure(try client.get_channel(discord.model.ChannelId.new(7))) is .Api(_)
+        }
+        assert api.sent().len() == 5
+    }
+}
+
+test "processes that share a store count invalid requests together" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let config = discord.rest.Config { max_invalid_requests: 4, max_wait_ms: 1000 }
+        let one = api.client(config)?
+        defer one.close()
+        let two = api.client(config)?
+        defer two.close()
+        for i in 0..4 {
+            api.reply("GET /channels/7", invalid(403))
+            let e = if i % 2 == 0 { failure(try one.get_channel(discord.model.ChannelId.new(7))) } else { failure(try two.get_channel(discord.model.ChannelId.new(7))) }
+            assert e is .Api(_)
+        }
+        assert failure(try two.get_channel(discord.model.ChannelId.new(7))) is .RateLimited { .. }
+    }
+}
+
+test "a deleted webhook isn't called again" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let id = discord.model.WebhookId.new(5)
+        let token = discord.model.Token.new("tok-en")
+        api.reply("POST /webhooks/5/tok-en", .Status { status: 404, json: r#"{"message":"Unknown Webhook","code":10015}"# })
+        let first = failure(try client.execute_webhook(id, token, "x"))
+        let again = failure(try client.execute_webhook(id, token, "x"))
+        assert first.code() == .Some(10015) && again == first && api.sent().len() == 1
+        assert client.execute_webhook(discord.model.WebhookId.new(6), token, "x")?.content == "x"
+    }
+}
+
+test "requests can go through a proxy such as nirn-proxy" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"1"}"#)
+        let token = std.Redacted.new("MQ.very-secret.x")
+        for url in ["http://localhost:8080/api/v10", "http://localhost:8080/api/v10/"] {
+            let client = discord.rest.Client.new(token, discord.rest.Config { api_url: url.clone() })?
+            let me = try client.get_current_user()
+            client.close()
+            assert me is .Ok(_)
+        }
+        assert http.ClientStubCtrl.requests()[0].url == "http://localhost:8080/api/v10/users/@me" && http.ClientStubCtrl.requests()[1].url == http.ClientStubCtrl.requests()[0].url
+        for bad in ["", "discord.com", "ftp://x/api", "https://user:pw@x/api", "https://x/api?y=1", "https://x/a b"] {
+            let made = try discord.rest.Client.new(token, discord.rest.Config { api_url: bad.clone() })
+            match move made {
+                .Ok(c) => {
+                    c.close()
+                    assert false
+                },
+                .Err(e) => assert e is .Config(_),
+            }
+        }
+    }
+}
+
+test "a client for a user's token, and one without a token" {
+    let config = http.ClientStubConfig.empty()
+    provide { Simulated, http.Client.Stub(move config) } {
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"1"}"#)
+        http.ClientStubCtrl.on_post("/api/v10/webhooks/5/tok-en", 200, r#"{"id":"2","channel_id":"7","author":{"id":"5"}}"#)
+        let user = discord.rest.Client.bearer(discord.model.Token.new("user-secret"))?
+        defer user.close()
+        assert user.get_current_user()?.id.get() == 1
+        let anyone = discord.rest.Client.without_token()?
+        defer anyone.close()
+        assert anyone.execute_webhook(discord.model.WebhookId.new(5), discord.model.Token.new("tok-en"), "hi")?.id.get() == 2
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].headers.get("authorization") == .Some("Bearer user-secret") && sent[1].headers.get("authorization") is .None
+        assert sent[1].url.ends_with("?wait=true")
+        for bad in ["", "a b", "a\r\nX: y"] {
+            let made = try discord.rest.Client.bearer(discord.model.Token.new(bad))
+            match move made {
+                .Ok(c) => {
+                    c.close()
+                    assert false
+                },
+                .Err(e) => assert e is .Config(_),
+            }
+        }
+    }
+}
+
+test "who may be pinged can be set once for all messages" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { allowed_mentions: .none() })?
+        defer client.close()
+        let channel = discord.model.ChannelId.new(7)
+        let m = client.create_message(channel, "x")?
+        let _ = client.edit_message(channel, m.id, "y")?
+        let _ = client.create_message(channel, discord.model.MessageOptions { content: "z", allowed_mentions: .Some(.all()) })?
+        let sent = api.sent()
+        assert sent[0].body.contains(r#""parse":[]"#) && sent[1].body.contains(r#""parse":[]"#) && sent[2].body.contains("everyone")
+    }
+}
+
+test "a webhook's token can't lead a request somewhere else" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let hook = discord.model.WebhookId.new(8)
+        for bad in ["../../channels/1", "a/b", "a?b=c", "a#b", "", ".."] {
+            let token = discord.model.Token.new(bad)
+            assert failure(try client.execute_webhook(hook, token, "x")) is .Config(_)
+            assert failure(try client.delete_webhook_with_token(hook, token)) is .Config(_)
+            assert failure(try client.get_webhook_message(hook, discord.model.MessageId.new(1), token)) is .Config(_)
+        }
+        assert api.sent().is_empty()
+        for bad in ["https://discord.com/api/webhooks/5/%2e%2e", "https://discord.com/api/webhooks/5/a%2Fb"] { assert (try discord.model.parse_webhook_url(bad)) is .Err(.Config(_)) }
+    }
+}
+
+test "an invalid request pause expires for both the client and its peers" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let config = discord.rest.Config { max_invalid_requests: 3, max_wait_ms: 0 }
+        let one = api.client(config)?
+        defer one.close()
+        let two = api.client(config)?
+        defer two.close()
+        let id = discord.model.ChannelId.new(7)
+        for _ in 0..6 { api.reply("GET /channels/7", invalid(403)) }
+        assert failure(try one.get_channel(id)) is .Api(_)
+        assert failure(try two.get_channel(id)) is .Api(_)
+        assert failure(try one.get_channel(id)) is .Api(_)
+        assert failure(try two.get_channel(id)) is .RateLimited { .. }
+        std.sys.Clock.Test.advance(std.time.seconds(600))
+        assert failure(try one.get_channel(id)) is .Api(_)
+        assert failure(try two.get_channel(id)) is .Api(_)
+        assert failure(try two.get_channel(id)) is .Api(_)
+        assert failure(try one.get_channel(id)) is .RateLimited { .. }
+        assert api.sent().len() == 6
+    }
+}

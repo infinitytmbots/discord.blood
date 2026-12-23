@@ -1,0 +1,8 @@
+/// The place where a bot keeps what it must remember. In memory, unless you plug in another one.
+Package {
+    name: "discord.store"
+    version: "0.1.0"
+    caps: [.Clock]
+    test_caps: [.Clock, .Scheduler]
+    deps: [Dep { name: "cache", source: .Blood, caps: [] }]
+}

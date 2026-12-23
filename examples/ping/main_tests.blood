@@ -1,0 +1,25 @@
+namespace ping
+
+test "only slash ping gets a reply" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        handle(f.client(), f.message("!ping"))?
+        handle(f.client(), f.command("other"))?
+        handle(f.client(), f.click("ping"))?
+        handle(f.client(), f.command("ping"))?
+        let requests = f.sent()
+        assert requests.len() == 1 && requests[0].body.contains("Pong!")
+    }
+}
+
+test "registration upserts one guild command" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let route = "POST /applications/1/guilds/5/commands"
+        register_ping(f.client(), discord.model.GuildId.new(5))?
+        let requests = f.sent()
+        assert requests.len() == 2 && requests[0].route == "GET /applications/@me" && requests[1].route == route
+    }
+}

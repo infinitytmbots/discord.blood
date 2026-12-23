@@ -1,0 +1,33 @@
+/// Random input. These run on Blood's own machine only, so `--release` and `--guard` skip them.
+namespace discord.model_tests
+
+priv fn valid(n: u64) -> (str, str) {
+    match n {
+        0 => ("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"a"},"content":"x\u00e9","components":[{"type":1,"components":[{"type":2,"style":1,"label":"L","custom_id":"c"}]}]}"#),
+        1 => ("INTERACTION_CREATE", r#"{"id":"1","application_id":"2","type":2,"token":"t","user":{"id":"3","username":"a"},"data":{"id":"4","name":"n","options":[{"name":"o","type":4,"value":12}]}}"#),
+        _ => ("GUILD_CREATE", r#"{"id":"1","name":"g","roles":[{"id":"1","permissions":"12"}],"channels":[{"id":"3","type":0}]}"#),
+    }
+}
+
+test "damaged events never stop the bot" {
+    verify.property(seed: 11, trials: 300) { mut t =>
+        let (name, json) = valid(t.pick(3))
+        let bytes = std.bytes.of_str(json)
+        for _ in 0..1 + t.pick(4) {
+            let at = t.pick(bytes.len())
+            bytes[at] = t.draw<u8>()
+        }
+        let cut = t.pick(bytes.len()) + 1
+        let _ = discord.model.Event.from_json(name, bytes.view_of()[0..cut])
+        let _ = discord.model.Event.from_json(name, bytes)
+        true
+    }
+}
+
+test "every id survives JSON" {
+    verify.property(seed: 12, trials: 200) { mut t =>
+        let id: discord.model.MessageId = discord.model.MessageId.new(t.draw<u64>())
+        let back: discord.model.MessageId = std.json.decode(std.json.encode(id)) ?? discord.model.MessageId.new(0)
+        back == id
+    }
+}

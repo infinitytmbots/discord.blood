@@ -1,0 +1,131 @@
+/// Handing events to workers. These need a Redis server, like the tests of the store.
+namespace discord.redis_tests
+
+priv fn stream() -> str needs { std.sys.Clock } { "discord:test:${std.sys.Clock.now()}" }
+
+/// Leaves nothing behind on the server.
+priv fn clean_up(url: str, name: str) needs { discord.redis.Io } { provide { discord.redis.Live(url) } { discord.store.Store.delete(name) ?? () } }
+
+test "Redis: every event reaches one worker, and stays until it is done" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        for i in 0..25 { out.publish("MESSAGE_CREATE", "{\"id\":\"$i\",\"content\":\"ä\\r\\n\"}")? }
+        let a = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer a.close()
+        let b = discord.redis.Subscriber.new(url, "b", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer b.close()
+        let seen: Vec<str> = []
+        for i in 0..25 {
+            let found = if i % 2 == 0 { a.next(1000)? } else { b.next(1000)? }
+            let .Some(event) = found else { break }
+            assert event.name == "MESSAGE_CREATE"
+            seen.push(event.json.clone())
+            if i % 2 == 0 { a.ack(event)? } else { b.ack(event)? }
+        }
+        // The two may have fetched different amounts, so ask until nothing is left.
+        while a.next(50)? is .Some(event) { seen.push(event.json.clone()) }
+        while b.next(50)? is .Some(event) { seen.push(event.json.clone()) }
+        seen.sort()
+        seen.dedup()
+        assert seen.len() == 25 && seen[0] == "{\"id\":\"0\",\"content\":\"ä\\r\\n\"}"
+        // Another group gets everything too.
+        let log = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone(), group: "log" })
+        defer log.close()
+        assert log.next(1000)?.is_some()
+    }
+}
+
+test "Redis: another worker takes over what a crashed one left, but not forever" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        out.publish("READY", "{}")?
+        let options = discord.redis.SubscriberOptions { stream: name.clone(), retry_after_ms: 200, max_tries: 3 }
+        // Each of these crashes before `ack`.
+        for worker in ["a", "b", "c"] {
+            let w = discord.redis.Subscriber.new(url, worker, options)
+            defer w.close()
+            assert (try w.next(100)) is .Ok(found) && found.is_some()
+            assert (try w.next(50)) is .Ok(again) && again.is_none()
+            std.sys.Clock.sleep(std.time.nanos(250_000_000))
+        }
+        let d = discord.redis.Subscriber.new(url, "d", options)
+        defer d.close()
+        assert d.next(300)? is .None
+        // It works on with the next event.
+        out.publish("RESUMED", "{}")?
+        let .Some(event) = d.next(1000)? else { assert false; return }
+        assert event.name == "RESUMED"
+        d.ack(event)?
+    }
+}
+
+test "Redis: the backlog has a limit" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name, 100)
+        defer out.close()
+        for i in 0..1000 { out.publish("TYPING_START", "$i")? }
+        let s = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer s.close()
+        let .Some(first) = s.next(1000)? else { assert false; return }
+        assert (std.num.parse_u64(first.json) ?? 0) > 700
+    }
+}
+
+test "Redis: publishing without a server is an error, without the password" {
+    provide { std.sys.Host } {
+        let out = discord.redis.Publisher.new("redis://:pass-word@127.0.0.1:1")
+        defer out.close()
+        match (try out.publish("READY", "{}")) {
+            .Ok(_) => assert false,
+            .Err(e) => assert !"$e".contains("pass-word"),
+        }
+    }
+}
+
+test "Redis: a subscriber goes on when the server has lost the stream" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        let s = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer s.close()
+        assert s.next(50)? is .None
+        clean_up(url, name)
+        out.publish("READY", "{}")?
+        assert s.next(2000)? is .Some(event) && event.name == "READY"
+    }
+}
+
+test "Redis: the same worker can release and reclaim after a page of open deliveries" {
+    provide { std.sys.Host } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        for n in 0..101 { out.publish("TEST", "$n")? }
+        let s = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone(), retry_after_ms: 50, max_open: 101 })
+        defer s.close()
+        for _ in 0..100 { assert s.next(500)?.is_some() }
+        let .Some(last) = s.next(500)? else { assert false; return }
+        assert s.next(0)? is .None
+        s.retry(last)
+        std.sys.Clock.sleep(std.time.nanos(100_000_000))
+        let .Some(recovered) = s.next(3000)? else { assert false; return }
+        assert recovered.id == last.id
+        s.ack(recovered)?
+    }
+}

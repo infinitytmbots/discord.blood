@@ -1,0 +1,12 @@
+/// Lets several processes run one bot: they share its state, and hand each other events, through Redis.
+Package {
+    name: "discord.redis"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Random]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "discord.store", caps: [.Clock] }
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+    test_deps: [Dep { name: "discord", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

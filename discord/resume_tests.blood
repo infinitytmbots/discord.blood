@@ -1,0 +1,165 @@
+namespace discord
+
+test "shutdown does not discard events checkpointed for resume" {
+    provide { Live } {
+        let options = ClientOptions { resume_after_restart: true, cache: [] }
+        let fake = Fake.new(options)?
+        defer fake.close()
+        let c = fake.client()
+        let g = fake.gateway()
+        for i in 0..1300 { g.emit("MESSAGE_CREATE", "{\"id\":\"$i\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"}}") }
+        g.emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+        let collector = c.collector()
+        defer collector.close()
+        let ended: Result<(), discord.model.Error> = scope {
+            let task = fork { c.connect()? }
+            let last = collector.next(5000) { e => e is .TypingStart(_) }
+            c.stop()
+            assert last.is_some()
+            task.join()
+        }
+        assert ended.is_ok()
+        let handled: u64 = 0
+        while c.next_event() is .Some(e) { if e is .MessageCreate(_) { handled += 1 } }
+        let after = assemble(std.Redacted.new("MQ.fake.token"), options, discord.model.UserId.new(1), move fake.api().client()?, .Some(g.share()))
+        defer after.close()
+        let resumed = std.sync.Atomic.new(false)
+        let replay = std.sync.Atomic.new(0u64)
+        after.run { e =>
+            if e is .MessageCreate(_) { let _ = replay.fetch_add(1, .SeqCst) }
+            if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
+            if e is .Ready(_) { after.stop() }
+        }?
+        assert resumed.load(.Acquire)
+        assert handled + replay.load(.SeqCst) == 1300
+    }
+}
+
+test "raw event formatting omits sensitive values" {
+    let event = discord.model.Event.Other { name: "INTERACTION_CREATE", json: r#"{"id":"1","application_id":"2","token":"synthetic-value","type":1}"# }
+    assert !"$event".contains("synthetic-value")
+}
+
+test "restart restores identity when Discord sends only RESUMED" {
+    provide { Live } {
+        let options = ClientOptions { resume_after_restart: true }
+        let fake = Fake.new(options)?
+        defer fake.close()
+        let c = fake.client()
+        fake.gateway().emit("GUILD_CREATE", r#"{"id":"200"}"#)
+        c.run { e => if e is .GuildCreate(_) { c.stop() } }?
+        assert c.user().is_some()
+        let g = fake.gateway()
+        let after = assemble(std.Redacted.new("MQ.fake.token"), options, discord.model.UserId.new(1), move fake.api().client()?, .Some(g.share()))
+        defer after.close()
+        let resumed = std.sync.Atomic.new(false)
+        after.run { e =>
+            if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
+            if e is .Ready(_) { after.stop() }
+        }?
+        assert resumed.load(.Acquire)
+        assert after.user().is_some() && after.guild_ids() == [discord.model.GuildId.new(200)]
+    }
+}
+
+test "resuming an existing session works with zero identify quota" {
+    provide { Live } {
+        let options = ClientOptions { resume_after_restart: true }
+        let fake = Fake.new(options)?
+        defer fake.close()
+        let c = fake.client()
+        c.run { e => if e is .Ready(_) { c.stop() } }?
+        assert c.user().is_some()
+        let g = fake.gateway()
+        let after = assemble(std.Redacted.new("MQ.fake.token"), options, discord.model.UserId.new(1), move fake.api().client()?, .Some(g.share()))
+        defer after.close()
+        fake.api().reply("GET /gateway/bot", .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":0,"reset_after":5000,"max_concurrency":1}}"#))
+        let resumed = std.sync.Atomic.new(false)
+        after.run { e =>
+            if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
+            if e is .Ready(_) { after.stop() }
+        }?
+        assert resumed.load(.Acquire)
+    }
+}
+
+test "a fresh READY reconciles only that shard and a temporary outage keeps membership" {
+    provide { Live } {
+        let fake = Fake.new(ClientOptions { intents: [.Guilds], cache: [.Channels] })?
+        defer fake.close()
+        let c = fake.client()
+        c.state.with { mut s => s.total_shards = 2 }
+        remember(c, discord.model.Event.from_json("GUILD_CREATE", std.bytes.of_str(r#"{"id":"200","channels":[{"id":"9","type":0}]}"#)), 0)
+        remember(c, discord.model.Event.from_json("GUILD_CREATE", std.bytes.of_str(r#"{"id":"4194304"}"#)), 1)
+        remember(c, discord.model.Event.from_json("GUILD_DELETE", std.bytes.of_str(r#"{"id":"200","unavailable":true}"#)), 0)
+        assert c.guild_ids().len() == 2 && c.channel(discord.model.ChannelId.new(9))?.id.get() == 9
+        remember(c, discord.model.Event.from_json("READY", std.bytes.of_str(r#"{"user":{"id":"1"},"application":{"id":"1"},"guilds":[],"shard":[0,2]}"#)), 0)
+        assert c.guild_ids() == [discord.model.GuildId.new(4194304)]
+        assert (try c.channel(discord.model.ChannelId.new(9))).is_err()
+    }
+}
+
+test "client command queues reject nonlocal shards, invalid requests and overflow" {
+    provide { Live } {
+        let fake = Fake.new()?
+        defer fake.close()
+        let c = fake.client()
+        let local = discord.model.GuildId.new(200)
+        assert !c.request_channel_info(local)
+        c.state.with { mut s => s.total_shards = 2; s.running = [0] }
+        assert !c.request_channel_info(discord.model.GuildId.new(4194304))
+        assert !c.request_guild_members(local, discord.gateway.MemberRequest { nonce: "x".repeat(33) })
+        for _ in 0..discord.gateway.MAX_WAITING { assert c.request_channel_info(local) }
+        assert !c.request_channel_info(local)
+    }
+}
+
+test "fetch_members inside a handler can finish with less than one chunk of queue space" {
+    provide { Live } {
+        let fake = Fake.new(ClientOptions { intents: [.GuildMembers], cache: [] })?
+        defer fake.close()
+        let c = fake.client()
+        let received = std.sync.Atomic.new(0u64)
+        let forwarded = std.sync.Atomic.new(0u64)
+        scope {
+            let send = fork {
+                for _ in 0..500 {
+                    let sent = fake.gateway().sent()
+                    if !sent.is_empty() && sent[sent.len() - 1].contains("\"op\":8") {
+                        let nonce = sent[sent.len() - 1].split("\"nonce\":\"")[1].split("\"")[0].clone()
+                        for index in 0..3 {
+                            fake.gateway().emit("GUILD_MEMBERS_CHUNK", "{\"guild_id\":\"200\",\"nonce\":\"$nonce\",\"chunk_index\":$index,\"chunk_count\":3,\"members\":[{\"user\":{\"id\":\"${index + 1}\"}}]}")
+                        }
+                        fake.gateway().emit("GUILD_MEMBERS_CHUNK", r#"{"guild_id":"200","nonce":"manual","members":[]}"#)
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(10))
+                }
+            }
+            let ended = try c.run { event =>
+                if event is .Ready(_) {
+                    let count = fetch_with_busy_queue(c)
+                    received.store(count, .Release)
+                    if count == 0 { c.stop() }
+                }
+                if event is .GuildMembersChunk(chunk) {
+                    let _ = forwarded.fetch_add(1, .Relaxed)
+                    if chunk.nonce == "manual" { c.stop() }
+                }
+            }
+            send.join_ok()
+            assert ended.is_ok()
+        }
+        assert received.load(.Acquire) == 3
+        assert forwarded.load(.Acquire) == 1
+    }
+}
+
+/// Simulate a nearly full channel without allocating 64 MiB in every test.
+priv fn fetch_with_busy_queue(c: Client) -> u64 needs { std.sys.Clock } {
+    let used = QUEUE_BYTES - 1
+    c.queued_bytes.store(used, .Relaxed)
+    let found = try c.fetch_members(discord.model.GuildId.new(200), discord.gateway.MemberRequest {}, 2000)
+    let _ = c.queued_bytes.fetch_sub(used, .Relaxed)
+    if found is .Ok(members) { members.len() } else { 0 }
+}

@@ -1,0 +1,905 @@
+/// Calls every method, and compares what it sends with the routes in Discord's documentation.
+namespace discord.rest_tests
+
+/// The routes that were called, with `!` after those that carried a reason for the audit log.
+fn called(api: discord.rest.FakeApi) -> str {
+    let lines = ["${s.route}${if s.query.is_empty() { "" } else { "?${s.query}" }}${if s.reason == "why" { " !" } else { "" }}" for s in api.sent()]
+    std.text.join(lines, "\n")
+}
+
+test "channels" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let channel = discord.model.ChannelId.new(2)
+        let message = discord.model.MessageId.new(3)
+        let role = discord.model.RoleId.new(5)
+        let target = discord.model.ChannelId.new(19)
+        let token = discord.model.Token.new("tok")
+        api.reply("PATCH /channels/2", .Json(r#"{"id":"2","type":0}"#))
+        assert client.edit_channel(channel, discord.model.ChannelOptions { name: .Some("x") }, "why")?.id.get() == 2
+        api.reply("GET /channels/2/permissions/member/4", .Json(r#"{"permissions":"8"}"#))
+        assert client.get_channel_member_permissions(channel, user)?.bits == 8
+        api.reply("GET /channels/2/permissions/role/5", .Json(r#"{"permissions":"8"}"#))
+        assert client.get_channel_role_permissions(channel, role)?.bits == 8
+        client.edit_channel_overwrite(channel, discord.model.Overwrite { id: discord.model.Snowflake.new(20), allow: discord.model.Permissions.of([.ViewChannel]) }, "why")?
+        client.delete_channel_overwrite(channel, discord.model.Snowflake.new(20), "why")?
+        client.set_voice_channel_status(channel, "hi", "why")?
+        api.reply("POST /channels/2/followers", .Json(r#"{"channel_id":"2","webhook_id":"8"}"#))
+        assert client.follow_announcement_channel(channel, target, "why")?.channel_id.get() == 2
+        api.reply("GET /channels/2/invites", .Json(r#"[{"code":"a"}]"#))
+        assert client.get_channel_invites(channel)?[0].code == "a"
+        api.reply("POST /channels/2/invites", .Json(r#"{"code":"a"}"#))
+        assert client.create_invite(channel, discord.model.NewInvite { max_uses: 1 }, "why")?.code == "a"
+        client.add_group_dm_recipient(channel, user, token, "n")?
+        client.remove_group_dm_recipient(channel, user)?
+        api.reply("POST /channels/2/threads", .Json(r#"{"id":"2","type":0}"#))
+        assert client.create_thread(channel, discord.model.NewThread { name: "x" }, "why")?.id.get() == 2
+        client.join_thread(channel)?
+        client.leave_thread(channel)?
+        client.add_thread_member(channel, user)?
+        client.remove_thread_member(channel, user)?
+        api.reply("GET /channels/2/thread-members/4", .Json(r#"{"user_id":"4"}"#))
+        assert client.get_thread_member(channel, user)?.user_id is .Some(_)
+        api.reply("GET /channels/2/thread-members", .Json(r#"[{"user_id":"4"}]"#))
+        assert client.get_thread_members(channel, discord.rest.Page { limit: .Some(3), after: .Some(9) })?[0].user_id is .Some(_)
+        api.reply("GET /channels/2/threads/archived/public", .Json(r#"{"threads":[{"id":"2","type":11}]}"#))
+        assert client.get_public_archived_threads(channel, 3, "2026-01-01T00:00:00Z")?.threads[0].id.get() == 2
+        api.reply("GET /channels/2/threads/archived/private", .Json(r#"{"threads":[{"id":"2","type":11}]}"#))
+        assert client.get_private_archived_threads(channel, 3, "2026-01-01T00:00:00Z")?.threads[0].id.get() == 2
+        api.reply("GET /channels/2/users/@me/threads/archived/private", .Json(r#"{"threads":[{"id":"2","type":11}]}"#))
+        assert client.get_joined_private_archived_threads(channel, discord.rest.Page { limit: .Some(3), after: .Some(9) })?.threads[0].id.get() == 2
+        api.reply("GET /guilds/1/threads/active", .Json(r#"{"threads":[{"id":"2","type":11}]}"#))
+        assert client.get_active_threads(guild)?.threads[0].id.get() == 2
+        client.send_soundboard_sound(channel, discord.model.SoundId.new(12), .Some(guild))?
+        api.reply("GET /channels/2/polls/3/answers/1", .Json(r#"{"users":[{"id":"4"}]}"#))
+        assert client.get_poll_voters(channel, message, 1, discord.rest.Page { limit: .Some(3), after: .Some(9) })?[0].id.get() == 4
+        api.reply("POST /channels/2/polls/3/expire", .Json(r#"{"id":"3","channel_id":"2","author":{"id":"4"}}"#))
+        assert client.end_poll(channel, message)?.id.get() == 3
+        assert called(api) == std.text.join([
+            "PATCH /channels/2 !",
+            "GET /channels/2/permissions/member/4",
+            "GET /channels/2/permissions/role/5",
+            "PUT /channels/2/permissions/20 !",
+            "DELETE /channels/2/permissions/20 !",
+            "PUT /channels/2/voice-status !",
+            "POST /channels/2/followers !",
+            "GET /channels/2/invites",
+            "POST /channels/2/invites !",
+            "PUT /channels/2/recipients/4",
+            "DELETE /channels/2/recipients/4",
+            "POST /channels/2/threads !",
+            "PUT /channels/2/thread-members/@me",
+            "DELETE /channels/2/thread-members/@me",
+            "PUT /channels/2/thread-members/4",
+            "DELETE /channels/2/thread-members/4",
+            "GET /channels/2/thread-members/4?with_member=true",
+            "GET /channels/2/thread-members?with_member=true&limit=3&after=9",
+            "GET /channels/2/threads/archived/public?limit=3&before=2026-01-01T00%3A00%3A00Z",
+            "GET /channels/2/threads/archived/private?limit=3&before=2026-01-01T00%3A00%3A00Z",
+            "GET /channels/2/users/@me/threads/archived/private?limit=3&after=9",
+            "GET /guilds/1/threads/active",
+            "POST /channels/2/send-soundboard-sound",
+            "GET /channels/2/polls/3/answers/1?limit=3&after=9",
+            "POST /channels/2/polls/3/expire",
+        ], "\n")
+    }
+}
+
+test "moderation" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let role = discord.model.RoleId.new(5)
+        api.reply("GET /guilds/1/audit-logs", .Json(r#"{"users":[{"id":"4"}]}"#))
+        assert client.get_audit_log(guild, discord.rest.AuditLogQuery { user_id: .Some(user), action_type: .Some(.MemberKick) })?.users[0].id.get() == 4
+        api.reply("GET /guilds/1/bans", .Json(r#"[{"user":{"id":"4"}}]"#))
+        assert client.get_bans(guild, discord.rest.Page { limit: .Some(3), after: .Some(9) })?[0].user.id.get() == 4
+        api.reply("GET /guilds/1/bans/4", .Json(r#"{"user":{"id":"4"}}"#))
+        assert client.get_ban(guild, user)?.user.id.get() == 4
+        api.reply("POST /guilds/1/bulk-ban", .Json(r#"{"banned_users":["4"]}"#))
+        assert client.bulk_ban(guild, [user], 3, "why")?.banned_users[0].get() == 4
+        api.reply("GET /guilds/1/prune", .Json(r#"{"pruned":4}"#))
+        assert client.get_prune_count(guild, 3, [role])? == .Some(4)
+        client.begin_prune(guild, 3, [role], "why")?
+        api.reply("GET /guilds/1/auto-moderation/rules", .Json(r#"[{"id":"14","guild_id":"1","creator_id":"4","trigger_type":1}]"#))
+        assert client.get_auto_moderation_rules(guild)?[0].id.get() == 14
+        api.reply("GET /guilds/1/auto-moderation/rules/14", .Json(r#"{"id":"14","guild_id":"1","creator_id":"4","trigger_type":1}"#))
+        assert client.get_auto_moderation_rule(guild, discord.model.AutoModerationRuleId.new(14))?.id.get() == 14
+        api.reply("POST /guilds/1/auto-moderation/rules", .Json(r#"{"id":"14","guild_id":"1","creator_id":"4","trigger_type":1}"#))
+        assert client.create_auto_moderation_rule(guild, discord.model.AutoModerationRuleOptions { name: .Some("x") }, "why")?.id.get() == 14
+        api.reply("PATCH /guilds/1/auto-moderation/rules/14", .Json(r#"{"id":"14","guild_id":"1","creator_id":"4","trigger_type":1}"#))
+        assert client.edit_auto_moderation_rule(guild, discord.model.AutoModerationRuleId.new(14), discord.model.AutoModerationRuleOptions { name: .Some("x") }, "why")?.id.get() == 14
+        client.delete_auto_moderation_rule(guild, discord.model.AutoModerationRuleId.new(14), "why")?
+        assert called(api) == std.text.join([
+            "GET /guilds/1/audit-logs?user_id=4&action_type=20",
+            "GET /guilds/1/bans?limit=3&after=9",
+            "GET /guilds/1/bans/4",
+            "POST /guilds/1/bulk-ban !",
+            "GET /guilds/1/prune?days=3&include_roles=5",
+            "POST /guilds/1/prune !",
+            "GET /guilds/1/auto-moderation/rules",
+            "GET /guilds/1/auto-moderation/rules/14",
+            "POST /guilds/1/auto-moderation/rules !",
+            "PATCH /guilds/1/auto-moderation/rules/14 !",
+            "DELETE /guilds/1/auto-moderation/rules/14 !",
+        ], "\n")
+    }
+}
+
+test "roles" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let role = discord.model.RoleId.new(5)
+        let token = discord.model.Token.new("tok")
+        api.reply("GET /guilds/1/roles/5", .Json(r#"{"id":"5"}"#))
+        assert client.get_role(guild, role)?.id.get() == 5
+        api.reply("POST /guilds/1/roles", .Json(r#"{"id":"5"}"#))
+        assert client.create_role(guild, discord.model.RoleOptions { name: .Some("x") }, "why")?.id.get() == 5
+        api.reply("PATCH /guilds/1/roles/5", .Json(r#"{"id":"5"}"#))
+        assert client.edit_role(guild, role, discord.model.RoleOptions { name: .Some("x") }, "why")?.id.get() == 5
+        client.delete_role(guild, role, "why")?
+        api.reply("PATCH /guilds/1/roles", .Json(r#"[{"id":"5"}]"#))
+        assert client.set_role_positions(guild, [discord.model.RolePosition { id: role, position: 1 }], "why")?[0].id.get() == 5
+        api.reply("GET /guilds/1/roles/member-counts", .Json(r#"{"5":3}"#))
+        assert client.get_role_member_counts(guild)?.lookup("5") == .Some(3)
+        api.reply("GET /guilds/1/permissions/member/4", .Json(r#"{"permissions":"8"}"#))
+        assert client.get_guild_member_permissions(guild, user)?.bits == 8
+        api.reply("GET /guilds/1/permissions/role/5", .Json(r#"{"permissions":"8"}"#))
+        assert client.get_guild_role_permissions(guild, role)?.bits == 8
+        api.reply("GET /guilds/1/members/search", .Json(r#"[{"user":{"id":"4"}}]"#))
+        assert client.search_members(guild, "a b", 3)?[0].user.is_some()
+        api.reply("PATCH /guilds/1/members/4", .Json(r#"{"user":{"id":"4"}}"#))
+        assert client.edit_member(guild, user, discord.model.MemberEdit { nick: .Some("x") }, "why")?.user.is_some()
+        api.reply("PATCH /guilds/1/members/@me", .Json(r#"{"user":{"id":"4"}}"#))
+        assert client.edit_current_member(guild, discord.model.CurrentMemberEdit { nick: .Some(.Some("x")) }, "why")?.user.is_some()
+        client.add_guild_member(guild, user, token, "n", [role])?
+        assert called(api) == std.text.join([
+            "GET /guilds/1/roles/5",
+            "POST /guilds/1/roles !",
+            "PATCH /guilds/1/roles/5 !",
+            "DELETE /guilds/1/roles/5 !",
+            "PATCH /guilds/1/roles !",
+            "GET /guilds/1/roles/member-counts",
+            "GET /guilds/1/permissions/member/4",
+            "GET /guilds/1/permissions/role/5",
+            "GET /guilds/1/members/search?query=a%20b&limit=3",
+            "PATCH /guilds/1/members/4 !",
+            "PATCH /guilds/1/members/@me !",
+            "PUT /guilds/1/members/4",
+        ], "\n")
+    }
+}
+
+test "servers" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let channel = discord.model.ChannelId.new(2)
+        api.reply("PATCH /guilds/1", .Json(r#"{"id":"1","name":"g"}"#))
+        assert client.edit_guild(guild, discord.model.GuildEdit { name: .Some("x") }, "why")?.id.get() == 1
+        api.reply("GET /guilds/1/preview", .Json(r#"{"id":"1"}"#))
+        assert client.get_guild_preview(guild)?.id.get() == 1
+        api.reply("POST /guilds/1/channels", .Json(r#"{"id":"2","type":0}"#))
+        assert client.create_channel(guild, discord.model.ChannelOptions { name: .Some("x") }, "why")?.id.get() == 2
+        client.set_channel_positions(guild, [discord.model.ChannelPosition { id: channel, position: 1 }], "why")?
+        api.reply("GET /guilds/1/invites", .Json(r#"[{"code":"a"}]"#))
+        assert client.get_guild_invites(guild)?[0].code == "a"
+        api.reply("GET /guilds/1/vanity-url", .Json(r#"{"code":"v"}"#))
+        assert client.get_vanity_url(guild)? == .Some("v")
+        api.reply("GET /guilds/1/integrations", .Json(r#"[{"id":"15"}]"#))
+        assert client.get_guild_integrations(guild)?[0].id.get() == 15
+        client.delete_guild_integration(guild, discord.model.IntegrationId.new(15), "why")?
+        api.reply("GET /guilds/1/widget", .Json(r#"{"enabled":true}"#))
+        assert client.get_widget_settings(guild)?.enabled
+        api.reply("PATCH /guilds/1/widget", .Json(r#"{"enabled":true}"#))
+        assert client.edit_widget_settings(guild, discord.model.WidgetSettings { enabled: true }, "why")?.enabled
+        api.reply("GET /guilds/1/widget.json", .Json(r#"{"id":"1"}"#))
+        assert client.get_widget(guild)?.id.get() == 1
+        api.reply("GET /guilds/1/welcome-screen", .Json(r#"{"description":"d"}"#))
+        assert client.get_welcome_screen(guild)?.description is .Some(_)
+        api.reply("PATCH /guilds/1/welcome-screen", .Json(r#"{"description":"d"}"#))
+        assert client.edit_welcome_screen(guild, discord.model.WelcomeScreenEdit { enabled: .Some(true) }, "why")?.description is .Some(_)
+        api.reply("GET /guilds/1/onboarding", .Json(r#"{"enabled":true}"#))
+        assert client.get_onboarding(guild)?.enabled
+        api.reply("PUT /guilds/1/onboarding", .Json(r#"{"enabled":true}"#))
+        assert client.edit_onboarding(guild, discord.model.Onboarding { prompts: [discord.model.OnboardingPrompt { id: discord.model.Snowflake.new(1), title: "q", options: [discord.model.OnboardingOption { id: discord.model.Snowflake.new(2), title: "a", emoji: .Some(discord.model.Emoji.unicode("👋")) }] }] }, "why")?.enabled
+        api.reply("PUT /guilds/1/incident-actions", .Json(r#"{"invites_disabled_until":"t"}"#))
+        assert client.edit_incident_actions(guild, discord.model.IncidentActions { invites_disabled_until: .Some("x") })?.invites_disabled_until is .Some(_)
+        api.reply("GET /guilds/1/regions", .Json(r#"[{"id":"us"}]"#))
+        assert client.get_guild_voice_regions(guild)?[0].id == "us"
+        api.reply("GET /voice/regions", .Json(r#"[{"id":"us"}]"#))
+        assert client.get_voice_regions()?[0].id == "us"
+        api.reply("GET /guilds/1/voice-states/@me", .Json(r#"{"user_id":"4"}"#))
+        assert client.get_current_voice_state(guild)?.user_id.get() == 4
+        api.reply("GET /guilds/1/voice-states/4", .Json(r#"{"user_id":"4"}"#))
+        assert client.get_voice_state(guild, user)?.user_id.get() == 4
+        client.edit_current_voice_state(guild, true)?
+        client.edit_voice_state(guild, user, channel, true)?
+        api.reply("GET /guilds/templates/a%2Fb", .Json(r#"{"code":"a","source_guild_id":"1"}"#))
+        assert client.get_template("a/b")?.code == "a"
+        api.reply("GET /guilds/1/templates", .Json(r#"[{"code":"a","source_guild_id":"1"}]"#))
+        assert client.get_guild_templates(guild)?[0].code == "a"
+        api.reply("POST /guilds/1/templates", .Json(r#"{"code":"a","source_guild_id":"1"}"#))
+        assert client.create_guild_template(guild, "x", "d")?.code == "a"
+        api.reply("PUT /guilds/1/templates/a%2Fb", .Json(r#"{"code":"a","source_guild_id":"1"}"#))
+        assert client.sync_guild_template(guild, "a/b")?.code == "a"
+        api.reply("PATCH /guilds/1/templates/a%2Fb", .Json(r#"{"code":"a","source_guild_id":"1"}"#))
+        assert client.edit_guild_template(guild, "a/b", "x", "d")?.code == "a"
+        client.delete_guild_template(guild, "a/b")?
+        assert called(api) == std.text.join([
+            "PATCH /guilds/1 !",
+            "GET /guilds/1/preview",
+            "POST /guilds/1/channels !",
+            "PATCH /guilds/1/channels !",
+            "GET /guilds/1/invites",
+            "GET /guilds/1/vanity-url",
+            "GET /guilds/1/integrations",
+            "DELETE /guilds/1/integrations/15 !",
+            "GET /guilds/1/widget",
+            "PATCH /guilds/1/widget !",
+            "GET /guilds/1/widget.json",
+            "GET /guilds/1/welcome-screen",
+            "PATCH /guilds/1/welcome-screen !",
+            "GET /guilds/1/onboarding",
+            "PUT /guilds/1/onboarding !",
+            "PUT /guilds/1/incident-actions",
+            "GET /guilds/1/regions",
+            "GET /voice/regions",
+            "GET /guilds/1/voice-states/@me",
+            "GET /guilds/1/voice-states/4",
+            "PATCH /guilds/1/voice-states/@me",
+            "PATCH /guilds/1/voice-states/4",
+            "GET /guilds/templates/a%2Fb",
+            "GET /guilds/1/templates",
+            "POST /guilds/1/templates",
+            "PUT /guilds/1/templates/a%2Fb",
+            "PATCH /guilds/1/templates/a%2Fb",
+            "DELETE /guilds/1/templates/a%2Fb",
+        ], "\n")
+    }
+}
+
+test "invites" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let user = discord.model.UserId.new(4)
+        api.reply("GET /invites/a%2Fb", .Json(r#"{"code":"a"}"#))
+        assert client.get_invite("a/b")?.code == "a"
+        client.delete_invite("a/b", "why")?
+        client.add_invite_target_user("a/b", user)?
+        client.remove_invite_target_user("a/b", user)?
+        client.bulk_add_invite_target_users("a/b", [user])?
+        client.bulk_delete_invite_target_users("a/b", [user])?
+        assert called(api) == std.text.join([
+            "GET /invites/a%2Fb?with_counts=true",
+            "DELETE /invites/a%2Fb !",
+            "PUT /invites/a%2Fb/target-users/4",
+            "DELETE /invites/a%2Fb/target-users/4",
+            "POST /invites/a%2Fb/target-users/bulk-add",
+            "POST /invites/a%2Fb/target-users/bulk-delete",
+        ], "\n")
+    }
+}
+
+test "expressions" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let role = discord.model.RoleId.new(5)
+        let app = discord.model.ApplicationId.new(6)
+        api.reply("GET /guilds/1/emojis", .Json(r#"[{"id":"9","name":"e"}]"#))
+        assert client.get_guild_emojis(guild)?[0].id is .Some(_)
+        api.reply("GET /guilds/1/emojis/9", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.get_guild_emoji(guild, discord.model.EmojiId.new(9))?.id is .Some(_)
+        api.reply("POST /guilds/1/emojis", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.create_guild_emoji(guild, "x", "data:x", [role], "why")?.id is .Some(_)
+        api.reply("PATCH /guilds/1/emojis/9", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.edit_guild_emoji(guild, discord.model.EmojiId.new(9), "x", [role], "why")?.id is .Some(_)
+        client.delete_guild_emoji(guild, discord.model.EmojiId.new(9), "why")?
+        api.reply("GET /applications/6/emojis", .Json(r#"{"items":[{"id":"9","name":"e"}]}"#))
+        assert client.get_application_emojis(app)?[0].id is .Some(_)
+        api.reply("GET /applications/6/emojis/9", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.get_application_emoji(app, discord.model.EmojiId.new(9))?.id is .Some(_)
+        api.reply("POST /applications/6/emojis", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.create_application_emoji(app, "x", "data:x")?.id is .Some(_)
+        api.reply("PATCH /applications/6/emojis/9", .Json(r#"{"id":"9","name":"e"}"#))
+        assert client.edit_application_emoji(app, discord.model.EmojiId.new(9), "x")?.id is .Some(_)
+        client.delete_application_emoji(app, discord.model.EmojiId.new(9))?
+        api.reply("GET /stickers/10", .Json(r#"{"id":"10"}"#))
+        assert client.get_sticker(discord.model.StickerId.new(10))?.id.get() == 10
+        api.reply("GET /sticker-packs", .Json(r#"{"sticker_packs":[{"id":"11"}]}"#))
+        assert client.get_sticker_packs()?[0].id.get() == 11
+        api.reply("GET /sticker-packs/11", .Json(r#"{"id":"11"}"#))
+        assert client.get_sticker_pack(discord.model.StickerPackId.new(11))?.id.get() == 11
+        api.reply("GET /guilds/1/stickers", .Json(r#"[{"id":"10"}]"#))
+        assert client.get_guild_stickers(guild)?[0].id.get() == 10
+        api.reply("GET /guilds/1/stickers/10", .Json(r#"{"id":"10"}"#))
+        assert client.get_guild_sticker(guild, discord.model.StickerId.new(10))?.id.get() == 10
+        api.reply("PATCH /guilds/1/stickers/10", .Json(r#"{"id":"10"}"#))
+        assert client.edit_guild_sticker(guild, discord.model.StickerId.new(10), discord.model.StickerEdit { name: .Some("x") }, "why")?.id.get() == 10
+        client.delete_guild_sticker(guild, discord.model.StickerId.new(10), "why")?
+        api.reply("GET /soundboard-default-sounds", .Json(r#"[{"sound_id":"12"}]"#))
+        assert client.get_default_sounds()?[0].sound_id.get() == 12
+        api.reply("GET /guilds/1/soundboard-sounds", .Json(r#"{"items":[{"sound_id":"12"}]}"#))
+        assert client.get_guild_sounds(guild)?[0].sound_id.get() == 12
+        api.reply("GET /guilds/1/soundboard-sounds/12", .Json(r#"{"sound_id":"12"}"#))
+        assert client.get_guild_sound(guild, discord.model.SoundId.new(12))?.sound_id.get() == 12
+        api.reply("POST /guilds/1/soundboard-sounds", .Json(r#"{"sound_id":"12"}"#))
+        assert client.create_guild_sound(guild, discord.model.NewSound { name: "x", sound: "data:x" }, "why")?.sound_id.get() == 12
+        api.reply("PATCH /guilds/1/soundboard-sounds/12", .Json(r#"{"sound_id":"12"}"#))
+        assert client.edit_guild_sound(guild, discord.model.SoundId.new(12), discord.model.SoundEdit { name: .Some("x") }, "why")?.sound_id.get() == 12
+        client.delete_guild_sound(guild, discord.model.SoundId.new(12), "why")?
+        assert called(api) == std.text.join([
+            "GET /guilds/1/emojis",
+            "GET /guilds/1/emojis/9",
+            "POST /guilds/1/emojis !",
+            "PATCH /guilds/1/emojis/9 !",
+            "DELETE /guilds/1/emojis/9 !",
+            "GET /applications/6/emojis",
+            "GET /applications/6/emojis/9",
+            "POST /applications/6/emojis",
+            "PATCH /applications/6/emojis/9",
+            "DELETE /applications/6/emojis/9",
+            "GET /stickers/10",
+            "GET /sticker-packs",
+            "GET /sticker-packs/11",
+            "GET /guilds/1/stickers",
+            "GET /guilds/1/stickers/10",
+            "PATCH /guilds/1/stickers/10 !",
+            "DELETE /guilds/1/stickers/10 !",
+            "GET /soundboard-default-sounds",
+            "GET /guilds/1/soundboard-sounds",
+            "GET /guilds/1/soundboard-sounds/12",
+            "POST /guilds/1/soundboard-sounds !",
+            "PATCH /guilds/1/soundboard-sounds/12 !",
+            "DELETE /guilds/1/soundboard-sounds/12 !",
+        ], "\n")
+    }
+}
+
+test "scheduled" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let channel = discord.model.ChannelId.new(2)
+        api.reply("GET /guilds/1/scheduled-events", .Json(r#"[{"id":"13","guild_id":"1","status":1,"entity_type":2}]"#))
+        assert client.get_scheduled_events(guild)?[0].id.get() == 13
+        api.reply("GET /guilds/1/scheduled-events/13", .Json(r#"{"id":"13","guild_id":"1","status":1,"entity_type":2}"#))
+        assert client.get_scheduled_event(guild, discord.model.ScheduledEventId.new(13))?.id.get() == 13
+        api.reply("POST /guilds/1/scheduled-events", .Json(r#"{"id":"13","guild_id":"1","status":1,"entity_type":2}"#))
+        assert client.create_scheduled_event(guild, discord.model.ScheduledEventOptions { name: .Some("x") }, "why")?.id.get() == 13
+        api.reply("PATCH /guilds/1/scheduled-events/13", .Json(r#"{"id":"13","guild_id":"1","status":1,"entity_type":2}"#))
+        assert client.edit_scheduled_event(guild, discord.model.ScheduledEventId.new(13), discord.model.ScheduledEventOptions { name: .Some("x") }, "why")?.id.get() == 13
+        client.delete_scheduled_event(guild, discord.model.ScheduledEventId.new(13))?
+        api.reply("GET /guilds/1/scheduled-events/13/users", .Json(r#"[{"guild_scheduled_event_id":"13","user":{"id":"4"}}]"#))
+        assert client.get_scheduled_event_users(guild, discord.model.ScheduledEventId.new(13), discord.rest.Page { limit: .Some(3), after: .Some(9) })?[0].guild_scheduled_event_id.get() == 13
+        api.reply("POST /stage-instances", .Json(r#"{"id":"22","guild_id":"1","channel_id":"2"}"#))
+        assert client.create_stage(channel, "t", true, .Some(discord.model.ScheduledEventId.new(13)), "why")?.id.get() == 22
+        api.reply("GET /stage-instances/2", .Json(r#"{"id":"22","guild_id":"1","channel_id":"2"}"#))
+        assert client.get_stage(channel)?.id.get() == 22
+        api.reply("PATCH /stage-instances/2", .Json(r#"{"id":"22","guild_id":"1","channel_id":"2"}"#))
+        assert client.edit_stage(channel, "t", "why")?.id.get() == 22
+        client.delete_stage(channel, "why")?
+        assert called(api) == std.text.join([
+            "GET /guilds/1/scheduled-events?with_user_count=true",
+            "GET /guilds/1/scheduled-events/13?with_user_count=true",
+            "POST /guilds/1/scheduled-events !",
+            "PATCH /guilds/1/scheduled-events/13 !",
+            "DELETE /guilds/1/scheduled-events/13",
+            "GET /guilds/1/scheduled-events/13/users?with_member=true&limit=3&after=9",
+            "POST /stage-instances !",
+            "GET /stage-instances/2",
+            "PATCH /stage-instances/2 !",
+            "DELETE /stage-instances/2 !",
+        ], "\n")
+    }
+}
+
+test "webhooks" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let channel = discord.model.ChannelId.new(2)
+        let message = discord.model.MessageId.new(3)
+        let token = discord.model.Token.new("tok")
+        api.reply("GET /webhooks/8/tok/messages/3", .Json(r#"{"id":"3","channel_id":"2","author":{"id":"4"}}"#))
+        assert client.get_webhook_message(discord.model.WebhookId.new(8), message, token, .Some(discord.model.ChannelId.new(21)))?.id.get() == 3
+        client.delete_webhook_message(discord.model.WebhookId.new(8), message, token, .Some(discord.model.ChannelId.new(21)))?
+        api.reply("POST /channels/2/webhooks", .Json(r#"{"id":"8","type":1}"#))
+        assert client.create_webhook(channel, "x", .Some("data:x"), "why")?.id.get() == 8
+        api.reply("GET /channels/2/webhooks", .Json(r#"[{"id":"8","type":1}]"#))
+        assert client.get_channel_webhooks(channel)?[0].id.get() == 8
+        api.reply("GET /guilds/1/webhooks", .Json(r#"[{"id":"8","type":1}]"#))
+        assert client.get_guild_webhooks(guild)?[0].id.get() == 8
+        api.reply("GET /webhooks/8", .Json(r#"{"id":"8","type":1}"#))
+        assert client.get_webhook(discord.model.WebhookId.new(8))?.id.get() == 8
+        api.reply("GET /webhooks/8/tok", .Json(r#"{"id":"8","type":1}"#))
+        assert client.get_webhook_with_token(discord.model.WebhookId.new(8), token)?.id.get() == 8
+        api.reply("PATCH /webhooks/8", .Json(r#"{"id":"8","type":1}"#))
+        assert client.edit_webhook(discord.model.WebhookId.new(8), discord.model.WebhookEdit { name: .Some("x") }, "why")?.id.get() == 8
+        api.reply("PATCH /webhooks/8/tok", .Json(r#"{"id":"8","type":1}"#))
+        assert client.edit_webhook_with_token(discord.model.WebhookId.new(8), token, discord.model.WebhookEdit { name: .Some("x") })?.id.get() == 8
+        client.delete_webhook(discord.model.WebhookId.new(8), "why")?
+        client.delete_webhook_with_token(discord.model.WebhookId.new(8), token)?
+        assert called(api) == std.text.join([
+            "GET /webhooks/8/tok/messages/3?thread_id=21",
+            "DELETE /webhooks/8/tok/messages/3?thread_id=21",
+            "POST /channels/2/webhooks !",
+            "GET /channels/2/webhooks",
+            "GET /guilds/1/webhooks",
+            "GET /webhooks/8",
+            "GET /webhooks/8/tok",
+            "PATCH /webhooks/8 !",
+            "PATCH /webhooks/8/tok",
+            "DELETE /webhooks/8 !",
+            "DELETE /webhooks/8/tok",
+        ], "\n")
+    }
+}
+
+test "commands" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let app = discord.model.ApplicationId.new(6)
+        api.reply("GET /applications/6/commands/7", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.get_global_command(app, discord.model.CommandId.new(7))?.id is .Some(_)
+        api.reply("POST /applications/6/commands", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.create_global_command(app, discord.model.Command.new("x", "y"))?.id is .Some(_)
+        api.reply("PATCH /applications/6/commands/7", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.edit_global_command(app, discord.model.CommandId.new(7), discord.model.Command.new("x", "y"))?.id is .Some(_)
+        client.delete_global_command(app, discord.model.CommandId.new(7))?
+        api.reply("GET /applications/6/guilds/1/commands", .Json(r#"[{"id":"7","name":"x"}]"#))
+        assert client.get_guild_commands(app, guild)?[0].id is .Some(_)
+        api.reply("GET /applications/6/guilds/1/commands/7", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.get_guild_command(app, guild, discord.model.CommandId.new(7))?.id is .Some(_)
+        api.reply("POST /applications/6/guilds/1/commands", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.create_guild_command(app, guild, discord.model.Command.new("x", "y"))?.id is .Some(_)
+        api.reply("PATCH /applications/6/guilds/1/commands/7", .Json(r#"{"id":"7","name":"x"}"#))
+        assert client.edit_guild_command(app, guild, discord.model.CommandId.new(7), discord.model.Command.new("x", "y"))?.id is .Some(_)
+        client.delete_guild_command(app, guild, discord.model.CommandId.new(7))?
+        api.reply("GET /applications/6/guilds/1/commands/permissions", .Json(r#"[{"id":"7","application_id":"6","guild_id":"1"}]"#))
+        assert client.get_guild_command_permissions(app, guild)?[0].id.get() == 7
+        api.reply("GET /applications/6/guilds/1/commands/7/permissions", .Json(r#"{"id":"7","application_id":"6","guild_id":"1"}"#))
+        assert client.get_command_permissions(app, guild, discord.model.CommandId.new(7))?.id.get() == 7
+        api.reply("PUT /applications/6/guilds/1/commands/7/permissions", .Json(r#"{"id":"7","application_id":"6","guild_id":"1"}"#))
+        assert client.edit_command_permissions(app, guild, discord.model.CommandId.new(7), [discord.model.CommandPermission { id: discord.model.Snowflake.new(5), kind: 1, permission: true }])?.id.get() == 7
+        assert called(api) == std.text.join([
+            "GET /applications/6/commands/7",
+            "POST /applications/6/commands",
+            "PATCH /applications/6/commands/7",
+            "DELETE /applications/6/commands/7",
+            "GET /applications/6/guilds/1/commands",
+            "GET /applications/6/guilds/1/commands/7",
+            "POST /applications/6/guilds/1/commands",
+            "PATCH /applications/6/guilds/1/commands/7",
+            "DELETE /applications/6/guilds/1/commands/7",
+            "GET /applications/6/guilds/1/commands/permissions",
+            "GET /applications/6/guilds/1/commands/7/permissions",
+            "PUT /applications/6/guilds/1/commands/7/permissions",
+        ], "\n")
+    }
+}
+
+test "premium" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let app = discord.model.ApplicationId.new(6)
+        api.reply("GET /applications/6/skus", .Json(r#"[{"id":"17","type":5,"application_id":"6"}]"#))
+        assert client.get_skus(app)?[0].id.get() == 17
+        api.reply("GET /applications/6/entitlements", .Json(r#"[{"id":"16","sku_id":"17","application_id":"6"}]"#))
+        assert client.get_entitlements(app, discord.rest.EntitlementQuery { guild_id: .Some(guild), sku_ids: [discord.model.SkuId.new(17)] })?[0].id.get() == 16
+        api.reply("GET /applications/6/entitlements/16", .Json(r#"{"id":"16","sku_id":"17","application_id":"6"}"#))
+        assert client.get_entitlement(app, discord.model.EntitlementId.new(16))?.id.get() == 16
+        client.consume_entitlement(app, discord.model.EntitlementId.new(16))?
+        api.reply("POST /applications/6/entitlements", .Json(r#"{"id":"16","sku_id":"17","application_id":"6"}"#))
+        assert client.create_test_entitlement(app, discord.model.SkuId.new(17), discord.model.Snowflake.new(20), true)?.id.get() == 16
+        client.delete_test_entitlement(app, discord.model.EntitlementId.new(16))?
+        api.reply("GET /skus/17/subscriptions", .Json(r#"[{"id":"18","user_id":"4"}]"#))
+        assert client.get_sku_subscriptions(discord.model.SkuId.new(17), user, discord.rest.Page { limit: .Some(3), after: .Some(9) })?[0].id.get() == 18
+        api.reply("GET /skus/17/subscriptions/18", .Json(r#"{"id":"18","user_id":"4"}"#))
+        assert client.get_sku_subscription(discord.model.SkuId.new(17), discord.model.SubscriptionId.new(18))?.id.get() == 18
+        assert called(api) == std.text.join([
+            "GET /applications/6/skus",
+            "GET /applications/6/entitlements?exclude_ended=false&guild_id=1&sku_ids=17",
+            "GET /applications/6/entitlements/16",
+            "POST /applications/6/entitlements/16/consume",
+            "POST /applications/6/entitlements",
+            "DELETE /applications/6/entitlements/16",
+            "GET /skus/17/subscriptions?user_id=4&limit=3&after=9",
+            "GET /skus/17/subscriptions/18",
+        ], "\n")
+    }
+}
+
+test "users" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let app = discord.model.ApplicationId.new(6)
+        api.reply("PATCH /users/@me", .Json(r#"{"id":"4"}"#))
+        assert client.edit_current_user(discord.model.CurrentUserEdit { username: .Some("x") })?.id.get() == 4
+        api.reply("GET /users/@me/guilds", .Json(r#"[{"id":"1","name":"g"}]"#))
+        assert client.get_current_user_guilds(discord.rest.Page { limit: .Some(3), after: .Some(9) }, .Some(2))?[0].id.get() == 1
+        api.reply("GET /users/@me/guilds/1/member", .Json(r#"{"user":{"id":"4"}}"#))
+        assert client.get_current_user_guild_member(guild)?.user.is_some()
+        client.leave_guild(guild)?
+        api.reply("GET /users/@me/connections", .Json(r#"[{"id":"c"}]"#))
+        assert client.get_current_user_connections()?[0].id == "c"
+        api.reply("GET /users/@me/applications/6/role-connection", .Json(r#"{"platform_name":"p"}"#))
+        assert client.get_role_connection(app)?.platform_name is .Some(_)
+        api.reply("PUT /users/@me/applications/6/role-connection", .Json(r#"{"platform_name":"p"}"#))
+        assert client.edit_role_connection(app, discord.model.RoleConnection { platform_name: .Some("x") })?.platform_name is .Some(_)
+        client.delete_role_connection(app)?
+        api.reply("GET /applications/6/role-connections/metadata", .Json(r#"[{"type":1,"key":"k","name":"n","description":"d"}]"#))
+        assert client.get_role_connection_metadata(app)?[0].kind == 1
+        api.reply("PUT /applications/6/role-connections/metadata", .Json(r#"[{"type":1,"key":"k","name":"n","description":"d"}]"#))
+        assert client.set_role_connection_metadata(app, [discord.model.RoleConnectionMetadata { kind: 1, key: "k", name: "n", description: "d" }])?[0].kind == 1
+        api.reply("GET /applications/@me", .Json(r#"{"id":"6"}"#))
+        assert client.get_current_application()?.id.get() == 6
+        api.reply("GET /applications/6/activity-instances/i-1", .Json(r#"{"application_id":"6","instance_id":"i-1","launch_id":"23","location":{"id":"l","channel_id":"2"}}"#))
+        assert client.get_activity_instance(app, "i-1")?.application_id.get() == 6
+        api.reply("PATCH /applications/@me", .Json(r#"{"id":"6"}"#))
+        assert client.edit_current_application(discord.model.ApplicationEdit { description: .Some("x") })?.id.get() == 6
+        api.reply("GET /oauth2/@me", .Json(r#"{"application":{"id":"6"}}"#))
+        assert client.get_current_authorization()?.application.id.get() == 6
+        api.reply("GET /gateway", .Json(r#"{"url":"wss://g"}"#))
+        assert client.get_gateway()? == "wss://g"
+        assert called(api) == std.text.join([
+            "PATCH /users/@me",
+            "GET /users/@me/guilds?with_counts=true&shard=2&limit=3&after=9",
+            "GET /users/@me/guilds/1/member",
+            "DELETE /users/@me/guilds/1",
+            "GET /users/@me/connections",
+            "GET /users/@me/applications/6/role-connection",
+            "PUT /users/@me/applications/6/role-connection",
+            "DELETE /users/@me/applications/6/role-connection",
+            "GET /applications/6/role-connections/metadata",
+            "PUT /applications/6/role-connections/metadata",
+            "GET /applications/@me",
+            "GET /applications/6/activity-instances/i-1",
+            "PATCH /applications/@me",
+            "GET /oauth2/@me",
+            "GET /gateway",
+        ], "\n")
+    }
+}
+
+test "messages" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let channel = discord.model.ChannelId.new(2)
+        let message = discord.model.MessageId.new(3)
+        let one = r#"{"id":"3","channel_id":"2","author":{"id":"4"}}"#
+        let emoji = discord.model.Emoji.custom("cat", discord.model.EmojiId.new(9))
+        api.reply("GET /channels/2/messages/3/reactions/cat%3A9", .Json(r#"[{"id":"4"}]"#))
+        assert client.get_reactions(channel, message, emoji, discord.rest.Page { limit: .Some(5) }, true)?[0].id.get() == 4
+        client.delete_all_reactions(channel, message)?
+        client.delete_emoji_reactions(channel, message, emoji)?
+        api.reply("POST /channels/2/messages/3/crosspost", .Json(one.clone()))
+        assert client.crosspost_message(channel, message)?.id == message
+        api.reply("GET /channels/2/messages/pins", .Json("{\"items\":[{\"pinned_at\":\"t\",\"message\":$one}],\"has_more\":true}"))
+        let pins = client.get_pins(channel, 10)?
+        assert pins.items[0].message.id == message && pins.has_more
+        api.reply("POST /channels/2/messages/3/threads", .Json(r#"{"id":"5","type":11}"#))
+        assert client.start_thread(channel, message, "talk", .Some(60), "why")?.is_thread()
+        api.reply("POST /channels/2/threads", .Json(r#"{"id":"6","type":11}"#))
+        let post = discord.model.ForumPost { name: "help", message: discord.model.MessageOptions { content: "hi", files: [discord.model.File.new("a.txt", [1u8])] }, applied_tags: [discord.model.ForumTagId.new(8)] }
+        assert client.create_forum_post(channel, post)?.id.get() == 6
+        assert called(api) == std.text.join([
+            "GET /channels/2/messages/3/reactions/cat%3A9?type=1&limit=5",
+            "DELETE /channels/2/messages/3/reactions",
+            "DELETE /channels/2/messages/3/reactions/cat%3A9",
+            "POST /channels/2/messages/3/crosspost",
+            "GET /channels/2/messages/pins?limit=10",
+            "POST /channels/2/messages/3/threads !",
+            "POST /channels/2/threads",
+        ], "\n")
+        let sent = api.sent()
+        assert sent[5].body == r#"{"name":"talk","auto_archive_duration":60}"#
+        assert sent[6].files == ["a.txt"] && sent[6].body.starts_with(r#"{"name":"help","message":{"content":"hi""#) && sent[6].body.ends_with(r#""applied_tags":["8"]}"#)
+    }
+}
+
+test "searching messages" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let guild = discord.model.GuildId.new(1)
+        let search = discord.rest.MessageSearch {
+            content: "cats & dogs", author_id: [discord.model.UserId.new(4), discord.model.UserId.new(5)], has: ["image", "-link"], pinned: .Some(false),
+            min_id: .Some(discord.model.MessageId.new(9)), oldest_first: true,
+        }
+        // Discord is still making its index.
+        api.reply("GET /guilds/1/messages/search", .Status { status: 202, json: r#"{"message":"Index not yet available. Try again later","code":110000,"documents_indexed":0,"retry_after":2}"# })
+        assert failure(try client.search_messages(guild, search)).code() == .Some(110000)
+        api.reply("GET /guilds/1/messages/search", .Json(r#"{"total_results":2,"messages":[[{"id":"3","channel_id":"2","author":{"id":"4"}}],[{"id":"6","channel_id":"2","author":{"id":"4"}}]]}"#))
+        let found = client.search_messages(guild, search)?
+        assert found.total_results == 2 && [m.id.get() for m in found.messages] == [3, 6]
+        assert api.sent()[1].query == "limit=25&offset=0&content=cats%20%26%20dogs&author_id=4&author_id=5&has=image&has=-link&pinned=false&min_id=9&sort_order=asc"
+    }
+}
+
+fn body_of(r: http.ClientRequest) -> str { match r.body { .Bytes { data } => std.text.from_utf8_lossy(data), .Text { data } | .Json { data } => data.clone(), .Empty => "" } }
+
+test "OAuth2: a code becomes an access token, which is renewed and revoked" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let app = discord.model.ApplicationId.new(6)
+        let secret = discord.model.Token.new("s3cret")
+        http.ClientStubCtrl.on_post("/api/v10/oauth2/token", 200, r#"{"access_token":"a1","token_type":"Bearer","expires_in":604800,"refresh_token":"r1","scope":"identify"}"#)
+        http.ClientStubCtrl.on_post("/api/v10/oauth2/token/revoke", 200, "{}")
+        let client = discord.rest.Client.without_token()?
+        defer client.close()
+        let got = client.exchange_code(app, secret, "c&1", "https://example.com/back", "verify")?
+        assert got.access_token.expose() == "a1" && got.expires_in == 604800 && got.scope == "identify"
+        assert !"$got".contains("a1") && !"$got".contains("r1")
+        let _ = client.refresh_token(app, secret, got.refresh_token.clone() ?? discord.model.Token.new(""))?
+        client.revoke_token(app, secret, got.access_token)?
+        assert client.client_credentials(app, secret, ["identify", "connections"])?.access_token.expose() == "a1"
+        let sent = http.ClientStubCtrl.requests()
+        for s in sent {
+            // `6:s3cret`
+            assert s.headers.get("authorization") == .Some("Basic NjpzM2NyZXQ=")
+            assert s.headers.get("content-type") == .Some("application/x-www-form-urlencoded")
+        }
+        assert body_of(sent[0]) == "grant_type=authorization_code&code=c%261&redirect_uri=https%3A%2F%2Fexample.com%2Fback&code_verifier=verify"
+        assert body_of(sent[1]) == "grant_type=refresh_token&refresh_token=r1"
+        assert body_of(sent[2]) == "token=a1"
+        assert body_of(sent[3]) == "grant_type=client_credentials&scope=identify+connections"
+    }
+}
+
+test "a refused code doesn't stop the bot's own requests" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /oauth2/token", .Status { status: 401, json: r#"{"error":"invalid_client"}"# })
+        assert failure(try client.exchange_code(discord.model.ApplicationId.new(6), discord.model.Token.new("no"), "c", "https://example.com")) is .Api(_)
+        api.reply("GET /users/@me", .Json(r#"{"id":"1"}"#))
+        assert client.get_current_user()?.id.get() == 1
+    }
+}
+
+test "stickers, followups and what an invite is for" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /guilds/1/stickers", .Json(r#"{"id":"10","name":"cat"}"#))
+        assert client.create_guild_sticker(discord.model.GuildId.new(1), "cat", "cat,pet", discord.model.File.new("cat.png", [1u8]), "", "why")?.name == "cat"
+        let i = discord.model.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"6","type":2,"token":"tok","user":{"id":"4"},"data":{"id":"7","name":"x"}}"#))?
+        let later = client.create_followup(i, "one")?
+        assert client.edit_followup(i, later.id, "two")?.content == "two"
+        api.reply("GET /webhooks/6/tok/messages/${later.id}", .Json(r#"{"id":"3","channel_id":"2","author":{"id":"4"}}"#))
+        assert client.get_followup(i, later.id)?.id.get() == 3
+        client.delete_followup(i, later.id)?
+        client.delete_response(i)?
+        api.reply("GET /invites/abc/target-users", .Json("user_id\n4\n5\n"))
+        assert [u.get() for u in client.get_invite_target_users("abc")?] == [4, 5]
+        assert called(api) == std.text.join([
+            "POST /guilds/1/stickers !",
+            "POST /webhooks/6/tok?wait=true",
+            "PATCH /webhooks/6/tok/messages/${later.id}",
+            "GET /webhooks/6/tok/messages/${later.id}",
+            "DELETE /webhooks/6/tok/messages/${later.id}",
+            "DELETE /webhooks/6/tok/messages/@original",
+            "GET /invites/abc/target-users",
+        ], "\n")
+        assert api.sent()[0].files == ["cat.png"] && api.sent()[0].body == "name=cat&description=&tags=cat%2Cpet"
+    }
+}
+
+test "webhooks: threads, components and the name to show" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let hook = discord.model.WebhookId.new(8)
+        let token = discord.model.Token.new("tok")
+        let thread = discord.model.ChannelId.new(21)
+        let m = client.execute_webhook(hook, token, "done", discord.model.WebhookOptions { username: "CI", thread_id: .Some(thread) })?
+        assert api.sent()[0].query == "wait=true&thread_id=21" && api.sent()[0].body.contains(r#""username":"CI""#)
+        let link = discord.model.Component.buttons([discord.model.Button.link("https://example.com", "Open")])
+        assert client.edit_webhook_message(hook, token, m.id, discord.model.MessageEdit { components: .Some([link]) }, .Some(thread))?.id == m.id
+        assert api.sent()[1].query == "thread_id=21&with_components=true"
+        let _ = client.edit_webhook_message(hook, token, m.id, "text")?
+        assert api.sent()[2].query == ""
+    }
+}
+
+test "emojis in onboarding go out in three fields" {
+    let o: discord.model.Onboarding = std.json.decode(r#"{"enabled":true,"prompts":[{"id":"1","title":"q","options":[{"id":"2","title":"a","emoji":{"id":"9","name":"cat","animated":true}}]}]}"#)?
+    assert o.to_body().contains(r#""emoji_id":"9","emoji_name":"cat","emoji_animated":true"#) && !o.to_body().contains(r#""emoji":"#)
+}
+
+test "thread search, guild join requests, scheduled exceptions and invite job status" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let guild = discord.model.GuildId.new(1)
+        let event = discord.model.ScheduledEventId.new(2)
+        let id = discord.model.Snowflake.new(3)
+        api.reply("GET /channels/4/threads/search", .Json(r#"{"threads":[{"id":"5","type":11}],"members":[],"has_more":false,"total_results":1}"#))
+        let results = c.search_threads(discord.model.ChannelId.new(4), discord.rest.ThreadSearch { name: "a&b", tags: [discord.model.ForumTagId.new(6)], archived: .Some(false) })?
+        assert results.threads[0].id.get() == 5 && api.sent()[0].query == "limit=25&offset=0&name=a%26b&tag=6&tag_setting=match_some&archived=false"
+        let request = r#"{"id":"3","guild_id":"1","user_id":"7","application_status":"SUBMITTED","created_at":"now","reviewed_at":null,"rejection_reason":null}"#
+        api.reply("GET /guilds/1/requests", .Json("{\"total\":1,\"guild_join_requests\":[$request]}"))
+        assert c.get_guild_join_requests(guild)?.guild_join_requests[0].id == id
+        api.reply("PATCH /guilds/1/requests/3", .Json(request))
+        let _ = c.review_guild_join_request(guild, id, .Reject("reason"))?
+        assert api.sent()[2].body == r#"{"action":"REJECTED","rejection_reason":"reason"}"#
+        let exception = r#"{"event_id":"2","event_exception_id":"3","is_canceled":true,"scheduled_start_time":null,"scheduled_end_time":null}"#
+        api.reply("POST /guilds/1/scheduled-events/2/exceptions", .Json(exception.clone()))
+        let options = discord.model.ScheduledEventExceptionOptions { is_canceled: .Some(true) }
+        assert c.create_scheduled_event_exception(guild, event, "2026-01-01T12:00:00Z", options)?.event_exception_id == id
+        assert api.sent()[3].body.contains("original_scheduled_start_time") && api.sent()[3].body.contains("\"is_canceled\":true")
+        api.reply("PATCH /guilds/1/scheduled-events/2/exceptions/3", .Json(exception))
+        assert c.edit_scheduled_event_exception(guild, event, id, options)?.is_canceled
+        c.delete_scheduled_event_exception(guild, event, id)?
+        assert api.sent()[5].route == "DELETE /guilds/1/scheduled-events/2/exceptions/3"
+        api.reply("GET /invites/abc/target-users/job-status", .Json(r#"{"status":2,"processed_users":8,"total_users":8,"error_message":null}"#))
+        assert c.get_invite_target_users_job_status("abc")?.processed_users == 8
+    }
+}
+
+test "public PKCE sends the client id without bot credentials or a client secret" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let c = discord.rest.Client.new(std.Redacted.new("MQ.very-secret.x"))?
+        defer c.close()
+        let app = discord.model.ApplicationId.new(6)
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        let redirect = "https://example.com/back"
+        let url = discord.model.authorization_url(app, redirect, ["identify"], "state", "challenge")
+        assert url.contains("&code_challenge=challenge&code_challenge_method=S256")
+        http.ClientStubCtrl.on_post("/api/v10/oauth2/token", 200, r#"{"access_token":"a1","token_type":"Bearer","expires_in":604800,"refresh_token":"r1","scope":"identify"}"#)
+        assert failure(try c.exchange_code_pkce(app, "code", redirect, "")) is .Config(_)
+        assert failure(try c.exchange_code_pkce(app, "code", redirect, "$verifier!")) is .Config(_)
+        let t = c.exchange_code_pkce(app, "c&1", redirect, verifier)?
+        let _ = c.refresh_public_token(app, t.refresh_token.clone() ?? discord.model.Token.new(""))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        for req in sent { assert req.headers.get("authorization") is .None }
+        assert body_of(sent[0]) == "grant_type=authorization_code&client_id=6&code=c%261&redirect_uri=https%3A%2F%2Fexample.com%2Fback&code_verifier=$verifier"
+        assert body_of(sent[1]) == "grant_type=refresh_token&client_id=6&refresh_token=r1"
+    }
+}
+
+test "invite target upload uses one named CSV field and no message envelope" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let c = discord.rest.Client.new(std.Redacted.new("MQ.very-secret.x"))?
+        defer c.close()
+        http.ClientStubCtrl.on_put("/api/v10/invites/abc/target-users", 204, "")
+        c.update_invite_target_users("abc", discord.model.File.new("users.csv", std.bytes.of_str("42\r\n56\r\n")))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        let body = body_of(sent[0])
+        assert body.contains("name=\"target_users_file\"; filename=\"users.csv\"\r\nContent-Type: text/csv\r\n\r\n42\r\n56\r\n")
+        assert !body.contains("payload_json") && !body.contains("files[")
+    }
+}
+
+test "guild setup, command replacement and member administration" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let guild = discord.model.GuildId.new(1)
+        let user = discord.model.UserId.new(4)
+        let role = discord.model.RoleId.new(5)
+        let app = discord.model.ApplicationId.new(6)
+        assert c.get_gateway_bot()?.shards == 1
+        api.reply("GET /applications/6/commands", .Json("[]"))
+        assert c.get_global_commands(app)?.is_empty()
+        assert c.set_global_commands(app, [])?.is_empty()
+        assert c.set_guild_commands(app, guild, [discord.model.Command.new("test", "ping")])?[0].name == "test"
+        api.reply("GET /guilds/1", .Json(r#"{"id":"1"}"#))
+        assert c.get_guild(guild)?.id == guild
+        api.reply("GET /guilds/1/channels", .Json("[]"))
+        assert c.get_guild_channels(guild)?.is_empty()
+        api.reply("GET /guilds/1/roles", .Json("[]"))
+        assert c.get_guild_roles(guild)?.is_empty()
+        api.reply("GET /guilds/1/members", .Json("[]"))
+        assert c.list_members(guild, 100, user)?.is_empty()
+        api.reply("GET /guilds/1/members/4", .Json(r#"{"roles":[],"user":{"id":"4"}}"#))
+        assert c.get_member(guild, user)?.user is .Some(_)
+        c.add_member_role(guild, user, role, "why")?
+        c.remove_member_role(guild, user, role, "why")?
+        c.kick_member(guild, user, "why")?
+        c.ban_member(guild, user, 60, "why")?
+        c.unban_member(guild, user, "why")?
+        assert called(api) == std.text.join([
+            "GET /gateway/bot", "GET /applications/6/commands", "PUT /applications/6/commands", "PUT /applications/6/guilds/1/commands",
+            "GET /guilds/1?with_counts=true", "GET /guilds/1/channels", "GET /guilds/1/roles", "GET /guilds/1/members?limit=100&after=4",
+            "GET /guilds/1/members/4", "PUT /guilds/1/members/4/roles/5 !", "DELETE /guilds/1/members/4/roles/5 !", "DELETE /guilds/1/members/4 !",
+            "PUT /guilds/1/bans/4 !", "DELETE /guilds/1/bans/4 !",
+        ], "\n")
+        assert api.sent()[12].body == r#"{"delete_message_seconds":60}"#
+    }
+}
+
+test "messages, pins and reaction ownership use distinct routes" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let channel = discord.model.ChannelId.new(2)
+        let message = discord.model.MessageId.new(3)
+        let user = discord.model.UserId.new(4)
+        let emoji = discord.model.Emoji.custom("cat", discord.model.EmojiId.new(9))
+        api.reply("POST /users/@me/channels", .Json(r#"{"id":"8","type":1}"#))
+        assert c.create_dm(user)?.id.get() == 8
+        c.trigger_typing(channel)?
+        api.reply("GET /channels/2/messages", .Json("[]"))
+        assert c.get_messages(channel, discord.rest.MessageQuery { limit: 20, before: .Some(message) })?.is_empty()
+        assert c.edit_message(channel, message, "updated")?.content == "updated"
+        c.create_reaction(channel, message, emoji)?
+        c.delete_own_reaction(channel, message, emoji)?
+        c.delete_user_reaction(channel, message, emoji, user)?
+        c.pin_message(channel, message, "why")?
+        c.unpin_message(channel, message, "why")?
+        c.delete_message(channel, message, "why")?
+        c.bulk_delete_messages(channel, [discord.model.MessageId.new(5), discord.model.MessageId.new(6)], "why")?
+        c.delete_channel(channel, "why")?
+        assert called(api) == std.text.join([
+            "POST /users/@me/channels", "POST /channels/2/typing", "GET /channels/2/messages?limit=20&before=3", "PATCH /channels/2/messages/3",
+            "PUT /channels/2/messages/3/reactions/cat%3A9/@me", "DELETE /channels/2/messages/3/reactions/cat%3A9/@me",
+            "DELETE /channels/2/messages/3/reactions/cat%3A9/4", "PUT /channels/2/messages/pins/3 !", "DELETE /channels/2/messages/pins/3 !",
+            "DELETE /channels/2/messages/3 !", "POST /channels/2/messages/bulk-delete !", "DELETE /channels/2 !",
+        ], "\n")
+        assert api.sent()[10].body == r#"{"messages":["5","6"]}"#
+    }
+}

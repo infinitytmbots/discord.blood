@@ -1,0 +1,20 @@
+title: "discord: Discord bot library for Blood"
+description: "discord is a library for Discord bots in the Blood programming language, with slash commands, components, rate limits, resuming and sharding."
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
+url: https://infinitytmbots.github.io
+baseurl: /discord.blood
+color_scheme: blood
+defaults:
+  - scope: { path: "" }
+    values: { layout: default, image: { path: /assets/preview.png, width: 1200, height: 630, alt: "discord: Discord bot library for Blood" } }
+heading_anchors: true
+aux_links:
+  GitHub: https://github.com/infinitytmbots/discord.blood
+callouts:
+  warning: { title: Warning, color: red }
+  note: { title: Note, color: grey-dk }
+author: Joshua Varghese
+twitter:
+  username: joshuav003
+  card: summary_large_image

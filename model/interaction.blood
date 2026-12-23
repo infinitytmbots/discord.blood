@@ -1,0 +1,351 @@
+/// Interactions: someone used a command, clicked a component or sent a modal.
+namespace discord.model
+
+/// Someone used one of the bot's commands, buttons, menus or modals.
+///
+/// Discord wants an answer within 3 seconds. After that, or after `defer_reply`, the token works
+/// for 15 minutes.
+@derive(Show)
+pub struct Interaction {
+    pub id: InteractionId,
+    pub application_id: ApplicationId,
+    pub data: InteractionData,
+    /// Missing in direct messages.
+    pub guild_id: Option<GuildId>,
+    pub channel_id: Option<ChannelId>,
+    /// Who did it. A verification Ping has no actor and uses id 0.
+    pub user: User,
+    /// Their membership, with `permissions` for this channel. Missing in direct messages.
+    pub member: Option<Member>,
+    /// The message with the component.
+    pub message: Option<Message>,
+    /// What the bot may do in this channel.
+    pub app_permissions: Permissions,
+    /// The user's language, such as `en-US`.
+    pub locale: str,
+    /// The server's language.
+    pub guild_locale: Option<str>,
+    /// The channel with its name and type, and what the user may do in it.
+    pub channel: Option<Channel>,
+    /// 0 in a server, 1 in the direct messages with the bot, 2 in other direct messages.
+    pub context: Option<u64>,
+    /// For whom the app was installed: `0` is the server's id, or 0 in direct messages with the bot,
+    /// and `1` is a user's id.
+    pub authorizing_integration_owners: Map<str, str>,
+    /// What the user or the server has bought from the app.
+    pub entitlements: Vec<Entitlement>,
+    /// How large an uploaded file can be here, in bytes.
+    pub attachment_size_limit: u64,
+    /// Whoever has it can answer in the bot's name, so it isn't shown in text.
+    pub token: std.Redacted<str>,
+}
+
+/// What was used.
+@derive(Eq, Show)
+pub enum InteractionData {
+    Ping,
+    Command(CommandData),
+    /// The user is typing. Answer with suggestions.
+    Autocomplete(CommandData),
+    Component(ComponentData),
+    ModalSubmit(ModalData),
+    /// One this version doesn't know, by its number.
+    Other(u64),
+}
+
+/// A command as someone used it.
+@derive(Eq, Show)
+pub struct CommandData {
+    pub id: CommandId,
+    pub name: str,
+    pub kind: CommandType = .ChatInput,
+    /// Of the subcommand, if one was used.
+    pub options: Vec<OptionData> = [],
+    /// The subcommand's name.
+    pub subcommand: Option<str> = .None,
+    /// The name of the group the subcommand is in.
+    pub subcommand_group: Option<str> = .None,
+    /// The user or message a menu command was used on.
+    pub target_id: Option<Snowflake> = .None,
+    pub resolved: Resolved = Resolved {},
+}
+
+/// An option with the value the user gave.
+@derive(Eq, Show)
+pub struct OptionData {
+    pub name: str,
+    pub value: OptionValue,
+    /// True for the option being typed, in [[InteractionData.Autocomplete]].
+    pub focused: bool = false,
+}
+
+@derive(Eq, Show)
+pub enum OptionValue {
+    String(str), Integer(i64), Number(f64), Boolean(bool),
+    User(UserId), Channel(ChannelId), Role(RoleId), Attachment(AttachmentId),
+    /// A user or a role.
+    Mentionable(Snowflake),
+    /// One this version doesn't know, as JSON.
+    Other(str),
+}
+
+/// Discord's details on the things that an interaction names, by id.
+@derive(Eq, Show, std.Json)
+pub struct Resolved {
+    pub users: Map<str, User> = Map.new(),
+    pub members: Map<str, Member> = Map.new(),
+    pub roles: Map<str, Role> = Map.new(),
+    pub channels: Map<str, Channel> = Map.new(),
+    pub messages: Map<str, Message> = Map.new(),
+    pub attachments: Map<str, Attachment> = Map.new(),
+}
+
+/// A button that was clicked, or a menu with what was picked.
+@derive(Eq, Show, std.Json)
+pub struct ComponentData {
+    pub custom_id: str = "",
+    /// The options' values, or ids for menus of users, roles and channels.
+    pub values: Vec<str> = [],
+    pub resolved: Resolved = Resolved {},
+}
+
+/// A modal that was sent.
+@derive(Eq, Show)
+pub struct ModalData {
+    pub custom_id: str,
+    pub fields: Vec<ModalField>,
+    pub resolved: Resolved = Resolved {},
+}
+
+/// One input of a modal.
+@derive(Eq, Show)
+pub struct ModalField {
+    pub custom_id: str,
+    /// The text of a text input, the value of a radio button, `true` or `false` for a checkbox, or the
+    /// number of a color. Empty if nothing was given.
+    pub value: str = "",
+    /// What was picked in a menu or in checkboxes, or the ids of uploaded files.
+    pub values: Vec<str> = [],
+}
+
+/// The value of option `name`, if the user gave it.
+pub fn CommandData.get(c: CommandData, name: str) -> Option<OptionValue> {
+    for o in c.options { if o.name == name { return .Some(o.value.clone()) } }
+    .None
+}
+
+/// The text of option `name`. `.None` if it is missing or isn't text. The other getters work the
+/// same way.
+pub fn CommandData.get_string(c: CommandData, name: str) -> Option<str> { if c.get(name) is .Some(.String(s)) { .Some(s) } else { .None } }
+
+pub fn CommandData.get_integer(c: CommandData, name: str) -> Option<i64> { if c.get(name) is .Some(.Integer(n)) { .Some(n) } else { .None } }
+
+pub fn CommandData.get_number(c: CommandData, name: str) -> Option<f64> { if c.get(name) is .Some(.Number(n)) { .Some(n) } else { .None } }
+
+pub fn CommandData.get_boolean(c: CommandData, name: str) -> Option<bool> { if c.get(name) is .Some(.Boolean(b)) { .Some(b) } else { .None } }
+
+/// The user picked for option `name`, or picked as a mentionable.
+pub fn CommandData.get_user(c: CommandData, name: str) -> Option<User> {
+    match c.get(name) {
+        .Some(.User(id)) => c.resolved.users.lookup("$id"),
+        .Some(.Mentionable(id)) => c.resolved.users.lookup("$id"),
+        _ => .None,
+    }
+}
+
+/// The membership of the user picked for option `name`.
+pub fn CommandData.get_member(c: CommandData, name: str) -> Option<Member> {
+    let user = c.get_user(name) ?? return .None
+    let member = c.resolved.members.lookup("${user.id}") ?? return .None
+    .Some(Member { user: .Some(user), ..member })
+}
+
+pub fn CommandData.get_channel(c: CommandData, name: str) -> Option<Channel> { if c.get(name) is .Some(.Channel(id)) { c.resolved.channels.lookup("$id") } else { .None } }
+
+pub fn CommandData.get_role(c: CommandData, name: str) -> Option<Role> {
+    match c.get(name) {
+        .Some(.Role(id)) => c.resolved.roles.lookup("$id"),
+        .Some(.Mentionable(id)) => c.resolved.roles.lookup("$id"),
+        _ => .None,
+    }
+}
+
+pub fn CommandData.get_attachment(c: CommandData, name: str) -> Option<Attachment> { if c.get(name) is .Some(.Attachment(id)) { c.resolved.attachments.lookup("$id") } else { .None } }
+
+/// The option the user is typing, in an autocomplete interaction.
+pub fn CommandData.focused(c: CommandData) -> Option<OptionData> {
+    for o in c.options { if o.focused { return .Some(o.clone()) } }
+    .None
+}
+
+/// The user a menu command was used on.
+pub fn CommandData.target_user(c: CommandData) -> Option<User> { if c.target_id is .Some(id) { c.resolved.users.lookup("$id") } else { .None } }
+
+/// The message a menu command was used on.
+pub fn CommandData.target_message(c: CommandData) -> Option<Message> { if c.target_id is .Some(id) { c.resolved.messages.lookup("$id") } else { .None } }
+
+/// The text typed into input `custom_id`.
+pub fn ModalData.get_text(m: ModalData, custom_id: str) -> Option<str> {
+    for f in m.fields { if f.custom_id == custom_id { return .Some(f.value.clone()) } }
+    .None
+}
+
+/// What was picked in menu `custom_id`.
+pub fn ModalData.get_values(m: ModalData, custom_id: str) -> Vec<str> {
+    for f in m.fields { if f.custom_id == custom_id { return f.values.clone() } }
+    []
+}
+
+@derive(std.Json)
+priv struct WireInteraction {
+    id: InteractionId,
+    application_id: ApplicationId,
+    @std.Json(rename: "type")
+    kind: u64,
+    @std.Json(raw: true)
+    data: str = "null",
+    guild_id: Option<GuildId> = .None,
+    channel_id: Option<ChannelId> = .None,
+    user: Option<User> = .None,
+    member: Option<Member> = .None,
+    message: Option<Message> = .None,
+    app_permissions: Permissions = Permissions {},
+    locale: str = "",
+    guild_locale: Option<str> = .None,
+    channel: Option<Channel> = .None,
+    context: Option<u64> = .None,
+    authorizing_integration_owners: Map<str, str> = Map.new(),
+    entitlements: Vec<Entitlement> = [],
+    attachment_size_limit: u64 = 0,
+    token: str,
+}
+
+@derive(std.Json)
+priv struct WireCommand {
+    id: CommandId,
+    name: str,
+    @std.Json(rename: "type")
+    kind: CommandType = .ChatInput,
+    options: Vec<WireOption> = [],
+    target_id: Option<Snowflake> = .None,
+    resolved: Resolved = Resolved {},
+}
+
+@derive(std.Json)
+priv struct WireOption {
+    name: str,
+    @std.Json(rename: "type")
+    kind: OptionType,
+    @std.Json(raw: true)
+    value: str = "null",
+    options: Vec<WireOption> = [],
+    focused: bool = false,
+}
+
+@derive(std.Json)
+priv struct WireModal {
+    custom_id: str = "",
+    components: Vec<WireInput> = [],
+    resolved: Resolved = Resolved {},
+}
+
+/// An input, or a label or row around some.
+@derive(std.Json)
+priv struct WireInput {
+    custom_id: str = "",
+    @std.Json(raw: true)
+    value: str = "null",
+    values: Vec<str> = [],
+    components: Vec<WireInput> = [],
+    @std.Json(raw: true)
+    component: str = "null",
+}
+
+priv fn option_value(o: WireOption) -> OptionValue fails { std.json.Bad } {
+    // While the user is typing, a number can still be any text.
+    if o.focused && o.value.starts_with("\"") { return .String(std.json.decode(o.value)?) }
+    match o.kind {
+        .String => .String(std.json.decode(o.value)?),
+        .Integer => .Integer(std.json.decode(o.value)?),
+        .Number => .Number(std.json.decode(o.value)?),
+        .Boolean => .Boolean(std.json.decode(o.value)?),
+        .User => .User(std.json.decode(o.value)?),
+        .Channel => .Channel(std.json.decode(o.value)?),
+        .Role => .Role(std.json.decode(o.value)?),
+        .Attachment => .Attachment(std.json.decode(o.value)?),
+        .Mentionable => .Mentionable(std.json.decode(o.value)?),
+        .SubCommand | .SubCommandGroup | .Other(_) => .Other(o.value.clone()),
+    }
+}
+
+priv fn command_data(json: str) -> CommandData fails { std.json.Bad } {
+    let w: WireCommand = std.json.decode(json)?
+    let group: Option<str> = .None
+    let sub: Option<str> = .None
+    let options = w.options.clone()
+    if options.len() == 1 && options[0].kind is .SubCommandGroup {
+        group = .Some(options[0].name.clone())
+        options = options[0].options.clone()
+    }
+    if options.len() == 1 && options[0].kind is .SubCommand {
+        sub = .Some(options[0].name.clone())
+        options = options[0].options.clone()
+    }
+    let given: Vec<OptionData> = []
+    for o in options { given.push(OptionData { name: o.name.clone(), value: option_value(o)?, focused: o.focused }) }
+    CommandData {
+        id: w.id, name: w.name.clone(), kind: w.kind, options: given, subcommand: sub, subcommand_group: group,
+        target_id: w.target_id, resolved: w.resolved.clone(),
+    }
+}
+
+/// Collects the inputs, which can be inside labels and rows.
+priv fn collect_fields(inputs: Vec<WireInput>, mut out: Vec<ModalField>) fails { std.json.Bad } {
+    for input in inputs {
+        if !input.custom_id.is_empty() {
+            let value = if input.value.starts_with("\"") { std.json.decode<str>(input.value)? } else if input.value == "null" { "" } else { input.value.clone() }
+            out.push(ModalField { custom_id: input.custom_id.clone(), value, values: input.values.clone() })
+        }
+        collect_fields(input.components, mut out)?
+        if input.component != "null" { collect_fields([std.json.decode<WireInput>(input.component)?], mut out)? }
+    }
+}
+
+priv fn modal_data(json: str) -> ModalData fails { std.json.Bad } {
+    let w: WireModal = std.json.decode(json)?
+    let fields: Vec<ModalField> = []
+    collect_fields(w.components, mut fields)?
+    ModalData { custom_id: w.custom_id.clone(), fields, resolved: w.resolved.clone() }
+}
+
+/// Reads an interaction as Discord sends it.
+pub fn Interaction.from_json(json: [u8]) -> Interaction fails { std.json.Bad } {
+    let w: WireInteraction = std.json.decode_bytes(json)?
+    let inner: Option<User> = if w.member is .Some(m) { m.user.clone() } else { .None }
+    let user = if w.kind == 1 { User { id: UserId.new(0) } } else {
+        w.user.clone() ?? inner ?? fail std.json.Bad { at: 0, field: .Some("user"), expected: "who used it", found: .Missing }
+    }
+    let data: InteractionData = match w.kind {
+        1 => .Ping,
+        2 => .Command(command_data(w.data)?),
+        3 => .Component(std.json.decode(w.data)?),
+        4 => .Autocomplete(command_data(w.data)?),
+        5 => .ModalSubmit(modal_data(w.data)?),
+        n => .Other(n),
+    }
+    Interaction {
+        id: w.id, application_id: w.application_id, data, guild_id: w.guild_id, channel_id: w.channel_id, user,
+        member: w.member.clone(), message: w.message.clone(), app_permissions: w.app_permissions, locale: w.locale.clone(),
+        guild_locale: w.guild_locale.clone(), channel: w.channel.clone(), context: w.context,
+        authorizing_integration_owners: w.authorizing_integration_owners.clone(), entitlements: w.entitlements.clone(),
+        attachment_size_limit: w.attachment_size_limit,
+        token: std.Redacted.new(w.token.clone()),
+    }
+}
+
+/// The files uploaded with input `custom_id`.
+pub fn ModalData.get_files(m: ModalData, custom_id: str) -> Vec<Attachment> {
+    let out: Vec<Attachment> = []
+    for id in m.get_values(custom_id) { if m.resolved.attachments.lookup(id) is .Some(a) { out.push(a) } }
+    out
+}

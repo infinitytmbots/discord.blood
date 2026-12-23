@@ -1,0 +1,16 @@
+{
+  "slug": "discord-blood",
+  "name": "discord.blood",
+  "description": "Build Discord bots in Blood with slash commands, components, sharding and an offline test client.",
+  "repo": "https://github.com/infinitytmbots/discord.blood",
+  "demo": "",
+  "tags": [
+    "discord",
+    "bots",
+    "library"
+  ],
+  "readme": "README.md",
+  "icon": "orbit.mwb",
+  "cover": "",
+  "screenshots": []
+}

@@ -1,0 +1,181 @@
+/// People and their membership of servers.
+namespace discord.model
+
+/// A person, a bot or a webhook.
+@derive(Eq, Show, std.Json)
+pub struct User {
+    pub id: UserId,
+    /// The unique name. Webhooks can use any text here.
+    pub username: str = "",
+    /// The display name, if one is set.
+    pub global_name: Option<str> = .None,
+    pub bot: bool = false,
+    /// The avatar's hash. See [[User.avatar_url]].
+    pub avatar: Option<str> = .None,
+    /// Only when the user was asked for by id.
+    pub banner: Option<str> = .None,
+    pub accent_color: Option<u64> = .None,
+    /// True for Discord's own messages.
+    pub system: bool = false,
+    /// Badges, as bits.
+    pub public_flags: u64 = 0,
+    /// `0`, except for bots.
+    pub discriminator: str = "0",
+    /// The frame around the avatar.
+    pub avatar_decoration_data: Option<AvatarDecoration> = .None,
+    pub collectibles: Option<Collectibles> = .None,
+    /// The server whose tag the user shows.
+    pub primary_guild: Option<PrimaryGuild> = .None,
+    /// All badges, as bits. Only for the bot itself, and with an access token, like the rest.
+    pub flags: u64 = 0,
+    /// The user's language.
+    pub locale: str = "",
+    pub mfa_enabled: bool = false,
+    /// 0 no Nitro, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic.
+    pub premium_type: u64 = 0,
+    /// Needs the `email` scope.
+    pub email: Option<str> = .None,
+    /// True if the user has confirmed the email address.
+    pub verified: bool = false,
+}
+
+/// The frame around an avatar.
+@derive(Eq, Show, std.Json)
+pub struct AvatarDecoration { pub asset: str, pub sku_id: Option<SkuId> = .None }
+
+@derive(Eq, Show, std.Json)
+pub struct Collectibles { pub nameplate: Option<Nameplate> = .None }
+
+/// The background of a user's name in the list of members.
+@derive(Eq, Show, std.Json)
+pub struct Nameplate { pub sku_id: Option<SkuId> = .None, pub asset: str = "", pub label: str = "", pub palette: str = "" }
+
+/// The server whose tag a user shows next to their name.
+@derive(Eq, Show, std.Json)
+pub struct PrimaryGuild {
+    pub identity_guild_id: Option<GuildId> = .None,
+    /// False if the user hides the tag. `.None` if Discord removed it.
+    pub identity_enabled: Option<bool> = .None,
+    pub tag: Option<str> = .None,
+    pub badge: Option<str> = .None,
+}
+
+/// The name people see: the display name, or else the username.
+pub fn User.display_name(u: User) -> str { u.global_name.clone() ?? u.username.clone() }
+
+/// Text that pings this user.
+pub fn User.mention(u: User) -> str { user_mention(u.id) }
+
+/// Where the avatar's image is, or the default one's.
+pub fn User.avatar_url(u: User) -> str {
+    if u.avatar is .Some(hash) { return cdn_url("avatars/${u.id}", hash) }
+    let number = std.num.parse_u64(u.discriminator) ?? 0
+    "https://cdn.discordapp.com/embed/avatars/${if number == 0 { (u.id.get() >> 22) % 6 } else { number % 5 }}.png"
+}
+
+/// The banner's address. Only for users that were asked for by id.
+pub fn User.banner_url(u: User) -> Option<str> { picture("banners/${u.id}", u.banner) }
+
+/// A user in a server.
+@derive(Eq, Show, std.Json)
+pub struct Member {
+    /// Missing in messages, where the author is next to it.
+    pub user: Option<User> = .None,
+    pub nick: Option<str> = .None,
+    /// The avatar's hash for this server only.
+    pub avatar: Option<str> = .None,
+    pub roles: Vec<RoleId> = [],
+    /// ISO 8601.
+    pub joined_at: Option<str> = .None,
+    /// When they started boosting the server, in ISO 8601.
+    pub premium_since: Option<str> = .None,
+    /// In voice channels, by the server's moderators.
+    pub deaf: Option<bool> = .None,
+    pub mute: Option<bool> = .None,
+    pub flags: u64 = 0,
+    /// When a timeout ends, in ISO 8601.
+    pub communication_disabled_until: Option<str> = .None,
+    /// True until the member has accepted the server's rules.
+    pub pending: Option<bool> = .None,
+    /// What the member may do in the channel. Only in interactions.
+    pub permissions: Option<Permissions> = .None,
+    pub banner: Option<str> = .None,
+    pub avatar_decoration_data: Option<AvatarDecoration> = .None,
+    pub collectibles: Option<Collectibles> = .None,
+}
+
+/// The member's name in this server: the nickname, or else the user's name.
+pub fn Member.display_name(m: Member) -> str {
+    if m.nick is .Some(nick) { return nick.clone() }
+    match m.user { .Some(u) => u.display_name(), .None => "" }
+}
+
+/// Where the picture for a hash is. Hashes of animated ones start with `a_`.
+priv fn cdn_url(place: str, hash: str) -> str { "https://cdn.discordapp.com/$place/$hash.${if hash.starts_with("a_") { "gif" } else { "png" }}" }
+
+/// The address of a picture, if there is one.
+priv fn picture(place: str, hash: Option<str>) -> Option<str> { match hash { .Some(h) => .Some(cdn_url(place, h)), .None => .None } }
+
+/// The banner for this server's profile, or else the user's own.
+pub fn Member.banner_url(m: Member, guild: GuildId) -> Option<str> {
+    let .Some(u) = m.user else { return .None }
+    if m.banner.is_some() { picture("guilds/$guild/users/${u.id}/banners", m.banner) } else { u.banner_url() }
+}
+
+/// Where the image of the member's avatar is: the one for this server, or else the user's. `.None`
+/// if `user` is missing.
+pub fn Member.avatar_url(m: Member, guild: GuildId) -> Option<str> {
+    let .Some(u) = m.user else { return .None }
+    match m.avatar { .Some(hash) => .Some(cdn_url("guilds/$guild/users/${u.id}/avatars", hash)), .None => .Some(u.avatar_url()) }
+}
+
+/// Changes to a member. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct MemberEdit {
+    /// Empty to remove it.
+    @std.Json(omit_empty)
+    pub nick: Option<str> = .None,
+    /// All of the roles the member should have.
+    @std.Json(omit_empty)
+    pub roles: Option<Vec<RoleId>> = .None,
+    /// Only while the member is in a voice channel.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub deaf: Option<bool> = .None,
+    /// Moves the member to another voice channel. `.Some(.None)` disconnects them.
+    @std.Json(omit_empty)
+    pub channel_id: Option<Option<ChannelId>> = .None,
+    /// When a timeout ends, at most 28 days ahead, in ISO 8601. `.Some(.None)` ends it.
+    @std.Json(omit_empty)
+    pub communication_disabled_until: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+}
+
+/// Changes to the bot's own profile in a server.
+@derive(Eq, Show, std.Json)
+pub struct CurrentMemberEdit {
+    /// `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub nick: Option<Option<str>> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub bio: Option<Option<str>> = .None,
+}
+
+/// Changes to the bot itself.
+@derive(Eq, Show, std.Json)
+pub struct CurrentUserEdit {
+    @std.Json(omit_empty)
+    pub username: Option<str> = .None,
+    /// From [[data_uri]]. `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+}

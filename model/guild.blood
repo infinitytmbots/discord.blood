@@ -1,0 +1,552 @@
+/// Servers, which Discord's API calls guilds, and what they contain.
+namespace discord.model
+
+/// A server.
+@derive(Eq, Show, std.Json)
+pub struct Guild {
+    pub id: GuildId,
+    /// Empty while the server is unavailable.
+    pub name: str = "",
+    pub owner_id: UserId = UserId.new(0),
+    pub icon: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub roles: Vec<Role> = [],
+    pub emojis: Vec<Emoji> = [],
+    pub features: Vec<str> = [],
+    pub preferred_locale: str = "en-US",
+    pub stickers: Vec<Sticker> = [],
+    pub banner: Option<str> = .None,
+    /// How much new members must have proved, from 0 to 4.
+    pub verification_level: u64 = 0,
+    pub nsfw_level: u64 = 0,
+    /// The boost level, from 0 to 3.
+    pub premium_tier: u64 = 0,
+    pub premium_subscription_count: Option<u64> = .None,
+    pub afk_channel_id: Option<ChannelId> = .None,
+    /// Where welcome messages go.
+    pub system_channel_id: Option<ChannelId> = .None,
+    pub rules_channel_id: Option<ChannelId> = .None,
+    pub public_updates_channel_id: Option<ChannelId> = .None,
+    pub vanity_url_code: Option<str> = .None,
+    /// Only from `get_guild`.
+    pub approximate_member_count: Option<u64> = .None,
+    pub approximate_presence_count: Option<u64> = .None,
+    pub member_count: Option<u64> = .None,
+    /// True while Discord has an outage that affects this server.
+    pub unavailable: bool = false,
+    /// The picture behind an invite.
+    pub splash: Option<str> = .None,
+    pub discovery_splash: Option<str> = .None,
+    /// Seconds until quiet members move to the AFK channel.
+    pub afk_timeout: u64 = 0,
+    /// 0 for all messages, 1 for mentions only.
+    pub default_message_notifications: u64 = 0,
+    /// 0 for nobody, 1 for members without roles, 2 for everyone.
+    pub explicit_content_filter: u64 = 0,
+    /// 1 if moderators need two-factor authentication.
+    pub mfa_level: u64 = 0,
+    /// Set if a bot made the server.
+    pub application_id: Option<ApplicationId> = .None,
+    /// Which system messages are off, as bits.
+    pub system_channel_flags: u64 = 0,
+    pub safety_alerts_channel_id: Option<ChannelId> = .None,
+    pub widget_enabled: bool = false,
+    pub widget_channel_id: Option<ChannelId> = .None,
+    pub max_members: Option<u64> = .None,
+    pub max_presences: Option<u64> = .None,
+    pub max_video_channel_users: Option<u64> = .None,
+    pub max_stage_video_channel_users: Option<u64> = .None,
+    pub premium_progress_bar_enabled: bool = false,
+    /// Only in invites.
+    pub welcome_screen: Option<WelcomeScreen> = .None,
+    /// What was stopped against a raid.
+    pub incidents_data: Option<IncidentActions> = .None,
+    /// Whether it is the user's own server. Only from `get_current_user_guilds`.
+    pub owner: Option<bool> = .None,
+    /// What the user may do there. Only from `get_current_user_guilds`.
+    pub permissions: Option<Permissions> = .None,
+}
+
+/// A role in a server.
+@derive(Eq, Show, std.Json)
+pub struct Role {
+    pub id: RoleId,
+    pub name: str = "",
+    pub permissions: Permissions = Permissions {},
+    pub position: i64 = 0,
+    pub color: u64 = 0,
+    pub colors: Option<RoleColors> = .None,
+    pub icon: Option<str> = .None,
+    pub unicode_emoji: Option<str> = .None,
+    pub flags: u64 = 0,
+    /// True if its members are listed separately.
+    pub hoist: bool = false,
+    /// True if it belongs to a bot or another integration.
+    pub managed: bool = false,
+    pub mentionable: bool = false,
+    /// What a managed role belongs to.
+    pub tags: RoleTags = RoleTags {},
+}
+
+/// What a role belongs to.
+@derive(Copy, Eq, Show)
+pub struct RoleTags {
+    pub bot_id: Option<UserId> = .None,
+    pub integration_id: Option<IntegrationId> = .None,
+    /// True for the role of those who boost the server.
+    pub premium_subscriber: bool = false,
+    pub subscription_listing_id: Option<SkuId> = .None,
+    pub available_for_purchase: bool = false,
+    /// True for a linked role.
+    pub guild_connections: bool = false,
+}
+
+/// Discord writes `null` for true here, and leaves out what is false.
+@derive(std.Json)
+priv struct WireRoleTags {
+    @std.Json(omit_empty)
+    bot_id: Option<UserId> = .None,
+    @std.Json(omit_empty)
+    integration_id: Option<IntegrationId> = .None,
+    @std.Json(raw: true, omit_empty)
+    premium_subscriber: str = "",
+    @std.Json(omit_empty)
+    subscription_listing_id: Option<SkuId> = .None,
+    @std.Json(raw: true, omit_empty)
+    available_for_purchase: str = "",
+    @std.Json(raw: true, omit_empty)
+    guild_connections: str = "",
+}
+
+priv fn wire_tags(t: RoleTags) -> WireRoleTags {
+    WireRoleTags {
+        bot_id: t.bot_id, integration_id: t.integration_id, subscription_listing_id: t.subscription_listing_id,
+        premium_subscriber: if t.premium_subscriber { "null" } else { "" },
+        available_for_purchase: if t.available_for_purchase { "null" } else { "" },
+        guild_connections: if t.guild_connections { "null" } else { "" },
+    }
+}
+
+priv fn role_tags(w: WireRoleTags) -> RoleTags {
+    RoleTags {
+        bot_id: w.bot_id, integration_id: w.integration_id, subscription_listing_id: w.subscription_listing_id,
+        premium_subscriber: !w.premium_subscriber.is_empty(), available_for_purchase: !w.available_for_purchase.is_empty(),
+        guild_connections: !w.guild_connections.is_empty(),
+    }
+}
+
+impl std.Json for RoleTags {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { wire_tags(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { role_tags(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { RoleTags {} }
+}
+
+/// Text that pings the role.
+pub fn Role.mention(r: Role) -> str { role_mention(r.id) }
+
+pub fn Role.icon_url(r: Role) -> Option<str> { picture("role-icons/${r.id}", r.icon) }
+
+/// An emoji: a Unicode one, or a server's own.
+@derive(Eq, Show, std.Json)
+pub struct Emoji {
+    /// Missing for Unicode emojis.
+    pub id: Option<EmojiId> = .None,
+    /// The character itself for Unicode emojis. Missing if a custom one was deleted.
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub animated: Option<bool> = .None,
+    /// Who may use it. Empty for everyone.
+    @std.Json(omit_empty)
+    pub roles: Vec<RoleId> = [],
+    /// Who uploaded it.
+    @std.Json(omit_empty)
+    pub user: Option<User> = .None,
+    @std.Json(omit_empty)
+    pub managed: Option<bool> = .None,
+    /// False if the server has lost the boosts it needs.
+    @std.Json(omit_empty)
+    pub available: Option<bool> = .None,
+}
+
+/// A Unicode emoji, such as `Emoji.unicode("👍")`.
+pub fn Emoji.unicode(character: str) -> Emoji { Emoji { name: .Some(character.clone()) } }
+
+/// A server's own emoji.
+pub fn Emoji.custom(name: str, id: EmojiId) -> Emoji { Emoji { id: .Some(id), name: .Some(name.clone()) } }
+
+/// How the emoji is written in a message.
+pub fn Emoji.mention(e: Emoji) -> str {
+    let name = e.name.clone() ?? "_"
+    match e.id {
+        .Some(id) => "<${if e.animated ?? false { "a" } else { "" }}:$name:$id>",
+        .None => name,
+    }
+}
+
+/// How the emoji is written in a URL, before encoding.
+pub fn Emoji.reaction_key(e: Emoji) -> str {
+    let name = e.name.clone() ?? "_"
+    match e.id {
+        .Some(id) => "$name:$id",
+        .None => name,
+    }
+}
+
+/// Where the emoji's image is. `.None` for Unicode emojis.
+pub fn Emoji.url(e: Emoji) -> Option<str> {
+    let id = e.id ?? return .None
+    .Some("https://cdn.discordapp.com/emojis/$id.${if e.animated ?? false { "gif" } else { "png" }}")
+}
+
+/// Where the image of the server's icon is.
+pub fn Guild.icon_url(g: Guild) -> Option<str> { picture("icons/${g.id}", g.icon) }
+
+pub fn Guild.banner_url(g: Guild) -> Option<str> { picture("banners/${g.id}", g.banner) }
+
+/// The address of the picture behind an invite.
+pub fn Guild.splash_url(g: Guild) -> Option<str> { picture("splashes/${g.id}", g.splash) }
+
+/// One color, or two for a gradient.
+@derive(Copy, Eq, Show, std.Json)
+pub struct RoleColors {
+    pub primary_color: u64 = 0,
+    @std.Json(omit_empty)
+    pub secondary_color: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub tertiary_color: Option<u64> = .None,
+}
+
+/// A role to make, or changes to one. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct RoleOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub permissions: Option<Permissions> = .None,
+    @std.Json(omit_empty)
+    pub colors: Option<RoleColors> = .None,
+    /// Lists the members separately.
+    @std.Json(omit_empty)
+    pub hoist: Option<bool> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub unicode_emoji: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub mentionable: Option<bool> = .None,
+}
+
+/// Changes to a server. `.None` leaves a part as it is, and `.Some(.None)` removes it.
+@derive(Eq, Show, std.Json)
+pub struct GuildEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<Option<str>> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub splash: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub verification_level: Option<u64> = .None,
+    /// 0 for all messages, 1 for mentions only.
+    @std.Json(omit_empty)
+    pub default_message_notifications: Option<u64> = .None,
+    /// 0 for nobody, 1 for members without roles, 2 for everyone.
+    @std.Json(omit_empty)
+    pub explicit_content_filter: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub afk_channel_id: Option<Option<ChannelId>> = .None,
+    /// Seconds.
+    @std.Json(omit_empty)
+    pub afk_timeout: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub system_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub system_channel_flags: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub rules_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub public_updates_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub safety_alerts_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub preferred_locale: Option<str> = .None,
+    /// All that should be on.
+    @std.Json(omit_empty)
+    pub features: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub premium_progress_bar_enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub discovery_splash: Option<Option<str>> = .None,
+}
+
+/// A new place in the list, for a channel or a role.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ChannelPosition {
+    pub id: ChannelId,
+    pub position: u64,
+    /// Takes over the permissions of a new category.
+    @std.Json(omit_empty)
+    pub lock_permissions: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub parent_id: Option<ChannelId> = .None,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct RolePosition { pub id: RoleId, pub position: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct Ban { pub reason: Option<str> = .None, pub user: User }
+
+/// Which users of a list were banned.
+@derive(Eq, Show, std.Json)
+pub struct BulkBan { pub banned_users: Vec<UserId> = [], pub failed_users: Vec<UserId> = [] }
+
+/// A server as everyone can see it, if it can be discovered.
+@derive(Eq, Show, std.Json)
+pub struct GuildPreview {
+    pub id: GuildId,
+    pub name: str = "",
+    pub icon: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub emojis: Vec<Emoji> = [],
+    pub stickers: Vec<Sticker> = [],
+    pub features: Vec<str> = [],
+    pub approximate_member_count: u64 = 0,
+    pub approximate_presence_count: u64 = 0,
+    pub splash: Option<str> = .None,
+    pub discovery_splash: Option<str> = .None,
+}
+
+/// An app, or a Twitch or YouTube account, that is connected to a server.
+@derive(Eq, Show, std.Json)
+pub struct Integration {
+    pub id: IntegrationId,
+    /// Only in events.
+    pub guild_id: Option<GuildId> = .None,
+    pub name: str = "",
+    /// `twitch`, `youtube`, `discord` or `guild_subscription`.
+    @std.Json(rename: "type")
+    pub kind: str = "",
+    pub enabled: bool = false,
+    pub role_id: Option<RoleId> = .None,
+    pub user: Option<User> = .None,
+    pub account: IntegrationAccount = IntegrationAccount {},
+    pub scopes: Vec<str> = [],
+    /// The app, if `kind` is `discord`.
+    pub application: Option<Application> = .None,
+    /// Only for Twitch and YouTube, like the rest.
+    pub syncing: bool = false,
+    pub enable_emoticons: bool = false,
+    /// For those who stop subscribing: 0 removes the role, 1 kicks them.
+    pub expire_behavior: Option<u64> = .None,
+    /// Days until then.
+    pub expire_grace_period: Option<u64> = .None,
+    /// ISO 8601.
+    pub synced_at: Option<str> = .None,
+    pub subscriber_count: Option<u64> = .None,
+    pub revoked: bool = false,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct IntegrationAccount { pub id: str = "", pub name: str = "" }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct IntegrationDelete { pub id: IntegrationId, pub guild_id: GuildId, pub application_id: Option<ApplicationId> = .None }
+
+/// What new members see first.
+@derive(Eq, Show, std.Json)
+pub struct WelcomeScreen {
+    pub description: Option<str> = .None,
+    /// Up to five.
+    pub welcome_channels: Vec<WelcomeChannel> = [],
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WelcomeChannel {
+    pub channel_id: ChannelId,
+    pub description: str = "",
+    pub emoji_id: Option<EmojiId> = .None,
+    pub emoji_name: Option<str> = .None,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WelcomeScreenEdit {
+    @std.Json(omit_empty)
+    pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub welcome_channels: Option<Vec<WelcomeChannel>> = .None,
+}
+
+/// The questions that new members answer to get roles and channels.
+@derive(Eq, Show, std.Json)
+pub struct Onboarding {
+    pub guild_id: Option<GuildId> = .None,
+    pub prompts: Vec<OnboardingPrompt> = [],
+    pub default_channel_ids: Vec<ChannelId> = [],
+    pub enabled: bool = false,
+    /// 0 counts only the default channels towards Discord's minimum, 1 counts the questions too.
+    pub mode: u64 = 0,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OnboardingPrompt {
+    pub id: Snowflake,
+    /// 0 for buttons, 1 for a menu.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    pub title: str,
+    pub options: Vec<OnboardingOption> = [],
+    pub single_select: bool = false,
+    pub required: bool = false,
+    pub in_onboarding: bool = true,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OnboardingOption {
+    pub id: Snowflake,
+    pub title: str,
+    pub description: Option<str> = .None,
+    pub channel_ids: Vec<ChannelId> = [],
+    pub role_ids: Vec<RoleId> = [],
+    @std.Json(omit_empty)
+    pub emoji: Option<Emoji> = .None,
+}
+
+@derive(std.Json)
+priv struct WireOnboarding { prompts: Vec<WirePrompt>, default_channel_ids: Vec<ChannelId>, enabled: bool, mode: u64 }
+
+@derive(std.Json)
+priv struct WirePrompt {
+    id: Snowflake,
+    @std.Json(rename: "type")
+    kind: u64,
+    title: str,
+    options: Vec<WirePromptOption>,
+    single_select: bool,
+    required: bool,
+    in_onboarding: bool,
+}
+
+@derive(std.Json)
+priv struct WirePromptOption {
+    id: Snowflake,
+    title: str,
+    description: Option<str>,
+    channel_ids: Vec<ChannelId>,
+    role_ids: Vec<RoleId>,
+    @std.Json(omit_empty)
+    emoji_id: Option<EmojiId> = .None,
+    @std.Json(omit_empty)
+    emoji_name: Option<str> = .None,
+    @std.Json(omit_empty)
+    emoji_animated: Option<bool> = .None,
+}
+
+priv fn wire_option(o: OnboardingOption) -> WirePromptOption {
+    let w = WirePromptOption { id: o.id, title: o.title.clone(), description: o.description.clone(), channel_ids: o.channel_ids.clone(), role_ids: o.role_ids.clone() }
+    if o.emoji is .Some(e) {
+        w.emoji_id = e.id
+        w.emoji_name = e.name.clone()
+        w.emoji_animated = e.animated
+    }
+    w
+}
+
+/// The settings as Discord takes them. It sends emojis as objects, but wants them in three fields.
+pub fn Onboarding.to_body(o: Onboarding) -> str {
+    let prompts: Vec<WirePrompt> = []
+    for p in o.prompts {
+        prompts.push(WirePrompt {
+            id: p.id, kind: p.kind, title: p.title.clone(), options: [wire_option(x) for x in p.options],
+            single_select: p.single_select, required: p.required, in_onboarding: p.in_onboarding,
+        })
+    }
+    std.json.encode(WireOnboarding { prompts, default_channel_ids: o.default_channel_ids.clone(), enabled: o.enabled, mode: o.mode })
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct WidgetSettings { pub enabled: bool, pub channel_id: Option<ChannelId> = .None }
+
+/// What a server shows on other sites.
+@derive(Eq, Show, std.Json)
+pub struct Widget {
+    pub id: GuildId,
+    pub name: str = "",
+    pub instant_invite: Option<str> = .None,
+    pub presence_count: u64 = 0,
+    /// Voice channels that everyone can see.
+    pub channels: Vec<WidgetChannel> = [],
+    /// Up to 100 who are online.
+    pub members: Vec<WidgetMember> = [],
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WidgetChannel { pub id: ChannelId, pub name: str = "", pub position: i64 = 0 }
+
+/// Discord doesn't say who it is: the `id` is only a number in this list.
+@derive(Eq, Show, std.Json)
+pub struct WidgetMember { pub id: str, pub username: str = "", pub status: str = "", pub avatar_url: str = "" }
+
+/// Stops invites or direct messages during a raid.
+@derive(Eq, Show, std.Json)
+pub struct IncidentActions {
+    /// ISO 8601, at most 24 hours ahead. `.None` allows them again.
+    pub invites_disabled_until: Option<str> = .None,
+    pub dms_disabled_until: Option<str> = .None,
+    /// Set by Discord, like the next one.
+    @std.Json(omit_empty)
+    pub dm_spam_detected_at: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub raid_detected_at: Option<str> = .None,
+}
+
+/// A copy of a server's channels, roles and settings.
+@derive(Eq, Show, std.Json)
+pub struct GuildTemplate {
+    pub code: str,
+    pub name: str = "",
+    pub description: Option<str> = .None,
+    pub usage_count: u64 = 0,
+    pub creator: Option<User> = .None,
+    /// ISO 8601.
+    pub created_at: str = "",
+    pub updated_at: str = "",
+    pub source_guild_id: GuildId,
+    /// True if the server has changed since.
+    pub is_dirty: Option<bool> = .None,
+    pub creator_id: Option<UserId> = .None,
+    /// The server as it was, as JSON.
+    @std.Json(raw: true)
+    pub serialized_source_guild: str = "null",
+}
+
+/// An application to join a guild.
+@derive(Eq, Show, std.Json)
+pub struct GuildJoinRequest {
+    pub id: Snowflake,
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub user: Option<User> = .None,
+    pub created_at: str,
+    pub application_status: str,
+    pub reviewed_at: Option<str> = .None,
+    pub rejection_reason: Option<str> = .None,
+    pub actioned_by_user: Option<User> = .None,
+    @std.Json(raw: true)
+    pub form_responses: str = "null",
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GuildJoinRequests {
+    pub total: u64 = 0,
+    pub guild_join_requests: Vec<GuildJoinRequest> = [],
+}

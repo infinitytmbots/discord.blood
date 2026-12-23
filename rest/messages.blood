@@ -1,0 +1,161 @@
+/// Messages, reactions and channels.
+namespace discord.rest
+
+/// Sends a message: text, an `Embed` or `MessageOptions`.
+///
+/// It carries a random number by which Discord recognizes a repeated request, so a message isn't
+/// posted twice even if the connection breaks and the client tries again.
+pub fn Client.create_message<M: discord.model.IntoMessage>(c: Client, channel: discord.model.ChannelId, message: M) -> discord.model.Message
+    needs { Io } fails { discord.model.Error } {
+    let m = with_mentions(c, discord.model.IntoMessage.into_message(message))
+    let r = route_of(.Post, "/channels/$channel/messages")
+    read(r, client_send(c, r, Payload { json: m.to_body("${random_u64()}"), files: m.files.clone() }, true)?)?
+}
+
+/// Changes one of the bot's messages. Descriptions of added files are left out.
+pub fn Client.edit_message<M: discord.model.IntoEdit>(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, edit: M) -> discord.model.Message
+    needs { Io } fails { discord.model.Error } {
+    let m = edit_with_mentions(c, discord.model.IntoEdit.into_edit(edit))
+    let r = route_of(.Patch, "/channels/$channel/messages/$message")
+    // Adding a file twice would show it twice.
+    read(r, client_send(c, r, Payload { json: m.to_body(), files: m.files.clone() }, m.files.is_empty())?)?
+}
+
+pub fn Client.delete_message(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/channels/$channel/messages/$message"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Deletes 2 to 100 messages at once. None may be older than two weeks.
+pub fn Client.bulk_delete_messages(c: Client, channel: discord.model.ChannelId, messages: Vec<discord.model.MessageId>, reason: str = "")
+    needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Post, "/channels/$channel/messages/bulk-delete"), Payload { json: "{\"messages\":${std.json.encode(messages)}}", reason: reason.clone() }, true)?
+}
+
+pub fn Client.get_message(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId) -> discord.model.Message needs { Io } fails { discord.model.Error } {
+    fetch(c, "/channels/$channel/messages/$message")?
+}
+
+/// Which messages [[Client.get_messages]] returns.
+@derive(Copy)
+pub struct MessageQuery {
+    /// 1 to 100.
+    pub limit: u64 = 50,
+    /// Set at most one of these three.
+    pub before: Option<discord.model.MessageId> = .None,
+    pub after: Option<discord.model.MessageId> = .None,
+    pub around: Option<discord.model.MessageId> = .None,
+}
+
+/// A channel's messages, newest first.
+pub fn Client.get_messages(c: Client, channel: discord.model.ChannelId, query: MessageQuery = MessageQuery {}) -> Vec<discord.model.Message> needs { Io } fails { discord.model.Error } {
+    let path = "/channels/$channel/messages?limit=${query.limit}"
+    if query.before is .Some(id) { path.push("&before=$id") }
+    if query.after is .Some(id) { path.push("&after=$id") }
+    if query.around is .Some(id) { path.push("&around=$id") }
+    fetch(c, path)?
+}
+
+priv fn reaction_path(channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji) -> str {
+    let path = "/channels/$channel/messages/$message/reactions/"
+    std.url.encode_component(mut path, emoji.reaction_key())
+    path
+}
+
+/// Reacts to a message as the bot.
+pub fn Client.create_reaction(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji) needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Put, "${reaction_path(channel, message, emoji)}/@me"), Payload {}, true)?
+}
+
+/// Takes back the bot's reaction.
+pub fn Client.delete_own_reaction(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji) needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "${reaction_path(channel, message, emoji)}/@me"), Payload {}, true)?
+}
+
+/// Removes someone else's reaction.
+pub fn Client.delete_user_reaction(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji, user: discord.model.UserId)
+    needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "${reaction_path(channel, message, emoji)}/$user"), Payload {}, true)?
+}
+
+/// Who reacted with an emoji, in the order of their ids. `burst` asks for super reactions.
+pub fn Client.get_reactions(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji, page: Page = Page {}, burst: bool = false) -> Vec<discord.model.User>
+    needs { Io } fails { discord.model.Error } {
+    fetch(c, paged(reaction_path(channel, message, emoji), page, if burst { "type=1" } else { "" }))?
+}
+
+/// Removes all reactions of a message.
+pub fn Client.delete_all_reactions(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId) needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, "/channels/$channel/messages/$message/reactions"), "", "", true)?
+}
+
+/// Removes everyone's reactions with one emoji.
+pub fn Client.delete_emoji_reactions(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, emoji: discord.model.Emoji) needs { Io } fails { discord.model.Error } {
+    tell(c, route_of(.Delete, reaction_path(channel, message, emoji)), "", "", true)?
+}
+
+/// Publishes a message of an announcement channel to all channels that follow it.
+pub fn Client.crosspost_message(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId) -> discord.model.Message needs { Io } fails { discord.model.Error } {
+    change(c, route_of(.Post, "/channels/$channel/messages/$message/crosspost"), "", "", false)?
+}
+
+/// A message that is pinned.
+@derive(Eq, Show, std.Json)
+pub struct Pin {
+    /// ISO 8601.
+    pub pinned_at: str,
+    pub message: discord.model.Message,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Pins {
+    pub items: Vec<Pin> = [],
+    pub has_more: bool = false,
+}
+
+/// Up to 50 pinned messages, latest first. For the next ones pass the last `pinned_at` as `before`.
+pub fn Client.get_pins(c: Client, channel: discord.model.ChannelId, limit: u64 = 50, before: str = "") -> Pins needs { Io } fails { discord.model.Error } {
+    fetch(c, archived("/channels/$channel/messages/pins", limit, before))?
+}
+
+pub fn Client.pin_message(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Put, "/channels/$channel/messages/pins/$message"), Payload { reason: reason.clone() }, true)?
+}
+
+pub fn Client.unpin_message(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/channels/$channel/messages/pins/$message"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Shows "is typing" for ten seconds, or until the bot sends a message.
+pub fn Client.trigger_typing(c: Client, channel: discord.model.ChannelId) needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Post, "/channels/$channel/typing"), Payload {}, true)?
+}
+
+pub fn Client.get_channel(c: Client, channel: discord.model.ChannelId) -> discord.model.Channel needs { Io } fails { discord.model.Error } { fetch(c, "/channels/$channel")? }
+
+/// Deletes a channel or thread for good, or closes a direct message.
+pub fn Client.delete_channel(c: Client, channel: discord.model.ChannelId, reason: str = "") needs { Io } fails { discord.model.Error } {
+    let _ = client_send(c, route_of(.Delete, "/channels/$channel"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Starts a thread from a message. `auto_archive_duration` is after how many quiet minutes it is
+/// hidden: 60, 1440, 4320 or 10080.
+pub fn Client.start_thread(c: Client, channel: discord.model.ChannelId, message: discord.model.MessageId, name: str, auto_archive_duration: Option<u64> = .None, reason: str = "") -> discord.model.Channel
+    needs { Io } fails { discord.model.Error } {
+    let duration = match auto_archive_duration { .Some(minutes) => ",\"auto_archive_duration\":$minutes", .None => "" }
+    // A message has one thread at most, so a second try can't start another.
+    change(c, route_of(.Post, "/channels/$channel/messages/$message/threads"), "{\"name\":${std.json.encode(name)}$duration}", reason, true)?
+}
+
+/// Starts a post in a forum or media channel. The post is a thread, which this returns.
+pub fn Client.create_forum_post(c: Client, channel: discord.model.ChannelId, post: discord.model.ForumPost, reason: str = "") -> discord.model.Channel needs { Io } fails { discord.model.Error } {
+    let p = discord.model.ForumPost { message: with_mentions(c, post.message.clone()), ..post.clone() }
+    let r = route_of(.Post, "/channels/$channel/threads")
+    read(r, client_send(c, r, Payload { json: p.to_body(), files: p.message.files.clone(), reason: reason.clone() }, false)?)?
+}
+
+/// Opens the direct message channel with a user. Send to its id.
+pub fn Client.create_dm(c: Client, user: discord.model.UserId) -> discord.model.Channel needs { Io } fails { discord.model.Error } {
+    let r = route_of(.Post, "/users/@me/channels")
+    read(r, client_send(c, r, Payload { json: "{\"recipient_id\":\"$user\"}" }, true)?)?
+}

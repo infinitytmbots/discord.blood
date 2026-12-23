@@ -1,0 +1,170 @@
+/// What a bot that runs in several processes needs in Redis.
+///
+/// - [[Live]] is the store that its processes share.
+/// - [[Publisher]] and [[Subscriber]] hand events from the process with the gateway connection to
+///   others that handle them.
+namespace discord.redis
+
+/// Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or
+/// `rediss://user:password@host` for TLS.
+///
+/// Provide it instead of the store in memory, in every process of the bot:
+///
+/// ```blood
+/// provide { discord.Host, discord.redis.Live(url) } { .. }
+/// ```
+///
+/// It connects when it is first used, and again after a broken connection. The server must be one
+/// that only your bots can reach: whoever can write to it can hold them up.
+pub layer Live(url: str): discord.store.Store
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let line: std.sync.Mutex<Line> = new_line(url)
+    defer hang_up(move line)
+    let batches: std.sync.Mutex<Line> = new_line(url)
+    defer hang_up(move batches)
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { discord.store.Error } {
+        if !entries.is_empty() { let _ = ask(batches, .SetMany { entries: entries.clone(), ttl_ms })? }
+    }
+    fn get(key: str) -> Option<str> fails { discord.store.Error } {
+        match ask(line, .Get(key.clone()))? { .Text(value) => .Some(value), _ => .None }
+    }
+    fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } {
+        let _ = ask(line, .Set { key: key.clone(), value: value.clone(), ttl_ms, only_new: false })?
+    }
+    fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { discord.store.Error } {
+        !(ask(line, .Set { key: key.clone(), value: value.clone(), ttl_ms, only_new: true })? is .Nothing)
+    }
+    fn increment(key: str, ttl_ms: u64) -> u64 fails { discord.store.Error } {
+        increment_count(line, key, ttl_ms, 0)?
+    }
+    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { discord.store.Error } {
+        increment_count(line, key, ttl_ms, used)?
+    }
+    fn delete(key: str) fails { discord.store.Error } { let _ = ask(line, .Delete(key.clone()))? }
+}
+
+priv fn increment_count(line: std.sync.Mutex<Line>, key: str, ttl_ms: u64, used: u64) -> u64 needs { Io } fails { discord.store.Error } {
+    match ask(line, .Increment { key: key.clone(), ttl_ms, used })? { .Count(n) => n, _ => fail discord.store.Error { reason: "Redis didn't return a count" } }
+}
+
+/// The connection, if there is one. Tasks take turns using it.
+priv struct Line { url: str, client: Option<redis.Client> }
+
+priv fn new_line(url: str) -> std.sync.Mutex<Line> { std.sync.Mutex.new(Line { url: url.clone(), client: .None }) }
+
+priv enum Question {
+    Get(str),
+    Set { key: str, value: str, ttl_ms: u64, only_new: bool },
+    SetMany { entries: Vec<(str, str)>, ttl_ms: u64 },
+    Increment { key: str, ttl_ms: u64, used: u64 },
+    Delete(str),
+    /// Any command, for what the store doesn't need.
+    Command(Vec<str>),
+}
+
+priv enum Reply { Nothing, Text(str), Count(u64), Value(redis.Value) }
+
+/// Counts and sets the time limit in one step, so that a crash in between can't leave a count that
+/// never ends.
+priv const INCREMENT: str = "local k = KEYS[1] local floor = tonumber(ARGV[2]) local n = redis.call('INCR', k) if n == 1 then redis.call('PEXPIRE', k, ARGV[1]) end if n <= floor then return redis.call('INCRBY', k, floor + 1 - n) end return n"
+
+/// How long Redis may take for one answer.
+priv const TIMEOUT_MS: u64 = 5000
+
+priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Net, std.sys.Poll } {
+    let Line { client, .. } = std.sync.Mutex.into_inner(move line)
+    close_client(move client)
+}
+
+priv fn close_client(move client: Option<redis.Client>) needs { std.sys.Net, std.sys.Poll } {
+    match move client {
+        .Some(c) => c.close(),
+        .None => (),
+    }
+}
+
+/// What this package needs. `discord.Host` has all of it.
+pub bundle Io = { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+
+priv fn ask(line: std.sync.Mutex<Line>, q: Question) -> Reply needs { Io } fails { discord.store.Error } {
+    let answer: Result<Reply, redis.Error> = line.with { mut l => ask_twice(mut l, q) }
+    match move answer {
+        .Ok(r) => r,
+        .Err(e) => fail discord.store.Error { reason: reason_of(e) },
+    }
+}
+
+/// Asks once more over a new connection if the old one broke, as it does when Redis restarts.
+///
+/// A count can then be one too high, and a lock can be refused to its owner. Both only make the bot
+/// more careful.
+priv fn ask_twice(mut l: Line, q: Question) -> Result<Reply, redis.Error> needs { Io } {
+    let was_open = l.client.is_some()
+    let first = ask_once(mut l, q)
+    if first is .Err(e) && was_open && is_broken(e) { ask_once(mut l, q) } else { first }
+}
+
+priv fn ask_once(mut l: Line, q: Question) -> Result<Reply, redis.Error> needs { Io } {
+    let opened: Result<redis.Client, redis.Error> = match std.mem.replace(mut l.client, .None) {
+        .Some(c) => .Ok(c),
+        .None => try open(l.url),
+    }
+    match move opened {
+        .Err(e) => .Err(e),
+        .Ok(c) => {
+            let answer = try put_question(mut c, q)
+            let broken = if answer is .Err(e) { is_broken(e) } else { false }
+            if broken { c.close() } else { close_client(std.mem.replace(mut l.client, .Some(c))) }
+            answer
+        },
+    }
+}
+
+priv fn open(url: str) -> redis.Client needs { Io } fails { redis.Error } {
+    let config = redis.Config.from_url(url)?
+    if config.read_timeout_ms == 0 { config.read_timeout_ms = TIMEOUT_MS }
+    if config.write_timeout_ms == 0 { config.write_timeout_ms = TIMEOUT_MS }
+    if config.client_name.is_empty() { config.client_name = "discord.blood" }
+    redis.Client.connect(config)?
+}
+
+priv fn put_question(mut c: redis.Client, q: Question) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { redis.Error } {
+    match q {
+        .Get(key) => match c.get_str(key)? { .Some(value) => .Text(value), .None => .Nothing },
+        .Set { key, value, ttl_ms, only_new } => {
+            let done = c.set_with(key, std.bytes.of_str(value), redis.SetOptions { px_millis: .Some(std.num.max(ttl_ms, 1)), nx: only_new })?
+            if done is .Null { .Nothing } else { .Text("") }
+        },
+        .SetMany { entries, ttl_ms } => {
+            let batch = redis.Pipeline.new()
+            for entry in entries { batch.cmd_strs(["SET", entry.0.clone(), entry.1.clone(), "PX", "${std.num.max(ttl_ms, 1)}"]) }
+            c.exec_pipeline_ok(move batch)?
+            .Nothing
+        },
+        .Increment { key, ttl_ms, used } => match c.eval(INCREMENT, [key.clone()], ["${std.num.max(ttl_ms, 1)}", "$used"])? {
+            .Int(n) => .Count(n.to_u64()),
+            _ => .Nothing,
+        },
+        .Delete(key) => {
+            let _ = c.del(key)?
+            .Nothing
+        },
+        .Command(words) => .Value(c.cmd_strs(words)?),
+    }
+}
+
+/// True if the connection can't be used any more.
+priv fn is_broken(e: redis.Error) -> bool { !(e is .Server(_) | .TypeMismatch { .. } | .Config(_)) }
+
+/// The reason, without the address, which can contain a password.
+priv fn reason_of(e: redis.Error) -> str {
+    match e {
+        .Config(_) => "the Redis address isn't valid",
+        .Auth(_) => "Redis refused the login",
+        .Server(s) => "Redis answered ${s.code()}",
+        .Timeout(_) => "Redis took too long",
+        .Tls(why) => "TLS to Redis failed: $why",
+        .Io(why) => "can't reach Redis: $why",
+        _ => "the connection to Redis broke",
+    }
+}

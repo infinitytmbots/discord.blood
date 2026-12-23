@@ -1,0 +1,325 @@
+/// Shards against a fake gateway. Time is simulated, so nothing really waits.
+namespace discord.gateway_tests
+
+priv bundle Quiet = { std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory }
+
+priv fn next(mut s: discord.gateway.Shard) -> discord.model.Event needs { discord.gateway.Io } fails { discord.model.Error } {
+    s.next_event(600_000)? ?? .Other { name: "nothing", json: "" }
+}
+
+priv fn said(text: str) -> str { "{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"ada\"},\"content\":${std.json.encode(text)}}" }
+
+priv fn is_message(e: discord.model.Event, text: str) -> bool { if e is .MessageCreate(m) { m.content == text } else { false } }
+
+test "a shard logs in and reports events" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config { shard: 1, shards: 3, intents: [.Guilds, .GuildMessages] })?
+        defer shard.close()
+        gateway.emit("MESSAGE_CREATE", said("early"), 1)
+        let .Ready(r) = next(mut shard)? else { assert false; return }
+        assert r.user.username == "fake" && r.shard == [1, 3] && shard.is_ready()
+        assert is_message(next(mut shard)?, "early")
+        gateway.emit("MESSAGE_CREATE", said("hi"), 1)
+        assert is_message(next(mut shard)?, "hi")
+        assert gateway.sent()[0].contains("\"intents\":513,\"shard\":[1,3]")
+        assert shard.next_event(1000)? is .None
+    }
+}
+
+test "after a broken connection the shard resumes and misses nothing" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        let _ = next(mut shard)?
+        for fault in [discord.gateway.Fault.Break, .Close(4000), .Close(1006), .AskToReconnect] {
+            gateway.fail_with(fault)
+            assert next(mut shard)? is .Disconnected { shard: 0, .. } && !shard.is_ready()
+            gateway.emit("MESSAGE_CREATE", said("missed"))
+            assert is_message(next(mut shard)?, "missed")
+            assert next(mut shard)? is .Resumed { shard: 0 }
+        }
+        let logins = [f.clone() for f in gateway.sent() if f.starts_with("{\"op\":2,")]
+        assert logins.len() == 1
+    }
+}
+
+test "a connection that stops answering is replaced" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        let _ = next(mut shard)?
+        // Heartbeats are answered: ten quiet minutes are no problem.
+        assert shard.next_event(600_000)? is .None && shard.latency_ms().is_some()
+        gateway.fail_with(.GoSilent)
+        let start = std.sys.Clock.now()
+        let .Disconnected { reason, .. } = next(mut shard)? else { assert false; return }
+        assert reason == "Discord stopped answering" && std.sys.Clock.now() - start < 90_000_000_000
+        assert next(mut shard)? is .Resumed { .. }
+    }
+}
+
+test "a session that can't be resumed is replaced by a new one, after a pause" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        let _ = next(mut shard)?
+        gateway.fail_with(.ForgetSession)
+        gateway.fail_with(.Break)
+        assert next(mut shard)? is .Disconnected { .. }
+        assert next(mut shard)? is .Disconnected { reason: "the session is no longer valid", .. }
+        let start = std.sys.Clock.now()
+        assert next(mut shard)? is .Ready(_)
+        assert std.sys.Clock.now() - start >= 1_000_000_000
+    }
+}
+
+test "failures make the shard wait longer and longer" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        for _ in 0..10 { gateway.fail_with(.RefuseConnection) }
+        let start = std.sys.Clock.now()
+        for _ in 0..10 { assert next(mut shard)? is .Disconnected { .. } }
+        assert next(mut shard)? is .Ready(_)
+        let took = (std.sys.Clock.now() - start) / 1_000_000_000
+        assert took > 180 && took < 1200
+    }
+}
+
+test "what trying again can't fix is an error" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        let _ = next(mut shard)?
+        gateway.fail_with(.Close(4014))
+        match (try shard.next_event(1000)) {
+            .Err(e) => assert e is .Closed { code: 4014, .. } && "$e".contains("privileged intents"),
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+test "shards take turns logging in, five seconds apart" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let a = gateway.shard(discord.gateway.Config { shard: 0, shards: 4, max_concurrency: 2 })?
+        defer a.close()
+        let b = gateway.shard(discord.gateway.Config { shard: 1, shards: 4, max_concurrency: 2 })?
+        defer b.close()
+        let c = gateway.shard(discord.gateway.Config { shard: 2, shards: 4, max_concurrency: 2 })?
+        defer c.close()
+        let start = std.sys.Clock.now()
+        assert next(mut a)? is .Ready(_) && next(mut b)? is .Ready(_)
+        assert std.sys.Clock.now() - start < 1_000_000_000
+        assert next(mut c)? is .Ready(_)
+        assert std.sys.Clock.now() - start >= 5_000_000_000
+    }
+}
+
+test "the shard stops before Discord would reset the token" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config { daily_logins: 1000, used_logins: 998 })?
+        defer shard.close()
+        let ended: Option<discord.model.Error> = .None
+        for _ in 0..20 {
+            match (try shard.next_event(600_000)) {
+                .Ok(_) => {
+                    gateway.fail_with(.ForgetSession)
+                    gateway.fail_with(.Break)
+                },
+                .Err(e) => {
+                    ended = .Some(e)
+                    break
+                },
+            }
+        }
+        assert ended is .Some(.SessionLimit { .. })
+        assert [f.clone() for f in gateway.sent() if f.starts_with("{\"op\":2,")].len() == 2
+    }
+}
+
+test "logins that Discord and the store both counted aren't counted twice" {
+    provide { std.sys.Clock.Test, Quiet } {
+        for _ in 0..600 { let _ = discord.store.Store.increment("discord:1:identifies", 86_400_000)? }
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config { daily_logins: 1000, used_logins: 600 })?
+        defer shard.close()
+        assert next(mut shard)? is .Ready(_)
+    }
+}
+
+test "a restarted bot continues its session, if told to" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let config = discord.gateway.Config { resume_after_restart: true }
+        let before = gateway.shard(config)?
+        let first = try next(mut before)
+        before.close()
+        assert first is .Ok(.Ready(_))
+        gateway.emit("MESSAGE_CREATE", said("while away"))
+        let after = gateway.shard(config)?
+        defer after.close()
+        assert is_message(next(mut after)?, "while away")
+        assert next(mut after)? is .Resumed { .. }
+    }
+}
+
+test "commands are queued, sent and checked" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        shard.set_presence(discord.model.Presence.new(.DoNotDisturb).with_activity(.Watching, "tests"))?
+        shard.request_guild_members(discord.model.GuildId.new(5))?
+        assert (try shard.send("x".repeat(4097))) is .Err(.Config(_))
+        let _ = next(mut shard)?
+        let _ = shard.next_event(1000)?
+        let sent = gateway.sent()
+        assert sent[1] == r#"{"op":3,"d":{"since":null,"activities":[{"name":"tests","type":3,"state":null}],"status":"dnd","afk":false}}"#
+        assert sent[2] == r#"{"op":8,"d":{"guild_id":"5","query":"","limit":0}}"#
+    }
+}
+
+test "a shard's settings are checked" {
+    let token = std.Redacted.new("MQ.very-secret.x")
+    for bad in [discord.gateway.Config { shard: 1 }, discord.gateway.Config { shards: 0 }, discord.gateway.Config { url: "wss://evil.example" }] {
+        match (try discord.gateway.Shard.new(token, bad)) {
+            .Err(e) => assert e is .Config(_) && !"$e".contains("secret"),
+            .Ok(s) => {
+                provide { std.sys.Clock.Test, Quiet } { s.close() }
+                assert false
+            },
+        }
+    }
+}
+
+test "raw events are handed on unread, and the session still works" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config { raw: true })?
+        defer shard.close()
+        let .Other { name, json } = next(mut shard)? else { assert false; return }
+        assert name == "READY" && json.contains("session_id") && shard.is_ready()
+        gateway.emit("MESSAGE_CREATE", said("hi"))
+        let event = next(mut shard)?
+        assert event is .Other { name: "MESSAGE_CREATE", .. }
+        let .Other { name: again, json: body } = event else { return }
+        assert is_message(discord.model.Event.from_json(again, std.bytes.of_str(body)), "hi")
+        gateway.fail_with(.Break)
+        assert next(mut shard)? is .Disconnected { .. }
+        assert next(mut shard)? is .Other { name: "RESUMED", .. }
+    }
+}
+
+test "what a shard asks for" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config { large_threshold: .Some(250) })?
+        defer shard.close()
+        let _ = next(mut shard)?
+        let guild = discord.model.GuildId.new(7)
+        shard.request_guild_members(guild)?
+        shard.request_guild_members(guild, discord.gateway.MemberRequest { query: "a\"", limit: 5, presences: true, nonce: "n" })?
+        shard.request_guild_members(guild, discord.gateway.MemberRequest { user_ids: [discord.model.UserId.new(3)] })?
+        shard.request_soundboard_sounds([guild])?
+        shard.request_channel_info(guild)?
+        let _ = shard.next_event(100)?
+        let sent = gateway.sent()
+        assert sent[0].contains(r#""large_threshold":250"#)
+        assert sent[sent.len() - 5..].to_vec() == [
+            r#"{"op":8,"d":{"guild_id":"7","query":"","limit":0}}"#,
+            r#"{"op":8,"d":{"guild_id":"7","query":"a\"","limit":5,"presences":true,"nonce":"n"}}"#,
+            r#"{"op":8,"d":{"guild_id":"7","user_ids":["3"]}}"#,
+            r#"{"op":31,"d":{"guild_ids":["7"]}}"#,
+            r#"{"op":43,"d":{"guild_id":"7","fields":["status","voice_start_time"]}}"#,
+        ]
+    }
+}
+
+test "two shards can spend two remaining starts" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let g = discord.gateway.FakeGateway.new()
+        defer g.close()
+        for _ in 0..998 { let _ = discord.store.Store.increment("discord:1:identifies", 86_400_000)? }
+        let a = g.shard(discord.gateway.Config { shard: 0, shards: 2, max_concurrency: 2, daily_logins: 1000, used_logins: 998 })?
+        defer a.close()
+        let b = g.shard(discord.gateway.Config { shard: 1, shards: 2, max_concurrency: 2, daily_logins: 1000, used_logins: 998 })?
+        defer b.close()
+        assert a.next_event(600_000)? is .Some(.Ready(_))
+        let second = try b.next_event(600_000)
+        assert !(second is .Err(.SessionLimit { .. }))
+        assert second is .Ok(.Some(.Ready(_)))
+    }
+}
+
+test "a shard identifies after daily counter expiry" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let g = discord.gateway.FakeGateway.new()
+        defer g.close()
+        let s = g.shard(discord.gateway.Config { shard: 2, shards: 3 })?
+        defer s.close()
+        for _ in 0..2 { let _ = discord.store.Store.increment("discord:1:identifies", 86_400_000)? }
+        assert s.next_event(600_000)? is .Some(.Ready(_))
+        std.sys.Clock.Test.advance(std.time.nanos(86_401_000_000_000))
+        g.fail_with(.Close(4009), 2)
+        assert s.next_event(600_000)? is .Some(.Disconnected { .. })
+        assert s.next_event(600_000)? is .Some(.Ready(_))
+    }
+}
+
+test "the remote login count expires on Discord's reset even with one start left" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let s = gateway.shard(discord.gateway.Config { daily_logins: 10, used_logins: 9, reset_after_ms: 8000 })?
+        defer s.close()
+        assert next(mut s)? is .Ready(_)
+        assert discord.store.Store.get("discord:1:identifies")? == .Some("10")
+        std.sys.Clock.Test.advance(std.time.nanos(9_000_000_000))
+        gateway.fail_with(.Close(4009))
+        assert next(mut s)? is .Disconnected { .. }
+        assert next(mut s)? is .Ready(_)
+        assert discord.store.Store.get("discord:1:identifies")? == .Some("1")
+    }
+}
+
+test "a busy shard keeps sending heartbeats until it can read the ACKs" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        assert next(mut shard)? is .Ready(_)
+        let before = gateway.sent().len()
+        for _ in 0..3 {
+            std.sys.Clock.Test.advance(std.time.millis(41_250))
+            shard.keep_alive()
+            shard.keep_alive()
+        }
+        assert gateway.sent().len() == before + 3
+        gateway.emit("MESSAGE_CREATE", said("caught up"))
+        assert is_message(next(mut shard)?, "caught up")
+        gateway.fail_with(.GoSilent)
+        assert next(mut shard)? is .Disconnected { .. }
+    }
+}

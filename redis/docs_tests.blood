@@ -1,0 +1,76 @@
+/// The functions in docs/scaling.md that use Redis.
+namespace discord.redis_docs
+
+fn forward(events: discord.redis.Publisher, event: discord.model.Event) needs { discord.redis.Io, std.sys.Stdio } {
+    if event is .Other { name, json } {
+        if (try events.publish(name, json)) is .Err(e) { std.sys.Stdio.eprintln("$e") }
+    }
+}
+
+fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
+    let delivery = events.next(5000)? ?? return
+    let event = discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json))
+    match (try handle(client, event)) {
+        .Ok(_) => events.ack(delivery)?,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("$e")
+            events.retry(delivery)
+        },
+    }
+}
+
+fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io } fails { discord.model.Error } {
+    if event is .MessageCreate(message) && message.content == "!ping" { let _ = client.reply(message, "Pong!")? }
+}
+
+test "a message goes from the gateway through Redis to a worker, which answers" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:${std.sys.Clock.now()}"
+        provide { discord.Host, discord.redis.Live(url) } {
+            defer discord.store.Store.delete(stream) ?? ()
+            let front = discord.Fake.new(discord.ClientOptions { intents: [.GuildMessages, .MessageContent], raw: true })?
+            defer front.close()
+            let out = discord.redis.Publisher.new(url, stream)
+            defer out.close()
+            front.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)
+            front.client().run { event =>
+                forward(out, event)
+                if event is .Other { name: "MESSAGE_CREATE", .. } { front.client().stop() }
+            }?
+            // As in another process: this client never connects.
+            let back = discord.Fake.new()?
+            defer back.close()
+            let events = discord.redis.Subscriber.new(url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() })
+            defer events.close()
+            for _ in 0..2 { handle_next(events, back.client())? }
+            let sent = back.sent()
+            assert sent.len() == 1 && sent[0].route == "POST /channels/2/messages" && sent[0].body.contains("Pong!")
+        }
+    }
+}
+
+test "worker example retains failed handling for redelivery" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:retry:${std.sys.Clock.now()}"
+        provide { discord.Host, discord.redis.Live(url) } {
+            defer { discord.store.Store.delete(stream) ?? () }
+            let out = discord.redis.Publisher.new(url, stream)
+            defer out.close()
+            out.publish("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)?
+            let bot = discord.Fake.new(discord.ClientOptions { rest: discord.rest.Config { max_retries: 0 }})?
+            defer bot.close()
+            bot.api().reply("POST /channels/2/messages", .Unreachable)
+            let opts = discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 100 }
+            let first = discord.redis.Subscriber.new(url, "first", opts)
+            defer first.close()
+            handle_next(first, bot.client())?
+            assert bot.sent().len() == 1
+            std.sys.Clock.sleep(std.time.nanos(300_000_000))
+            let second = discord.redis.Subscriber.new(url, "second", opts)
+            defer second.close()
+            assert second.next(400)?.is_some()
+        }
+    }
+}

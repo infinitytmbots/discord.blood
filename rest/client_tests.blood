@@ -1,0 +1,383 @@
+/// The client against a fake Discord. Time is simulated, so nothing really waits.
+namespace discord.rest_tests
+
+priv fn failure<T>(r: Result<T, discord.model.Error>) -> discord.model.Error { match r { .Ok(_) => .Config("it worked"), .Err(e) => e.clone() } }
+
+priv const CHANNEL: u64 = 7
+
+test "a message goes out as Discord wants it, and comes back" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let m = client.create_message(discord.model.ChannelId.new(CHANNEL), "hello")?
+        assert m.content == "hello" && m.channel_id.get() == CHANNEL
+        let sent = api.sent()
+        assert sent.len() == 1 && sent[0].route == "POST /channels/7/messages" && sent[0].body.contains("\"enforce_nonce\":true")
+        let edited = client.edit_message(m.channel_id, m.id, discord.model.Embed.new().with_title("T"))?
+        assert edited.id == m.id && edited.embeds[0].title == .Some("T")
+        client.create_reaction(m.channel_id, m.id, discord.model.Emoji.unicode("👍"))?
+        assert api.sent()[2].route == "PUT /channels/7/messages/${m.id}/reactions/%F0%9F%91%8D/@me"
+        client.ban_member(discord.model.GuildId.new(1), discord.model.UserId.new(2), 60, "spam & more")?
+        assert api.sent()[3].reason == "spam & more" && api.sent()[3].body == r#"{"delete_message_seconds":60}"#
+    }
+}
+
+test "a broken connection: what is safe to repeat is repeated with the same nonce" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /channels/7/messages", .Disconnect)
+        api.reply("POST /channels/7/messages", .Status { status: 502, json: "" })
+        assert client.create_message(discord.model.ChannelId.new(CHANNEL), "once")?.content == "once"
+        let sent = api.sent()
+        assert sent.len() == 3 && sent[0].body == sent[1].body && sent[1].body == sent[2].body
+        for _ in 0..4 { api.reply("GET /users/5", .Disconnect) }
+        let e = failure(try client.get_user(discord.model.UserId.new(5)))
+        assert e is .Network { sent: true, .. } && e.is_outcome_unknown()
+        assert api.sent().len() == 7
+    }
+}
+
+test "a broken connection: other requests are repeated only if they surely didn't arrive" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /guilds/1/channels", .Unreachable)
+        api.reply("POST /guilds/1/channels", .Disconnect)
+        assert failure(try client.request(.Post, "/guilds/1/channels", "{}")) is .Network { sent: true, .. }
+        assert api.sent().len() == 2
+        api.reply("POST /guilds/1/channels", .Status { status: 500, json: "{}" })
+        assert failure(try client.request(.Post, "/guilds/1/channels", "{}")).is_outcome_unknown()
+        assert api.sent().len() == 3
+    }
+}
+
+test "rate limits: the client waits for a used-up limit instead of being refused" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("GET /users/5", .Limited { json: r#"{"id":"5"}"#, bucket: "u", limit: 1, remaining: 0, reset_after_ms: 2000 })
+        api.reply("GET /users/6", .Json(r#"{"id":"6"}"#))
+        let start = std.sys.Clock.now()
+        let _ = client.get_user(discord.model.UserId.new(5))?
+        assert std.sys.Clock.now() - start < 100_000_000
+        let _ = client.get_user(discord.model.UserId.new(6))?
+        assert std.sys.Clock.now() - start >= 2_000_000_000
+        assert api.sent().len() == 2
+    }
+}
+
+test "rate limits: a refusal is waited out, for this route or for all" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 1500, global: false })
+        api.reply("GET /users/5", .Json(r#"{"id":"5"}"#))
+        let start = std.sys.Clock.now()
+        assert client.get_user(discord.model.UserId.new(5))?.id.get() == 5
+        assert std.sys.Clock.now() - start >= 1_500_000_000
+
+        api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 90_000, global: true })
+        let e = failure(try client.get_user(discord.model.UserId.new(5)))
+        assert e is .RateLimited { .. } && !e.is_outcome_unknown()
+        let before = api.sent().len()
+        // Nothing else is even sent until then.
+        assert failure(try client.create_message(discord.model.ChannelId.new(CHANNEL), "x")) is .RateLimited { .. }
+        assert api.sent().len() == before
+    }
+}
+
+test "rate limits: a server that never stops refusing is given up on" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        for _ in 0..50 { api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 0, global: false }) }
+        assert failure(try client.get_user(discord.model.UserId.new(5))) is .RateLimited { .. }
+        assert api.sent().len() == 6
+    }
+}
+
+test "rate limits: two processes that share a store hold back together" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let config = discord.rest.Config { max_wait_ms: 100, requests_per_second: 3 }
+        let one = api.client(config)?
+        defer one.close()
+        let two = api.client(config)?
+        defer two.close()
+        api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 5000, global: false })
+        assert failure(try one.get_user(discord.model.UserId.new(5))) is .RateLimited { .. }
+        assert failure(try two.get_user(discord.model.UserId.new(5))) is .RateLimited { .. }
+        assert api.sent().len() == 1
+        std.sys.Clock.Test.advance(std.time.nanos(6_000_000_000))
+        // Three a second for both together.
+        for i in 0..3 {
+            api.reply("GET /channels/$i", .Json("{\"id\":\"$i\",\"type\":0}"))
+            let _ = if i % 2 == 0 { one.get_channel(discord.model.ChannelId.new(i))? } else { two.get_channel(discord.model.ChannelId.new(i))? }
+        }
+        assert failure(try two.get_channel(discord.model.ChannelId.new(9))) is .RateLimited { .. }
+    }
+}
+
+test "a token of a webhook or interaction never reaches the shared store" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), Watched } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { max_wait_ms: 100 })?
+        defer client.close()
+        api.reply("POST /webhooks/2/tok-en", .TooManyRequests { retry_after_ms: 5000, global: false })
+        assert failure(try client.create_followup(interaction()?, "x")) is .RateLimited { .. }
+    }
+}
+
+/// A store that refuses to hold a token.
+layer Watched: discord.store.Store {
+    fn get(key: str) -> Option<str> fails { discord.store.Error } { let _ = refuse(key)?; .None }
+    fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } { let _ = refuse("$key$value$ttl_ms")? }
+    fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { discord.store.Error } { refuse("$key$value$ttl_ms")? }
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { discord.store.Error } { let _ = refuse("${entries.len()}$ttl_ms")? }
+    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { discord.store.Error } { if refuse("$key$ttl_ms")? { used + 1 } else { 0 } }
+    fn increment(key: str, ttl_ms: u64) -> u64 fails { discord.store.Error } {
+        let _ = refuse("$key$ttl_ms")?
+        fail discord.store.Error { reason: "test counter unavailable" }
+    }
+    fn delete(key: str) fails { discord.store.Error } { let _ = refuse(key)? }
+}
+
+priv fn refuse(text: str) -> bool fails { discord.store.Error } {
+    if text.contains("tok-en") || text.contains("fake.token") { trap_on_token(1, 0) }
+    if text.is_empty() { fail discord.store.Error { reason: "no key" } }
+    true
+}
+
+/// Ends the test. The client treats a failing store as an empty one, so a failure wouldn't do.
+priv fn trap_on_token(a: u64, b: u64) { let _ = a / b }
+
+test "a refused token stops everything, and an expired interaction doesn't" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let i = interaction()?
+        api.reply("PATCH /webhooks/2/tok-en/messages/@original", .Status { status: 401, json: r#"{"message":"Invalid Webhook Token","code":50027}"# })
+        let e = failure(try client.edit_response(i, "late"))
+        assert e.code() == .Some(50027) && !"$e".contains("tok-en")
+        api.reply("GET /users/@me", .Status { status: 401, json: r#"{"message":"401: Unauthorized","code":0}"# })
+        assert failure(try client.get_current_user()) == .Unauthorized
+        let before = api.sent().len()
+        assert failure(try client.get_current_user()) == .Unauthorized && api.sent().len() == before
+    }
+}
+
+priv fn interaction() -> discord.model.Interaction fails { std.json.Bad } {
+    discord.model.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","type":2,"token":"tok-en","user":{"id":"3","username":"u"},"data":{"id":"4","name":"ping"}}"#))?
+}
+
+test "answers to interactions" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let i = interaction()?
+        let .Some(m) = client.create_response(i, .Message(discord.model.MessageOptions { content: "Pong!", ephemeral: true }))? else { assert false; return }
+        assert m.content == "Pong!"
+        assert api.sent()[0].body == r#"{"type":4,"data":{"content":"Pong!","allowed_mentions":{"parse":["users"],"replied_user":true},"flags":64}}"#
+        assert client.create_response(i, .DeferredMessage { ephemeral: false })? is .None
+        assert client.create_response(i, .Suggestions([discord.model.Choice { name: "A", value: .Integer(1) }]))? is .None
+        assert api.sent()[2].body == r#"{"type":8,"data":{"choices":[{"name":"A","value":1}]}}"#
+        let form = discord.model.Modal.new("f", "Form").with_text_input("Why", discord.model.TextInput { custom_id: "why" })
+        assert client.create_response(i, .Modal(form))? is .None
+        assert api.sent()[3].body == r#"{"type":9,"data":{"custom_id":"f","title":"Form","components":[{"type":18,"component":{"type":4,"style":1,"custom_id":"why","required":true},"label":"Why"}]}}"#
+        let _ = client.create_followup(i, "more")?
+        assert api.sent()[4].route == "POST /webhooks/2/tok-en"
+        client.delete_response(i)?
+    }
+}
+
+test "an answer whose connection broke isn't an error if it got through" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let i = interaction()?
+        let used = discord.rest.FakeReply.Status { status: 400, json: r#"{"message":"Interaction has already been acknowledged.","code":40060}"# }
+        api.reply("POST /interactions/1/tok-en/callback", .Disconnect)
+        api.reply("POST /interactions/1/tok-en/callback", used)
+        api.reply("GET /webhooks/2/tok-en/messages/@original", .Json(r#"{"id":"9","channel_id":"7","author":{"id":"1"},"content":"Pong!"}"#))
+        let .Some(m) = client.create_response(i, .Message(discord.model.MessageOptions { content: "Pong!" }))? else { assert false; return }
+        assert m.id.get() == 9
+        api.reply("POST /interactions/1/tok-en/callback", used)
+        assert failure(try client.create_response(i, .DeferredUpdate)).code() == .Some(40060)
+    }
+}
+
+test "errors say what Discord said" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /channels/7/messages", .Status { status: 400, json: r#"{"code":50035,"message":"Invalid Form Body","errors":{"content":{"_errors":[{"code":"BASE_TYPE_MAX_LENGTH"}]}}}"# })
+        let e = failure(try client.create_message(discord.model.ChannelId.new(CHANNEL), "x"))
+        assert "$e" == r#"POST /channels/7/messages failed: Invalid Form Body (status 400, code 50035): {"content":{"_errors":[{"code":"BASE_TYPE_MAX_LENGTH"}]}}"#
+        api.reply("GET /channels/7", .Status { status: 403, json: r#"{"code":50013,"message":"Missing Permissions"}"# })
+        assert failure(try client.get_channel(discord.model.ChannelId.new(CHANNEL))).is_missing_permissions()
+        api.reply("GET /channels/7", .Status { status: 400, json: "<html>" })
+        assert "${failure(try client.get_channel(discord.model.ChannelId.new(CHANNEL)))}" == "GET /channels/7 failed: Discord gave no reason (status 400)"
+        for bad in ["", "null", "[]", "{", "[".repeat(100_000)] {
+            api.reply("GET /channels/7", .Json(bad.clone()))
+            assert failure(try client.get_channel(discord.model.ChannelId.new(CHANNEL))) is .Decode { .. }
+        }
+        assert failure(try client.get_user(discord.model.UserId.new(8))).is_not_found()
+    }
+}
+
+test "tokens: bad ones are refused without being repeated" {
+    for bad in ["", "secret", "Bot MQ.a.b", "MQ.sec ret.x", "MQ.secret", "!!.secret.x", "MQ.secret.x.y", "bm90YW51bWJlcg.secret.x", "MQ.sec\nret.x"] {
+        let e = failure(try discord.model.bot_id_of(std.Redacted.new(bad.clone())))
+        assert e is .Config(_) && !"$e".contains("secret")
+    }
+    assert discord.model.bot_id_of(std.Redacted.new("MTc1OTI4ODQ3Mjk5MTE3MDYz.a-b.c_d"))?.get() == 175928847299117063
+}
+
+test "paths for other requests are checked" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        for bad in ["users/1", "/users/../x", "/a b", "/a\r\nX: y", "/é", "/a#b"] { assert failure(try client.request(.Get, bad)) is .Config(_) }
+        api.reply("GET /guilds/1/invites", .Json("[]"))
+        assert client.request(.Get, "/guilds/1/invites?x=1")? == "[]"
+    }
+}
+
+test "the real request: the token goes in one header, and never into an error" {
+    let token = std.Redacted.new("MQ.very-secret.x")
+    let refused = http.ClientStubConfig.empty()
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(move refused), discord.store.Memory } {
+        let client = discord.rest.Client.new(token, discord.rest.Config { max_retries: 0 })?
+        defer client.close()
+        let e = failure(try client.get_current_user())
+        assert !"$e".contains("very-secret")
+        http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"1","username":"me"}"#)
+        assert client.get_current_user()?.username == "me"
+        http.ClientStubCtrl.on_post("/api/v10/channels/7/messages", 200, r#"{"id":"2","channel_id":"7","author":{"id":"1"}}"#)
+        let m = client.create_message(discord.model.ChannelId.new(CHANNEL), discord.model.MessageOptions { files: [discord.model.File.new("a.txt", [65])] })?
+        assert m.id.get() == 2
+        let requests = http.ClientStubCtrl.requests()
+        let upload = requests[2].clone()
+        assert upload.url == "https://discord.com/api/v10/channels/7/messages" && upload.headers.get("authorization") == .Some("Bot MQ.very-secret.x")
+        let .Some(agent) = upload.headers.get("user-agent") else { assert false; return }
+        let .Some(kind) = upload.headers.get("content-type") else { assert false; return }
+        assert agent.starts_with("DiscordBot (https://") && kind.starts_with("multipart/form-data; boundary=blood-")
+    }
+}
+
+test "callback respects retry_after" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let i = discord.model.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","token":"t","type":2,"user":{"id":"3"},"data":{"id":"7","name":"ping"}}"#))?
+        api.reply("POST /interactions/1/t/callback", .TooManyRequests { retry_after_ms: 1500, global: false })
+        let start = std.sys.Clock.now()
+        let _ = c.create_response(i, .DeferredMessage { ephemeral: false })?
+        assert api.sent().len() == 2
+        assert std.sys.Clock.now() - start >= 1_500_000_000
+    }
+}
+
+test "the second client shares a depleted route before a 429" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let a = api.client()?
+        defer a.close()
+        let b = api.client()?
+        defer b.close()
+        api.reply("GET /users/5", .Limited { json: r#"{"id":"5"}"#, bucket: "u", limit: 1, remaining: 0, reset_after_ms: 2000 })
+        api.reply("GET /users/6", .Json(r#"{"id":"6"}"#))
+        let start = std.sys.Clock.now()
+        let _ = a.get_user(discord.model.UserId.new(5))?
+        let _ = b.get_user(discord.model.UserId.new(6))?
+        assert std.sys.Clock.now() - start >= 2_000_000_000
+    }
+}
+
+test "HTTP 408 on a non-repeatable creation is ambiguous" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        api.reply("POST /guilds/1/channels", .Status { status: 408, json: "{}" })
+        let .Err(e) = try c.request(.Post, "/guilds/1/channels", "{}") else { assert false; return }
+        assert e.is_outcome_unknown()
+    }
+}
+
+test "late retries are refused and a strict fake rejects double acknowledgments" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new(true)
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let i = interaction()?
+        api.reply("POST /interactions/1/tok-en/callback", .TooManyRequests { retry_after_ms: 3000, global: false })
+        let response = discord.rest.Response.DeferredMessage { ephemeral: false }
+        assert failure(try c.create_response(i, response)) is .RateLimited { .. }
+        assert api.sent().len() == 1
+        let _ = c.create_response(i, response)?
+        assert failure(try c.create_response(i, response)).code() == .Some(40060)
+    }
+}
+
+test "a broken shared counter still leaves a local request and invalid-request limit" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), Watched } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client(discord.rest.Config { requests_per_second: 1, max_wait_ms: 0, max_invalid_requests: 2 })?
+        defer c.close()
+        for _ in 0..2 { api.reply("GET /users/5", .Status { status: 403, json: "{}" }) }
+        let user = discord.model.UserId.new(5)
+        assert failure(try c.get_user(user)) is .Api(_)
+        assert failure(try c.get_user(user)) is .RateLimited { .. }
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        assert failure(try c.get_user(user)) is .Api(_)
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        assert failure(try c.get_user(user)) is .RateLimited { .. }
+        assert api.sent().len() == 2
+    }
+}
+
+test "the fake echoes file components with no invented upload metadata" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let m = c.create_message(discord.model.ChannelId.new(CHANNEL), discord.model.MessageOptions {
+            files: [discord.model.File.new("note.txt", [65])],
+            components: [.File { url: "attachment://note.txt", spoiler: true }],
+        })?
+        assert m.components[0] == discord.model.Component.File { url: "attachment://note.txt", spoiler: true }
+    }
+}

@@ -1,0 +1,622 @@
+/// Buttons, menus, layouts and the inputs of modals.
+namespace discord.model
+
+/// A part of a message or modal.
+///
+/// A message holds either text and embeds, with action rows under them, or a layout: text displays,
+/// sections, containers and the like. With a layout, `content` and `embeds` must stay empty.
+/// A modal holds labels, with one input each, and text displays.
+@derive(Eq, Show)
+pub enum Component {
+    /// Up to five buttons and overflow menus, or one menu.
+    ActionRow(Vec<Component>),
+    Button(Button),
+    StringSelect(StringSelect),
+    /// A menu that Discord fills with users, roles or channels.
+    EntitySelect(EntitySelect),
+    /// A button that opens a small menu of actions.
+    OverflowMenu(Vec<MenuGroup>),
+
+    /// Layout: text with Discord's formatting. A layout can have 4000 characters in all.
+    TextDisplay(str),
+    /// Layout: one to three texts, with a button, thumbnail or overflow menu next to them.
+    Section { texts: Vec<str>, accessory: Component },
+    /// A small picture next to a section.
+    Thumbnail(MediaItem),
+    /// Layout: one to ten pictures or videos.
+    MediaGallery(Vec<MediaItem>),
+    /// Layout: a file that is sent with the message, as `attachment://name`.
+    /// Received files may include the file `name` and its `size` in bytes.
+    File { url: str, spoiler: bool = false, name: Option<str> = .None, size: Option<u64> = .None, metadata: MediaMetadata = MediaMetadata {} },
+    /// Layout: space, with a line unless `divider` is false.
+    Separator { divider: bool = true, large: bool = false },
+    /// Layout: a frame around other parts, with a stripe in `accent_color`.
+    Container { components: Vec<Component>, accent_color: Option<u64> = .None, spoiler: bool = false },
+    /// Layout: parts that people can open and close.
+    Collapsible(Vec<CollapsibleItem>),
+
+    /// In modals: a name for the input inside.
+    Label { label: str, description: Option<str> = .None, component: Component },
+    TextInput(TextInput),
+    FileUpload(FileUpload),
+    /// In modals: exactly one of two to ten options.
+    RadioGroup(OptionGroup),
+    /// In modals: any of one to ten options.
+    CheckboxGroup(OptionGroup),
+    Checkbox { custom_id: str, selected: bool = false },
+    /// In modals: a color, as a number.
+    ColorPicker { custom_id: str, selected: Option<u64> = .None, required: bool = true },
+
+    /// One this version doesn't know, as JSON. It can be sent too.
+    Other { kind: u64, json: str },
+}
+
+/// A picture or video. `url` is `https://..`, or `attachment://name` for a file sent with the message.
+@derive(Eq, Show)
+pub struct MediaItem {
+    pub url: str,
+    /// Alternative text for people who can't see it.
+    pub description: Option<str> = .None,
+    pub spoiler: bool = false,
+    /// Only for thumbnails: 0 large, 2 medium and 4 small. 1 and 3 are 0 and 2 without shrinking on
+    /// narrow screens.
+    pub size: u64 = 0,
+    /// Set by Discord on received media.
+    pub metadata: MediaMetadata = MediaMetadata {},
+}
+
+/// Details Discord supplies for a file, thumbnail or gallery item.
+@derive(Eq, Show, std.Json)
+pub struct MediaMetadata {
+    @std.Json(omit_empty)
+    pub proxy_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub height: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub width: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub placeholder: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub placeholder_version: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub content_type: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub attachment_id: Option<AttachmentId> = .None,
+    /// A missing scan does not tell you whether the file is safe.
+    @std.Json(omit_empty)
+    pub content_scan_metadata: Option<ContentScanMetadata> = .None,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct ContentScanMetadata { pub flags: u64 }
+
+@derive(Eq, Show)
+pub struct CollapsibleItem {
+    pub label: str,
+    pub components: Vec<Component>,
+    pub description: Option<str> = .None,
+    /// Open from the start.
+    pub expanded: bool = false,
+}
+
+/// Actions in an [[Component.OverflowMenu]], with a header if `label` isn't empty.
+@derive(Eq, Show)
+pub struct MenuGroup { pub label: str = "", pub actions: Vec<MenuAction> }
+
+@derive(Eq, Show)
+pub struct MenuAction {
+    pub label: str,
+    /// Comes back in the interaction. Empty for links.
+    pub custom_id: str = "",
+    /// Opens a page instead.
+    pub url: str = "",
+    /// Shown as something that can't be undone.
+    pub danger: bool = false,
+    pub description: Option<str> = .None,
+    pub emoji: Option<Emoji> = .None,
+    pub disabled: bool = false,
+}
+
+/// Lets people upload files in a modal. The interaction has their ids, and `resolved` the files.
+@derive(Eq, Show)
+pub struct FileUpload {
+    pub custom_id: str,
+    pub min_values: u64 = 1,
+    /// At most ten.
+    pub max_values: u64 = 1,
+    pub required: bool = true,
+    /// `image`, `video`, `audio` or endings such as `.pdf`. Discord only looks at the name, so check
+    /// what is in the file.
+    pub file_types: Vec<str> = [],
+}
+
+@derive(Eq, Show)
+pub struct OptionGroup {
+    pub custom_id: str,
+    pub options: Vec<SelectOption>,
+    pub required: bool = true,
+    /// Only for checkboxes.
+    pub min_values: Option<u64> = .None,
+    pub max_values: Option<u64> = .None,
+}
+
+/// The look of a button.
+@derive(Copy, Eq, Show)
+pub enum ButtonStyle { Primary, Secondary, Success, Danger, Link, Premium, Other(u64) }
+
+/// A button. Make one with [[Button.new]] or [[Button.link]].
+@derive(Eq, Show)
+pub struct Button {
+    pub style: ButtonStyle,
+    pub label: str = "",
+    pub emoji: Option<Emoji> = .None,
+    /// Comes back in the interaction when someone clicks. Empty for links.
+    pub custom_id: str = "",
+    /// Where a link button leads.
+    pub url: str = "",
+    pub disabled: bool = false,
+    /// What a [[ButtonStyle.Premium]] button sells.
+    pub sku_id: Option<SkuId> = .None,
+}
+
+/// A button that sends your bot an interaction with `custom_id`, 1 to 100 characters.
+pub fn Button.new(style: ButtonStyle, custom_id: str, label: str) -> Button {
+    Button { style, custom_id: custom_id.clone(), label: label.clone() }
+}
+
+/// A button that opens a page. Your bot isn't told about clicks.
+pub fn Button.link(url: str, label: str) -> Button { Button { style: .Link, url: url.clone(), label: label.clone() } }
+
+/// A button that sells something. Discord writes the label.
+pub fn Button.premium(sku: SkuId) -> Button { Button { style: .Premium, sku_id: .Some(sku) } }
+
+/// An action row of up to five buttons.
+pub fn Component.buttons(list: Vec<Button>) -> Component { .ActionRow([Component.Button(b.clone()) for b in list]) }
+
+/// A menu with your own options.
+@derive(Eq, Show)
+pub struct StringSelect {
+    pub custom_id: str,
+    pub options: Vec<SelectOption>,
+    /// Shown until something is picked.
+    pub placeholder: str = "",
+    pub min_values: u64 = 1,
+    pub max_values: u64 = 1,
+    pub disabled: bool = false,
+    /// In modals: whether something must be picked.
+    pub required: bool = true,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SelectOption {
+    pub label: str,
+    /// What your bot receives.
+    pub value: str,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub emoji: Option<Emoji> = .None,
+    /// Picked from the start.
+    @std.Json(rename: "default")
+    pub selected: bool = false,
+}
+
+/// What an [[EntitySelect]] offers.
+@derive(Copy, Eq, Show)
+pub enum EntityKind { User, Role, Mentionable, Channel }
+
+@derive(Eq, Show)
+pub struct EntitySelect {
+    pub kind: EntityKind,
+    pub custom_id: str,
+    pub placeholder: str = "",
+    pub min_values: u64 = 1,
+    pub max_values: u64 = 1,
+    pub disabled: bool = false,
+    /// In modals: whether something must be picked.
+    pub required: bool = true,
+    /// Which kinds of channel to offer. Empty for all.
+    pub channel_types: Vec<ChannelType> = [],
+    /// What is picked from the start.
+    pub default_values: Vec<DefaultValue> = [],
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DefaultValue {
+    pub id: Snowflake,
+    /// `user`, `role` or `channel`.
+    @std.Json(rename: "type")
+    pub kind: str,
+}
+
+/// A box for text in a modal. Put it in a [[Component.Label]].
+@derive(Eq, Show)
+pub struct TextInput {
+    pub custom_id: str,
+    /// Several lines instead of one.
+    pub paragraph: bool = false,
+    pub placeholder: str = "",
+    /// Text that is there from the start.
+    pub value: str = "",
+    pub min_length: Option<u64> = .None,
+    pub max_length: Option<u64> = .None,
+    pub required: bool = true,
+}
+
+/// A form that opens over Discord, in answer to a command or a click.
+@derive(Eq, Show, std.Json)
+pub struct Modal {
+    pub custom_id: str,
+    pub title: str,
+    /// One to five labels and text displays.
+    pub components: Vec<Component>,
+}
+
+pub fn Modal.new(custom_id: str, title: str) -> Modal { Modal { custom_id: custom_id.clone(), title: title.clone(), components: [] } }
+
+/// Adds a text input with a label over it.
+pub fn Modal.with_text_input(move m: Modal, label: str, input: TextInput) -> Modal {
+    m.with_component(label, .TextInput(input.clone()))
+}
+
+/// Adds another input with a label over it.
+pub fn Modal.with_component(move m: Modal, label: str, input: Component) -> Modal {
+    m.components.push(.Label { label: label.clone(), component: input.clone() })
+    m
+}
+
+/// One JSON value, kept as text.
+@derive(std.Json)
+@std.Json(transparent)
+priv struct RawJson { @std.Json(raw: true) json: str }
+
+/// Every field that a known component may have.
+@derive(std.Json)
+priv struct WireComponent {
+    @std.Json(rename: "type", omit_empty)
+    kind: Option<u64> = .None,
+    @std.Json(omit_empty)
+    components: Vec<Component> = [],
+    @std.Json(omit_empty)
+    component: Option<Component> = .None,
+    @std.Json(omit_empty)
+    style: Option<u64> = .None,
+    @std.Json(omit_empty)
+    label: str = "",
+    @std.Json(omit_empty)
+    description: Option<str> = .None,
+    @std.Json(omit_empty)
+    emoji: Option<Emoji> = .None,
+    @std.Json(omit_empty)
+    custom_id: str = "",
+    @std.Json(omit_empty)
+    url: str = "",
+    @std.Json(omit_empty)
+    disabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    options: Vec<SelectOption> = [],
+    @std.Json(omit_empty)
+    placeholder: str = "",
+    @std.Json(omit_empty)
+    min_values: Option<u64> = .None,
+    @std.Json(omit_empty)
+    max_values: Option<u64> = .None,
+    @std.Json(omit_empty)
+    value: str = "",
+    @std.Json(omit_empty)
+    min_length: Option<u64> = .None,
+    @std.Json(omit_empty)
+    max_length: Option<u64> = .None,
+    @std.Json(omit_empty)
+    required: Option<bool> = .None,
+    @std.Json(omit_empty)
+    content: Option<str> = .None,
+    @std.Json(omit_empty)
+    accessory: Option<Component> = .None,
+    @std.Json(omit_empty)
+    media: Option<WireMedia> = .None,
+    @std.Json(omit_empty)
+    file: Option<WireMedia> = .None,
+    @std.Json(omit_empty)
+    name: Option<str> = .None,
+    @std.Json(omit_empty)
+    items: Vec<WireItem> = [],
+    @std.Json(omit_empty)
+    groups: Vec<WireGroup> = [],
+    @std.Json(omit_empty)
+    spoiler: Option<bool> = .None,
+    @std.Json(omit_empty)
+    size: Option<u64> = .None,
+    @std.Json(omit_empty)
+    divider: Option<bool> = .None,
+    @std.Json(omit_empty)
+    spacing: Option<u64> = .None,
+    @std.Json(omit_empty)
+    accent_color: Option<u64> = .None,
+    @std.Json(omit_empty)
+    file_types: Vec<str> = [],
+    @std.Json(rename: "default", omit_empty)
+    selected: Option<RawJson> = .None,
+    @std.Json(omit_empty)
+    sku_id: Option<SkuId> = .None,
+    @std.Json(omit_empty)
+    channel_types: Vec<ChannelType> = [],
+    @std.Json(omit_empty)
+    default_values: Vec<DefaultValue> = [],
+}
+
+@derive(std.Json)
+priv struct WireMedia {
+    url: str,
+    @std.Json(flatten)
+    metadata: MediaMetadata,
+}
+
+/// An item of a media gallery or of a collapsible.
+@derive(std.Json)
+priv struct WireItem {
+    @std.Json(omit_empty)
+    media: Option<WireMedia> = .None,
+    @std.Json(omit_empty)
+    description: Option<str> = .None,
+    @std.Json(omit_empty)
+    spoiler: Option<bool> = .None,
+    @std.Json(omit_empty)
+    label: str = "",
+    @std.Json(omit_empty)
+    expanded: Option<bool> = .None,
+    @std.Json(omit_empty)
+    components: Vec<Component> = [],
+}
+
+@derive(std.Json)
+priv struct WireGroup { @std.Json(omit_empty) label: str = "", components: Vec<WireAction> = [] }
+
+@derive(std.Json)
+priv struct WireAction {
+    @std.Json(rename: "type")
+    kind: u64 = 26,
+    style: u64 = 1,
+    label: str = "",
+    @std.Json(omit_empty)
+    custom_id: str = "",
+    @std.Json(omit_empty)
+    url: str = "",
+    @std.Json(omit_empty)
+    description: Option<str> = .None,
+    @std.Json(omit_empty)
+    emoji: Option<Emoji> = .None,
+    disabled: bool = false,
+}
+
+priv fn button_style_code(s: ButtonStyle) -> u64 {
+    match s { .Primary => 1, .Secondary => 2, .Success => 3, .Danger => 4, .Link => 5, .Premium => 6, .Other(n) => n }
+}
+
+priv fn button_style_of(n: u64) -> ButtonStyle {
+    match n { 1 => .Primary, 2 => .Secondary, 3 => .Success, 4 => .Danger, 5 => .Link, 6 => .Premium, _ => .Other(n) }
+}
+
+priv fn entity_code(k: EntityKind) -> u64 { match k { .User => 5, .Role => 6, .Mentionable => 7, .Channel => 8 } }
+
+priv fn wire_of(c: Component) -> WireComponent {
+    match c {
+        .ActionRow(inner) => WireComponent { kind: .Some(1), components: inner.clone() },
+        .Button(b) => WireComponent {
+            kind: .Some(2), style: .Some(button_style_code(b.style)), label: b.label.clone(), emoji: b.emoji.clone(),
+            custom_id: b.custom_id.clone(), url: b.url.clone(), disabled: .Some(b.disabled), sku_id: b.sku_id,
+        },
+        .StringSelect(s) => WireComponent {
+            kind: .Some(3), custom_id: s.custom_id.clone(), options: s.options.clone(), placeholder: s.placeholder.clone(),
+            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled), required: if s.required { .None } else { .Some(false) },
+        },
+        .EntitySelect(s) => WireComponent {
+            kind: .Some(entity_code(s.kind)), custom_id: s.custom_id.clone(), placeholder: s.placeholder.clone(),
+            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled), required: if s.required { .None } else { .Some(false) },
+            channel_types: s.channel_types.clone(), default_values: s.default_values.clone(),
+        },
+        .TextInput(t) => WireComponent {
+            kind: .Some(4), custom_id: t.custom_id.clone(), style: .Some(if t.paragraph { 2 } else { 1 }), placeholder: t.placeholder.clone(),
+            value: t.value.clone(), min_length: t.min_length, max_length: t.max_length, required: .Some(t.required),
+        },
+        .Label { label, description, component } => WireComponent {
+            kind: .Some(18), label: label.clone(), description: description.clone(), component: .Some(component.clone()),
+        },
+        .OverflowMenu(groups) => WireComponent { kind: .Some(25), groups: [wire_group(g) for g in groups] },
+        .TextDisplay(text) => WireComponent { kind: .Some(10), content: .Some(text.clone()) },
+        .Section { texts, accessory } => WireComponent {
+            kind: .Some(9), components: [Component.TextDisplay(t.clone()) for t in texts], accessory: .Some(accessory.clone()),
+        },
+        .Thumbnail(m) => WireComponent {
+            kind: .Some(11), media: .Some(WireMedia { url: m.url.clone(), metadata: m.metadata.clone() }), description: m.description.clone(), spoiler: .Some(m.spoiler), size: .Some(m.size),
+        },
+        .MediaGallery(items) => WireComponent {
+            kind: .Some(12),
+            items: [WireItem { media: .Some(WireMedia { url: m.url.clone(), metadata: m.metadata.clone() }), description: m.description.clone(), spoiler: .Some(m.spoiler) } for m in items],
+        },
+        .File { url, spoiler, name, size, metadata } => WireComponent {
+            kind: .Some(13), file: .Some(WireMedia { url: url.clone(), metadata: metadata.clone() }), spoiler: .Some(spoiler), name: name.clone(), size,
+        },
+        .Separator { divider, large } => WireComponent { kind: .Some(14), divider: .Some(divider), spacing: .Some(if large { 2 } else { 1 }) },
+        .Container { components, accent_color, spoiler } => WireComponent {
+            kind: .Some(17), components: components.clone(), accent_color, spoiler: .Some(spoiler),
+        },
+        .Collapsible(items) => WireComponent {
+            kind: .Some(24),
+            items: [WireItem { label: i.label.clone(), description: i.description.clone(), expanded: .Some(i.expanded), components: i.components.clone() } for i in items],
+        },
+        .FileUpload(f) => WireComponent {
+            kind: .Some(19), custom_id: f.custom_id.clone(), min_values: .Some(f.min_values), max_values: .Some(f.max_values), required: .Some(f.required),
+            file_types: f.file_types.clone(),
+        },
+        .RadioGroup(g) => WireComponent { kind: .Some(21), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required) },
+        .CheckboxGroup(g) => WireComponent {
+            kind: .Some(22), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required), min_values: g.min_values, max_values: g.max_values,
+        },
+        .Checkbox { custom_id, selected } => WireComponent { kind: .Some(23), custom_id: custom_id.clone(), selected: .Some(RawJson { json: "$selected" }) },
+        .ColorPicker { custom_id, selected, required } => {
+            let start: Option<RawJson> = match selected { .Some(n) => .Some(RawJson { json: "$n" }), .None => .None }
+            WireComponent { kind: .Some(28), custom_id: custom_id.clone(), required: .Some(required), selected: start }
+        },
+        .Other { kind, .. } => WireComponent { kind: .Some(kind) },
+    }
+}
+
+priv fn wire_group(g: MenuGroup) -> WireGroup {
+    let actions = [WireAction {
+        style: if !a.url.is_empty() { 3 } else if a.danger { 2 } else { 1 },
+        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), description: a.description.clone(), emoji: a.emoji.clone(), disabled: a.disabled,
+    } for a in g.actions]
+    WireGroup { label: g.label.clone(), components: actions }
+}
+
+priv fn group_of(w: WireGroup) -> MenuGroup {
+    let actions = [MenuAction {
+        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), danger: a.style == 2, description: a.description.clone(), emoji: a.emoji.clone(),
+        disabled: a.disabled,
+    } for a in w.components]
+    MenuGroup { label: w.label.clone(), actions }
+}
+
+priv fn media_of(m: Option<WireMedia>) -> WireMedia { m.clone() ?? WireMedia { url: "", metadata: MediaMetadata {} } }
+
+priv fn media_item(m: Option<WireMedia>, description: Option<str>, spoiler: Option<bool>, size: u64 = 0) -> MediaItem {
+    let media = media_of(m)
+    MediaItem { url: media.url, metadata: media.metadata, description: description.clone(), spoiler: spoiler ?? false, size }
+}
+
+priv fn option_group(w: WireComponent) -> OptionGroup {
+    OptionGroup { custom_id: w.custom_id.clone(), options: w.options.clone(), required: w.required ?? true, min_values: w.min_values, max_values: w.max_values }
+}
+
+/// The text of the text displays in a list.
+priv fn texts_of(list: Vec<Component>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in list { if c is .TextDisplay(t) { out.push(t.clone()) } }
+    out
+}
+
+/// True if Discord needs to be told that a message has a layout.
+priv fn has_layout(list: Vec<Component>) -> bool {
+    for c in list {
+        match c {
+            .ActionRow(inner) => if has_layout(inner) { return true },
+            .Button(_) | .StringSelect(_) | .EntitySelect(_) => (),
+            // The first kinds, up to 8, are from before layouts.
+            .Other { kind, .. } => if kind > 8 { return true },
+            _ => return true,
+        }
+    }
+    false
+}
+
+priv fn entity_select(kind: EntityKind, w: WireComponent) -> Component {
+    .EntitySelect(EntitySelect {
+        kind, custom_id: w.custom_id.clone(), placeholder: w.placeholder.clone(),
+        min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false, required: w.required ?? true,
+        channel_types: w.channel_types.clone(), default_values: w.default_values.clone(),
+    })
+}
+
+priv fn component_of(w: WireComponent, json: str) -> Component {
+    let kind = w.kind ?? 0
+    match kind {
+        1 => .ActionRow(w.components.clone()),
+        2 => .Button(Button {
+            style: button_style_of(w.style ?? 0), label: w.label.clone(), emoji: w.emoji.clone(),
+            custom_id: w.custom_id.clone(), url: w.url.clone(), disabled: w.disabled ?? false, sku_id: w.sku_id,
+        }),
+        3 => .StringSelect(StringSelect {
+            custom_id: w.custom_id.clone(), options: w.options.clone(), placeholder: w.placeholder.clone(),
+            min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false, required: w.required ?? true,
+        }),
+        4 => .TextInput(TextInput {
+            custom_id: w.custom_id.clone(), paragraph: w.style == .Some(2), placeholder: w.placeholder.clone(), value: w.value.clone(),
+            min_length: w.min_length, max_length: w.max_length, required: w.required ?? true,
+        }),
+        5 => entity_select(.User, w),
+        6 => entity_select(.Role, w),
+        7 => entity_select(.Mentionable, w),
+        8 => entity_select(.Channel, w),
+        18 => match w.component {
+            .Some(inner) => .Label { label: w.label.clone(), description: w.description.clone(), component: inner.clone() },
+            .None => .Other { kind, json: json.clone() },
+        },
+        9 => match w.accessory {
+            .Some(a) => .Section { texts: texts_of(w.components), accessory: a.clone() },
+            .None => .Other { kind, json: json.clone() },
+        },
+        10 => .TextDisplay(w.content.clone() ?? ""),
+        11 => .Thumbnail(media_item(w.media, w.description, w.spoiler, w.size ?? 0)),
+        12 => .MediaGallery([media_item(i.media, i.description, i.spoiler) for i in w.items]),
+        13 => {
+            let file = media_of(w.file)
+            .File { url: file.url, metadata: file.metadata, spoiler: w.spoiler ?? false, name: w.name.clone(), size: w.size }
+        },
+        14 => .Separator { divider: w.divider ?? true, large: w.spacing == .Some(2) },
+        17 => .Container { components: w.components.clone(), accent_color: w.accent_color, spoiler: w.spoiler ?? false },
+        19 => .FileUpload(FileUpload {
+            custom_id: w.custom_id.clone(), min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, required: w.required ?? true, file_types: w.file_types.clone(),
+        }),
+        21 => .RadioGroup(option_group(w)),
+        22 => .CheckboxGroup(option_group(w)),
+        23 => .Checkbox { custom_id: w.custom_id.clone(), selected: if w.selected is .Some(raw) { raw.json == "true" } else { false } },
+        24 => .Collapsible([CollapsibleItem {
+            label: i.label.clone(), components: i.components.clone(), description: i.description.clone(), expanded: i.expanded ?? false,
+        } for i in w.items]),
+        25 => .OverflowMenu([group_of(g) for g in w.groups]),
+        28 => {
+            let start: Option<u64> = if w.selected is .Some(raw) { (try std.json.decode<u64>(raw.json)).ok() } else { .None }
+            .ColorPicker { custom_id: w.custom_id.clone(), selected: start, required: w.required ?? true }
+        },
+        _ => .Other { kind, json: json.clone() },
+    }
+}
+
+impl std.Json for Component {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Other { json, .. } => RawJson { json: json.clone() }.to_json(mut out, mut at),
+            _ => wire_of(x).to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        // Read as text first: a new kind of component may use these names for other things.
+        let raw: RawJson = std.Json.from_json_at(bytes, mut at, depth)?
+        let head: WireKind = std.json.decode(raw.json)?
+        if !is_known_component(head.kind) { return .Other { kind: head.kind, json: raw.json } }
+        // One odd button shouldn't cost the bot the whole message.
+        let wire = std.json.decode<WireComponent>(raw.json) catch { std.json.Bad { .. } => return .Other { kind: head.kind, json: raw.json } }
+        component_of(wire, raw.json)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a component", found: .Missing } }
+}
+
+@derive(Copy, std.Json)
+priv struct WireKind { @std.Json(rename: "type") kind: u64 }
+
+priv fn is_known_component(kind: u64) -> bool {
+    match kind { 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19 | 21 | 22 | 23 | 24 | 25 | 28 => true, _ => false }
+}
+
+// Only the URL of an unfurled media item is writable. Preserve the caller's original message.
+priv fn outgoing_media(m: MediaItem) -> MediaItem {
+    MediaItem { url: m.url.clone(), description: m.description.clone(), spoiler: m.spoiler, size: m.size }
+}
+
+priv fn outgoing_component(c: Component) -> Component {
+    match c {
+        .File { url, spoiler, .. } => .File { url: url.clone(), spoiler },
+        .Thumbnail(m) => .Thumbnail(outgoing_media(m)),
+        .MediaGallery(items) => .MediaGallery([outgoing_media(m) for m in items]),
+        .Section { texts, accessory } => .Section { texts: texts.clone(), accessory: outgoing_component(accessory) },
+        .Container { components, accent_color, spoiler } => .Container { components: [outgoing_component(x) for x in components], accent_color, spoiler },
+        .Collapsible(items) => .Collapsible([CollapsibleItem {
+            label: i.label.clone(), description: i.description.clone(), expanded: i.expanded, components: [outgoing_component(x) for x in i.components],
+        } for i in items]),
+        _ => c.clone(),
+    }
+}
