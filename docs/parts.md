@@ -1,25 +1,12 @@
 ---
-title: The parts
+title: Individual packages
 description: "Use only the Discord HTTP API or only the gateway from Blood, without the full client."
 nav_order: 8
 ---
 
-# The parts
+# Using individual packages
 
-## Find a familiar operation
-
-| Task | [discord.js](https://discord.js.org/docs/packages/discord.js/main) | [Discordeno](https://discordeno.js.org/) | [Twilight](https://twilight.rs/) | Blood |
-|---|---|---|---|---|
-| Start a bot | `Client.login` | [`bot.start()`](https://discordeno.js.org/docs/examples/node) | `Shard` | `client.run` |
-| Consume interactions | `interactionCreate` | `interactionCreate` | `Event::InteractionCreate` | `.InteractionCreate(i)` |
-| Send the first answer | `interaction.reply` | [`interaction.respond`](https://discordeno.js.org/docs/examples/reactionroles) | `create_response` | `client.reply(i, text)?` |
-| Register one guild command | guild command manager | REST helpers | interaction client | `client.rest().create_guild_command(..)?` |
-| Limit cached data | cache settings | desired properties | cache configuration | `ClientOptions.cache` and `ignore_events` |
-| Consume events directly | shard events | gateway | [`next_event`](https://docs.rs/twilight-gateway/latest/twilight_gateway/struct.Shard.html) | `client.connect()` and `client.next_event()` |
-
-These are conceptual matches. In Blood the bot owns the client and closes it with `defer client.close()`. Match event variants, use typed IDs and declare `needs { discord.Io }`. Register commands independently of startup. See [commands](commands.html) for replacement semantics.
-
-The client is made of packages that also work alone. Install one with its folder as `path`, and let `blood pkg add` print the grants:
+For a script that only sends messages, install `discord.rest`. Use the package folder as `--path` and review the grants that `blood pkg add` prints.
 
 ```sh
 blood pkg add github:infinitytmbots/discord.blood@v0.1.0 --path rest --name discord.rest
@@ -27,7 +14,7 @@ blood pkg add github:infinitytmbots/discord.blood@v0.1.0 --path rest --name disc
 
 ## Only the HTTP API
 
-For scripts and web servers that act as a bot but don't listen.
+This function posts a message without opening a gateway connection.
 
 ```rust
 fn post(token: std.Redacted<str>, channel: discord.model.ChannelId) needs { discord.rest.Io } fails { discord.model.Error } {
@@ -39,7 +26,7 @@ fn post(token: std.Redacted<str>, channel: discord.model.ChannelId) needs { disc
 
 `provide { discord.rest.Live }` in `main`.
 
-For a call without a method, use `request`. It has the same rate limits and errors:
+For a JSON route without a typed method, `request` uses the same rate limits and errors.
 
 ```rust
 fn lobby(api: discord.rest.Client, id: discord.model.Snowflake) -> str needs { discord.rest.Io } fails { discord.model.Error } {
@@ -53,7 +40,7 @@ For [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), generate a f
 
 ## Only the gateway
 
-One shard, and a loop that asks for the next event. Heartbeats go out inside `next_event`, so keep calling it.
+With a single shard, keep calling `next_event` even when the channel is quiet. That call also sends heartbeats.
 
 ```rust
 fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.model.Error } {
@@ -67,3 +54,16 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
 ```
 
 `discord.rest.FakeApi` and `discord.gateway.FakeGateway` are the two halves of `discord.Fake`.
+
+## Find a familiar operation
+
+| Task | [discord.js](https://discord.js.org/docs/packages/discord.js/main) | [Discordeno](https://discordeno.js.org/) | [Twilight](https://twilight.rs/) | Blood |
+|---|---|---|---|---|
+| Start a bot | `Client.login` | [`bot.start()`](https://discordeno.js.org/docs/examples/node) | `Shard` | `client.run` |
+| Consume interactions | `interactionCreate` | `interactionCreate` | `Event::InteractionCreate` | `.InteractionCreate(i)` |
+| Send the first answer | `interaction.reply` | [`interaction.respond`](https://discordeno.js.org/docs/examples/reactionroles) | `create_response` | `client.reply(i, text)?` |
+| Register one guild command | guild command manager | REST helpers | interaction client | `client.rest().create_guild_command(..)?` |
+| Limit cached data | cache settings | desired properties | cache configuration | `ClientOptions.cache` and `ignore_events` |
+| Consume events directly | shard events | gateway | [`next_event`](https://docs.rs/twilight-gateway/latest/twilight_gateway/struct.Shard.html) | `client.connect()` and `client.next_event()` |
+
+These operations play similar roles across libraries. In Blood, the bot owns the client and closes it with `defer client.close()`. Register commands separately from startup. See [which commands registration replaces](commands.html).

@@ -1,6 +1,6 @@
 ---
 title: Security and limits
-description: "Security advice for Discord bots in Blood, and what the library does not do yet, such as voice and IPv6."
+description: "What the Discord client checks, which requests can notify users, and what has been tested against Discord."
 nav_order: 9
 ---
 
@@ -8,23 +8,40 @@ nav_order: 9
 
 ## Security
 
-- **Keep the token in a secret manager.** Pass it through the environment. Formatting an event prints its name. Raw payloads, application errors and test request records can contain credentials or personal data.
-- **It only goes to Discord**, or to a proxy that you set. Certificates are always checked, plain-text connections are refused unless you allow them for the proxy, and an address for resuming that isn't Discord's is ignored.
-- **Messages ping users only.** `@everyone` and roles in a text stay quiet unless you pass `allowed_mentions: .all()`, because the text may come from someone else.
-- **Coordinate logins.** Shards sharing a store reserve a start against Discord’s reported budget. A resume uses no new start.
-- **Coordinate outbound traffic.** Bots using the same public IP should share a store and `rest.egress` value. The default pause threshold is 9,000 invalid requests. Other applications, in-flight requests and store failures can affect that count.
-- **Check current permissions and role positions.** Command defaults can be overridden. Use `client.can_ban_member(i, target)?` before a member ban. Recheck sensitive actions with REST even when the cache has data.
-- **Verify HTTP requests.** Check the signature over the original bytes and the timestamp with `Verifier.verify_at`. Deduplicate interaction IDs before side effects.
-- **Redis must be private.** Whoever can write to it controls your bots. Whoever can read it sees what the cache has, and with workers everything that Discord sends.
+### Tokens and logs
 
-Please report vulnerabilities [privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+The example reads `DISCORD_TOKEN` from the environment. Keep it out of source control and shell history. Formatting an event prints its name, but raw payloads, application errors and test request records can contain credentials or personal data.
+
+The client sends the token to Discord or to your configured proxy. It checks certificates and ignores resume addresses outside Discord. Plain HTTP requires an explicit opt-in for a proxy.
+
+### Mentions and permissions
+
+By default, messages can notify users and the author of a message you reply to. Roles and `@everyone` stay quiet. Use `AllowedMentions.none()` when forwarding text that should never ping anyone. `AllowedMentions.all()` also enables role and everyone mentions.
+
+Server admins can override command defaults. The [ban handler](examples.html#commands-with-options) defers the reply and calls `client.can_ban_member(i, target)?` to check current permissions and role positions over REST. Only a confirmed Unknown Member response skips the target's role check.
+
+For [HTTP interactions](http-interactions.html), pass the signature, timestamp and original request bytes to `Verifier.verify_at` before parsing. Claim the interaction ID in a shared store before making changes so multiple replicas can recognize retries.
+
+### Shared state
+
+Shards sharing a store reserve a session start against Discord's reported budget. Resuming a session uses no new start. Bots on the same public IP should share a store and `rest.egress` value. The default pause threshold is 9,000 invalid requests. Other applications, in-flight requests and store failures can affect that count.
+
+Restrict Redis access to the bot and its workers. Readers can see cached data and any raw events published to the worker stream. Writers can change shared limits and inject events.
+
+[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
 ## Limits
 
-- **Live testing.** On Blood 0.0.20, the ping example connected to Discord, registered a server command and answered two `/ping` interactions. Session resume and recovery after a disconnect have only been tested with simulated connections.
-- **No voice.** The bot can't join voice channels, but it gets the events about them.
-- **IPv4 only.** Blood's `http` package refuses IPv6 addresses.
-- **Coverage is partial.** The Social SDK and Slack and GitHub webhook formats are examples of gaps. Use `client.rest().request(..)` for unwrapped JSON routes.
-- **The number of shards is fixed while the bot runs.** To change it, restart. Discord tells you with a refused login when there are too few.
-- **Validation is optional.** Call `command.validate()?`, `message_options.validate()?` or `component.validate()?` for common local checks. Discord still checks the complete payload.
-- Inside `client.run { .. }` Blood allows no other closure. Call a function of your own, as in the examples.
+| Test environment | Coverage |
+|---|---|
+| Discord, Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
+| Simulated gateway | Disconnect recovery and session resume have only been tested here. |
+| Redis 7 in CI | Store operations, event delivery and worker redelivery. Discord events in these tests are simulated. |
+
+### Connections and API coverage
+
+- The client receives voice state events but can't join voice channels. Blood's `http` package requires IPv4.
+- Restart the client to change the shard count. A process accepts [up to 200 shards](scaling.html#shards). Discord can reject a login with too few shards.
+- The Social SDK and the Slack and GitHub webhook formats are unsupported. Use `client.rest().request(..)` for JSON routes without a typed method.
+- `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
+- Blood disallows a nested closure inside `client.run { .. }`. Move that work into a function, as in the [starter](index.html#first-program).

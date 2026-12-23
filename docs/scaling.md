@@ -6,17 +6,13 @@ nav_order: 6
 
 # Scaling
 
-## Shards in simple words
+## Shards
 
-A bot in 10,000 servers gets a lot of events. Discord doesn't send them all through one connection. It splits the servers into groups, and wants one connection for each. Such a connection is a **shard**.
+Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
 
-- Which group a server is in follows from its id, so nobody has to keep a list.
-- Direct messages always go to shard 0.
-- Shards log in slowly, by default one every five seconds. Discord allows large bots more at once.
+`Shards.Auto` asks Discord for the recommended shard count at startup. The client starts a task for each shard and respects Discord's login concurrency limit. The shard count stays fixed until restart.
 
-The client takes care of all that. `Shards.Auto` asks Discord how many shards it recommends, and runs them in one process. Each has a task of its own, so they don't slow each other down.
-
-One process can run 200 shards, which is enough for 200,000 servers and more. Beyond that, use [several](#several-processes).
+The client rejects configurations above 200 shards per process. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
 
 ## Handle several events at once
 
@@ -39,7 +35,7 @@ fn work(client: discord.Client) needs { discord.Io, std.sys.Stdio } {
 }
 ```
 
-Eight events are then handled at the same time, so two messages of one channel can overtake each other.
+Up to eight handlers can run concurrently. Two messages from one channel can finish out of order.
 
 ## Several processes
 

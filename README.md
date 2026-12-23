@@ -1,28 +1,17 @@
 # discord
 
-Build Discord bots in [Blood](https://blood-lang.org/) with typed events, slash commands, automatic sharding and an offline test client.
+A Discord bot library for [Blood](https://blood-lang.org/). The [example bot](examples/ping/main.blood) replies to `/ping` with `Pong!` and ignores ordinary messages, including `!ping`.
 
-[Documentation](https://infinitytmbots.github.io/discord.blood/) · [Get started](#get-started) · [Examples](#examples) · [API reference](docs/reference/index.md) · [Changelog](CHANGELOG.md)
+[Documentation](https://infinitytmbots.github.io/discord.blood/) · [Start a new project](docs/index.md#start-a-separate-project) · [API reference](docs/reference/index.md)
 
 > [!WARNING]
-> **Not for production yet.** [Blood 0.0.20](https://blood-lang.org/) uses unaudited TLS and cryptography. Use a dedicated test bot. See [Limits](#limits).
+> **Not for production yet.** Blood 0.0.20 uses unaudited TLS and cryptography. Use a dedicated test bot.
+
+The [live test](docs/security-and-limits.md#limits) covered connecting to Discord, registering a command in one server and answering two `/ping` interactions. Tests for disconnects and session resume use a simulated gateway.
 
 ## Get started
 
-Create an app in the [Developer Portal](https://discord.com/developers/applications), copy the token from its **Bot** page into your secret manager. Under **Installation**, add the `bot` scope and open the link to invite it.
-
-From the repository root, set `DISCORD_TOKEN` and `DISCORD_GUILD_ID` in your environment. The included bot needs no privileged intents.
-
-```sh
-blood pkg lock
-blood test examples/ping
-blood run ping.main -- register
-blood run ping.main
-```
-
-Run `/ping` in the test server. The bot replies `Pong!`. The `register` step creates or updates only that server’s `/ping` command. On later starts, run just `blood run ping.main`.
-
-Here’s the [ping bot’s](examples/ping/main.blood) event handler. The [registration code](examples/ping/register.blood) runs separately.
+The handler checks the command type so a button or context menu item named `ping` won't trigger a reply.
 
 ```rust
 fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io } fails { discord.model.Error } {
@@ -32,39 +21,61 @@ fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io
 }
 ```
 
-Starting a new project? The [installation guide](docs/index.md#start-a-separate-project) includes the full `package.blood` and `main.blood`.
+From the repository root, run the [example tests](examples/ping/main_tests.blood) without a bot token.
+
+```sh
+blood pkg lock
+blood test examples/ping
+```
+
+### Run it in a test server
+
+1. Create an application in the [Developer Portal](https://discord.com/developers/applications). Under **Installation**, add the `bot` scope and use the install link to invite it. The example needs no privileged intents.
+2. Set `DISCORD_TOKEN` from the **Bot** page and `DISCORD_GUILD_ID` to the test server's ID in your environment.
+3. [Register the command](examples/ping/register.blood) once, then start the bot.
+
+```sh
+blood run ping.main -- register
+blood run ping.main
+```
+
+Try `/ping` in that server. Registration creates or updates just that server's `/ping` command. On subsequent starts, run only `blood run ping.main`.
 
 ## Examples
 
-- [Slash commands, buttons and deferred replies](docs/examples.md) · [Autocomplete and forms](docs/commands.md)
-- [Messages, embeds, attachments and webhooks](docs/messages.md)
-- [Test without Discord](docs/testing.md) · [Handle errors and retries](docs/errors.md)
-- [Sharding, Redis and workers](docs/scaling.md) · [HTTP interactions](docs/http-interactions.md)
-- [Coming from discord.js, Discordeno or Twilight](docs/parts.md) · [Combined reference for agents](docs/llms-full.txt)
+- [Read slash command options, handle a button or defer a reply](docs/examples.md)
+- [Add autocomplete and forms](docs/commands.md)
+- [Send embeds, attachments and webhooks](docs/messages.md)
+- [Test a handler offline](docs/testing.md) and [handle API errors](docs/errors.md)
+- [Split shards across processes or send events to Redis workers](docs/scaling.md)
 
 ## Packages
 
-Most bots only need `discord`. Each part can also be installed by itself, with its folder as `path`.
+Most bots only need `discord`. For a webhook sender or a single gateway connection, [install an individual package](docs/parts.md) using its folder as `path`.
 
-| Package | Folder | |
+| Package | Folder | Use it for |
 |---|---|---|
-| `discord` | `discord` | the client that most bots use |
-| `discord.model` | `model` | messages, embeds, commands, events and permissions, without I/O |
-| `discord.rest` | `rest` | the HTTP API: rate limits, retries, uploads |
-| `discord.gateway` | `gateway` | one shard at a time: login, heartbeats, resuming |
-| `discord.store` | `store` | what a bot remembers, in memory |
-| `discord.redis` | `redis` | the same in Redis, for several processes, and events for workers |
+| `discord` | `discord` | Running a bot, managing shards and replying to events |
+| `discord.model` | `model` | Parsing events and building messages without I/O |
+| `discord.rest` | `rest` | HTTP requests, rate limits, retries and uploads |
+| `discord.gateway` | `gateway` | One shard's login, heartbeats and session |
+| `discord.store` | `store` | In-memory cache and coordination between tasks |
+| `discord.redis` | `redis` | Sharing state and handing events to workers across processes |
 
 ## Security
 
-Keep tokens in a secret manager. Check permissions before moderation actions and verify signatures on HTTP interactions. [Report vulnerabilities privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+The [ban example](docs/examples.md#commands-with-options) calls `client.can_ban_member(i, id)?` to check the caller's and bot's current permissions and role positions. A server admin can override a command's default permissions.
+
+If you receive [interactions over HTTP](docs/http-interactions.md), call `Verifier.verify_at` on the original request bytes before parsing JSON. The example uses `Store.set_if_absent` to reject repeated command IDs. Share that store across replicas.
+
+[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
 ## Limits
 
-Voice connections and IPv6 are unsupported. For JSON routes without a typed method, use `client.rest().request(..)`. See [security and limits](docs/security-and-limits.md) for live test coverage and deployment guidance.
+The client receives voice state events but can't join voice channels. Connections require IPv4. For JSON routes without a typed method, use `client.rest().request(..)`.
 
-## Issues and license
+[CI](.github/workflows/ci.yml) runs the store and worker tests against Redis 7. The [offline client](docs/testing.md) records requests but can't tell you whether Discord will accept a payload or grant a permission.
 
-Bug reports and ideas are welcome in [issues](https://github.com/infinitytmbots/discord.blood/issues). This is an independent project, not made by the Blood team or Discord.
+[Security and limits](docs/security-and-limits.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 
-discord is [MIT licensed](LICENSE).
+Independent of Discord and the Blood team.

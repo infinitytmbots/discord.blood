@@ -6,7 +6,7 @@ nav_order: 5
 
 # Testing
 
-`discord.Fake` stands in for Discord. Give its client and an event to your code, then look at what was sent.
+Pass a `discord.Fake` client and a simulated event to your handler. Inspect `fake.sent()` to check the route, payload and number of requests. The fake does not check permissions or validate messages against Discord.
 
 ```rust
 test "ping" {
@@ -43,7 +43,7 @@ An answer is `.Json(text)`, `.Status { status, json }`, `.TooManyRequests { retr
 
 ## Run the whole bot
 
-`client.run` works too. `fake.gateway()` sends events and breaks connections:
+Use `fake.gateway()` to interrupt a simulated connection during `client.run`. This test checks that the client reports a resumed session.
 
 ```rust
 test "the bot survives a broken connection" {
@@ -66,5 +66,6 @@ test "the bot survives a broken connection" {
 
 `fail_with` also takes `.Close(code)`, `.GoSilent`, `.ForgetSession`, `.RefuseConnection` and `.AskToReconnect`.
 
-{: .warning }
-> The fake doesn't check permissions or whether Discord would accept a message. Try new kinds of messages in a real server once.
+## Testing against Discord
+
+Run the [ping example](index.html#run-the-included-bot) in a test server to check registration and replies with a real token. For a new payload, check the rendered message and who got notified. For moderation commands, try an account that lacks the required permission as well as one that has it. See [live test coverage](security-and-limits.html#limits).

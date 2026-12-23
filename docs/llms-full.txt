@@ -8,25 +8,30 @@ Source: https://infinitytmbots.github.io/discord.blood/
 
 # discord
 
-Run a Discord bot in [Blood](https://blood-lang.org) and give it a `/ping` command in one test server.
+The example bot answers `/ping` in a single test server. You can run its tests before creating a Discord application.
 
 > **Not for production yet.** [Blood 0.0.20](https://blood-lang.org/) uses unaudited TLS and cryptography. Use a dedicated test bot. See [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html).
-
-## Create a bot on Discord
-
-1. Create an app in the [Developer Portal](https://discord.com/developers/applications).
-2. On its **Bot** page, copy the token into your secret manager.
-3. Under **Installation**, add the `bot` scope, and open the link to invite the bot to your server.
 
 ## Install
 
 ### Run the included bot
 
-From the repository root, set `DISCORD_TOKEN` to your bot token and `DISCORD_GUILD_ID` to the ID of your test server. The example needs no privileged intents.
+Run the offline tests from the repository root. They check the reply and the registration route without a Discord token.
 
 ```sh
 blood pkg lock
 blood test examples/ping
+```
+
+#### Create a bot on Discord
+
+1. Create an app in the [Developer Portal](https://discord.com/developers/applications).
+2. Under **Installation**, add the `bot` scope and open the link to invite the bot to your server. The example needs no privileged intents.
+3. Set `DISCORD_TOKEN` in the environment using the token on the **Bot** page. Set `DISCORD_GUILD_ID` to the ID of your test server.
+
+Register the command, then start the bot.
+
+```sh
 blood run ping.main -- register
 blood run ping.main
 ```
@@ -35,7 +40,7 @@ Run `/ping` in the test server. The bot replies `Pong!`. The `register` step cre
 
 ### Start a separate project
 
-The standalone manifest below requires the public `v0.1.0` tag. Until it is published, use the checkout above.
+This manifest requires the `v0.1.0` tag. If the tag is unavailable, [run the example from a checkout](#run-the-included-bot).
 
 Put this in your `package.blood`, then run `blood pkg lock`. The `caps` and `grants` let the bot use the network.
 
@@ -63,6 +68,8 @@ Package {
 ```
 
 ## First program
+
+Save this as `main.blood` in the same directory as `package.blood`.
 
 ```rust
 namespace app
@@ -118,24 +125,16 @@ fn register_ping(client: discord.Client, guild: discord.model.GuildId) needs { d
 
 Set `DISCORD_TOKEN` in the environment and `DISCORD_GUILD_ID` to a test server ID. Run `blood run app.main -- register` once to create or update just `/ping` in that server. Start the bot with `blood run app.main`. Normal startup never modifies commands. Keep the token out of shell history and source control.
 
-## Four things to know
+## Handling other events
 
-- Functions that use the client declare `needs { discord.Io }`.
-- Data types live in `discord.model`. Inside a `match` you rarely need their names: write `.MessageCreate(m)`.
-- Without the right [intents](https://infinitytmbots.github.io/discord.blood/messages.html#intents), events or message texts don't arrive.
-- A client must be closed. Forgetting is a compile error, and `defer client.close()` takes care of it.
+Declare `needs { discord.Io }` in functions that use the client. Event types live in `discord.model`. To handle messages, match `.MessageCreate(m)` and enable the [intents](https://infinitytmbots.github.io/discord.blood/messages.html#intents) for the events and content you need. Keep `defer client.close()` in the code that owns the client.
 
-## Where next
-
-- [Messages](https://infinitytmbots.github.io/discord.blood/messages.html): send, reply, edit, react, embeds and files
-- [Commands](https://infinitytmbots.github.io/discord.blood/commands.html): slash commands, buttons, menus and modals
-- [Errors](https://infinitytmbots.github.io/discord.blood/errors.html)
-- [Testing](https://infinitytmbots.github.io/discord.blood/testing.html): test your bot without Discord
-- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): shards, many tasks, many processes, and the cache
-- [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): commands without a gateway connection
-- [The parts](https://infinitytmbots.github.io/discord.blood/parts.html): only the HTTP API, or only the gateway
-- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): read this before you deploy
-- [Reference](https://infinitytmbots.github.io/discord.blood/reference/): every public function and type
+- [Slash commands, buttons and forms](https://infinitytmbots.github.io/discord.blood/commands.html) and [worked examples](https://infinitytmbots.github.io/discord.blood/examples.html)
+- [Messages, embeds and files](https://infinitytmbots.github.io/discord.blood/messages.html)
+- [API errors](https://infinitytmbots.github.io/discord.blood/errors.html) and [testing without Discord](https://infinitytmbots.github.io/discord.blood/testing.html)
+- [Shards, workers and caching](https://infinitytmbots.github.io/discord.blood/scaling.html)
+- [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html)
+- [Using individual packages](https://infinitytmbots.github.io/discord.blood/parts.html) and [API reference](https://infinitytmbots.github.io/discord.blood/reference/)
 
 ---
 
@@ -429,7 +428,7 @@ Source: https://infinitytmbots.github.io/discord.blood/testing.html
 
 # Testing
 
-`discord.Fake` stands in for Discord. Give its client and an event to your code, then look at what was sent.
+Pass a `discord.Fake` client and a simulated event to your handler. Inspect `fake.sent()` to check the route, payload and number of requests. The fake does not check permissions or validate messages against Discord.
 
 ```rust
 test "ping" {
@@ -466,7 +465,7 @@ An answer is `.Json(text)`, `.Status { status, json }`, `.TooManyRequests { retr
 
 ## Run the whole bot
 
-`client.run` works too. `fake.gateway()` sends events and breaks connections:
+Use `fake.gateway()` to interrupt a simulated connection during `client.run`. This test checks that the client reports a resumed session.
 
 ```rust
 test "the bot survives a broken connection" {
@@ -489,7 +488,9 @@ test "the bot survives a broken connection" {
 
 `fail_with` also takes `.Close(code)`, `.GoSilent`, `.ForgetSession`, `.RefuseConnection` and `.AskToReconnect`.
 
-> The fake doesn't check permissions or whether Discord would accept a message. Try new kinds of messages in a real server once.
+## Testing against Discord
+
+Run the [ping example](https://infinitytmbots.github.io/discord.blood/index.html#run-the-included-bot) in a test server to check registration and replies with a real token. For a new payload, check the rendered message and who got notified. For moderation commands, try an account that lacks the required permission as well as one that has it. See [live test coverage](https://infinitytmbots.github.io/discord.blood/security-and-limits.html#limits).
 
 ---
 
@@ -497,17 +498,13 @@ Source: https://infinitytmbots.github.io/discord.blood/scaling.html
 
 # Scaling
 
-## Shards in simple words
+## Shards
 
-A bot in 10,000 servers gets a lot of events. Discord doesn't send them all through one connection. It splits the servers into groups, and wants one connection for each. Such a connection is a **shard**.
+Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
 
-- Which group a server is in follows from its id, so nobody has to keep a list.
-- Direct messages always go to shard 0.
-- Shards log in slowly, by default one every five seconds. Discord allows large bots more at once.
+`Shards.Auto` asks Discord for the recommended shard count at startup. The client starts a task for each shard and respects Discord's login concurrency limit. The shard count stays fixed until restart.
 
-The client takes care of all that. `Shards.Auto` asks Discord how many shards it recommends, and runs them in one process. Each has a task of its own, so they don't slow each other down.
-
-One process can run 200 shards, which is enough for 200,000 servers and more. Beyond that, use [several](#several-processes).
+The client rejects configurations above 200 shards per process. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
 
 ## Handle several events at once
 
@@ -530,7 +527,7 @@ fn work(client: discord.Client) needs { discord.Io, std.sys.Stdio } {
 }
 ```
 
-Eight events are then handled at the same time, so two messages of one channel can overtake each other.
+Up to eight handlers can run concurrently. Two messages from one channel can finish out of order.
 
 ## Several processes
 
@@ -691,22 +688,9 @@ Then set the address, such as `https://example.com/interactions`, as **Interacti
 
 Source: https://infinitytmbots.github.io/discord.blood/parts.html
 
-# The parts
+# Using individual packages
 
-## Find a familiar operation
-
-| Task | [discord.js](https://discord.js.org/docs/packages/discord.js/main) | [Discordeno](https://discordeno.js.org/) | [Twilight](https://twilight.rs/) | Blood |
-|---|---|---|---|---|
-| Start a bot | `Client.login` | [`bot.start()`](https://discordeno.js.org/docs/examples/node) | `Shard` | `client.run` |
-| Consume interactions | `interactionCreate` | `interactionCreate` | `Event::InteractionCreate` | `.InteractionCreate(i)` |
-| Send the first answer | `interaction.reply` | [`interaction.respond`](https://discordeno.js.org/docs/examples/reactionroles) | `create_response` | `client.reply(i, text)?` |
-| Register one guild command | guild command manager | REST helpers | interaction client | `client.rest().create_guild_command(..)?` |
-| Limit cached data | cache settings | desired properties | cache configuration | `ClientOptions.cache` and `ignore_events` |
-| Consume events directly | shard events | gateway | [`next_event`](https://docs.rs/twilight-gateway/latest/twilight_gateway/struct.Shard.html) | `client.connect()` and `client.next_event()` |
-
-These are conceptual matches. In Blood the bot owns the client and closes it with `defer client.close()`. Match event variants, use typed IDs and declare `needs { discord.Io }`. Register commands independently of startup. See [commands](https://infinitytmbots.github.io/discord.blood/commands.html) for replacement semantics.
-
-The client is made of packages that also work alone. Install one with its folder as `path`, and let `blood pkg add` print the grants:
+For a script that only sends messages, install `discord.rest`. Use the package folder as `--path` and review the grants that `blood pkg add` prints.
 
 ```sh
 blood pkg add github:infinitytmbots/discord.blood@v0.1.0 --path rest --name discord.rest
@@ -714,7 +698,7 @@ blood pkg add github:infinitytmbots/discord.blood@v0.1.0 --path rest --name disc
 
 ## Only the HTTP API
 
-For scripts and web servers that act as a bot but don't listen.
+This function posts a message without opening a gateway connection.
 
 ```rust
 fn post(token: std.Redacted<str>, channel: discord.model.ChannelId) needs { discord.rest.Io } fails { discord.model.Error } {
@@ -726,7 +710,7 @@ fn post(token: std.Redacted<str>, channel: discord.model.ChannelId) needs { disc
 
 `provide { discord.rest.Live }` in `main`.
 
-For a call without a method, use `request`. It has the same rate limits and errors:
+For a JSON route without a typed method, `request` uses the same rate limits and errors.
 
 ```rust
 fn lobby(api: discord.rest.Client, id: discord.model.Snowflake) -> str needs { discord.rest.Io } fails { discord.model.Error } {
@@ -740,7 +724,7 @@ For [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), generate a f
 
 ## Only the gateway
 
-One shard, and a loop that asks for the next event. Heartbeats go out inside `next_event`, so keep calling it.
+With a single shard, keep calling `next_event` even when the channel is quiet. That call also sends heartbeats.
 
 ```rust
 fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.model.Error } {
@@ -755,6 +739,19 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
 
 `discord.rest.FakeApi` and `discord.gateway.FakeGateway` are the two halves of `discord.Fake`.
 
+## Find a familiar operation
+
+| Task | [discord.js](https://discord.js.org/docs/packages/discord.js/main) | [Discordeno](https://discordeno.js.org/) | [Twilight](https://twilight.rs/) | Blood |
+|---|---|---|---|---|
+| Start a bot | `Client.login` | [`bot.start()`](https://discordeno.js.org/docs/examples/node) | `Shard` | `client.run` |
+| Consume interactions | `interactionCreate` | `interactionCreate` | `Event::InteractionCreate` | `.InteractionCreate(i)` |
+| Send the first answer | `interaction.reply` | [`interaction.respond`](https://discordeno.js.org/docs/examples/reactionroles) | `create_response` | `client.reply(i, text)?` |
+| Register one guild command | guild command manager | REST helpers | interaction client | `client.rest().create_guild_command(..)?` |
+| Limit cached data | cache settings | desired properties | cache configuration | `ClientOptions.cache` and `ignore_events` |
+| Consume events directly | shard events | gateway | [`next_event`](https://docs.rs/twilight-gateway/latest/twilight_gateway/struct.Shard.html) | `client.connect()` and `client.next_event()` |
+
+These operations play similar roles across libraries. In Blood, the bot owns the client and closes it with `defer client.close()`. Register commands separately from startup. See [which commands registration replaces](https://infinitytmbots.github.io/discord.blood/commands.html).
+
 ---
 
 Source: https://infinitytmbots.github.io/discord.blood/security-and-limits.html
@@ -763,26 +760,43 @@ Source: https://infinitytmbots.github.io/discord.blood/security-and-limits.html
 
 ## Security
 
-- **Keep the token in a secret manager.** Pass it through the environment. Formatting an event prints its name. Raw payloads, application errors and test request records can contain credentials or personal data.
-- **It only goes to Discord**, or to a proxy that you set. Certificates are always checked, plain-text connections are refused unless you allow them for the proxy, and an address for resuming that isn't Discord's is ignored.
-- **Messages ping users only.** `@everyone` and roles in a text stay quiet unless you pass `allowed_mentions: .all()`, because the text may come from someone else.
-- **Coordinate logins.** Shards sharing a store reserve a start against Discord’s reported budget. A resume uses no new start.
-- **Coordinate outbound traffic.** Bots using the same public IP should share a store and `rest.egress` value. The default pause threshold is 9,000 invalid requests. Other applications, in-flight requests and store failures can affect that count.
-- **Check current permissions and role positions.** Command defaults can be overridden. Use `client.can_ban_member(i, target)?` before a member ban. Recheck sensitive actions with REST even when the cache has data.
-- **Verify HTTP requests.** Check the signature over the original bytes and the timestamp with `Verifier.verify_at`. Deduplicate interaction IDs before side effects.
-- **Redis must be private.** Whoever can write to it controls your bots. Whoever can read it sees what the cache has, and with workers everything that Discord sends.
+### Tokens and logs
 
-Please report vulnerabilities [privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+The example reads `DISCORD_TOKEN` from the environment. Keep it out of source control and shell history. Formatting an event prints its name, but raw payloads, application errors and test request records can contain credentials or personal data.
+
+The client sends the token to Discord or to your configured proxy. It checks certificates and ignores resume addresses outside Discord. Plain HTTP requires an explicit opt-in for a proxy.
+
+### Mentions and permissions
+
+By default, messages can notify users and the author of a message you reply to. Roles and `@everyone` stay quiet. Use `AllowedMentions.none()` when forwarding text that should never ping anyone. `AllowedMentions.all()` also enables role and everyone mentions.
+
+Server admins can override command defaults. The [ban handler](https://infinitytmbots.github.io/discord.blood/examples.html#commands-with-options) defers the reply and calls `client.can_ban_member(i, target)?` to check current permissions and role positions over REST. Only a confirmed Unknown Member response skips the target's role check.
+
+For [HTTP interactions](https://infinitytmbots.github.io/discord.blood/http-interactions.html), pass the signature, timestamp and original request bytes to `Verifier.verify_at` before parsing. Claim the interaction ID in a shared store before making changes so multiple replicas can recognize retries.
+
+### Shared state
+
+Shards sharing a store reserve a session start against Discord's reported budget. Resuming a session uses no new start. Bots on the same public IP should share a store and `rest.egress` value. The default pause threshold is 9,000 invalid requests. Other applications, in-flight requests and store failures can affect that count.
+
+Restrict Redis access to the bot and its workers. Readers can see cached data and any raw events published to the worker stream. Writers can change shared limits and inject events.
+
+[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
 ## Limits
 
-- **Live testing.** On Blood 0.0.20, the ping example connected to Discord, registered a server command and answered two `/ping` interactions. Session resume and recovery after a disconnect have only been tested with simulated connections.
-- **No voice.** The bot can't join voice channels, but it gets the events about them.
-- **IPv4 only.** Blood's `http` package refuses IPv6 addresses.
-- **Coverage is partial.** The Social SDK and Slack and GitHub webhook formats are examples of gaps. Use `client.rest().request(..)` for unwrapped JSON routes.
-- **The number of shards is fixed while the bot runs.** To change it, restart. Discord tells you with a refused login when there are too few.
-- **Validation is optional.** Call `command.validate()?`, `message_options.validate()?` or `component.validate()?` for common local checks. Discord still checks the complete payload.
-- Inside `client.run { .. }` Blood allows no other closure. Call a function of your own, as in the examples.
+| Test environment | Coverage |
+|---|---|
+| Discord, Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
+| Simulated gateway | Disconnect recovery and session resume have only been tested here. |
+| Redis 7 in CI | Store operations, event delivery and worker redelivery. Discord events in these tests are simulated. |
+
+### Connections and API coverage
+
+- The client receives voice state events but can't join voice channels. Blood's `http` package requires IPv4.
+- Restart the client to change the shard count. A process accepts [up to 200 shards](https://infinitytmbots.github.io/discord.blood/scaling.html#shards). Discord can reject a login with too few shards.
+- The Social SDK and the Slack and GitHub webhook formats are unsupported. Use `client.rest().request(..)` for JSON routes without a typed method.
+- `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
+- Blood disallows a nested closure inside `client.run { .. }`. Move that work into a function, as in the [starter](https://infinitytmbots.github.io/discord.blood/index.html#first-program).
 
 ---
 

@@ -13,8 +13,8 @@ Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full
 - [Testing](https://infinitytmbots.github.io/discord.blood/testing.html): Test Discord bots in Blood without a network or a token: script answers with discord.Fake, break connections and check what was sent.
 - [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Run a large Discord bot in Blood: what shards are, how to handle many events at once, several processes with Redis, workers, and the cache.
 - [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a gateway connection, and check Discord's signatures.
-- [The parts](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
-- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): Security advice for Discord bots in Blood, and what the library does not do yet, such as voice and IPv6.
+- [Individual packages](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
+- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.
 - [Command examples](https://infinitytmbots.github.io/discord.blood/examples.html): Handle slash command options, check ban permissions, show private buttons and defer a reply.
 
 ## Reference

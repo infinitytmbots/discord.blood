@@ -7,26 +7,31 @@ permalink: /
 
 # discord
 
-Run a Discord bot in [Blood](https://blood-lang.org) and give it a `/ping` command in one test server.
+The example bot answers `/ping` in a single test server. You can run its tests before creating a Discord application.
 
 {: .warning }
 > **Not for production yet.** [Blood 0.0.20](https://blood-lang.org/) uses unaudited TLS and cryptography. Use a dedicated test bot. See [Security and limits](security-and-limits.html).
-
-## Create a bot on Discord
-
-1. Create an app in the [Developer Portal](https://discord.com/developers/applications).
-2. On its **Bot** page, copy the token into your secret manager.
-3. Under **Installation**, add the `bot` scope, and open the link to invite the bot to your server.
 
 ## Install
 
 ### Run the included bot
 
-From the repository root, set `DISCORD_TOKEN` to your bot token and `DISCORD_GUILD_ID` to the ID of your test server. The example needs no privileged intents.
+Run the offline tests from the repository root. They check the reply and the registration route without a Discord token.
 
 ```sh
 blood pkg lock
 blood test examples/ping
+```
+
+#### Create a bot on Discord
+
+1. Create an app in the [Developer Portal](https://discord.com/developers/applications).
+2. Under **Installation**, add the `bot` scope and open the link to invite the bot to your server. The example needs no privileged intents.
+3. Set `DISCORD_TOKEN` in the environment using the token on the **Bot** page. Set `DISCORD_GUILD_ID` to the ID of your test server.
+
+Register the command, then start the bot.
+
+```sh
 blood run ping.main -- register
 blood run ping.main
 ```
@@ -35,7 +40,7 @@ Run `/ping` in the test server. The bot replies `Pong!`. The `register` step cre
 
 ### Start a separate project
 
-The standalone manifest below requires the public `v0.1.0` tag. Until it is published, use the checkout above.
+This manifest requires the `v0.1.0` tag. If the tag is unavailable, [run the example from a checkout](#run-the-included-bot).
 
 Put this in your `package.blood`, then run `blood pkg lock`. The `caps` and `grants` let the bot use the network.
 
@@ -63,6 +68,8 @@ Package {
 ```
 
 ## First program
+
+Save this as `main.blood` in the same directory as `package.blood`.
 
 ```rust
 namespace app
@@ -118,21 +125,13 @@ fn register_ping(client: discord.Client, guild: discord.model.GuildId) needs { d
 
 Set `DISCORD_TOKEN` in the environment and `DISCORD_GUILD_ID` to a test server ID. Run `blood run app.main -- register` once to create or update just `/ping` in that server. Start the bot with `blood run app.main`. Normal startup never modifies commands. Keep the token out of shell history and source control.
 
-## Four things to know
+## Handling other events
 
-- Functions that use the client declare `needs { discord.Io }`.
-- Data types live in `discord.model`. Inside a `match` you rarely need their names: write `.MessageCreate(m)`.
-- Without the right [intents](messages.html#intents), events or message texts don't arrive.
-- A client must be closed. Forgetting is a compile error, and `defer client.close()` takes care of it.
+Declare `needs { discord.Io }` in functions that use the client. Event types live in `discord.model`. To handle messages, match `.MessageCreate(m)` and enable the [intents](messages.html#intents) for the events and content you need. Keep `defer client.close()` in the code that owns the client.
 
-## Where next
-
-- [Messages](messages.html): send, reply, edit, react, embeds and files
-- [Commands](commands.html): slash commands, buttons, menus and modals
-- [Errors](errors.html)
-- [Testing](testing.html): test your bot without Discord
-- [Scaling](scaling.html): shards, many tasks, many processes, and the cache
-- [Interactions over HTTP](http-interactions.html): commands without a gateway connection
-- [The parts](parts.html): only the HTTP API, or only the gateway
-- [Security and limits](security-and-limits.html): read this before you deploy
-- [Reference](reference/): every public function and type
+- [Slash commands, buttons and forms](commands.html) and [worked examples](examples.html)
+- [Messages, embeds and files](messages.html)
+- [API errors](errors.html) and [testing without Discord](testing.html)
+- [Shards, workers and caching](scaling.html)
+- [Interactions over HTTP](http-interactions.html)
+- [Using individual packages](parts.html) and [API reference](reference/)
