@@ -33,7 +33,7 @@ jobs:
       - run: blood test
       - run: blood test --release
       - run: blood test --guard
-      - name: Install it the way README.md says
+      - name: Install the standalone app from the guide
         run: bash .github/scripts/install.sh
       - name: Install from the public release tag
         if: github.ref_type == 'tag'

@@ -15,6 +15,7 @@ Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full
 - [Interactions over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a gateway connection, and check Discord's signatures.
 - [The parts](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
 - [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): Security advice for Discord bots in Blood, and what the library does not do yet, such as voice and IPv6.
+- [Command examples](https://infinitytmbots.github.io/discord.blood/examples.html): Handle slash command options, check ban permissions, show private buttons and defer a reply.
 
 ## Reference
 
