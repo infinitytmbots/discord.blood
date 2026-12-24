@@ -3,36 +3,60 @@ namespace discord
 
 /// Discord without the network: a real [[Client]] that is connected to a scripted server.
 ///
-/// Hand its client and an event to your own code, and look at what was sent:
+/// Commands are plain values, so a test can hand one to your function and look at the answer:
 ///
 /// ```blood
 /// let fake = discord.Fake.new()?
 /// defer fake.close()
-/// handle(fake.client(), fake.message("!ping"))
-/// assert fake.sent()[0].route == "POST /channels/100/messages"
+/// on_command(fake.context(), .Ping)?
+/// assert fake.reply().content == "Pong!"
 /// ```
 ///
+/// [[Fake.run]] types the command instead, and goes the whole way: reading the options, checking the
+/// rules, and telling the person about errors.
+///
 /// Rate limits, retries and reconnects run the same code as in production. `api` and `gateway` make
-/// things go wrong.
+/// things go wrong, and `sent` has every request.
 pub struct Fake {
     priv api: discord.rest.FakeApi,
     priv gateway: discord.gateway.FakeGateway,
     priv client: Client,
     priv last_id: std.sync.Atomic<u64>,
+    /// For [[Fake.context]], which borrows its event.
+    priv blank: Event,
+    priv permissions: std.sync.Atomic<u64>,
+    priv bot_permissions: std.sync.Atomic<u64>,
+    priv alone: std.sync.Atomic<bool>,
+}
+
+/// What the bot said, as far as tests look at it.
+@derive(Eq, Show, std.Json)
+pub struct Said {
+    pub content: str = "",
+    pub embeds: Vec<Embed> = [],
+    pub components: Vec<Component> = [],
+    /// Whether only the person sees it.
+    pub ephemeral: bool = false,
 }
 
 /// The user that a fake's messages and interactions come from.
 priv const PERSON: str = r#"{"id":"500","username":"ada","global_name":"Ada"}"#
 
-pub fn Fake.new(options: ClientOptions = ClientOptions {}, strict: bool = false) -> Fake fails { discord.model.Error } {
+/// Makes a fake. With `strict`, a second first answer to one interaction fails with code 40060, as on Discord.
+pub fn Fake.new(options: Options = Options {}, strict: bool = false) -> Fake fails { discord.Error } {
     let api = discord.rest.FakeApi.new(strict)
     errdefer api.close()
     let http_client = api.client(options.rest)?
     let gateway = discord.gateway.FakeGateway.new()
-    let client = assemble(std.Redacted.new("MQ.fake.token"), options, discord.model.UserId.new(1), move http_client, .Some(gateway.share()))
-    Fake { api, gateway, client, last_id: std.sync.Atomic.new(9000) }
+    let client = assemble(std.Redacted.new("MQ.fake.token"), options, discord.UserId.new(1), move http_client, .Some(gateway.share()))
+    let blank = Event.from_json("INTERACTION_CREATE", std.bytes.of_str(interaction_json(8999, 2, "{\"id\":\"1\",\"name\":\"\",\"type\":1}", 0, std.u64.MAX, false)))
+    Fake {
+        api, gateway, client, last_id: std.sync.Atomic.new(9000), blank,
+        permissions: std.sync.Atomic.new(0u64), bot_permissions: std.sync.Atomic.new(std.u64.MAX), alone: std.sync.Atomic.new(false),
+    }
 }
 
+/// Frees the fake. Write `defer fake.close()` right after making it.
 pub fn Fake.close(move f: Fake) {
     let Fake { api, gateway, client, .. } = move f
     client.close()
@@ -55,20 +79,240 @@ pub fn Fake.sent(f: Fake) -> Vec<discord.rest.SentRequest> { f.api.sent() }
 priv fn Fake.next_id(f: Fake) -> u64 { f.last_id.fetch_add(1, .Relaxed) }
 
 /// The event of a person writing `content` in channel 100 of server 200.
-pub fn Fake.message(f: Fake, content: str) -> discord.model.Event {
-    discord.model.Event.from_json("MESSAGE_CREATE", std.bytes.of_str("{\"id\":\"${f.next_id()}\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":$PERSON,\"content\":${std.json.encode(content)}}"))
+pub fn Fake.message(f: Fake, content: str) -> discord.Event {
+    discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str("{\"id\":\"${f.next_id()}\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":$PERSON,\"content\":${std.json.encode(content)}}"))
 }
 
 /// The event of that person using a slash command. `options` are as Discord sends them, such as
 /// `[{"name":"text","type":3,"value":"hi"}]`.
-pub fn Fake.command(f: Fake, name: str, options: str = "[]") -> discord.model.Event { f.interaction(2, "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$options}") }
+pub fn Fake.command(f: Fake, name: str, options: str = "[]") -> discord.Event { f.interaction(2, "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$options}") }
 
-/// The event of that person clicking a button, or picking `values` in a menu.
-pub fn Fake.click(f: Fake, custom_id: str, values: Vec<str> = []) -> discord.model.Event {
-    f.interaction(3, "{\"custom_id\":${std.json.encode(custom_id)},\"component_type\":2,\"values\":${std.json.encode(values)}}")
+/// The event of that person clicking a button, or picking `values` in a menu. The button is an enum with
+/// [[Components]], or an id.
+pub fn Fake.click<I: CustomId>(f: Fake, button: I, values: Vec<str> = []) -> Event {
+    f.interaction(3, "{\"custom_id\":${std.json.encode(I.custom_id(button))},\"component_type\":2,\"values\":${std.json.encode(values)}}")
 }
 
-priv fn Fake.interaction(f: Fake, kind: u64, data: str) -> discord.model.Event {
-    let id = f.next_id()
-    discord.model.Event.from_json("INTERACTION_CREATE", std.bytes.of_str("{\"id\":\"$id\",\"application_id\":\"1\",\"type\":$kind,\"token\":\"token-$id\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"member\":{\"user\":$PERSON,\"roles\":[],\"permissions\":\"0\"},\"data\":$data}"))
+/// The event of that person sending a form with these values. Files are left out.
+pub fn Fake.submit<M: IntoModal>(f: Fake, form: M) -> Event {
+    let m = M.into_modal(form)
+    let parts: Vec<str> = []
+    let users: Vec<str> = []
+    let roles: Vec<str> = []
+    let channels: Vec<str> = []
+    for c in m.components {
+        let .Label { component, .. } = c else { continue }
+        let (id, value) = match component {
+            .TextInput(t) => (t.custom_id.clone(), "\"value\":${std.json.encode(t.value)}"),
+            .Checkbox { custom_id, selected } => (custom_id.clone(), "\"value\":$selected"),
+            .StringSelect(s) => (s.custom_id.clone(), "\"values\":${std.json.encode([o.value.clone() for o in s.options if o.selected])}"),
+            .EntitySelect(e) => {
+                for d in e.default_values { match d.kind { "role" => roles.push("${d.id}"), "channel" => channels.push("${d.id}"), _ => users.push("${d.id}") } }
+                (e.custom_id.clone(), "\"values\":${std.json.encode(["${d.id}" for d in e.default_values])}")
+            },
+            _ => continue,
+        }
+        parts.push("{\"type\":18,\"component\":{\"custom_id\":${std.json.encode(id)},$value}}")
+    }
+    f.interaction(5, "{\"custom_id\":${std.json.encode(m.custom_id)},\"components\":[${std.text.join(parts, ",")}],\"resolved\":${resolved_json(users, roles, channels, [])}}")
+}
+
+/// Gives the person these permissions, and no others. They have none at first.
+pub fn Fake.allow(f: Fake, list: Vec<Permission>) { f.permissions.store(Permissions.of(list).bits, .Release) }
+
+/// Gives the bot these permissions, and no others. It has all at first.
+pub fn Fake.allow_bot(f: Fake, list: Vec<Permission>) { f.bot_permissions.store(Permissions.of(list).bits, .Release) }
+
+/// Moves the person into direct messages with the bot.
+pub fn Fake.leave_server(f: Fake) { f.alone.store(true, .Release) }
+
+priv fn Fake.interaction(f: Fake, kind: u64, data: str) -> Event {
+    let json = interaction_json(f.next_id(), kind, data, f.permissions.load(.Acquire), f.bot_permissions.load(.Acquire), f.alone.load(.Acquire))
+    Event.from_json("INTERACTION_CREATE", std.bytes.of_str(json))
+}
+
+priv fn interaction_json(id: u64, kind: u64, data: str, permissions: u64, bot_permissions: u64, alone: bool) -> str {
+    let who = if alone { "\"user\":$PERSON,\"context\":1" } else { "\"guild_id\":\"200\",\"context\":0,\"member\":{\"user\":$PERSON,\"roles\":[],\"permissions\":\"$permissions\"}" }
+    "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":$kind,\"token\":\"token-$id\",\"channel_id\":\"100\",\"locale\":\"en-US\",\"app_permissions\":\"$bot_permissions\",$who,\"data\":$data}"
+}
+
+/// A context to call your own function with, as if that person had used a command.
+pub fn Fake.context(f: Fake) -> Context from { f } { f.client.context(f.blank) }
+
+/// Lets the bot handle an event, as [[Client.handle]] does.
+pub fn Fake.handle<A: Events, E: Failure + std.Show>(f: Fake, event: Event, on: (Context, A) -> Result<(), E>) needs { Io } { f.client.handle(event, on) }
+
+/// Types a command and lets the bot handle it, from reading its options to telling the person about
+/// errors:
+///
+/// ```blood
+/// fake.allow([.BanMembers])
+/// fake.run("/ban who:@500 reason:spam") { ctx, command => try on_command(ctx, command) }?
+/// assert fake.reply().content == "Banned user500."
+/// ```
+///
+/// Users, roles, channels and files are given by an id, and exist. This fails if Discord wouldn't let the
+/// person send the command, or if [[run]] would refuse to start.
+pub fn Fake.run<A: Events, E: Failure + std.Show>(f: Fake, typed: str, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error } {
+    let data = typed_command(check_events<A>()?, typed)?
+    f.client.handle(f.interaction(2, data), on)
+}
+
+/// The event of that person typing in the last option of a command, for [[Autocomplete]].
+pub fn Fake.typing(f: Fake, typed: str) -> Event {
+    let words = typed.split(" ")
+    let path: Vec<str> = [w.clone() for w in words if !w.contains(":") && !w.is_empty()]
+    let last = words[words.len() - 1].split(":")
+    let value = if last.len() > 1 { last[1].clone() } else { "" }
+    let inner = "[{\"name\":${std.json.encode(last[0])},\"type\":3,\"value\":${std.json.encode(value)},\"focused\":true}]"
+    f.interaction(4, command_json(path, inner, "{}"))
+}
+
+/// What the bot said last, or an empty text if it said nothing.
+pub fn Fake.reply(f: Fake) -> Said {
+    let sent = f.api.sent()
+    for n in 0..sent.len() {
+        let body = message_in(sent[sent.len() - 1 - n]) ?? continue
+        let said = std.json.decode<Said>(body) catch { std.json.Bad { .. } => continue }
+        let flags = std.json.decode<OnlyFlags>(body) catch { std.json.Bad { .. } => OnlyFlags {} }
+        said.ephemeral = flags.flags & EPHEMERAL != 0
+        return said
+    }
+    Said {}
+}
+
+/// The form that the bot opened last.
+pub fn Fake.form(f: Fake) -> Option<Modal> {
+    let sent = f.api.sent()
+    for n in 0..sent.len() {
+        let answer = std.json.decode<FakeAnswer>(sent[sent.len() - 1 - n].body) catch { std.json.Bad { .. } => continue }
+        if answer.kind == 9 { return .Some(std.json.decode<Modal>(answer.data) catch { std.json.Bad { .. } => return .None }) }
+    }
+    .None
+}
+
+/// The names that the bot suggested last.
+pub fn Fake.suggestions(f: Fake) -> Vec<str> {
+    let sent = f.api.sent()
+    for n in 0..sent.len() {
+        let answer = std.json.decode<FakeAnswer>(sent[sent.len() - 1 - n].body) catch { std.json.Bad { .. } => continue }
+        if answer.kind == 8 {
+            let list = std.json.decode<OnlyChoices>(answer.data) catch { std.json.Bad { .. } => OnlyChoices {} }
+            return [c.name.clone() for c in list.choices]
+        }
+    }
+    []
+}
+
+@derive(Copy, std.Json)
+priv struct OnlyFlags { flags: u64 = 0 }
+
+@derive(std.Json)
+priv struct OnlyChoices { choices: Vec<Choice> = [] }
+
+@derive(std.Json)
+priv struct FakeAnswer { @std.Json(rename: "type") kind: u64 = 0, @std.Json(raw: true) data: str = "{}" }
+
+/// The message that a request sends or changes.
+priv fn message_in(r: discord.rest.SentRequest) -> Option<str> {
+    if r.route.starts_with("POST /interactions/") {
+        let answer = std.json.decode<FakeAnswer>(r.body) catch { std.json.Bad { .. } => return .None }
+        return if answer.kind == 4 || answer.kind == 7 { .Some(answer.data.clone()) } else { .None }
+    }
+    let is_message = r.route.starts_with("POST /webhooks/") || r.route.starts_with("PATCH /webhooks/") || (r.route.starts_with("POST /channels/") || r.route.starts_with("PATCH /channels/")) && r.route.contains("/messages")
+    if is_message { .Some(r.body.clone()) } else { .None }
+}
+
+// Typing commands.
+
+priv fn wont_send(why: str) -> Error { .Config("Discord wouldn't send this command: $why") }
+
+/// `path` is the command's name, and those of the group and subcommand.
+priv fn command_json(path: Vec<str>, options: str, resolved: str) -> str {
+    let inner = options.clone()
+    for n in 1..path.len() {
+        let at = path.len() - n
+        inner = "[{\"name\":${std.json.encode(path[at])},\"type\":${if n == 1 { "1" } else { "2" }},\"options\":$inner}]"
+    }
+    let name = if path.is_empty() { "" } else { path[0].replace("/", "") }
+    "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$inner,\"resolved\":$resolved}"
+}
+
+/// `/ban who:500 reason:he spams` as Discord would send it.
+priv fn typed_command(commands: Vec<Command>, typed: str) -> str fails { Error } {
+    if !typed.starts_with("/") { fail wont_send("it starts with a slash") }
+    let line = typed[1..].clone()
+    let words = line.split(" ")
+    let found: Option<Command> = for c in commands { if c.kind is .ChatInput && c.name == words[0] { break Option<Command>.Some(c.clone()) } } else { Option<Command>.None }
+    let command = found ?? fail wont_send("there is no `/${words[0]}`")
+    let path: Vec<str> = [command.name.clone()]
+    let options = command.options.clone()
+    let rest = line[command.name.len()..].trim()
+    while !options.is_empty() && options[0].kind is .SubCommand | .SubCommandGroup {
+        let word = rest.split(" ")[0].clone()
+        let inner: Option<CommandOption> = for o in options { if o.name == word { break Option<CommandOption>.Some(o.clone()) } } else { Option<CommandOption>.None }
+        let next = inner ?? fail wont_send("`/${std.text.join(path, " ")}` has no `$word`")
+        path.push(next.name.clone())
+        options = next.options.clone()
+        rest = rest[word.len()..].trim()
+    }
+    let given: Vec<str> = []
+    let users: Vec<str> = []
+    let roles: Vec<str> = []
+    let channels: Vec<str> = []
+    let files: Vec<str> = []
+    let names: Set<str> = Set.new()
+    while !rest.is_empty() {
+        let name = rest.split(":")[0].clone()
+        let option: Option<CommandOption> = for o in options { if o.name == name { break Option<CommandOption>.Some(o.clone()) } } else { Option<CommandOption>.None }
+        let o = option ?? fail wont_send("`/${std.text.join(path, " ")}` has no option `$name`")
+        rest = rest[std.num.min(name.len() + 1, rest.len())..].clone()
+        // The value ends where the next option starts, as in Discord's own box.
+        let end = rest.len()
+        for other in options { if (try rest.find(" ${other.name}:")) is .Ok(at) { end = std.num.min(end, at) } }
+        let value = rest[0..end].trim()
+        rest = rest[end..].trim()
+        let _ = names.insert(name.clone())
+        let id = [value[i..i + 1].clone() for i in 0..value.len() if is_digit(value.byte(i))]
+        let digits = std.text.join(id, "")
+        let json = match o.kind {
+            .String => std.json.encode(chosen_value(o, value)?),
+            .Integer => "${std.num.parse_i64(value) ?? fail wont_send("`$name` is a whole number")}",
+            .Number => "${std.num.parse_f64(value) ?? fail wont_send("`$name` is a number")}",
+            .Boolean => if value == "true" || value == "false" { value.clone() } else { fail wont_send("`$name` is true or false") },
+            kind => {
+                if digits.is_empty() { fail wont_send("`$name` needs an id, as in `$name:500`") }
+                match kind {
+                    .Role => roles.push(digits.clone()),
+                    .Channel => channels.push(digits.clone()),
+                    .Attachment => files.push(digits.clone()),
+                    .Mentionable if value.contains("&") => roles.push(digits.clone()),
+                    _ => users.push(digits.clone()),
+                }
+                "\"$digits\""
+            },
+        }
+        given.push("{\"name\":${std.json.encode(name)},\"type\":${option_type_code(o.kind)},\"value\":$json}")
+    }
+    for o in options { if o.required && !names.contains(o.name) { fail wont_send("`${o.name}` is missing") } }
+    command_json(path, "[${std.text.join(given, ",")}]", resolved_json(users, roles, channels, files))
+}
+
+/// People pick a choice by its name, and Discord sends its value.
+priv fn chosen_value(o: CommandOption, typed: str) -> str fails { Error } {
+    if o.choices.is_empty() { return typed.clone() }
+    for c in o.choices { if c.value is .String(v) && (c.name == typed || v == typed) { return v.clone() } }
+    fail wont_send("`$typed` isn't a choice of `${o.name}`")
+}
+
+/// Everything that is named by an id exists.
+priv fn resolved_json(users: Vec<str>, roles: Vec<str>, channels: Vec<str>, files: Vec<str>) -> str {
+    let list = [
+        "\"users\":{${std.text.join(["\"$id\":{\"id\":\"$id\",\"username\":\"user$id\"}" for id in users], ",")}}",
+        "\"members\":{${std.text.join(["\"$id\":{\"roles\":[],\"permissions\":\"0\"}" for id in users], ",")}}",
+        "\"roles\":{${std.text.join(["\"$id\":{\"id\":\"$id\",\"name\":\"role$id\"}" for id in roles], ",")}}",
+        "\"channels\":{${std.text.join(["\"$id\":{\"id\":\"$id\",\"type\":0,\"name\":\"channel$id\"}" for id in channels], ",")}}",
+        "\"attachments\":{${std.text.join(["\"$id\":{\"id\":\"$id\",\"filename\":\"file$id\",\"size\":1,\"url\":\"https://cdn.discordapp.com/$id\",\"proxy_url\":\"\"}" for id in files], ",")}}",
+    ]
+    "{${std.text.join([part.clone() for part in list], ",")}}"
 }

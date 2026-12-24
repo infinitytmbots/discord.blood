@@ -11,6 +11,8 @@ nav_order: 4
 
 # discord.gateway
 
+Guide: [The parts alone](../parts.html)
+
 Discord's gateway.
 
 - [`Shard`](#shard) is one connection that reports events, and repairs itself.
@@ -43,6 +45,8 @@ gateway.emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3",
 pub fn FakeGateway.new() -> FakeGateway
 ```
 
+Makes a fake gateway.
+
 <h3 id="fakegateway-share">FakeGateway.share</h3>
 
 ```rust
@@ -54,7 +58,7 @@ A second handle to the same fake.
 <h3 id="fakegateway-shard">FakeGateway.shard</h3>
 
 ```rust
-pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.model.Error }
+pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.Error }
 ```
 
 A shard that talks to this fake.
@@ -98,6 +102,8 @@ Every frame that shards sent, oldest first, as JSON.
 pub fn FakeGateway.close(move f: FakeGateway)
 ```
 
+Frees the fake.
+
 <h2 id="fault">Fault</h2>
 
 ```rust
@@ -114,6 +120,8 @@ pub enum Fault {
     RefuseConnection,
     /// Asks the shard to reconnect.
     AskToReconnect,
+    /// Refuses the next login with this code, such as 4014 for an intent that isn't turned on.
+    RefuseLogin(u64),
 }
 ```
 
@@ -154,9 +162,9 @@ pub struct Config {
     /// How many shards the bot has, over all processes.
     pub shards: u64 = 1,
     /// Which events to get.
-    pub intents: Vec<discord.model.Intent> = [],
+    pub intents: Vec<discord.Intent> = [],
     /// What to show next to the bot's name from the start.
-    pub presence: Option<discord.model.Presence> = .None,
+    pub presence: Option<discord.Presence> = .None,
     /// The `url` from `GET /gateway/bot`.
     pub url: str = GATEWAY_URL,
     /// How many shards may log in every five seconds, from `GET /gateway/bot`.
@@ -207,7 +215,7 @@ while true {
 <h3 id="shard-new">Shard.new</h3>
 
 ```rust
-pub fn Shard.new(token: std.Redacted<str>, config: Config) -> Shard fails { discord.model.Error }
+pub fn Shard.new(token: std.Redacted<str>, config: Config) -> Shard fails { discord.Error }
 ```
 
 Prepares a shard. It connects with the first call to [`Shard.next_event`](#shard-next-event).
@@ -215,7 +223,7 @@ Prepares a shard. It connects with the first call to [`Shard.next_event`](#shard
 <h3 id="shard-next-event">Shard.next_event</h3>
 
 ```rust
-pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.model.Event> needs { Io } fails { discord.model.Error }
+pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> needs { Io } fails { discord.Error }
 ```
 
 Waits for the next event, up to `wait_ms`. `.None` means nothing happened in that time.
@@ -236,7 +244,7 @@ the next event yet.
 <h3 id="shard-request-guild-members">Shard.request_guild_members</h3>
 
 ```rust
-pub fn Shard.request_guild_members(mut s: Shard, guild: discord.model.GuildId, request: MemberRequest = MemberRequest {}) fails { discord.model.Error }
+pub fn Shard.request_guild_members(mut s: Shard, guild: discord.GuildId, request: MemberRequest = MemberRequest {}) fails { discord.Error }
 ```
 
 Asks for members of a server. The answers are `Event.GuildMembersChunk`.
@@ -244,7 +252,7 @@ Asks for members of a server. The answers are `Event.GuildMembersChunk`.
 <h3 id="shard-request-soundboard-sounds">Shard.request_soundboard_sounds</h3>
 
 ```rust
-pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.model.GuildId>) fails { discord.model.Error }
+pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.GuildId>) fails { discord.Error }
 ```
 
 Asks for the soundboard sounds of servers. The answers are `Event.SoundboardSounds`.
@@ -252,7 +260,7 @@ Asks for the soundboard sounds of servers. The answers are `Event.SoundboardSoun
 <h3 id="shard-request-channel-info">Shard.request_channel_info</h3>
 
 ```rust
-pub fn Shard.request_channel_info(mut s: Shard, guild: discord.model.GuildId) fails { discord.model.Error }
+pub fn Shard.request_channel_info(mut s: Shard, guild: discord.GuildId) fails { discord.Error }
 ```
 
 Asks for the status of a server's voice channels, and since when they are in use. The answer is
@@ -261,7 +269,7 @@ Asks for the status of a server's voice channels, and since when they are in use
 <h3 id="shard-set-presence">Shard.set_presence</h3>
 
 ```rust
-pub fn Shard.set_presence(mut s: Shard, presence: discord.model.Presence) fails { discord.model.Error }
+pub fn Shard.set_presence(mut s: Shard, presence: discord.Presence) fails { discord.Error }
 ```
 
 Changes what people see next to the bot's name.
@@ -269,7 +277,7 @@ Changes what people see next to the bot's name.
 <h3 id="shard-send">Shard.send</h3>
 
 ```rust
-pub fn Shard.send(mut s: Shard, json: str) fails { discord.model.Error }
+pub fn Shard.send(mut s: Shard, json: str) fails { discord.Error }
 ```
 
 Queues a gateway command, as JSON. It goes out during [`Shard.next_event`](#shard-next-event), no faster than
@@ -325,7 +333,7 @@ pub struct MemberRequest {
     /// At most 100, unless `query` is empty.
     pub limit: u64 = 0,
     /// Up to 100 users, instead of `query`.
-    pub user_ids: Vec<discord.model.UserId> = [],
+    pub user_ids: Vec<discord.UserId> = [],
     /// Also asks for their status. Needs the `GuildPresences` intent.
     pub presences: bool = false,
     /// Comes back in the answers, to tell them apart. At most 32 bytes.
@@ -338,7 +346,7 @@ Which members to ask for.
 <h3 id="memberrequest-validate">MemberRequest.validate</h3>
 
 ```rust
-pub fn MemberRequest.validate(request: MemberRequest) fails { discord.model.Error }
+pub fn MemberRequest.validate(request: MemberRequest) fails { discord.Error }
 ```
 
 Check the request before enqueueing it on any shard.
@@ -346,7 +354,7 @@ Check the request before enqueueing it on any shard.
 <h2 id="guild-members-command">guild_members_command</h2>
 
 ```rust
-pub fn guild_members_command(guild: discord.model.GuildId, request: MemberRequest) -> str
+pub fn guild_members_command(guild: discord.GuildId, request: MemberRequest) -> str
 ```
 
 The JSON behind [`Shard.request_guild_members`](#shard-request-guild-members).
@@ -354,7 +362,7 @@ The JSON behind [`Shard.request_guild_members`](#shard-request-guild-members).
 <h2 id="soundboard-sounds-command">soundboard_sounds_command</h2>
 
 ```rust
-pub fn soundboard_sounds_command(guilds: Vec<discord.model.GuildId>) -> str
+pub fn soundboard_sounds_command(guilds: Vec<discord.GuildId>) -> str
 ```
 
 The JSON behind [`Shard.request_soundboard_sounds`](#shard-request-soundboard-sounds).
@@ -362,7 +370,7 @@ The JSON behind [`Shard.request_soundboard_sounds`](#shard-request-soundboard-so
 <h2 id="channel-info-command">channel_info_command</h2>
 
 ```rust
-pub fn channel_info_command(guild: discord.model.GuildId) -> str
+pub fn channel_info_command(guild: discord.GuildId) -> str
 ```
 
 The JSON behind [`Shard.request_channel_info`](#shard-request-channel-info).
@@ -370,7 +378,7 @@ The JSON behind [`Shard.request_channel_info`](#shard-request-channel-info).
 <h2 id="presence-command">presence_command</h2>
 
 ```rust
-pub fn presence_command(presence: discord.model.Presence) -> str
+pub fn presence_command(presence: discord.Presence) -> str
 ```
 
 The JSON behind [`Shard.set_presence`](#shard-set-presence).

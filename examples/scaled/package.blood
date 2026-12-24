@@ -1,0 +1,9 @@
+/// One bot in every form: in one process, over HTTP, and split into a gateway and workers.
+Package {
+    name: "scaled"
+    entry: "scaled.main"
+    deps: [
+        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "discord.redis", source: .Path { path: "../../redis" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

@@ -1,8 +1,0 @@
-/// A slash-only bot with a separate guild registration step.
-Package {
-    name: "ping"
-    entry: "ping.main"
-    deps: [
-        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-}

@@ -1,0 +1,25 @@
+namespace guide.subcommands
+
+@derive(discord.Commands)
+enum Slash {
+    /// Notes of this server
+    Note(Note),
+}
+
+@derive(discord.Commands)
+enum Note {
+    /// Shows a note
+    Show {
+        /// Its name
+        name: str,
+    },
+    /// Lists all notes
+    List,
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Note(.Show { name }) => ctx.reply("This is the note $name.")?,
+        .Note(.List) => ctx.reply("There are no notes yet.")?,
+    }
+}

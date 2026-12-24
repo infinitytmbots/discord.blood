@@ -1,0 +1,10 @@
+namespace scaled
+
+test "the bot answers, whatever brings it the command" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.run("/echo text:Hello") { ctx, command => try on_command(ctx, command) }?
+        assert fake.reply().content == "Hello"
+    }
+}

@@ -1,0 +1,89 @@
+/// Uses every bot of the guides once.
+namespace guide
+
+test "options" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/order drink:Hot chocolate count:2 note:with cream") { ctx, c => try guide.options.on_command(ctx, c) }?
+        assert f.reply().content == "2 x hot chocolate, with cream"
+        f.run("/note show name:rules") { ctx, c => try guide.subcommands.on_command(ctx, c) }?
+        assert f.reply().content == "This is the note rules."
+        f.handle(f.typing("/weather city:Ber")) { ctx, a => try guide.suggestions.on_action(ctx, a) }
+        assert f.suggestions() == ["Berlin", "Bern"]
+    }
+}
+
+test "replies" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options {}, true)?
+        defer f.close()
+        f.run("/profile who:5") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        assert f.reply().embeds[0].title == .Some("user5")
+        f.run("/secret") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        assert f.reply().ephemeral
+        f.run("/report") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        assert f.reply().content == "The report is ready."
+    }
+}
+
+test "buttons and menus" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.allow([.ManageRoles])
+        f.run("/give role:8 who:5") { ctx, a => try guide.buttons.on_action(ctx, a) }?
+        assert f.reply().content == "Give role8 to <@5>?"
+        f.handle(f.click(guide.buttons.Click.Give { role: discord.RoleId.new(8), who: discord.UserId.new(5) })) { ctx, a => try guide.buttons.on_action(ctx, a) }
+        assert f.reply().content == "<@5> has a new role." && [s.route.clone() for s in f.sent()].contains("PUT /guilds/200/members/5/roles/8")
+        f.run("/party place:the garden") { ctx, a => try guide.menus.on_action(ctx, a) }?
+        assert f.reply().components.len() == 2
+        f.handle(f.click(guide.menus.Pick.Snacks { picked: [] }, ["nuts", "cake"])) { ctx, a => try guide.menus.on_action(ctx, a) }
+        assert f.reply().content == "2 kinds of snacks."
+    }
+}
+
+test "forms" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/feedback topic:food") { ctx, a => try guide.forms.on_action(ctx, a) }?
+        assert f.form() is .Some(form) && form.title == "Your feedback"
+        f.handle(f.submit(guide.forms.Form.Feedback { topic: "food", text: "Tasty", name: .Some("Ada") })) { ctx, a => try guide.forms.on_action(ctx, a) }
+        assert f.reply().content == "Ada about food: Tasty"
+    }
+}
+
+test "checks and errors" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
+        assert f.reply().content == "You need the permission Manage Messages."
+        f.allow([.ManageMessages])
+        f.api().reply("GET /channels/100/messages", .Json(r#"[{"id":"1","channel_id":"100","author":{"id":"2"}},{"id":"2","channel_id":"100","author":{"id":"2"}}]"#))
+        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
+        assert f.reply().content == "Removed 2 messages."
+        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
+        assert f.reply().content.starts_with("Try again")
+        f.api().reply("GET /channels/7/messages", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# })
+        provide { std.sys.Stdio.Capture } {
+            f.run("/last channel:7") { ctx, c => try guide.errors.handle(ctx, c) }?
+            assert f.reply().content == "That didn't work, and we know about it." && std.sys.Stdio.Capture.stderr_text()?.contains("The bot can't see this channel")
+        }
+        f.api().reply("GET /channels/7/messages", .Json("[]"))
+        f.run("/last channel:7") { ctx, c => try guide.errors.handle(ctx, c) }?
+        assert f.reply().content == "It is quiet there."
+    }
+}
+
+test "messages and commands share a function" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/hello name:Ada") { ctx, a => try guide.events.on_action(ctx, a) }?
+        assert f.reply().content == "Hello, Ada!"
+        f.handle(f.message("!hello Ada")) { ctx, a => try guide.events.on_action(ctx, a) }
+        assert f.reply().content == "Hello, Ada!" && f.sent()[1].route == "POST /channels/100/messages"
+    }
+}

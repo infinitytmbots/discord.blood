@@ -1,0 +1,137 @@
+/// Registration: only what differs is sent, and nothing disappears unasked.
+namespace discord.register_tests
+
+@derive(discord.Choices, Copy)
+enum Unit { Minutes, Hours }
+
+@derive(discord.Commands)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Mutes someone
+    @discord.Commands(permission: .ModerateMembers)
+    Mute {
+        /// Who
+        who: discord.User,
+        /// How long
+        @discord.Commands(min: 1, max: 60)
+        time: i64,
+        /// Minutes or hours
+        unit: Option<Unit>,
+    },
+    @discord.Commands(menu: .User, name: "Show avatar")
+    Avatar { user: discord.User },
+}
+
+/// The commands as Discord returns them, with what it adds by itself.
+const KNOWN: str = """
+    [{"id":"11","application_id":"1","version":"5","type":1,"name":"ping","name_localizations":null,"description":"Replies with Pong!","description_localizations":null,"dm_permission":true,"contexts":[0,1],"integration_types":[0],"nsfw":false,"default_member_permissions":null},
+    {"id":"12","application_id":"1","version":"5","type":1,"name":"mute","description":"Mutes someone","dm_permission":false,"contexts":[0],"integration_types":[0],"nsfw":false,"default_member_permissions":"1099511627776",
+     "options":[{"type":6,"name":"who","description":"Who","required":true},{"type":4,"name":"time","description":"How long","required":true,"min_value":1.0,"max_value":60},
+     {"type":3,"name":"unit","description":"Minutes or hours","choices":[{"name":"Minutes","value":"minutes"},{"name":"Hours","value":"hours"}]}]},
+    {"id":"13","application_id":"1","version":"5","type":2,"name":"Show avatar","description":"","contexts":[0,1],"integration_types":[0],"nsfw":false,"default_member_permissions":null}]
+    """
+
+fn known(more: str = "") -> str { "${KNOWN.trim()[0..KNOWN.trim().len() - 1]}$more]" }
+
+const LIST: str = "GET /applications/1/commands"
+
+test "nothing is sent when nothing differs" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply(LIST, .Json(known()))
+        let r = f.client().register(discord.commands<Slash>(), .Global)?
+        assert r == discord.Registration {}
+        assert [s.route.clone() for s in f.sent()] == ["GET /applications/@me", LIST] && f.sent()[1].query == "with_localizations=true"
+    }
+}
+
+test "new and changed commands are sent together when there are no others" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply(LIST, .Json(known().replace("Replies with Pong!", "Old").replace(r#""max_value":60"#, r#""max_value":59"#)))
+        let r = f.client().register(discord.commands<Slash>(), .Global)?
+        assert r.changed == ["ping", "mute"] && r.removed.is_empty() && f.sent()[2].route == "PUT /applications/1/commands"
+        assert discord.Client.register(f.client(), [], .No)? == discord.Registration {}
+    }
+}
+
+test "commands that the bot doesn't have stay, and are named" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let old = r#",{"id":"14","type":1,"name":"old","description":"x"}"#
+        f.api().reply(LIST, .Json(known(old).replace("Replies with Pong!", "Old")))
+        let r = f.client().register(discord.commands<Slash>(), .Global)?
+        assert r.changed == ["ping"] && r.others == ["old"] && r.removed.is_empty()
+        assert f.sent().len() == 3 && f.sent()[2].route == "POST /applications/1/commands" && f.sent()[2].body.contains("Pong!")
+    }
+}
+
+test "they go if the bot says so, but never the entry point of an activity" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let old = r#",{"id":"14","type":1,"name":"old","description":"x"}"#
+        f.api().reply(LIST, .Json(known(old)))
+        let r = f.client().register(discord.commands<Slash>(), .Global, true)?
+        assert r.removed == ["old"] && r.others.is_empty() && f.sent()[2].route == "PUT /applications/1/commands" && !f.sent()[2].body.contains("old")
+        f.api().reply(LIST, .Json(known("$old,{\"id\":\"15\",\"type\":4,\"name\":\"launch\",\"description\":\"\",\"handler\":2}")))
+        let kept = f.client().register(discord.commands<Slash>(), .Global, true)?
+        assert kept.removed == ["old"] && f.sent()[4].route == "DELETE /applications/1/commands/14" && f.sent().len() == 5
+    }
+}
+
+test "in a test server, what is only for global commands is left out" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply("GET /applications/1/guilds/8/commands", .Json("[]"))
+        let _ = f.client().register(discord.commands<Slash>(), .Guild(discord.GuildId.new(8)))?
+        let body = f.sent()[2].body.clone()
+        assert f.sent()[2].route == "PUT /applications/1/guilds/8/commands" && !body.contains("contexts") && !body.contains("integration_types")
+    }
+}
+
+test "a translation file names commands, options, choices and descriptions" {
+    provide { discord.Live } {
+        let texts: Map<str, str> = std.json.decode("""
+            {"ping.description": "Antwortet mit Pong!", "mute": "stummschalten", "mute time": "dauer", "mute time.description": "Wie lange",
+             "mute unit=minutes": "Minuten", "Show avatar": "Avatar zeigen"}
+            """)?
+        let list = discord.commands<Slash>()
+        discord.translate(mut list, discord.Translation { locale: "de", commands: texts })?
+        assert (list[0].description_localizations.clone() ?? Map.new()).lookup("de") == .Some("Antwortet mit Pong!")
+        assert (list[1].name_localizations.clone() ?? Map.new()).lookup("de") == .Some("stummschalten")
+        assert (list[1].options[1].name_localizations.clone() ?? Map.new()).lookup("de") == .Some("dauer")
+        assert (list[1].options[2].choices[0].name_localizations.clone() ?? Map.new()).lookup("de") == .Some("Minuten")
+        assert (list[2].name_localizations.clone() ?? Map.new()).lookup("de") == .Some("Avatar zeigen")
+        for (locale, key, text) in [("de", "pong", "x"), ("de", "mute time", "Zu Lang"), ("de", "ping.description", ""), ("xx", "ping", "x"), ("de", "mute unit=days", "x")] {
+            let one: Map<str, str> = Map.new()
+            one.insert(key.clone(), text.clone())
+            assert (try discord.translate(mut list, discord.Translation { locale: locale.clone(), commands: one })) is .Err(.Config(_))
+        }
+        // A changed translation is a changed command.
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply(LIST, .Json(known()))
+        assert f.client().register(list, .Global)?.changed == ["ping", "mute", "Show avatar"]
+    }
+}
+
+test "a command that Discord would refuse isn't sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try f.client().register([discord.Command.new("Bad Name", "x")], .Global)) is .Err(.Config(_)) && f.sent().is_empty()
+        let long = discord.Command.new("long", "x")
+        for n in 0..25 {
+            let o = discord.CommandOption.new(.String, "o$n", "d".repeat(100))
+            for m in 0..25 { o.choices.push(discord.Choice { name: "$m", value: .String("${"v".repeat(20)}$m") }) }
+            long.options.push(o)
+        }
+        assert (try f.client().register([long], .Global)) is .Err(.Config(why)) && why.contains("8000")
+    }
+}

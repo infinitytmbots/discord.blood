@@ -1,31 +1,64 @@
 ---
-title: Testing
-description: "Test a command handler without a token, simulate gateway reconnects and check worker redelivery with a local Redis server."
-nav_order: 5
+title: 9. Tests
+description: "Test Discord commands, buttons and forms in Blood without a token or network."
+nav_order: 10
 ---
 
-# Testing
+# Tests
 
-Pass a `discord.Fake` client and a simulated event to your handler. Inspect `fake.sent()` to check the route, payload and number of requests. The fake does not check permissions or validate messages against Discord.
+At the end of this page, `blood test` checks your bot in a second, without Discord.
+
+Put this into a new file `main_tests.blood`, next to `main.blood`:
 
 ```rust
-test "ping" {
+namespace mybot
+
+test "/since answers with a date" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.ClientOptions {}, true)?
+        let fake = discord.Fake.new()?
         defer fake.close()
-        handle(fake.client(), fake.message("!ping"))?
-        handle(fake.client(), fake.command("ping"))?
-        assert fake.sent().len() == 1 && fake.sent()[0].body.contains("Pong!")
+        fake.run("/since who:500") { ctx, command => try on_command(ctx, command) }?
+        assert fake.reply().content.starts_with("user500 joined Discord on <t:")
     }
 }
 ```
 
-- `fake.message(text)`, `fake.command(name, options)` and `fake.click(custom_id, values)` make events, from a user named Ada.
-- `fake.sent()` lists every request with its `route`, `query`, JSON `body`, `files` and audit log `reason`.
+- `discord.Fake` is a pretend Discord.
+- `fake.run` types a command, and goes the whole way: it reads the options, makes the [checks](errors.html#checks) and calls your function.
+- `fake.reply()` is what the bot said last. Look at its `content`, `embeds`, `components` and `ephemeral`.
 
-The second argument to `Fake.new` enables strict interaction replies. A second default acknowledgment fails with code 40060. Create a new fake interaction for each command. The fake echoes registered commands for both individual and bulk registration. Script explicit replies to test Discord-generated IDs, nullable fields, or error responses.
+People, roles, channels and files are given by a number, and exist.
 
-## Set answers
+## Permissions
+
+The person has no permissions at first, and the bot has all.
+
+```rust
+fake.allow([.ManageMessages])
+fake.allow_bot([.SendMessages])
+fake.leave_server()   // from here on, in direct messages
+```
+
+## Clicks, forms and messages
+
+Make the event, and let the bot handle it:
+
+```rust
+fake.handle(fake.click(Click.Cancel)) { ctx, action => try on_action(ctx, action) }
+```
+
+| | |
+|---|---|
+| `fake.click(Click.Cancel)` | A click. For a menu, add what was picked: `fake.click(.., ["nuts"])` |
+| `fake.submit(Form.Feedback { .. })` | A form, filled in like this |
+| `fake.typing("/weather city:Ber")` | Someone is typing. `fake.suggestions()` is what the bot offered. |
+| `fake.message("!hello Ada")` | A message |
+
+`fake.form()` is the form that the bot opened. `fake.sent()` lists everything the bot sent to Discord.
+
+## When Discord says no
+
+Tell the fake what to answer to a request:
 
 ```rust
 test "a missing channel is reported" {
@@ -33,57 +66,12 @@ test "a missing channel is reported" {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.api().reply("POST /channels/5/messages", .Status { status: 404, json: r#"{"code":10003,"message":"Unknown Channel"}"# })
-        let sent = try fake.client().send(discord.model.ChannelId.new(5), "hi")
+        let sent = try fake.client().send(discord.ChannelId.new(5), "hi")
         assert sent is .Err(e) && e.is_not_found()
     }
 }
 ```
 
-An answer is `.Json(text)`, `.Status { status, json }`, `.TooManyRequests { retry_after_ms, global }`, `.Limited { .. }` with rate limit headers, `.Disconnect` or `.Unreachable`.
+`fake.gateway()` sends events and breaks the connection. [All of it](reference/discord.html#fake)
 
-## Run the whole bot
-
-Use `fake.gateway()` to interrupt a simulated connection during `client.run`. This test checks that the client reports a resumed session.
-
-```rust
-test "the bot survives a broken connection" {
-    provide { discord.Live } {
-        let fake = discord.Fake.new()?
-        defer fake.close()
-        let client = fake.client()
-        let resumed = std.sync.Atomic.new(false)
-        client.run { event =>
-            if event is .Ready(_) { fake.gateway().fail_with(.Break) }
-            if event is .Resumed { .. } {
-                resumed.store(true, .Release)
-                client.stop()
-            }
-        }?
-        assert resumed.load(.Acquire)
-    }
-}
-```
-
-`fail_with` also takes `.Close(code)`, `.GoSilent`, `.ForgetSession`, `.RefuseConnection` and `.AskToReconnect`.
-
-## Testing shards and workers
-
-From the repository root, run the [client tests](https://github.com/infinitytmbots/discord.blood/blob/main/discord/client_tests.blood) with a simulated gateway.
-
-```sh
-blood test discord/client_tests.blood
-```
-
-One test sends a message through each of 64 simulated shards. Eight tasks share a client and read events concurrently. The test checks that the handlers receive 64 ready events and 64 messages. Other tests check shard range assignments and routing commands to the right shard.
-
-To exercise the [worker example](scaling.html#events-for-other-processes), point `DISCORD_TEST_REDIS` at a disposable Redis instance. The tests write keys and streams. Without this variable, the cases that need a server return early.
-
-```sh
-DISCORD_TEST_REDIS=redis://127.0.0.1:6399 BLOOD_NO_VERDICT_CACHE=1 blood test redis
-```
-
-The [worker tests](https://github.com/infinitytmbots/discord.blood/blob/main/redis/docs_tests.blood) use real Redis streams with simulated Discord connections. One checks that the worker replies in the right channel. Another interrupts the REST request and checks that a second worker can claim the pending event.
-
-## Testing against Discord
-
-Run the [ping example](index.html#run-the-included-bot) in a test server to check registration and replies with a real token. For a new payload, check the rendered message and who got notified. For moderation commands, try an account that lacks the required permission as well as one that has it. See [live test coverage](security-and-limits.html#limits).
+Next: [Put it online](hosting.html)

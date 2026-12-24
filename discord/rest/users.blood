@@ -1,0 +1,80 @@
+/// The bot itself, and what a user has allowed it.
+namespace discord.rest
+
+@derive(std.Json)
+priv struct WireGateway { url: str }
+
+/// Changes the bot's name, avatar or banner.
+pub fn Client.edit_current_user(c: Client, options: discord.CurrentUserEdit) -> discord.User needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/users/@me"), std.json.encode(options), "", true)?
+}
+
+/// The servers the bot is in, up to 200 at a time and with few details. Discord makes the largest bots ask
+/// for each `shard` by itself, from 0 to one less than `max_concurrency`.
+pub fn Client.get_current_user_guilds(c: Client, page: Page = Page {}, shard: Option<u64> = .None) -> Vec<discord.Guild>
+    needs { Io } fails { discord.Error } {
+    fetch(c, paged("/users/@me/guilds", page, match shard { .Some(n) => "with_counts=true&shard=$n", .None => "with_counts=true" }))?
+}
+
+/// Needs the `guilds.members.read` scope.
+pub fn Client.get_current_user_guild_member(c: Client, guild: discord.GuildId) -> discord.Member needs { Io } fails { discord.Error } {
+    fetch(c, "/users/@me/guilds/$guild/member")?
+}
+
+/// Makes the bot leave a server.
+pub fn Client.leave_guild(c: Client, guild: discord.GuildId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/users/@me/guilds/$guild"), "", "", true)?
+}
+
+/// Needs the `connections` scope.
+pub fn Client.get_current_user_connections(c: Client) -> Vec<discord.Connection> needs { Io } fails { discord.Error } {
+    fetch(c, "/users/@me/connections")?
+}
+
+/// Needs the `role_connections.write` scope, like the next one.
+pub fn Client.get_role_connection(c: Client, app: discord.ApplicationId) -> discord.RoleConnection needs { Io } fails { discord.Error } {
+    fetch(c, "/users/@me/applications/$app/role-connection")?
+}
+
+/// Tells Discord about the user, for linked roles.
+pub fn Client.edit_role_connection(c: Client, app: discord.ApplicationId, connection: discord.RoleConnection) -> discord.RoleConnection
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/users/@me/applications/$app/role-connection"), std.json.encode(connection), "", true)?
+}
+
+/// Deletes the role connection.
+pub fn Client.delete_role_connection(c: Client, app: discord.ApplicationId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/users/@me/applications/$app/role-connection"), "", "", true)?
+}
+
+/// Returns the role connection metadata.
+pub fn Client.get_role_connection_metadata(c: Client, app: discord.ApplicationId) -> Vec<discord.RoleConnectionMetadata>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/role-connections/metadata")?
+}
+
+/// What servers can ask of members for a linked role, at most five things.
+pub fn Client.set_role_connection_metadata(c: Client, app: discord.ApplicationId, records: Vec<discord.RoleConnectionMetadata>) -> Vec<discord.RoleConnectionMetadata>
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/applications/$app/role-connections/metadata"), std.json.encode(records), "", true)?
+}
+
+/// Returns the current application.
+pub fn Client.get_current_application(c: Client) -> discord.Application needs { Io } fails { discord.Error } { fetch(c, "/applications/@me")? }
+
+/// Who is in a running activity. Checks that `instance` is real.
+pub fn Client.get_activity_instance(c: Client, app: discord.ApplicationId, instance: str) -> discord.ActivityInstance
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/activity-instances/${encoded(instance)}")?
+}
+
+/// Changes the current application.
+pub fn Client.edit_current_application(c: Client, options: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/applications/@me"), std.json.encode(options), "", true)?
+}
+
+/// What the token of a [[Client.bearer]] client allows, and whose it is.
+pub fn Client.get_current_authorization(c: Client) -> discord.Authorization needs { Io } fails { discord.Error } { fetch(c, "/oauth2/@me")? }
+
+/// Where the gateway is. Works without a token.
+pub fn Client.get_gateway(c: Client) -> str needs { Io } fails { discord.Error } { fetch<WireGateway>(c, "/gateway")?.url }

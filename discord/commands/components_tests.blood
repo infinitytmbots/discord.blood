@@ -1,0 +1,153 @@
+/// `@derive(discord.Components)`, `@derive(discord.Modals)` and `@derive(discord.Events)`.
+namespace discord.components_tests
+
+@derive(discord.Choices, Copy, Eq, Show)
+enum Color { Red, DarkBlue }
+
+@derive(discord.Components, Eq, Show)
+enum Click {
+    Cancel,
+    @discord.Components(permission: .BanMembers)
+    ConfirmBan { who: discord.UserId, reason: Option<str>, silent: bool },
+    /// Values are what was picked.
+    Paint { shade: Color, count: i64, picked: Vec<Color> },
+    @discord.Components(name: "w")
+    Whom { note: str, users: Vec<discord.User> },
+    Words { picked: Vec<str> },
+}
+
+@derive(discord.Modals, Eq, Show)
+enum Form {
+    /// Report someone
+    Report {
+        @discord.Modals(state)
+        who: discord.UserId,
+        /// What happened?
+        @discord.Modals(paragraph, min_length: 5, max_length: 500, placeholder: "In your own words", description: "Moderators read this")
+        what: str,
+        /// Link
+        link: Option<str>,
+        /// Tell them who you are
+        open: bool,
+    },
+    @discord.Modals(title: "Everything else", owner_only)
+    Other {
+        /// Color
+        color: Color,
+        /// More colors
+        @discord.Modals(max: 2)
+        more: Vec<Color>,
+        /// Witness
+        witness: Option<discord.User>,
+        /// Where
+        @discord.Modals(required, channels: "GuildText")
+        places: Vec<discord.Channel>,
+        /// Pictures
+        @discord.Modals(max: 3, file_types: "image")
+        files: Vec<discord.Attachment>,
+    },
+}
+
+@derive(discord.Commands, Eq, Show)
+enum Slash {
+    /// Finds a city
+    City {
+        /// Which
+        @discord.Commands(autocomplete, max_length: 50)
+        name: str,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete), Event(discord.Event) }
+
+fn interaction(kind: u64, data: str) -> discord.Event fails { std.json.Bad } {
+    .InteractionCreate(discord.Interaction.from_json(std.bytes.of_str("{\"id\":\"1\",\"application_id\":\"2\",\"type\":$kind,\"token\":\"t\",\"user\":{\"id\":\"5\"},\"data\":$data}"))?)
+}
+
+fn click(id: str, more: str = "") -> discord.Event fails { std.json.Bad } { interaction(3, "{\"custom_id\":${std.json.encode(id)}$more}")? }
+
+test "state goes into the id of a button and comes back" {
+    let sent = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some("50% off: spam"), silent: true }
+    assert discord.custom_id(sent) == "confirm_ban:81:+50%25 off%3A spam:1"
+    assert discord.Events.read<Click>(click(discord.custom_id(sent))?)? == .Some(sent)
+    let none = Click.ConfirmBan { who: discord.UserId.new(81), reason: .None, silent: false }
+    assert discord.custom_id(none) == "confirm_ban:81::0" && discord.Events.read<Click>(click(discord.custom_id(none))?)? == .Some(none)
+    let empty = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some(""), silent: false }
+    assert discord.Events.read<Click>(click(discord.custom_id(empty))?)? == .Some(empty)
+    assert discord.custom_id(Click.Cancel) == "cancel" && discord.Events.read<Click>(click("cancel")?)? == .Some(.Cancel)
+}
+
+test "buttons take the enum or a text" {
+    assert discord.Button.new(.Danger, Click.Cancel, "No").custom_id == "cancel"
+    assert discord.Button.new(.Danger, "mine", "No").custom_id == "mine"
+}
+
+test "an id that doesn't fit isn't read" {
+    for id in ["", "confirm_ban", "confirm_ban:81", "confirm_ban:81::0:9", "confirm_ban:x::0", "confirm_ban:81:oops:0", "confirm_ban:81::2", "confirm_ban:081::0", "Cancel", "cancel:", "other", "paint:gold:1", "paint:red:+1"] {
+        assert discord.Events.read<Click>(click(id)?)? is .None
+    }
+}
+
+test "menus say what was picked" {
+    let id = discord.custom_id(Click.Paint { shade: .DarkBlue, count: -3, picked: [] })
+    assert id == "paint:dark_blue:-3"
+    assert discord.Events.read<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint { shade: .DarkBlue, count: -3, picked: [.Red, .DarkBlue] })
+    let whom = discord.Events.read<Click>(click("w:a", r#","values":["9"],"resolved":{"users":{"9":{"id":"9","username":"eve"}}}"#)?)?
+    assert whom is .Some(.Whom { note, users }) && note == "a" && users.len() == 1 && users[0].username == "eve"
+    assert discord.Events.read<Click>(click("words", r#","values":["a"]"#)?)? == .Some(.Words { picked: ["a"] })
+}
+
+test "a form is made from the enum" {
+    let m = discord.IntoModal.into_modal(Form.Report { who: discord.UserId.new(7), what: "", link: .Some("https://x"), open: true })
+    assert m.custom_id == "report:7" && m.title == "Report someone" && m.components.len() == 3
+    let .Label { label, description, component } = m.components[0] else { fail discord.Error.Config("no label") }
+    assert label == "What happened?" && description == .Some("Moderators read this")
+    assert component == .TextInput(discord.TextInput { custom_id: "what", paragraph: true, min_length: .Some(5), max_length: .Some(500), placeholder: "In your own words" })
+    assert m.components[1] is .Label { component: .TextInput(t), .. } && t.value == "https://x" && !t.required
+    assert m.components[2] is .Label { component: .Checkbox { custom_id, selected }, .. } && custom_id == "open" && selected
+}
+
+test "a form offers menus and uploads" {
+    let m = discord.IntoModal.into_modal(Form.Other { color: .DarkBlue, more: [], witness: .None, places: [], files: [] })
+    assert m.title == "Everything else"
+    assert m.components[0] is .Label { component: .StringSelect(s), .. } && s.required && s.options.len() == 2 && s.options[1].selected && !s.options[0].selected && s.max_values == 1
+    assert m.components[1] is .Label { component: .StringSelect(s), .. } && !s.required && s.min_values == 0 && s.max_values == 2
+    assert m.components[2] is .Label { component: .EntitySelect(e), .. } && e.kind is .User && !e.required && e.max_values == 1
+    assert m.components[3] is .Label { component: .EntitySelect(e), .. } && e.kind is .Channel && e.required && e.channel_types == [.GuildText] && e.max_values == 25
+    assert m.components[4] is .Label { component: .FileUpload(f), .. } && f.max_values == 3 && f.file_types == ["image"] && !f.required
+}
+
+fn field(id: str, more: str) -> str { "{\"type\":18,\"component\":{\"custom_id\":\"$id\",$more}}" }
+
+test "a sent form arrives as its variant" {
+    let parts: Vec<str> = [field("what", r#""type":4,"value":"He spams""#), field("link", r#""type":4,"value":"""#), field("open", r#""type":23,"value":true"#)]
+    let got = discord.Events.read<Form>(interaction(5, "{\"custom_id\":\"report:7\",\"components\":[${std.text.join(parts, ",")}]}")?)?
+    assert got == .Some(.Report { who: discord.UserId.new(7), what: "He spams", link: .None, open: true })
+}
+
+test "what was picked or uploaded in a form is looked up" {
+    let parts: Vec<str> = [field("color", r#""type":3,"values":["red"]"#), field("more", r#""type":3,"values":[]"#), field("witness", r#""type":5,"values":["9"]"#), field("places", r#""type":8,"values":["3"]"#), field("files", r#""type":19,"values":["6"]"#)]
+    let resolved = r#"{"users":{"9":{"id":"9","username":"eve"}},"channels":{"3":{"id":"3","type":0}},"attachments":{"6":{"id":"6","filename":"a.png","size":3,"url":"u","proxy_url":"p"}}}"#
+    let got = discord.Events.read<Form>(interaction(5, "{\"custom_id\":\"other\",\"components\":[${std.text.join(parts, ",")}],\"resolved\":$resolved}")?)?
+    assert got is .Some(.Other { color, more, witness, places, files }) && color == .Red && more.is_empty() && witness is .Some(w) && w.username == "eve" && places.len() == 1 && files[0].filename == "a.png"
+}
+
+test "one enum holds commands, clicks, forms and suggestions" {
+    assert [c.name.clone() for c in discord.commands<Action>()] == ["city"]
+    assert discord.Events.completes<Action>() && !discord.Events.completes<Slash>()
+    assert discord.Events.read<Action>(click("cancel")?)? is .Some(.Click(.Cancel))
+    assert discord.Events.read<Action>(interaction(2, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Bern"}]}"#)?)? is .Some(.Command(.City { name })) && name == "Bern"
+    let typing = discord.Events.read<Action>(interaction(4, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Be","focused":true}]}"#)?)?
+    assert typing is .Some(.Autocomplete(a)) && a.command == "city" && a.option == "name" && a.text == "Be"
+    // The last variant takes what is left.
+    assert discord.Events.read<Action>(click("unknown")?)? is .Some(.Event(.InteractionCreate(_)))
+    assert discord.Events.read<Action>(discord.Event.Resumed { shard: 1 })? is .Some(.Event(.Resumed { shard })) && shard == 1
+}
+
+test "rules reach through" {
+    let ban = Click.ConfirmBan { who: discord.UserId.new(1), reason: .None, silent: false }
+    assert discord.Events.rules(Action.Click(ban)).permissions == discord.Permissions.of([.BanMembers])
+    assert discord.Events.rules(Action.Click(.Cancel)) == discord.Rules {}
+    assert discord.Events.rules(Form.Other { color: .Red, more: [], witness: .None, places: [], files: [] }).owner_only
+}

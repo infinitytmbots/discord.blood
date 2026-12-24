@@ -1,0 +1,43 @@
+/// One program for every form: `blood run scaled.main -- one`, or `web`, `gateway` or `worker`.
+namespace scaled
+
+/// Everything in one process.
+fn one() -> u8 needs { discord.Io, std.sys.Env } { discord.run { ctx, command => try on_command(ctx, command) } }
+
+/// Commands arrive over HTTP, without a connection to the gateway.
+fn web() -> u8 needs { discord.Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
+    let public_key = std.sys.Env.var("DISCORD_PUBLIC_KEY") ?? ""
+    discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
+}
+
+/// Keeps the connection to the gateway, and passes events on to the workers.
+fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options { raw: true })?
+    defer client.close()
+    let events = discord.redis.Publisher.new(url)
+    defer events.close()
+    events.forward(client)?
+}
+
+/// Handles events. There can be many of these, each with a name of its own.
+fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options {})?
+    defer client.close()
+    let events = discord.redis.Subscriber.new(url, name)
+    defer events.close()
+    events.work(client) { ctx, command => try on_command(ctx, command) }?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let url = std.sys.Env.var("REDIS_URL") ?? "redis://localhost:6379"
+    match std.sys.Env.arg(0) ?? "one" {
+        "one" => provide { discord.Live } { one() },
+        "web" => provide { discord.Live } { web() },
+        "gateway" => provide { discord.Host, discord.redis.Live(url) } { discord.exit_code(try gateway(url)) },
+        "worker" => provide { discord.Host, discord.redis.Live(url) } { discord.exit_code(try worker(url, std.sys.Env.var("WORKER") ?? "worker-1")) },
+        other => {
+            std.sys.Stdio.eprintln("`$other` isn't one of `one`, `web`, `gateway` and `worker`.")
+            1
+        },
+    }
+}

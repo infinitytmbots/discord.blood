@@ -15,7 +15,7 @@ namespace discord.redis
 /// ```
 ///
 /// It connects when it is first used, and again after a broken connection. The server must be one
-/// that only your bots can reach: whoever can write to it can hold them up.
+/// that only your bot can reach: whoever can write to it can hold them up.
 pub layer Live(url: str): discord.store.Store
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let line: std.sync.Mutex<Line> = new_line(url)

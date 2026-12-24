@@ -15,7 +15,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      BLOOD_VERSION: 0.0.20 # Keep in step with `toolchain` in workspace.blood.
+      BLOOD_VERSION: 0.0.21 # Keep in step with `toolchain` in workspace.blood.
       BLOOD_NO_VERDICT_CACHE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +29,9 @@ jobs:
       - run: blood pkg lock
       - run: python3 .github/scripts/api_docs.py --check
       - run: blood check
-      - run: blood lint model/*.blood store/*.blood rest/*.blood gateway/*.blood discord/*.blood redis/*.blood examples/ping/*.blood
+      - run: blood lint discord/*.blood discord/*/*.blood redis/*.blood examples/*/*.blood
+      - name: Compile errors for enums that Discord would refuse
+        run: python3 .github/scripts/refusals.py
       - run: blood test
       - run: blood test --release
       - run: blood test --guard

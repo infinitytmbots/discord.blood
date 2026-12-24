@@ -1,0 +1,71 @@
+namespace moderation
+
+const REPORTS: u64 = 77
+
+/// Lets the bot handle an event and returns what it said.
+fn answer(f: discord.Fake, event: discord.Event) -> discord.Said needs { discord.Io, Warnings } {
+    f.handle(event) { ctx, action => try on_action(ctx, action, Settings { reports: discord.ChannelId.new(REPORTS) }) }
+    f.reply()
+}
+
+fn typed(f: discord.Fake, line: str) -> discord.Said needs { discord.Io, Warnings } fails { discord.Error } {
+    f.run(line) { ctx, action => try on_action(ctx, action, Settings { reports: discord.ChannelId.new(REPORTS) }) }?
+    f.reply()
+}
+
+/// A server where the person (500) and the bot (1) outrank user 9, but not user 8.
+fn set_ranks(f: discord.Fake) {
+    f.api().reply("GET /guilds/200", .Json(r#"{"id":"200","owner_id":"3","roles":[{"id":"200","name":"@everyone","permissions":"0"},{"id":"21","name":"mods","position":5,"permissions":"4"},{"id":"22","name":"admins","position":9,"permissions":"8"}]}"#))
+    for (id, role) in [("9", ""), ("8", "\"22\""), ("500", "\"21\""), ("1", "\"21\"")] { f.api().reply("GET /guilds/200/members/$id", .Json("{\"user\":{\"id\":\"$id\"},\"roles\":[$role]}")) }
+    f.api().reply("GET /users/@me", .Json(r#"{"id":"1"}"#))
+}
+
+test "a ban is asked about, and done after a click" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.allow([.BanMembers])
+        let question = typed(f, "/ban who:9 delete:LastDay")?
+        assert question.content == "Ban <@9>?" && question.ephemeral && question.components.len() == 1
+        assert !f.sent()[0].route.contains("bans")
+        set_ranks(f)
+        assert answer(f, f.click(Click.Ban { who: discord.UserId.new(9), delete: .Some(.LastDay) })).content == "<@9> is banned."
+        let bans = [s.clone() for s in f.sent() if s.route == "PUT /guilds/200/bans/9"]
+        assert bans.len() == 1 && bans[0].body.contains("86400") && bans[0].reason == "Asked for by ada"
+    }
+}
+
+test "nobody is banned by someone who may not" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        // Not even with a button that they found somewhere.
+        assert answer(f, f.click(Click.Ban { who: discord.UserId.new(9), delete: .None })).content.contains("Ban Members")
+        f.allow([.BanMembers])
+        set_ranks(f)
+        assert answer(f, f.click(Click.Ban { who: discord.UserId.new(8), delete: .None })).content.contains("higher role")
+        assert [s.route.clone() for s in f.sent() if s.route.contains("/bans/")].is_empty()
+    }
+}
+
+test "warnings add up" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.allow([.ModerateMembers])
+        assert typed(f, "/warn list who:9")?.content == "None."
+        assert typed(f, "/warn add who:9 reason:spam")?.content == "<@9> has been warned: spam (1 in all)"
+        let _ = typed(f, "/warn add who:9 reason:more spam")?
+        assert typed(f, "/warn list who:9")?.content == "spam\nmore spam"
+    }
+}
+
+test "a report goes to the moderators" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let said = answer(f, f.submit(Form.Report { channel: discord.ChannelId.new(4), message: discord.MessageId.new(5), what: "It is rude" }))
+        assert said.content.starts_with("Thank you") && said.ephemeral
+        assert f.sent()[0].route == "POST /channels/77/messages" && f.sent()[0].body.contains("It is rude") && f.sent()[0].body.contains("https://discord.com/channels/200/4/5")
+    }
+}

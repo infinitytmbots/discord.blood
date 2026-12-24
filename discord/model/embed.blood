@@ -1,0 +1,188 @@
+/// Embeds: the framed blocks under a message.
+namespace discord
+
+/// A framed block under a message, with a title, text, fields and images.
+///
+/// ```blood
+/// let embed = discord.Embed.new()
+///     .with_title("Weather")
+///     .with_description("Sunny, 21 °C")
+///     .with_color(0xF5C400)
+///     .with_field("Wind", "8 km/h", true)
+/// ```
+///
+/// Discord allows 10 embeds in a message and 25 fields in an embed.
+@derive(Eq, Show, std.Json)
+pub struct Embed {
+    @std.Json(omit_empty)
+    pub title: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    /// Where the title links to.
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    /// ISO 8601. Shown next to the footer.
+    @std.Json(omit_empty)
+    pub timestamp: Option<str> = .None,
+    /// The stripe's color, such as `0x5865F2`.
+    @std.Json(omit_empty)
+    pub color: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub footer: Option<EmbedFooter> = .None,
+    @std.Json(omit_empty)
+    pub image: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub thumbnail: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub author: Option<EmbedAuthor> = .None,
+    @std.Json(omit_empty)
+    pub fields: Vec<EmbedField> = [],
+    /// The type of preview Discord created, such as `rich`, `video` or `components`.
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub video: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub provider: Option<EmbedProvider> = .None,
+    /// Layout of a `components` link preview. Only Discord can generate these.
+    @std.Json(omit_empty)
+    pub components: Vec<Component> = [],
+    @std.Json(omit_empty)
+    pub audio: Option<EmbedAudio> = .None,
+    /// Content scanning can add flags in a later message update.
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+}
+
+/// A received audio link preview.
+@derive(Eq, Show, std.Json)
+pub struct EmbedAudio {
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub content_type: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+}
+
+/// The website that a link's preview is from.
+@derive(Eq, Show, std.Json)
+pub struct EmbedProvider {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+}
+
+/// The small text at the bottom of an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedFooter {
+    pub text: str = "",
+    @std.Json(omit_empty)
+    pub icon_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_icon_url: Option<str> = .None,
+}
+
+/// A picture in an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedImage {
+    /// `https://..`, or `attachment://name.png` for a file sent with the message.
+    pub url: str = "",
+    /// Discord's copy. Set by Discord, like the size.
+    @std.Json(omit_empty)
+    pub proxy_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub width: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub height: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub content_type: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub placeholder: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub placeholder_version: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+}
+
+/// The line above the title of an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedAuthor {
+    pub name: str = "",
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub icon_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_icon_url: Option<str> = .None,
+}
+
+/// A name with a value in an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedField {
+    pub name: str = "",
+    pub value: str = "",
+    pub inline: bool = false,
+}
+
+/// An empty embed.
+pub fn Embed.new() -> Embed { Embed {} }
+
+/// Sets the title, up to 256 characters.
+pub fn Embed.with_title(move e: Embed, title: str) -> Embed { e.title = .Some(title.clone()); e }
+
+/// Sets the text, up to 4096 characters.
+pub fn Embed.with_description(move e: Embed, text: str) -> Embed { e.description = .Some(text.clone()); e }
+
+/// Links the title.
+pub fn Embed.with_url(move e: Embed, url: str) -> Embed { e.url = .Some(url.clone()); e }
+
+/// Sets the color of the stripe, such as `0x5865F2`.
+pub fn Embed.with_color(move e: Embed, color: u64) -> Embed { e.color = .Some(color); e }
+
+/// Shows a time next to the footer.
+pub fn Embed.with_timestamp(move e: Embed, at: std.time.Timestamp) -> Embed { e.timestamp = .Some(std.time.format_rfc3339(at)); e }
+
+/// Sets the small text at the bottom.
+pub fn Embed.with_footer(move e: Embed, text: str) -> Embed { e.footer = .Some(EmbedFooter { text: text.clone() }); e }
+
+/// Sets the line above the title.
+pub fn Embed.with_author(move e: Embed, name: str) -> Embed { e.author = .Some(EmbedAuthor { name: name.clone() }); e }
+
+/// Shows a large picture.
+pub fn Embed.with_image(move e: Embed, url: str) -> Embed { e.image = .Some(EmbedImage { url: url.clone() }); e }
+
+/// A small image in the corner.
+pub fn Embed.with_thumbnail(move e: Embed, url: str) -> Embed { e.thumbnail = .Some(EmbedImage { url: url.clone() }); e }
+
+/// Up to three `inline` fields share a row.
+pub fn Embed.with_field(move e: Embed, name: str, value: str, inline: bool = false) -> Embed {
+    e.fields.push(EmbedField { name: name.clone(), value: value.clone(), inline })
+    e
+}
+
+// Keep received previews intact in the cache. Discord only accepts rich content on writes.
+priv fn outgoing_image(image: Option<EmbedImage>) -> Option<EmbedImage> {
+    match image {
+        .Some(i) => .Some(EmbedImage { url: i.url.clone(), description: i.description.clone() }),
+        .None => .None,
+    }
+}
+
+priv fn outgoing_embed(e: Embed) -> Embed {
+    Embed {
+        title: e.title.clone(), description: e.description.clone(), url: e.url.clone(), timestamp: e.timestamp.clone(),
+        color: e.color, fields: e.fields.clone(), image: outgoing_image(e.image), thumbnail: outgoing_image(e.thumbnail),
+        author: match move e.author.clone() { .Some(a) => { a.proxy_icon_url = .None; .Some(a) }, .None => .None },
+        footer: match move e.footer.clone() { .Some(f) => { f.proxy_icon_url = .None; .Some(f) }, .None => .None },
+    }
+}
+
+priv fn outgoing_embeds(embeds: Vec<Embed>) -> Vec<Embed> {
+    [outgoing_embed(e) for e in embeds if e.kind is .None | .Some("rich")]
+}

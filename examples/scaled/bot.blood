@@ -1,0 +1,20 @@
+/// The bot itself, which is the same in every form.
+namespace scaled
+
+@derive(discord.Commands)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Repeats what you say
+    Echo {
+        /// What to repeat
+        text: str,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Ping => ctx.reply("Pong!")?,
+        .Echo { text } => ctx.reply(text)?,
+    }
+}

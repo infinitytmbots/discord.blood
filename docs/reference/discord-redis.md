@@ -11,6 +11,8 @@ nav_order: 6
 
 # discord.redis
 
+Guide: [Scaling](../scaling.html#events-for-workers)
+
 What a bot that runs in several processes needs in Redis.
 
 - [`Live`](#live) is the store that its processes share.
@@ -36,13 +38,15 @@ pub struct Publisher {}  // private fields
 Puts events into a stream, for [`Subscriber`](#subscriber)s in other processes.
 
 ```rust
+let client = discord.Client.new(token, discord.Options { raw: true })?
+defer client.close()
 let events = discord.redis.Publisher.new(url)
 defer events.close()
-client.run { event => forward(events, event) }?
+events.forward(client)?
 ```
 
-Use it with a client whose options have `raw: true`, which doesn't read events but passes on
-their name and JSON. Tasks can share a publisher.
+With `raw: true` the client doesn't read events but passes on their name and JSON. Tasks can share a
+publisher.
 
 <h3 id="publisher-new">Publisher.new</h3>
 
@@ -63,11 +67,24 @@ Adds an event. `name` is Discord's, such as `MESSAGE_CREATE`.
 
 If the connection breaks at the wrong moment, the event can be there twice.
 
+<h3 id="publisher-forward">Publisher.forward</h3>
+
+```rust
+pub fn Publisher.forward(p: Publisher, client: discord.Client) needs { discord.Io, Io } fails { discord.Error }
+```
+
+Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`.
+
+If Redis can't be reached, this waits for it, up to a minute for each event. Meanwhile the connection
+stays open and events queue up. An event that is given up is named on standard error.
+
 <h3 id="publisher-close">Publisher.close</h3>
 
 ```rust
 pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll }
 ```
+
+Closes the connection.
 
 <h2 id="subscriberoptions">SubscriberOptions</h2>
 
@@ -101,7 +118,7 @@ pub struct Delivery {
 }
 ```
 
-An event from the stream. `discord.model.Event.from_json` reads it.
+An event from the stream. `discord.Event.from_json` reads it.
 
 <h2 id="subscriber">Subscriber</h2>
 
@@ -116,14 +133,11 @@ Takes events out of the stream that a [`Publisher`](#publisher) fills.
 ```rust
 let events = discord.redis.Subscriber.new(url, "worker-1")
 defer events.close()
-while true {
-    let delivery = events.next(5000)? ?? continue
-    handle(client, discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json)))
-    events.ack(delivery)?
-}
+events.work(client) { ctx, command => try on_command(ctx, command) }?
 ```
 
-An event can come twice, after a crash or a broken connection. Tasks can share a subscriber.
+[`Subscriber.next`](#subscriber-next) and [`Subscriber.ack`](#subscriber-ack) do the same step by step. An event can come twice, after a
+crash or a broken connection. Tasks can share a subscriber.
 
 <h3 id="subscriber-new">Subscriber.new</h3>
 
@@ -139,6 +153,22 @@ group, and best stays the same after a restart. It connects when it is first use
 ```rust
 pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll }
 ```
+
+Closes the connections. Events that weren't acknowledged go to other workers later.
+
+<h3 id="subscriber-work">Subscriber.work</h3>
+
+```rust
+pub fn Subscriber.work<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>) needs { discord.Io, Io } fails { discord.Error }
+```
+
+Handles events with your function, as `discord.run` does, until `discord.Client.stop`. The client only
+sends requests, and never connects.
+
+Up to `discord.Options.concurrency` events are handled at once. An event is acknowledged when your
+function has returned, also if it failed, because doing it again could post something twice. If the
+worker crashes in between, another one gets the event. A command, click or form is only ever handled
+once: when it could come again, Discord doesn't take an answer any more.
 
 <h3 id="subscriber-next">Subscriber.next</h3>
 
@@ -188,7 +218,7 @@ provide { discord.Host, discord.redis.Live(url) } { .. }
 ```
 
 It connects when it is first used, and again after a broken connection. The server must be one
-that only your bots can reach: whoever can write to it can hold them up.
+that only your bot can reach: whoever can write to it can hold them up.
 
 <h2 id="io">Io</h2>
 

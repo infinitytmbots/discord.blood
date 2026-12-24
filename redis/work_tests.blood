@@ -1,0 +1,75 @@
+/// The same handler behind Redis.
+namespace discord.redis_tests
+
+@derive(discord.Commands, Copy)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Ends the worker
+    Stop,
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Event(discord.Event) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Ping) => ctx.reply("Pong!")?,
+        .Command(.Stop) => {
+            ctx.reply("Bye")?
+            ctx.client.stop()
+        },
+        .Event(.MessageCreate(m)) if m.content == "!ping" => ctx.reply("Pong!")?,
+        .Event(_) => (),
+    }
+}
+
+fn used(id: u64, name: str) -> str { "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}" }
+
+test "commands go from the gateway through Redis to workers, and each is answered once" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:work:${std.sys.Clock.now()}"
+        provide { discord.Host, discord.redis.Live(url) } {
+            defer discord.store.Store.delete(stream) ?? ()
+            let base = std.sys.Clock.now()
+            let front = discord.Fake.new(discord.Options { raw: true })?
+            defer front.close()
+            let out = discord.redis.Publisher.new(url, stream)
+            defer out.close()
+            for n in 0..20 { front.gateway().emit("INTERACTION_CREATE", used(base + n, "ping")) }
+            // Discord can send one again after a reconnect.
+            front.gateway().emit("INTERACTION_CREATE", used(base, "ping"))
+            front.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)
+            front.gateway().emit("INTERACTION_CREATE", used(base + 99, "stop"))
+            let back = discord.Fake.new(discord.Options { concurrency: 4 })?
+            defer back.close()
+            let events = discord.redis.Subscriber.new(url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() })
+            defer events.close()
+            scope {
+                let gateway = fork { out.forward(front.client())? }
+                let worked = try events.work(back.client()) { ctx, action => try on_action(ctx, action) }
+                front.client().stop()
+                assert gateway.join() is .Ok(_) && worked is .Ok(_)
+            }
+            let answers = [s.route.clone() for s in back.sent() if s.body.contains("\"content\":\"Pong!\"")]
+            // Told Discord about the commands, once, before the first answer.
+            assert back.sent()[2].route == "PUT /applications/1/commands"
+            assert answers.len() == 21 && [r.clone() for r in answers if r == "POST /channels/2/messages"].len() == 1
+            // Everything was acknowledged.
+            let other = discord.redis.Subscriber.new(url, "worker-2", discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 1 })
+            defer other.close()
+            assert other.next(300)? is .None
+        }
+    }
+}
+
+test "only a client that passes events on unread can be forwarded" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let out = discord.redis.Publisher.new("redis://localhost:1")
+        defer out.close()
+        assert (try out.forward(f.client())) is .Err(.Config(_))
+    }
+}

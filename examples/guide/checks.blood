@@ -1,0 +1,27 @@
+namespace guide.checks
+
+@derive(discord.Commands)
+enum Slash {
+    /// Removes messages from this channel
+    @discord.Commands(permission: .ManageMessages, bot_permission: .ManageMessages, cooldown: 10)
+    Clear {
+        /// How many
+        @discord.Commands(min: 2, max: 100)
+        count: u64,
+        /// Shown in the audit log
+        reason: Option<str>,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Clear { count, reason } => {
+            ctx.defer_reply(true)?
+            let channel = ctx.channel_id()?
+            let messages = ctx.client.rest().get_messages(channel, discord.rest.MessageQuery { limit: count })?
+            if messages.len() < 2 { fail .Refused("There is nothing to remove.") }
+            ctx.client.rest().bulk_delete_messages(channel, [m.id for m in messages], reason ?? "")?
+            ctx.reply("Removed ${messages.len()} messages.")?
+        },
+    }
+}

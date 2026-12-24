@@ -1,7 +1,7 @@
 /// The functions in docs/scaling.md that use Redis.
 namespace discord.redis_docs
 
-fn forward(events: discord.redis.Publisher, event: discord.model.Event) needs { discord.redis.Io, std.sys.Stdio } {
+fn forward(events: discord.redis.Publisher, event: discord.Event) needs { discord.redis.Io, std.sys.Stdio } {
     if event is .Other { name, json } {
         if (try events.publish(name, json)) is .Err(e) { std.sys.Stdio.eprintln("$e") }
     }
@@ -9,7 +9,7 @@ fn forward(events: discord.redis.Publisher, event: discord.model.Event) needs { 
 
 fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
     let delivery = events.next(5000)? ?? return
-    let event = discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json))
+    let event = discord.Event.from_json(delivery.name, std.bytes.of_str(delivery.json))
     match (try handle(client, event)) {
         .Ok(_) => events.ack(delivery)?,
         .Err(e) => {
@@ -19,7 +19,7 @@ fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs {
     }
 }
 
-fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io } fails { discord.model.Error } {
+fn handle(client: discord.Client, event: discord.Event) needs { discord.Io } fails { discord.Error } {
     if event is .MessageCreate(message) && message.content == "!ping" { let _ = client.reply(message, "Pong!")? }
 }
 
@@ -29,12 +29,12 @@ test "a message goes from the gateway through Redis to a worker, which answers" 
         let stream = "discord:test:${std.sys.Clock.now()}"
         provide { discord.Host, discord.redis.Live(url) } {
             defer discord.store.Store.delete(stream) ?? ()
-            let front = discord.Fake.new(discord.ClientOptions { intents: [.GuildMessages, .MessageContent], raw: true })?
+            let front = discord.Fake.new(discord.Options { intents: [.GuildMessages, .MessageContent], raw: true })?
             defer front.close()
             let out = discord.redis.Publisher.new(url, stream)
             defer out.close()
             front.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)
-            front.client().run { event =>
+            front.client().for_each_event { event =>
                 forward(out, event)
                 if event is .Other { name: "MESSAGE_CREATE", .. } { front.client().stop() }
             }?
@@ -59,7 +59,7 @@ test "worker example retains failed handling for redelivery" {
             let out = discord.redis.Publisher.new(url, stream)
             defer out.close()
             out.publish("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)?
-            let bot = discord.Fake.new(discord.ClientOptions { rest: discord.rest.Config { max_retries: 0 }})?
+            let bot = discord.Fake.new(discord.Options { rest: discord.rest.Config { max_retries: 0 }})?
             defer bot.close()
             bot.api().reply("POST /channels/2/messages", .Unreachable)
             let opts = discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 100 }
@@ -67,10 +67,13 @@ test "worker example retains failed handling for redelivery" {
             defer first.close()
             handle_next(first, bot.client())?
             assert bot.sent().len() == 1
-            std.sys.Clock.sleep(std.time.nanos(300_000_000))
+            pause(std.time.nanos(300_000_000))
             let second = discord.redis.Subscriber.new(url, "second", opts)
             defer second.close()
             assert second.next(400)?.is_some()
         }
     }
 }
+
+/// Tests with several tasks or a real server need real time.
+fn pause(d: std.time.Duration) needs { std.sys.Clock } { std.sys.Clock.sleep(d) }

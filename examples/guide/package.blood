@@ -1,0 +1,7 @@
+/// The code in the guides, one file for each page.
+Package {
+    name: "guide"
+    deps: [
+        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

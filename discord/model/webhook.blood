@@ -1,0 +1,93 @@
+/// Webhooks: addresses that post to a channel.
+namespace discord
+
+/// What sort of webhook it is.
+@derive(Copy, Eq, Show)
+pub enum WebhookType {
+    /// Posts what is sent to it.
+    Incoming,
+    /// Copies the messages of an announcement channel.
+    ChannelFollower,
+    /// Belongs to interactions.
+    Application,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+priv fn webhook_type_code(k: WebhookType) -> u64 {
+    match k {
+        .Incoming => 1, .ChannelFollower => 2, .Application => 3, .Other(n) => n,
+    }
+}
+
+priv fn webhook_type_of(n: u64) -> WebhookType {
+    match n {
+        1 => .Incoming, 2 => .ChannelFollower, 3 => .Application, _ => .Other(n),
+    }
+}
+
+impl std.Json for WebhookType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { webhook_type_code(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { webhook_type_of(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { webhook_type_of(std.Json.absent()?) }
+}
+
+/// An address that posts messages to a channel.
+@derive(Eq, Show, std.Json)
+pub struct Webhook {
+    pub id: WebhookId,
+    @std.Json(rename: "type")
+    pub kind: WebhookType,
+    pub guild_id: Option<GuildId> = .None,
+    pub channel_id: Option<ChannelId> = .None,
+    pub user: Option<User> = .None,
+    pub name: Option<str> = .None,
+    pub avatar: Option<str> = .None,
+    /// Whoever has it can post. Only for [[WebhookType.Incoming]].
+    pub token: Option<Token> = .None,
+    pub application_id: Option<ApplicationId> = .None,
+    /// Where a [[WebhookType.ChannelFollower]] copies from.
+    pub source_guild: Option<SourceGuild> = .None,
+    pub source_channel: Option<SourceChannel> = .None,
+    /// For posting. As secret as `token`.
+    pub url: Option<Token> = .None,
+}
+
+/// The server that a followed channel is in.
+@derive(Eq, Show, std.Json)
+pub struct SourceGuild { pub id: GuildId, pub name: str = "", pub icon: Option<str> = .None }
+
+/// The channel that is followed.
+@derive(Eq, Show, std.Json)
+pub struct SourceChannel { pub id: ChannelId, pub name: str = "" }
+
+/// The id and token in a webhook's address, as Discord's settings show it. Fails without repeating
+/// the address, because it is as good as a password.
+pub fn parse_webhook_url(url: str) -> (WebhookId, Token) fails { Error } {
+    let wrong = Error.Config("that isn't the address of a webhook")
+    let u = std.url.parse(url) catch { std.Malformed { .. } => fail wrong }
+    if u.scheme != "https" || !(u.host == "discord.com" || u.host.ends_with(".discord.com") || u.host == "discordapp.com") { fail wrong }
+    let parts = u.path.split("/")
+    // `/api/webhooks/ID/TOKEN`, or with a version such as `/api/v10/webhooks/ID/TOKEN`.
+    for i in 0..parts.len() {
+        if parts[i] == "webhooks" && i + 2 < parts.len() && !parts[i + 2].is_empty() {
+            let token = Token.new(parts[i + 2])
+            if !token.is_plain() { fail wrong }
+            return (WebhookId.from_str(parts[i + 1]) catch { std.Malformed { .. } => fail wrong }, token)
+        }
+    }
+    fail wrong
+}
+
+/// Changes to a webhook. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct WebhookEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    /// From [[data_uri]]. `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+}

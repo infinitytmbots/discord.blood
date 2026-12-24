@@ -1,0 +1,10 @@
+namespace mybot
+
+test "/since answers with a date" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.run("/since who:500") { ctx, command => try on_command(ctx, command) }?
+        assert fake.reply().content.starts_with("user500 joined Discord on <t:")
+    }
+}

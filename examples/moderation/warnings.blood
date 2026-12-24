@@ -1,0 +1,22 @@
+/// What the bot remembers. A real bot would have a layer on a database next to the one in memory.
+namespace moderation
+
+shareable service Warnings {
+    /// Returns how many the person has now.
+    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64
+    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str>
+}
+
+layer Warnings.Memory: Warnings {
+    let lists: std.sync.Mutex<Map<str, Vec<str>>> = std.sync.Mutex.new(Map.new())
+    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64 {
+        lists.with { mut all =>
+            let list = all.remove("$guild/$user") ?? []
+            list.push(reason.clone())
+            let count = list.len()
+            all.insert("$guild/$user", list)
+            count
+        }
+    }
+    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str> { lists.with { mut all => all.lookup("$guild/$user") ?? [] } }
+}

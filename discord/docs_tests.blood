@@ -1,85 +1,267 @@
-/// Every function and test in docs/, except for those that are in README.md too.
+/// The functions and tests in docs/, except for the bots in examples/.
 namespace discord.docs
 
-fn on_interaction(client: discord.Client, i: discord.model.Interaction) needs { discord.Io } fails { discord.model.Error } {
-    match i.data {
-        .Command(c) if c.name == "feedback" => client.show_modal(i, feedback_form())?,
-        .Command(c) if c.name == "city" => { let _ = client.reply(i, "You chose ${c.get_string("name") ?? "nothing"}")? },
-        .Autocomplete(c) => client.respond(i, suggest(c))?,
-        .Component(c) if c.custom_id == "color" => client.update(i, "You picked ${std.text.join(c.values, ", ")}")?,
-        .ModalSubmit(m) => { let _ = client.reply(i, "Thanks! You wrote: ${m.get_text("text") ?? ""}")? },
-        _ => (),
+@derive(discord.Commands)
+enum Slash {
+    /// Reminds you of something
+    Remind {
+        /// What to remind you of
+        @discord.Commands(max_length: 200)
+        text: str,
+        /// In how long
+        @discord.Commands(min: 1, max: 60)
+        time: u64,
+        /// Minutes, hours or days
+        unit: Unit,
+        /// Where to post it
+        @discord.Commands(channels: "GuildText | PublicThread")
+        channel: Option<discord.Channel>,
+    },
+    /// Shows the weather
+    Weather {
+        /// Which city
+        @discord.Commands(autocomplete)
+        city: str,
+    },
+    /// Notes of this server
+    @discord.Commands(guild_only)
+    Note(Note),
+    /// Chooses the colors of your name
+    Colors,
+    /// Tells us what you think
+    Feedback,
+    @discord.Commands(menu: .User, name: "Show avatar")
+    Avatar { user: discord.User },
+}
+
+@derive(discord.Choices, Copy)
+enum Unit { Minutes, Hours, Days }
+
+@derive(discord.Commands)
+enum Note {
+    /// Shows a note
+    Show {
+        /// Its name
+        name: str,
+    },
+    /// Writes a note
+    @discord.Commands(permission: .ManageMessages, cooldown: 10)
+    Write {
+        /// Its name
+        name: str,
+        /// What it says
+        text: str,
+    },
+}
+
+@derive(discord.Events)
+enum Action {
+    Command(Slash),
+    Click(Click),
+    Form(Form),
+    Autocomplete(discord.Autocomplete),
+    Event(discord.Event),
+}
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io, Notes } fails { discord.Error } {
+    match action {
+        .Command(command) => on_command(ctx, command)?,
+        .Click(click) => on_click(ctx, click)?,
+        .Form(.Feedback { text, stars }) => ctx.reply("Thanks! ${stars.len()} of you wrote: $text")?,
+        .Autocomplete(typing) => ctx.respond(suggest(typing.text))?,
+        .Event(.MessageCreate(m)) if m.content == "!ping" => ctx.reply("Pong!")?,
+        .Event(_) => (),
     }
 }
 
-fn all_commands() -> Vec<discord.model.Command> {
-    let city = discord.model.CommandOption.new(.String, "name", "Which city").required()
-    city.autocomplete = true
-    [
-        discord.model.Command.new("feedback", "Tell us what you think"),
-        discord.model.Command.new("city", "Choose a city").with_option(city),
-    ]
-}
-
-fn suggest(c: discord.model.CommandData) -> Vec<discord.model.Choice> {
-    let typed = c.get_string("name") ?? ""
-    [discord.model.Choice { name: city.clone(), value: .String(city.clone()) } for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(typed)]
-}
-
-fn color_menu() -> discord.model.MessageOptions {
-    discord.model.MessageOptions {
-        content: "Your favorite color?",
-        components: [
-            .ActionRow([.StringSelect(discord.model.StringSelect {
-                custom_id: "color",
-                options: [discord.model.SelectOption { label: "Red", value: "red" }, discord.model.SelectOption { label: "Blue", value: "blue" }],
-                max_values: 2,
-            })]),
-            .buttons([discord.model.Button.link("https://blood-lang.org", "Blood")]),
-        ],
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io, Notes } fails { discord.Error } {
+    match command {
+        .Remind { text, time, .. } => ctx.reply("In $time: $text")?,
+        .Weather { city } => {
+            ctx.defer_reply()?
+            ctx.reply(look_outside(city))?
+        },
+        .Note(.Show { name }) => ctx.reply(Notes.read(name) ?? fail .Refused("There is no note called $name."))?,
+        .Note(.Write { name, text }) => {
+            Notes.write(name, text)
+            ctx.reply("Written.")?
+        },
+        .Colors => ctx.reply(color_menu())?,
+        .Feedback => ctx.show_modal(Form.Feedback { text: "", stars: [] })?,
+        .Avatar { user } => ctx.reply(user.avatar_url())?,
     }
 }
 
-fn feedback_form() -> discord.model.Modal {
-    discord.model.Modal.new("feedback", "Feedback").with_text_input("What do you think?", discord.model.TextInput { custom_id: "text", paragraph: true })
+fn look_outside(city: str) -> str { "It is sunny in $city." }
+
+fn suggest(typed: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(typed)] }
+
+@derive(discord.Components)
+enum Click {
+    /// `picked` is what people chose. It isn't kept in the id.
+    Colors { picked: Vec<Color> },
+    Reset { who: discord.UserId },
+    Cancel,
 }
 
-fn options() -> discord.ClientOptions {
-    discord.ClientOptions { intents: [.Guilds, .GuildMessages, .DirectMessages, .MessageContent] }
+@derive(discord.Choices, Copy, Eq)
+enum Color { Red, Green, Blue }
+
+fn on_click(ctx: discord.Context, click: Click) needs { discord.Io } fails { discord.Error } {
+    match click {
+        .Colors { picked } => ctx.update("You picked ${picked.len()} colors")?,
+        .Reset { who } => {
+            if who != ctx.user()?.id { fail .Refused("This button isn't yours.") }
+            ctx.update("No colors")?
+        },
+        .Cancel => ctx.update("Cancelled")?,
+    }
 }
 
-fn announce(client: discord.Client, channel: discord.model.ChannelId) needs { discord.Io } fails { discord.model.Error } {
+fn color_menu() -> discord.MessageOptions {
+    discord.MessageOptions {
+        content: "Your colors?"
+        components: [.ActionRow([.StringSelect(discord.StringSelect {
+            custom_id: discord.custom_id(Click.Colors { picked: [] })
+            options: [discord.SelectOption { label: "Red", value: "red" }, discord.SelectOption { label: "Blue", value: "blue" }]
+            max_values: 2
+        })])]
+    }
+}
+
+@derive(discord.Modals)
+enum Form {
+    /// Feedback
+    Feedback {
+        /// What do you think?
+        @discord.Modals(paragraph, max_length: 1000)
+        text: str,
+        /// Who else thinks so?
+        @discord.Modals(max: 5)
+        stars: Vec<discord.User>,
+    },
+}
+
+shareable service Notes {
+    fn read(name: str) -> Option<str>
+    fn write(name: str, text: str)
+}
+
+layer Notes.Memory: Notes {
+    let notes: std.sync.Mutex<Map<str, str>> = std.sync.Mutex.new(Map.new())
+    fn read(name: str) -> Option<str> { notes.with { mut all => all.lookup(name) } }
+    fn write(name: str, text: str) { notes.with { mut all => all.insert(name.clone(), text.clone()) } }
+}
+
+fn handle(ctx: discord.Context, action: Action) needs { discord.Io, Notes, std.sys.Stdio } fails { discord.Error } {
+    on_action(ctx, action) catch {
+        discord.Error.Refused(why) => fail .Refused(why),
+        e => {
+            std.sys.Stdio.eprintln("for the logs: $e")
+            fail .Refused("Our fault. We are looking into it.")
+        },
+    }
+}
+
+fn clean_up(client: discord.Client, message: discord.Message) -> str needs { discord.Io } {
+    match (try client.delete(message)) {
+        .Ok(_) => "deleted",
+        .Err(e) if e.is_not_found() => "already gone",
+        .Err(e) if e.is_missing_permissions() => "I'm not allowed to do that",
+        .Err(e) => "failed: $e",
+    }
+}
+
+fn part_two() -> discord.Options {
+    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
+}
+
+test "a note can be read after it was written" {
+    provide { discord.Live, Notes.Memory } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.allow([.ManageMessages])
+        fake.run("/note write name:rules text:Be kind") { ctx, action => try on_action(ctx, action) }?
+        fake.run("/note show name:rules") { ctx, action => try on_action(ctx, action) }?
+        assert fake.reply().content == "Be kind"
+    }
+}
+
+test "every other example answers" {
+    provide { discord.Live, Notes.Memory } {
+        let fake = discord.Fake.new(discord.Options {}, true)?
+        defer fake.close()
+        for (typed, said) in [("/remind text:tea time:5 unit:Minutes", "In 5: tea"), ("/weather city:Bern", "It is sunny in Bern."), ("/colors", "Your colors?"), ("/note show name:x", "There is no note called x.")] {
+            fake.run(typed) { ctx, action => try on_action(ctx, action) }?
+            assert fake.reply().content == said
+        }
+        fake.run("/feedback") { ctx, action => try on_action(ctx, action) }?
+        assert fake.form() is .Some(form) && form.components.len() == 2
+        fake.handle(fake.submit(Form.Feedback { text: "Good", stars: [discord.User { id: discord.UserId.new(5) }] })) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content == "Thanks! 1 of you wrote: Good"
+        fake.handle(fake.click(Click.Colors { picked: [] }, ["red", "blue"])) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content == "You picked 2 colors"
+        fake.handle(fake.click(Click.Reset { who: discord.UserId.new(1) })) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content == "This button isn't yours."
+        fake.handle(fake.typing("/weather city:Ber")) { ctx, action => try on_action(ctx, action) }
+        assert fake.suggestions() == ["Berlin", "Bern"]
+        fake.handle(fake.message("!ping")) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content == "Pong!"
+        on_command(fake.context(), .Avatar { user: discord.User { id: discord.UserId.new(5) } })?
+        assert fake.reply().content.starts_with("https://")
+    }
+}
+
+test "one place for errors" {
+    provide { discord.Live, Notes.Memory } {
+        provide { std.sys.Stdio.Capture } {
+            let fake = discord.Fake.new()?
+            defer fake.close()
+            fake.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: r#"{"code":50035,"message":"Invalid Form Body"}"# })
+            fake.run("/colors") { ctx, action => try handle(ctx, action) }?
+            assert fake.reply().content == "Our fault. We are looking into it." && std.sys.Stdio.Capture.stderr_text()?.starts_with("for the logs: ")
+            fake.run("/note show name:x") { ctx, action => try handle(ctx, action) }?
+            assert fake.reply().content == "There is no note called x."
+        }
+    }
+}
+
+fn options() -> discord.Options {
+    discord.Options { intents: [.Guilds, .GuildMessages, .DirectMessages, .MessageContent] }
+}
+
+fn announce(client: discord.Client, channel: discord.ChannelId) needs { discord.Io } fails { discord.Error } {
     let sent = client.send(channel, "Hello!")?
     client.react(sent, "👍")?
-    let _ = client.send(channel, discord.model.Embed.new().with_title("News").with_description("Version 2 is out."))?
+    let _ = client.send(channel, discord.Embed.new().with_title("News").with_description("Version 2 is out."))?
     let _ = client.edit(sent, "Hello, everyone!")?
-    let _ = client.reply(sent, discord.model.MessageOptions {
+    let _ = client.reply(sent, discord.MessageOptions {
         content: "The full list is attached.",
-        files: [discord.model.File.new("changes.txt", std.bytes.of_str("..."))],
+        files: [discord.File.new("changes.txt", std.bytes.of_str("..."))],
     })?
 }
 
-fn tell(client: discord.Client, user: discord.model.UserId, text: str) needs { discord.Io } fails { discord.model.Error } {
+fn tell(client: discord.Client, user: discord.UserId, text: str) needs { discord.Io } fails { discord.Error } {
     let direct = client.rest().create_dm(user)?
     let _ = client.send(direct.id, text)?
 }
 
-fn last_words(client: discord.Client, channel: discord.model.ChannelId) -> Vec<str> needs { discord.Io } fails { discord.model.Error } {
+fn last_words(client: discord.Client, channel: discord.ChannelId) -> Vec<str> needs { discord.Io } fails { discord.Error } {
     let recent = client.rest().get_messages(channel, discord.rest.MessageQuery { limit: 10 })?
     [m.content.clone() for m in recent]
 }
 
-fn post(token: std.Redacted<str>, channel: discord.model.ChannelId) needs { discord.rest.Io } fails { discord.model.Error } {
+fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.rest.Io } fails { discord.Error } {
     let api = discord.rest.Client.new(token)?
     defer api.close()
     let _ = api.create_message(channel, "The build is green.")?
 }
 
-fn lobby(api: discord.rest.Client, id: discord.model.Snowflake) -> str needs { discord.rest.Io } fails { discord.model.Error } {
+fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord.rest.Io } fails { discord.Error } {
     api.request(.Get, "/lobbies/$id")?
 }
 
-fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.model.Error } {
+fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.Error } {
     let shard = discord.gateway.Shard.new(token, discord.gateway.Config { intents: [.GuildMessages] })?
     defer shard.close()
     while true {
@@ -88,27 +270,12 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
     }
 }
 
-fn run_wide(client: discord.Client) needs { discord.Io, std.sys.Stdio } fails { discord.model.Error } {
-    let ended: Result<(), discord.model.Error> = scope {
-        let shards = fork { client.connect()? }
-        std.tasks.for_n_unordered(8, 8) { _ => work(client) }
-        shards.join()
-    }
-    if ended is .Err(e) { fail e.clone() }
-}
-
-fn work(client: discord.Client) needs { discord.Io, std.sys.Stdio } {
-    while client.next_event() is .Some(event) {
-        if (try handle(client, event)) is .Err(e) { std.sys.Stdio.eprintln("$e") }
-    }
-}
-
 test "a missing channel is reported" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.api().reply("POST /channels/5/messages", .Status { status: 404, json: r#"{"code":10003,"message":"Unknown Channel"}"# })
-        let sent = try fake.client().send(discord.model.ChannelId.new(5), "hi")
+        let sent = try fake.client().send(discord.ChannelId.new(5), "hi")
         assert sent is .Err(e) && e.is_not_found()
     }
 }
@@ -119,7 +286,7 @@ test "the bot survives a broken connection" {
         defer fake.close()
         let client = fake.client()
         let resumed = std.sync.Atomic.new(false)
-        client.run { event =>
+        client.for_each_event { event =>
             if event is .Ready(_) { fake.gateway().fail_with(.Break) }
             if event is .Resumed { .. } {
                 resumed.store(true, .Release)
@@ -130,135 +297,69 @@ test "the bot survives a broken connection" {
     }
 }
 
-fn handle(client: discord.Client, event: discord.model.Event) needs { discord.Io } fails { discord.model.Error } {
-    match event {
-        .MessageCreate(message) if message.content == "!ping" => { let _ = client.reply(message, "Pong!")? },
-        .InteractionCreate(interaction) => {
-            if interaction.data is .Command(command) && command.name == "ping" { let _ = client.reply(interaction, "Pong!")? }
-        },
-        _ => (),
-    }
-}
-
 test "the guides' functions work" {
     provide { discord.Live } {
         let fake = discord.Fake.new(options())?
         defer fake.close()
         let client = fake.client()
-        announce(client, discord.model.ChannelId.new(5))?
+        announce(client, discord.ChannelId.new(5))?
         assert fake.sent().len() == 5
         fake.api().reply("POST /users/@me/channels", .Json(r#"{"id":"77","type":1}"#))
-        tell(client, discord.model.UserId.new(6), "psst")?
+        tell(client, discord.UserId.new(6), "psst")?
         assert fake.sent()[6].route == "POST /channels/77/messages"
         fake.api().reply("GET /channels/5/messages", .Json(r#"[{"id":"1","channel_id":"5","author":{"id":"2"},"content":"bye"}]"#))
-        assert last_words(client, discord.model.ChannelId.new(5))? == ["bye"]
+        assert last_words(client, discord.ChannelId.new(5))? == ["bye"]
         fake.api().reply("GET /lobbies/9", .Json("{}"))
-        assert lobby(client.rest(), discord.model.Snowflake.new(9))? == "{}"
-        assert all_commands()[1].options[0].autocomplete && color_menu().components.len() == 2
-        for event in [fake.command("feedback"), fake.command("city", r#"[{"name":"name","type":3,"value":"Bern"}]"#), fake.click("color", ["red", "blue"])] {
-            let .InteractionCreate(i) = event else { continue }
-            on_interaction(client, i)?
-        }
-        let sent = fake.sent()
-        assert sent[9].body.contains("\"type\":9") && sent[10].body.contains("You chose Bern") && sent[11].body.contains("You picked red, blue")
+        assert lobby(client.rest(), discord.Snowflake.new(9))? == "{}"
+        let .MessageCreate(m) = fake.message("x") else { assert false; return }
+        assert clean_up(client, m) == "deleted" && part_two().shards == .Range { first: 8, count: 8, total: 16 }
     }
 }
 
-test "several tasks end with the reason why the client did" {
-    provide { discord.Live } {
-        let fake = discord.Fake.new()?
-        defer fake.close()
-        fake.api().reply("GET /gateway/bot", .Status { status: 401, json: "{}" })
-        assert (try run_wide(fake.client())) is .Err(.Unauthorized)
-    }
-}
-
-fn release_notes() -> discord.model.MessageOptions {
-    discord.model.MessageOptions {
+fn release_notes() -> discord.MessageOptions {
+    discord.MessageOptions {
         components: [.Container {
             accent_color: .Some(0x5865F2),
             components: [
                 .TextDisplay("## Version 2"),
-                .Section { texts: ["Faster, and with **pictures**."], accessory: .Button(discord.model.Button.link("https://example.com", "Read more")) },
+                .Section { texts: ["Faster, and with **pictures**."], accessory: .Button(discord.Button.link("https://example.com", "Read more")) },
                 .Separator {},
-                .MediaGallery([discord.model.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
+                .MediaGallery([discord.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
             ],
         }],
     }
 }
 
-fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.model.Error } {
-    let (id, token) = discord.model.parse_webhook_url(url)?
+fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error } {
+    let (id, token) = discord.parse_webhook_url(url)?
     let api = discord.rest.Client.without_token()?
     defer api.close()
-    let _ = api.execute_webhook(id, token, text, discord.model.WebhookOptions { username: "Build" })?
+    let _ = api.execute_webhook(id, token, text, discord.WebhookOptions { username: "Build" })?
 }
 
-fn confirm(client: discord.Client, i: discord.model.Interaction) -> bool needs { discord.Io } fails { discord.model.Error } {
-    let question = client.reply(i, discord.model.MessageOptions {
-        content: "Are you sure?",
-        components: [.buttons([discord.model.Button.new(.Danger, "yes", "Yes"), discord.model.Button.new(.Secondary, "no", "No")])],
+fn confirm(ctx: discord.Context) -> bool needs { discord.Io } fails { discord.Error } {
+    let i = ctx.interaction()?
+    let question = ctx.client.reply(i, discord.MessageOptions {
+        content: "Are you sure?"
+        components: [.buttons([discord.Button.new(.Danger, "yes", "Yes"), discord.Button.new(.Secondary, "no", "No")])]
     })?
-    let click = client.wait_for(30_000) { event => is_click(event, question.id, i.user.id) }
+    let click = ctx.client.wait_for(30_000) { event => is_click(event, question.id, i.user.id) }
     let .Some(.InteractionCreate(answer)) = click else { return false }
-    client.defer_update(answer)?
+    ctx.client.defer_update(answer)?
     answer.data is .Component(c) && c.custom_id == "yes"
 }
 
-fn is_click(event: discord.model.Event, message: discord.model.MessageId, user: discord.model.UserId) -> bool {
+fn is_click(event: discord.Event, message: discord.MessageId, user: discord.UserId) -> bool {
     if event is .InteractionCreate(i) && i.message is .Some(m) { m.id == message && i.user.id == user } else { false }
 }
 
-fn log_deleted(client: discord.Client, log: discord.model.ChannelId, gone: discord.model.MessageDelete) needs { discord.Io } fails { discord.model.Error } {
+fn log_deleted(client: discord.Client, log: discord.ChannelId, gone: discord.MessageDelete) needs { discord.Io } fails { discord.Error } {
     let message = client.message(gone.channel_id, gone.id)?
-    let _ = client.send(log, "${message.author.username} deleted: ${discord.model.escape_markdown(message.content)}")?
+    let _ = client.send(log, "${message.author.username} deleted: ${discord.escape_markdown(message.content)}")?
 }
 
-fn with_messages() -> discord.ClientOptions {
-    discord.ClientOptions { intents: [.Guilds, .GuildMessages, .MessageContent], cache: [.Guilds, .Channels, .Messages] }
-}
-
-layer Interactions(key: discord.model.Verifier): http.App needs { discord.store.Store, std.sys.Clock } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/interactions", 0)? }
-    fn handle(mut req: http.Request) -> http.Response { answer(key, req) }
-}
-
-fn answer(key: discord.model.Verifier, req: http.Request) -> http.Response needs { discord.store.Store, std.sys.Clock } {
-    let signature = req.header("x-signature-ed25519") ?? ""
-    let timestamp = req.header("x-signature-timestamp") ?? ""
-    if !key.verify_at(signature, timestamp, req.body_bytes(), std.sys.Clock.wall()) { return http.Response.status_json(401) }
-    let interaction = discord.model.Interaction.from_json(req.body_bytes()) catch { std.json.Bad { .. } => return http.Response.status_json(400) }
-    let response: discord.rest.Response = match interaction.data {
-        .Ping => .Pong,
-        _ => {
-            let id = "discord:${interaction.application_id}:interaction:${interaction.id}"
-            let first = discord.store.Store.set_if_absent(id, "1", 601_000) catch { discord.store.Error { .. } => return http.Response.status_json(503) }
-            if !first { return http.Response.status_json(409) }
-            .Message(discord.model.MessageOptions { content: "Pong!" })
-        },
-    }
-    http.Response.text(200, response.to_body()).with_content_type("application/json")
-}
-
-test "interactions over HTTP are answered only if Discord signed them" {
-    let seed = [7u8; 32]
-    let key = discord.model.Verifier.new(std.enc.hex_str(std.crypto.ed25519_public(seed)))?
-    provide { std.sys.Clock.Test, discord.store.Memory, Interactions(key) } {
-        let ping = r#"{"id":"1","application_id":"2","type":1,"token":"t"}"#
-        let now = std.sys.Clock.wall().ns / 1_000_000_000
-        let signature = std.enc.hex_str(std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str("$now$ping")))
-        let headers = "X-Signature-Ed25519: $signature\r\nX-Signature-Timestamp: $now\r\n"
-        assert http.call(.Post, "/interactions", headers, ping).status == 200
-        assert http.call(.Post, "/interactions", "", ping).status == 401
-        assert http.call(.Post, "/interactions", headers, "$ping ").status == 401
-        let command = r#"{"id":"3","application_id":"2","type":2,"token":"t","user":{"id":"4"},"data":{"id":"5","name":"ping"}}"#
-        let signed = std.enc.hex_str(std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str("$now$command")))
-        let h = "X-Signature-Ed25519: $signed\r\nX-Signature-Timestamp: $now\r\n"
-        assert http.call(.Post, "/interactions", h, command).status == 200
-        assert http.call(.Post, "/interactions", h, command).status == 409
-        std.sys.Clock.Test.advance(std.time.nanos(301_000_000_000))
-        assert http.call(.Post, "/interactions", headers, ping).status == 401
-    }
+fn with_messages() -> discord.Options {
+    discord.Options { intents: [.Guilds, .GuildMessages, .MessageContent], cache: [.Guilds, .Channels, .Messages] }
 }
 
 test "a layout is sent as one, and a webhook needs no bot" {
@@ -276,13 +377,12 @@ test "a question waits for the click of the one who was asked" {
         let fake = discord.Fake.new()?
         defer fake.close()
         let client = fake.client()
-        let .InteractionCreate(i) = fake.command("delete") else { assert false; return }
         let click = r#"{"id":"8","application_id":"1","type":3,"token":"t","channel_id":"100","user":{"id":"USER"},"message":{"id":"1001","channel_id":"100","author":{"id":"1"}},"data":{"custom_id":"yes","component_type":2}}"#
         scope {
             let shards = fork { client.connect()? }
-            let asking = fork { confirm(client, i)? }
-            while fake.sent().len() < 2 { std.sys.Clock.sleep(std.time.nanos(5_000_000)) }
-            std.sys.Clock.sleep(std.time.nanos(50_000_000))
+            let asking = fork { confirm(fake.context())? }
+            while fake.sent().len() < 2 { pause(std.time.nanos(5_000_000)) }
+            pause(std.time.nanos(50_000_000))
             fake.gateway().emit("INTERACTION_CREATE", click.replace("USER", "666"))
             fake.gateway().emit("INTERACTION_CREATE", click.replace("USER", "500"))
             assert asking.join().ok() == .Some(true)
@@ -299,13 +399,100 @@ test "a deleted message can be quoted" {
         fake.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"100","guild_id":"200","author":{"id":"5","username":"ada"},"content":"*oops*"}"#)
         fake.gateway().emit("MESSAGE_DELETE", r#"{"id":"1","channel_id":"100","guild_id":"200"}"#)
         let client = fake.client()
-        client.run { event =>
+        client.for_each_event { event =>
             if event is .MessageDelete(gone) {
-                log_deleted(client, discord.model.ChannelId.new(9), gone) ?? ()
+                log_deleted(client, discord.ChannelId.new(9), gone) ?? ()
                 client.stop()
             }
         }?
         let sent = fake.sent()
         assert sent[sent.len() - 1].route == "POST /channels/9/messages" && sent[sent.len() - 1].body.contains("ada deleted: ")
+    }
+}
+
+/// Tests with several tasks or a real server need real time.
+fn pause(d: std.time.Duration) needs { std.sys.Clock } { std.sys.Clock.sleep(d) }
+
+// The short pieces of code in the guides.
+
+fn cheat_sheet(ctx: discord.Context, channel: discord.ChannelId, message: discord.Message, user: discord.User, role: discord.RoleId) needs { discord.Io } fails { discord.Error } {
+    // Answer
+    ctx.reply("Hello!")?
+    ctx.reply(discord.MessageOptions { content: "Only for you", ephemeral: true })?
+    ctx.reply(discord.Embed.new().with_title("News").with_description("..").with_color(0x5865F2))?
+    ctx.edit_reply("Hello again!")?
+
+    // Who, where
+    let who = ctx.user()?
+    let guild = ctx.guild_id()?
+    let name = "${who.mention()} is ${who.display_name()}"
+
+    // Messages
+    let sent = ctx.client.send(channel, name)?
+    ctx.client.react(sent, "👍")?
+    let _ = ctx.client.edit(sent, "Changed")?
+    ctx.client.delete(message)?
+
+    // Members and roles
+    ctx.client.rest().add_member_role(guild, user.id, role)?
+    ctx.client.rest().remove_member_role(guild, user.id, role)?
+    ctx.client.rest().kick_member(guild, user.id, "The reason, for the audit log")?
+    ctx.client.rest().ban_member(guild, user.id, 0, "The reason")?
+
+    // Look something up
+    let server = ctx.client.guild(guild)?
+    let member = ctx.client.member(guild, user.id)?
+    ctx.reply("${member.display_name()} is in ${server.name} since ${member.joined_at ?? "forever"}")?
+
+    // Say no. Only the person sees it.
+    if user.bot { fail .Refused("Not for bots.") }
+}
+
+fn own_words() -> u8 needs { discord.Io, Notes, std.sys.Env } {
+    discord.run(discord.Options { words: discord.Words { cooldown: "Slow down! {}" } }) { ctx, command => try on_command(ctx, command) }
+}
+
+fn with_intents() -> u8 needs { discord.Io, Notes, std.sys.Env } {
+    discord.run(discord.Options { intents: [.GuildMessages, .MessageContent, .GuildMembers] }) { ctx, action => try on_action(ctx, action) }
+}
+
+fn with_file(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Here you are."
+        files: [discord.File.new("hello.txt", std.bytes.of_str("Hello!"))]
+    })?
+}
+
+fn register(client: discord.Client) -> Vec<str> needs { discord.Io } fails { discord.Error } {
+    let done = client.register(discord.commands<Slash>(), .Global)?
+    done.changed
+}
+
+fn in_german(german: str) -> discord.Options fails { std.json.Bad } {
+    discord.Options {
+        translations: [discord.Translation { locale: "de", commands: std.json.decode(german)? }]
+    }
+}
+
+test "the short pieces work" {
+    provide { discord.Live, Notes.Memory } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.allow([.ManageMessages])
+        fake.allow_bot([.SendMessages])
+        fake.leave_server()   // from here on, in direct messages
+        with_file(fake.context())?
+        assert fake.sent()[0].files == ["hello.txt"]
+        assert register(fake.client())?.len() == discord.commands<Slash>().len()
+        assert in_german(r#"{"weather":"wetter"}"#)?.translations[0].commands.len() == 1
+        fake.handle(fake.click(Click.Cancel)) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content == "Cancelled"
+        let .MessageCreate(m) = fake.message("x") else { assert false; return }
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply("GET /guilds/200", .Json(r#"{"id":"200","name":"Home","owner_id":"1"}"#))
+        f.api().reply("GET /guilds/200/members/5", .Json(r#"{"user":{"id":"5","username":"eve"},"roles":[]}"#))
+        cheat_sheet(f.context(), m.channel_id, m, discord.User { id: discord.UserId.new(5) }, discord.RoleId.new(6))?
+        assert f.reply().content == "eve is in Home since forever"
     }
 }

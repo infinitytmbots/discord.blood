@@ -1,0 +1,65 @@
+/// Invites by their code.
+namespace discord.rest
+
+/// The users that an invite is for, if it is only for some.
+pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserId> needs { Io } fails { discord.Error } {
+    // Discord answers with a CSV file here: a header, then one id per line.
+    let text = c.request(.Get, "/invites/${encoded(code)}/target-users")?
+    let users: Vec<discord.UserId> = []
+    for line in text.split("
+") { if (try discord.UserId.from_str(line.trim())) is .Ok(id) { users.push(id) } }
+    users
+}
+
+/// Returns the invite.
+pub fn Client.get_invite(c: Client, code: str) -> discord.Invite needs { Io } fails { discord.Error } {
+    fetch(c, "/invites/${encoded(code)}?with_counts=true")?
+}
+
+/// Deletes the invite.
+pub fn Client.delete_invite(c: Client, code: str, reason: str = "") needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/invites/${encoded(code)}"), "", reason, true)?
+}
+
+/// Lets another user accept an invite that is only for some.
+pub fn Client.add_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/invites/${encoded(code)}/target-users/$user"), "", "", true)?
+}
+
+/// Removes the invite target user.
+pub fn Client.remove_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/invites/${encoded(code)}/target-users/$user"), "", "", true)?
+}
+
+/// Up to 1000 users.
+pub fn Client.bulk_add_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-add"), "{\"user_ids\":${std.json.encode(users)}}", "", true)?
+}
+
+/// Deletes the invite target users.
+pub fn Client.bulk_delete_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-delete"), "{\"user_ids\":${std.json.encode(users)}}", "", true)?
+}
+
+/// Replaces the invite's target users with a single-column CSV of user IDs.
+/// Check [[Client.get_invite_target_users_job_status]] for progress.
+pub fn Client.update_invite_target_users(c: Client, code: str, csv: discord.File) needs { Io } fails { discord.Error } {
+    let r = route_of(.Put, "/invites/${encoded(code)}/target-users")
+    let _ = client_send(c, r, Payload { files: [csv.clone()], file_field: "target_users_file" }, false)?
+}
+
+/// Progress of a target user upload. Status 1 is processing, 2 completed, 3 failed.
+@derive(Eq, Show, std.Json)
+pub struct InviteTargetJob {
+    pub status: u64,
+    pub total_users: u64,
+    pub processed_users: u64,
+    pub created_at: Option<str> = .None,
+    pub completed_at: Option<str> = .None,
+    pub error_message: Option<str> = .None,
+}
+
+/// Returns the invite target users job status.
+pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> InviteTargetJob needs { Io } fails { discord.Error } {
+    fetch(c, "/invites/${encoded(code)}/target-users/job-status")?
+}

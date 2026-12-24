@@ -1,0 +1,130 @@
+/// Who is online and what they are doing.
+namespace discord
+
+/// The dot next to a user's name.
+@derive(Copy, Eq, Show)
+pub enum Status { Online, Idle, DoNotDisturb, Invisible }
+
+/// The words before an activity's name.
+@derive(Copy, Eq, Show)
+pub enum ActivityType { Playing, Streaming, Listening, Watching, Custom, Competing }
+
+/// The bot's status, and what it is doing.
+///
+/// ```blood
+/// discord.Presence.new(.Online).with_activity(.Watching, "the build")
+/// ```
+@derive(Eq, Show)
+pub struct Presence {
+    pub status: Status = .Online,
+    pub activity: Option<(ActivityType, str)> = .None,
+    /// Of the stream on Twitch or YouTube, for [[ActivityType.Streaming]].
+    pub url: str = "",
+}
+
+/// A status without an activity.
+pub fn Presence.new(status: Status) -> Presence { Presence { status } }
+
+/// Shows what the bot is doing next to its name.
+pub fn Presence.with_activity(move p: Presence, kind: ActivityType, name: str, url: str = "") -> Presence {
+    p.activity = .Some((kind, name.clone()))
+    p.url = url.clone()
+    p
+}
+
+/// The presence as the gateway takes it.
+pub fn Presence.to_body(p: Presence) -> str {
+    let status = match p.status { .Online => "online", .Idle => "idle", .DoNotDisturb => "dnd", .Invisible => "invisible" }
+    let activities = match p.activity {
+        .None => "[]",
+        .Some(a) => {
+            let name = std.json.encode(a.1)
+            let kind: u64 = match a.0 { .Playing => 0, .Streaming => 1, .Listening => 2, .Watching => 3, .Custom => 4, .Competing => 5 }
+            // Discord shows the state of a custom activity, and the name of any other.
+            let url = if p.url.is_empty() { "" } else { ",\"url\":${std.json.encode(p.url)}" }
+            "[{\"name\":$name,\"type\":$kind,\"state\":${if kind == 4 { name } else { "null" }}$url}]"
+        },
+    }
+    "{\"since\":null,\"activities\":$activities,\"status\":\"$status\",\"afk\":false}"
+}
+
+/// Someone's status changed, or what they are doing.
+@derive(Eq, Show, std.Json)
+pub struct PresenceUpdate {
+    pub user: OnlyUserId,
+    pub guild_id: Option<GuildId> = .None,
+    /// `online`, `idle`, `dnd` or `offline`.
+    pub status: str = "offline",
+    pub activities: Vec<Activity> = [],
+    pub client_status: ClientStatus = ClientStatus {},
+}
+
+/// A user of whom Discord only sends the id for sure.
+@derive(Copy, Eq, Show, std.Json)
+pub struct OnlyUserId { pub id: UserId }
+
+/// The status in each kind of app. `.None` where the user isn't online.
+@derive(Eq, Show, std.Json)
+pub struct ClientStatus {
+    pub desktop: Option<str> = .None,
+    pub mobile: Option<str> = .None,
+    pub web: Option<str> = .None,
+    pub vr: Option<str> = .None,
+}
+
+/// Something a user is doing.
+@derive(Eq, Show, std.Json)
+pub struct Activity {
+    pub name: str = "",
+    /// 0 playing, 1 streaming, 2 listening, 3 watching, 4 a custom status, 5 competing.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    pub url: Option<str> = .None,
+    pub details: Option<str> = .None,
+    /// The text of a custom status.
+    pub state: Option<str> = .None,
+    pub emoji: Option<Emoji> = .None,
+    pub application_id: Option<ApplicationId> = .None,
+    /// Milliseconds since 1970.
+    pub created_at: u64 = 0,
+    pub timestamps: ActivityTimestamps = ActivityTimestamps {},
+    pub party: ActivityParty = ActivityParty {},
+    pub assets: ActivityAssets = ActivityAssets {},
+    pub secrets: ActivitySecrets = ActivitySecrets {},
+    pub instance: bool = false,
+    pub flags: u64 = 0,
+    /// The labels.
+    pub buttons: Vec<str> = [],
+    /// What the member list shows: 0 `name`, 1 `state`, 2 `details`.
+    pub status_display_type: Option<u64> = .None,
+    pub details_url: Option<str> = .None,
+    pub state_url: Option<str> = .None,
+}
+
+/// Milliseconds since 1970.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ActivityTimestamps { pub start: Option<u64> = .None, pub end: Option<u64> = .None }
+
+/// How many are in someone's group.
+@derive(Eq, Show, std.Json)
+pub struct ActivityParty {
+    pub id: Option<str> = .None,
+    /// How many there are, and how many there can be.
+    pub size: Vec<u64> = [],
+}
+
+/// Pictures, and the text over them.
+@derive(Eq, Show, std.Json)
+pub struct ActivityAssets {
+    pub large_image: Option<str> = .None,
+    pub large_text: Option<str> = .None,
+    pub large_url: Option<str> = .None,
+    pub small_image: Option<str> = .None,
+    pub small_text: Option<str> = .None,
+    pub small_url: Option<str> = .None,
+    pub invite_cover_image: Option<str> = .None,
+}
+
+/// What others need to join or watch.
+@derive(Eq, Show, std.Json)
+pub struct ActivitySecrets { pub join: Option<str> = .None, pub spectate: Option<str> = .None, @std.Json(rename: "match") pub instance: Option<str> = .None }

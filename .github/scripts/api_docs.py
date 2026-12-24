@@ -11,15 +11,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "reference"
-# Folder, package, and what its page says in search results.
+# Folders, title of the page, and what it says in search results.
 PACKAGES = [
-    ("discord", "discord", "the client that most bots use, and its fake for tests"),
-    ("model", "discord.model", "messages, embeds, components, commands, events and permissions"),
-    ("rest", "discord.rest", "Discord's HTTP API with rate limits, retries and uploads"),
-    ("gateway", "discord.gateway", "one gateway shard with login, heartbeats and resuming"),
-    ("store", "discord.store", "what a bot remembers, in memory"),
-    ("redis", "discord.redis", "what the processes of a bot share, and events for workers, in Redis"),
+    (["discord", "discord/commands"], "discord", "running a bot, its commands, buttons and forms, and the fake for tests"),
+    (["discord/model"], "discord types", "messages, embeds, components, events and permissions"),
+    (["discord/rest"], "discord.rest", "Discord's HTTP API with rate limits, retries and uploads"),
+    (["discord/gateway"], "discord.gateway", "one gateway shard with login, heartbeats and resuming"),
+    (["discord/store"], "discord.store", "what a bot remembers, in memory"),
+    (["redis"], "discord.redis", "what the processes of a bot share, and events for workers, in Redis"),
 ]
+# Where to read about it before looking things up.
+GUIDES = {
+    "discord": "[Start here](../index.html) · [Cheat sheet](../cheat-sheet.html) · [Tests](../testing.html)",
+    "discord types": "[Options](../commands.html) · [Replies](../messages.html) · [Events](../events.html)",
+    "discord.rest": "[The parts alone](../parts.html)",
+    "discord.gateway": "[The parts alone](../parts.html)",
+    "discord.store": "[Scaling](../scaling.html)",
+    "discord.redis": "[Scaling](../scaling.html#events-for-workers)",
+}
 KINDS = "fn|linear struct|struct|enum|trait|bundle|const|shareable service|service|layer|type"
 
 
@@ -70,13 +79,24 @@ def items(path):
         elif line.startswith("namespace"):
             yield "file", path.stem, "", comment
             comment = []
+        elif re.match(r"pub \w+ discord\.internal\.", line):
+            # Only for the code that the derives write.
+            comment = []
         elif found := re.match(rf"pub ({KINDS}) ([\w.]+)", line):
             kind = found[1].split()[-1]
             code = signature(lines[i : i + 30]) if kind in ("fn", "layer") else line if kind == "const" else block(lines[i:])
             yield kind, found[2], code, comment
             comment = []
-        elif not line.startswith("@"):
+        elif not re.match(r"@|\s|\)", line):
+            # An attribute can span several lines.
             comment = []
+
+
+def undescribed(folder):
+    """The public items of a folder without a comment."""
+    for path in sorted(folder.glob("*.blood")):
+        if path.stem != "package" and not path.stem.endswith("_tests"):
+            yield from (name for kind, name, _, comment in items(path) if kind != "file" and not comment)
 
 
 def slug(text):
@@ -88,10 +108,11 @@ def prose(comment, names):
     return re.sub(r"\[\[([\w.]+)\]\]", lambda m: f"[`{m[1]}`](#{slug(m[1])})" if m[1] in names else f"`{m[1]}`", text)
 
 
-def page(order, folder, package, about):
+def page(order, folders, package, about):
     """One package's page: each type with its methods, then everything else."""
     found, intro = [], ""
-    for path in sorted((ROOT / folder).glob("*.blood"), key=lambda p: (p.stem != "client", p.stem)):
+    paths = [path for folder in folders for path in (ROOT / folder).glob("*.blood")]
+    for path in sorted(paths, key=lambda p: (p.stem != "client", p.stem)):
         if path.stem == "package" or path.stem.endswith("_tests"):
             continue
         for item in items(path):
@@ -109,11 +130,13 @@ def page(order, folder, package, about):
     for item in found:
         if "." in item[1]:
             groups.setdefault(item[1].split(".")[0], []).append(item)
+    guide = GUIDES.get(package, "")
     text = [
         f'---\ntitle: {package}\ndescription: "Reference for {package} in Blood: {about}."\nparent: Reference\nnav_order: {order}\n---',
         "<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->",
         "{% raw %}",
         f"# {package}",
+        *([f"Guide: {guide}"] if guide else []),
         prose([intro], names) if intro else about[0].upper() + about[1:] + ".",
         "**Contents:** " + ", ".join(f"[`{n}`](#{slug(n)})" for n in groups),
     ]
@@ -127,13 +150,13 @@ def page(order, folder, package, about):
 
 
 def render():
-    out = {f"{slug(package)}.md": page(n, folder, package, about) for n, (folder, package, about) in enumerate(PACKAGES, 1)}
+    out = {f"{slug(package)}.md": page(n, folders, package, about) for n, (folders, package, about) in enumerate(PACKAGES, 1)}
     rows = "\n".join(f"| [`{package}`]({slug(package)}.html) | {about} |" for _, package, about in PACKAGES)
     out["index.md"] = (
         '---\ntitle: Reference\ndescription: "Every public function and type of the Discord library for the Blood programming language."\n'
         "nav_order: 90\nhas_children: true\nhas_toc: false\npermalink: /reference/\n---\n\n"
         "<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->\n\n"
-        f"# Reference\n\nEvery public item, from the comments in the code.\n\n| Package | |\n|---|---|\n{rows}\n"
+        f"# Reference\n\nEvery public item, from the comments in the code.\n\n| | |\n|---|---|\n{rows}\n"
     )
     return out
 
@@ -163,13 +186,17 @@ def for_agents(pages):
 
 
 def untested():
-    """Functions and types shown in a guide or the README that aren't in a test file word for word."""
-    tests = "\n".join(p.read_text() for folder in ("discord", "redis") for p in (ROOT / folder).glob("*_tests.blood"))
+    """Code in a guide or the README that isn't in a test or example, apart from its indentation."""
+    plain = lambda text: "\n".join(line.strip() for line in text.split("\n"))
+    known = plain("\n".join(p.read_text() for p in [*(ROOT / "discord").glob("*_tests.blood"), *(ROOT / "examples").glob("*/*.blood")]))
     for path in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
         for code in re.findall(r"```rust\n(.*?)```", path.read_text(), re.S):
-            for part in re.split(r"\n\n(?=\S)", code.strip()):
-                if re.match(r"(@derive|fn |test |layer )", part) and part not in tests:
-                    yield f"{path.name}: {part.splitlines()[0]}"
+            # install.sh uses the manifests.
+            if re.match(r"(Package|Dep|Grant) \{", code):
+                continue
+            for part in code.strip().split("\n\n"):
+                if plain(part.strip()) not in known:
+                    yield f"{path.name}: {part.strip().splitlines()[0]}"
 
 
 def main():
@@ -180,6 +207,7 @@ def main():
         problems = [f"docs/reference/{n} is out of date: run .github/scripts/api_docs.py" for n in sorted(want.keys() | have.keys()) if want.get(n) != have.get(n)]
         problems += [f"docs/{n} is out of date: run .github/scripts/api_docs.py" for n in extra if not (ROOT / "docs" / n).exists() or (ROOT / "docs" / n).read_text() != extra[n]]
         problems += [f"no test has this code from {line}" for line in untested()]
+        problems += [f"{name} needs a comment" for folders, _, _ in PACKAGES for folder in folders for name in undescribed(ROOT / folder)]
         full = extra["llms-full.txt"]
         if full.count("```") % 2 or "pub fn main()" not in full or "Not for production yet" not in full:
             problems.append("llms-full.txt must preserve balanced code blocks, the starter and the runtime warning")

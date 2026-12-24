@@ -1,0 +1,8 @@
+/// The bot from the README.
+Package {
+    name: "mybot"
+    entry: "mybot.main"
+    deps: [
+        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

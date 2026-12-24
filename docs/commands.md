@@ -1,127 +1,153 @@
 ---
-title: Commands
-description: "Slash commands, options, autocomplete, buttons, select menus and modals for Discord bots in Blood."
+title: 2. Options
+description: "Options for Discord slash commands in Blood: text, numbers, choices, limits, subcommands and suggestions."
 nav_order: 3
 ---
 
-# Commands
+# Options
 
-An **interaction** is someone using a command, a button, a menu or a form. They all arrive as `.InteractionCreate`, whatever the intents.
+At the end of this page, your bot takes orders: `/order drink:Tea count:2 note:with milk`.
+
+Put this into `main.blood`, in place of `Slash` and `on_command`. `main` stays as it is.
 
 ```rust
-fn on_interaction(client: discord.Client, i: discord.model.Interaction) needs { discord.Io } fails { discord.model.Error } {
-    match i.data {
-        .Command(c) if c.name == "feedback" => client.show_modal(i, feedback_form())?,
-        .Command(c) if c.name == "city" => { let _ = client.reply(i, "You chose ${c.get_string("name") ?? "nothing"}")? },
-        .Autocomplete(c) => client.respond(i, suggest(c))?,
-        .Component(c) if c.custom_id == "color" => client.update(i, "You picked ${std.text.join(c.values, ", ")}")?,
-        .ModalSubmit(m) => { let _ = client.reply(i, "Thanks! You wrote: ${m.get_text("text") ?? ""}")? },
-        _ => (),
+@derive(discord.Commands)
+enum Slash {
+    /// Orders something to drink
+    Order {
+        /// What you want
+        drink: Drink,
+        /// How many
+        @discord.Commands(min: 1, max: 10)
+        count: u64,
+        /// Anything special?
+        @discord.Commands(max_length: 100)
+        note: Option<str>,
+    },
+}
+
+@derive(discord.Choices, Copy)
+enum Drink { Coffee, Tea, @discord.Choices(name: "Hot chocolate") Chocolate }
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Order { drink, count, note } => {
+            let name = match drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
+            ctx.reply("$count x $name, ${note ?? "nothing special"}")?
+        },
     }
 }
 ```
 
-## Register commands
+Try it: `blood run -- try /order drink:Tea count:2`
 
-Register separately from startup. Call `command.validate()?` for common name, description and option errors.
+- Each field of `Order` is an option. Its type decides what people can fill in.
+- `Option<str>` means that people can leave it out. `??` says what to use then. These options come last.
+- `min`, `max` and `max_length` are limits. Discord doesn't let people send anything else.
+- `Drink` is a list to pick from. `name` is for when people should read something other than the variant's name.
 
-| Task | Call |
+If something is wrong, such as a missing comment, Blood says so when you build the bot, with the name of the command and option.
+
+## All types
+
+| Type | What people fill in |
 |---|---|
-| Add or update one test command | `client.rest().create_guild_command(client.application_id()?, guild, command)?` |
-| Add or update one global command | `client.rest().create_global_command(client.application_id()?, command)?` |
-| Replace **every** command in one guild | `client.set_guild_commands(guild, commands)?` |
-| Replace **every** global command | `client.set_commands(commands)?` |
+| `str` | Text. Limits: `min_length`, `max_length` |
+| `i64`, `u64`, `f64` | A number. Limits: `min`, `max`. A `u64` is a whole number from 0. |
+| `bool` | True or false |
+| `discord.User` | Anyone |
+| `discord.Member` | Someone in the server, with their roles |
+| `discord.Role` | A role |
+| `discord.Channel` | A channel. `channels` offers only some kinds. |
+| `discord.Mentionable` | A user or a role |
+| `discord.Attachment` | A file. `file_types: "image .pdf"` offers only some. |
+| an enum with `@derive(discord.Choices)` | One of up to 25 choices |
 
-A command’s default permissions can be changed by a server administrator. For a moderation command, defer the reply privately, check current caller and bot authority, and enforce role hierarchy before acting. `client.can_ban_member(i, target)?` does this for member bans using fresh REST reads. A tie or an unknown role fails the check. For a user outside the server, a 404 with Discord code 10007 skips only the target role comparison. Other lookup errors abort the action.
+To name several kinds of channel, put `|` between them:
 
 ```rust
-fn all_commands() -> Vec<discord.model.Command> {
-    let city = discord.model.CommandOption.new(.String, "name", "Which city").required()
-    city.autocomplete = true
-    [
-        discord.model.Command.new("feedback", "Tell us what you think"),
-        discord.model.Command.new("city", "Choose a city").with_option(city),
-    ]
+@discord.Commands(channels: "GuildText | PublicThread")
+channel: Option<discord.Channel>,
+```
+
+The command's name is the variant's name in lower case, so `RollDice` is `/roll_dice`. `@discord.Commands(name: "roll")` changes it.
+
+## Subcommands
+
+A variant that holds another enum becomes a command with subcommands. These are `/note show` and `/note list`:
+
+```rust
+@derive(discord.Commands)
+enum Slash {
+    /// Notes of this server
+    Note(Note),
+}
+
+@derive(discord.Commands)
+enum Note {
+    /// Shows a note
+    Show {
+        /// Its name
+        name: str,
+    },
+    /// Lists all notes
+    List,
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Note(.Show { name }) => ctx.reply("This is the note $name.")?,
+        .Note(.List) => ctx.reply("There are no notes yet.")?,
+    }
 }
 ```
 
-Read options with `get_string`, `get_integer`, `get_number`, `get_boolean`, `get_user`, `get_member`, `get_channel`, `get_role` and `get_attachment`. They return `.None` if the user left the option out. For subcommands, `c.subcommand` has the name.
+An enum inside `Note` would be a group, as in `/note admin delete`. Discord allows nothing deeper.
 
 ## Suggestions while typing
 
+With `autocomplete`, Discord asks the bot for suggestions while someone types. The bot checks the command and subcommand permissions, owner and server restrictions before answering. Typing doesn't start a cooldown.
+
+Put the command and the request for suggestions in one enum. In `main`, use `discord.run { ctx, action => try on_action(ctx, action) }`.
+
 ```rust
-fn suggest(c: discord.model.CommandData) -> Vec<discord.model.Choice> {
-    let typed = c.get_string("name") ?? ""
-    [discord.model.Choice { name: city.clone(), value: .String(city.clone()) } for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(typed)]
+@derive(discord.Commands)
+enum Slash {
+    /// Shows the weather
+    Weather {
+        /// Which city
+        @discord.Commands(autocomplete)
+        city: str,
+    },
 }
-```
 
-## Buttons and menus
+@derive(discord.Events)
+enum Action { Command(Slash), Autocomplete(discord.Autocomplete) }
 
-```rust
-fn color_menu() -> discord.model.MessageOptions {
-    discord.model.MessageOptions {
-        content: "Your favorite color?",
-        components: [
-            .ActionRow([.StringSelect(discord.model.StringSelect {
-                custom_id: "color",
-                options: [discord.model.SelectOption { label: "Red", value: "red" }, discord.model.SelectOption { label: "Blue", value: "blue" }],
-                max_values: 2,
-            })]),
-            .buttons([discord.model.Button.link("https://blood-lang.org", "Blood")]),
-        ],
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Weather { city }) => ctx.reply("It is sunny in $city.")?,
+        .Autocomplete(typing) => ctx.respond(cities(typing.text))?,
     }
 }
+
+/// The cities that start with what someone has typed.
+fn cities(start: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(start)] }
 ```
 
-When someone clicks, `custom_id` tells you what. You can put a little state in it, up to 100 characters. Users can't change it, but anyone who sees the message can click, so check who did.
+People can still send something that you didn't suggest.
 
-## Forms
+## Commands in menus
+
+A command can also be in the menu that opens with a right click on a user or message. It has one field, for what was clicked, and needs no comment:
 
 ```rust
-fn feedback_form() -> discord.model.Modal {
-    discord.model.Modal.new("feedback", "Feedback").with_text_input("What do you think?", discord.model.TextInput { custom_id: "text", paragraph: true })
-}
+@discord.Commands(menu: .User, name: "Show avatar")
+Avatar { user: discord.User },
 ```
 
-Forms can also have menus, checkboxes, radio buttons, a color, and files to upload. Add them with `with_component(label, ..)`, and read them with `get_text`, `get_values` and `get_files`.
+For messages, write `menu: .Message` and `message: discord.Message`.
 
-## Wait for a click
+[Everything `@discord.Commands` can say](reference/discord.html#commandsattrs)
 
-`wait_for` returns the next event that fits, so a question and its answer can be in one function:
-
-```rust
-fn confirm(client: discord.Client, i: discord.model.Interaction) -> bool needs { discord.Io } fails { discord.model.Error } {
-    let question = client.reply(i, discord.model.MessageOptions {
-        content: "Are you sure?",
-        components: [.buttons([discord.model.Button.new(.Danger, "yes", "Yes"), discord.model.Button.new(.Secondary, "no", "No")])],
-    })?
-    let click = client.wait_for(30_000) { event => is_click(event, question.id, i.user.id) }
-    let .Some(.InteractionCreate(answer)) = click else { return false }
-    client.defer_update(answer)?
-    answer.data is .Component(c) && c.custom_id == "yes"
-}
-
-fn is_click(event: discord.model.Event, message: discord.model.MessageId, user: discord.model.UserId) -> bool {
-    if event is .InteractionCreate(i) && i.message is .Some(m) { m.id == message && i.user.id == user } else { false }
-}
-```
-
-It returns `.None` when the time is over. To collect several events, such as votes, use `client.collector()`. A slow collector can fall behind the [bounded log](scaling.html#resume-after-a-restart).
-
-Inside `client.run` the bot does nothing else while it waits. Handle [several events at once](scaling.html#handle-several-events-at-once) if others shouldn't wait too.
-
-## Answer in time
-
-Discord accepts one first answer, within three seconds.
-
-| Call | |
-|---|---|
-| `reply` | a message, only for the user with `ephemeral: true` |
-| `defer_reply`, then `edit_reply` | "thinking…", then the answer within 15 minutes |
-| `update`, `defer_update` | for buttons and menus: change the message, or show nothing yet |
-| `show_modal` | a form |
-| `respond` | suggestions, for autocomplete |
-| `follow_up` | more messages after the first answer |
-
-Events are handled one at a time by `client.run`. If some take long, handle [several at once](scaling.html#handle-several-events-at-once), or a click can wait too long for its answer.
+Next: [Replies](messages.html)

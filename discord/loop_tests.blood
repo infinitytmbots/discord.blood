@@ -1,0 +1,168 @@
+/// `run`: many events at once, registration at the start, and the end.
+namespace discord.loop_tests
+
+@derive(discord.Commands, Copy)
+enum Slash {
+    /// Waits for the other one
+    First,
+    /// Lets it go on
+    Second,
+    /// Ends the bot
+    Stop,
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Message(discord.Event) }
+
+/// What the handlers of a test share.
+struct Board { gate: std.sync.Atomic<bool>, inside: std.sync.Atomic<u64>, most: std.sync.Atomic<u64>, done: std.sync.Atomic<u64>, order: std.sync.Mutex<Vec<u64>> }
+
+fn new_board() -> Board { Board { gate: std.sync.Atomic.new(false), inside: std.sync.Atomic.new(0u64), most: std.sync.Atomic.new(0u64), done: std.sync.Atomic.new(0u64), order: std.sync.Mutex.new([]) } }
+
+fn close_board(move b: Board) -> Vec<u64> {
+    let Board { order, .. } = move b
+    std.sync.Mutex.into_inner(move order)
+}
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+fn use_command(f: discord.Fake, id: u64, name: str) {
+    f.gateway().emit("INTERACTION_CREATE", "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}")
+}
+
+fn on_action(ctx: discord.Context, action: Action, b: Board) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.First) => {
+            for _ in 0..200 {
+                if b.gate.load(.Acquire) { break }
+                nap(10)
+            }
+            ctx.reply(if b.gate.load(.Acquire) { "Together" } else { "Alone" })?
+        },
+        .Command(.Second) => {
+            b.gate.store(true, .Release)
+            ctx.reply("Go on")?
+        },
+        .Command(.Stop) => ctx.client.stop(),
+        .Message(.MessageCreate(m)) => {
+            let now = b.inside.fetch_add(1, .AcqRel) + 1
+            if now > b.most.load(.Acquire) { b.most.store(now, .Release) }
+            nap(5)
+            b.order.with { mut list => list.push(m.id.get()) }
+            let _ = b.inside.fetch_sub(1, .AcqRel)
+            if b.done.fetch_add(1, .AcqRel) == 39 { ctx.client.stop() }
+        },
+        .Message(_) => (),
+    }
+}
+
+test "a slow command doesn't hold up the next one" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let b = new_board()
+        use_command(f, 1, "first")
+        use_command(f, 2, "second")
+        scope {
+            let bot = fork { f.client().run { ctx, action => try on_action(ctx, action, b) }? }
+            for _ in 0..300 { if f.sent().len() < 3 { nap(10) } }
+            f.client().stop()
+            assert bot.join() is .Ok(_)
+        }
+        assert [s.body.contains("Together") for s in f.sent()].contains(true)
+        let _ = close_board(move b)
+    }
+}
+
+fn messages(concurrency: u64) -> (u64, Vec<u64>) needs { discord.Io } fails { discord.Error } {
+    let f = discord.Fake.new(discord.Options { concurrency })?
+    defer f.close()
+    let b = new_board()
+    for id in 0..40 { f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}") }
+    let ended = try f.client().run { ctx, action => try on_action(ctx, action, b) }
+    let most = b.most.load(.Acquire)
+    let order = close_board(move b)
+    if ended is .Err(e) { fail e.clone() }
+    (most, order)
+}
+
+test "no more run at once than allowed, and with one they keep their order" {
+    provide { discord.Live } {
+        let (most, all) = messages(4)?
+        assert most > 1 && most <= 4 && all.len() == 40
+        let (one, order) = messages(1)?
+        assert one == 1 && order == [i for i in 0..40]
+    }
+}
+
+test "what is wrong with the token or the options ends the bot at once" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { concurrency: 100, shards: .Count(200) })?
+        defer f.close()
+        assert (try f.client().run { _, _command: Slash => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(_))
+        let refused = discord.Fake.new()?
+        defer refused.close()
+        refused.api().reply("GET /gateway/bot", .Status { status: 401, json: "{}" })
+        assert (try refused.client().run { _, _command: Slash => Result<(), discord.Error>.Ok(()) }) is .Err(.Unauthorized)
+    }
+}
+
+@derive(discord.Commands)
+enum Typing {
+    /// Finds a city
+    City {
+        /// Which
+        @discord.Commands(autocomplete)
+        name: str,
+    },
+}
+
+@derive(discord.Commands, Copy)
+enum Again {
+    /// The same name
+    Stop,
+}
+
+@derive(discord.Events, Copy)
+enum Twice { One(Slash), Other(Again) }
+
+@derive(discord.Components, Copy)
+enum Yes { Cancel, Go { id: u64 } }
+
+@derive(discord.Components, Copy)
+enum No { Cancel, Go }
+
+@derive(discord.Events, Copy)
+enum Buttons { Yes(Yes), No(No) }
+
+test "two buttons with one name are refused, because a click would go to the wrong one" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try f.client().run { _, _c: Buttons => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("`cancel`")
+    }
+}
+
+test "an enum that can't work is refused before anything is sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try f.client().run { _, _c: Typing => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("discord.Autocomplete")
+        assert (try f.client().run { _, _c: Twice => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("two commands are called `stop`")
+        assert f.sent().is_empty()
+    }
+}
+
+test "commands are registered at the start if asked" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { register: .Guild(discord.GuildId.new(8)) })?
+        defer f.close()
+        f.api().reply("GET /applications/1/guilds/8/commands", .Json("[]"))
+        use_command(f, 1, "stop")
+        let b = new_board()
+        let ended = try f.client().run { ctx, action => try on_action(ctx, action, b) }
+        let _ = close_board(move b)
+        assert ended is .Ok(_)
+        assert [s.route.clone() for s in f.sent()][0..4].to_vec() == ["GET /applications/@me", "GET /applications/1/guilds/8/commands", "PUT /applications/1/guilds/8/commands", "GET /gateway/bot"]
+    }
+}

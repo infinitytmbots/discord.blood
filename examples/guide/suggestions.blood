@@ -1,0 +1,24 @@
+namespace guide.suggestions
+
+@derive(discord.Commands)
+enum Slash {
+    /// Shows the weather
+    Weather {
+        /// Which city
+        @discord.Commands(autocomplete)
+        city: str,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Autocomplete(discord.Autocomplete) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Weather { city }) => ctx.reply("It is sunny in $city.")?,
+        .Autocomplete(typing) => ctx.respond(cities(typing.text))?,
+    }
+}
+
+/// The cities that start with what someone has typed.
+fn cities(start: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(start)] }

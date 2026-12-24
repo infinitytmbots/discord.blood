@@ -1,7 +1,0 @@
-/// Discord's data: ids, messages, users, embeds, components, interactions, events and permissions.
-Package {
-    name: "discord.model"
-    version: "0.1.0"
-    caps: []
-    test_deps: [Dep { name: "verify", source: .Blood }]
-}

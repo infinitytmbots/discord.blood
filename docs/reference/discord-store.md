@@ -11,6 +11,8 @@ nav_order: 5
 
 # discord.store
 
+Guide: [Scaling](../scaling.html)
+
 What a bot remembers, in memory.
 
 **Contents:** [`Store`](#store), [`Error`](#error), [`Config`](#config), [`Memory`](#memory), [`Bounded`](#bounded)

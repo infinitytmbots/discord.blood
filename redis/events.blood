@@ -7,13 +7,15 @@ pub const STREAM: str = "discord:events"
 /// Puts events into a stream, for [[Subscriber]]s in other processes.
 ///
 /// ```blood
+/// let client = discord.Client.new(token, discord.Options { raw: true })?
+/// defer client.close()
 /// let events = discord.redis.Publisher.new(url)
 /// defer events.close()
-/// client.run { event => forward(events, event) }?
+/// events.forward(client)?
 /// ```
 ///
-/// Use it with a client whose options have `raw: true`, which doesn't read events but passes on
-/// their name and JSON. Tasks can share a publisher.
+/// With `raw: true` the client doesn't read events but passes on their name and JSON. Tasks can share a
+/// publisher.
 pub struct Publisher { priv line: std.sync.Mutex<Line>, priv stream: str, priv max_length: u64 }
 
 /// Prepares a publisher for the server at `url`. The stream keeps about the last `max_length`
@@ -27,6 +29,35 @@ pub fn Publisher.publish(p: Publisher, name: str, json: str) needs { Io } fails 
     let _ = ask(p.line, .Command(["XADD", p.stream.clone(), "MAXLEN", "~", "${p.max_length}", "*", "name", name.clone(), "data", json.clone()]))?
 }
 
+/// How long [[Publisher.forward]] tries to get rid of an event while Redis can't be reached.
+priv const PATIENCE_NS: u64 = 60_000_000_000
+
+/// Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`.
+///
+/// If Redis can't be reached, this waits for it, up to a minute for each event. Meanwhile the connection
+/// stays open and events queue up. An event that is given up is named on standard error.
+pub fn Publisher.forward(p: Publisher, client: discord.Client) needs { discord.Io, Io } fails { discord.Error } {
+    if !client.options().raw { fail .Config("set `raw: true` in the options of a client whose events go to Redis") }
+    client.for_each_event { event => p.pass_on(event) }?
+}
+
+priv fn Publisher.pass_on(p: Publisher, event: discord.Event) needs { Io, std.sys.Stdio } {
+    let .Other { name, json } = event else { return }
+    let deadline = std.sys.Clock.now().saturating_add(PATIENCE_NS)
+    let pause: u64 = 100_000_000
+    loop {
+        let result = try p.publish(name, json)
+        let .Err(e) = result else { return }
+        if std.sys.Clock.now() >= deadline {
+            std.sys.Stdio.eprintln("lost $name: $e")
+            return
+        }
+        std.sys.Clock.sleep(std.time.nanos(pause))
+        pause = std.num.min(pause * 2, 5_000_000_000)
+    }
+}
+
+/// Closes the connection.
 pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll } {
     let Publisher { line, .. } = move p
     hang_up(move line)
@@ -48,7 +79,7 @@ pub struct SubscriberOptions {
     pub max_open: u64 = 1024,
 }
 
-/// An event from the stream. `discord.model.Event.from_json` reads it.
+/// An event from the stream. `discord.Event.from_json` reads it.
 @derive(Eq)
 pub struct Delivery {
     /// Its place in the stream.
@@ -65,14 +96,11 @@ impl std.Show for Delivery { fn show(d: Self, mut out: str) { out.push("${d.id} 
 /// ```blood
 /// let events = discord.redis.Subscriber.new(url, "worker-1")
 /// defer events.close()
-/// while true {
-///     let delivery = events.next(5000)? ?? continue
-///     handle(client, discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json)))
-///     events.ack(delivery)?
-/// }
+/// events.work(client) { ctx, command => try on_command(ctx, command) }?
 /// ```
 ///
-/// An event can come twice, after a crash or a broken connection. Tasks can share a subscriber.
+/// [[Subscriber.next]] and [[Subscriber.ack]] do the same step by step. An event can come twice, after a
+/// crash or a broken connection. Tasks can share a subscriber.
 pub struct Subscriber {
     priv options: SubscriberOptions,
     priv name: str,
@@ -102,6 +130,7 @@ pub fn Subscriber.new(url: str, name: str, options: SubscriberOptions = Subscrib
     }
 }
 
+/// Closes the connections. Events that weren't acknowledged go to other workers later.
 pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll } {
     let Subscriber { desk, acks, open, .. } = move s
     let Desk { line, .. } = std.sync.Mutex.into_inner(move desk)
@@ -109,6 +138,49 @@ pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll } 
     close_client(move client)
     hang_up(move acks)
     let _ = std.sync.Mutex.into_inner(move open)
+}
+
+/// Handles events with your function, as `discord.run` does, until `discord.Client.stop`. The client only
+/// sends requests, and never connects.
+///
+/// Up to `discord.Options.concurrency` events are handled at once. An event is acknowledged when your
+/// function has returned, also if it failed, because doing it again could post something twice. If the
+/// worker crashes in between, another one gets the event. A command, click or form is only ever handled
+/// once: when it could come again, Discord doesn't take an answer any more.
+pub fn Subscriber.work<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>)
+    needs { discord.Io, Io } fails { discord.Error } {
+    client.prepare<A>()?
+    scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        for _ in 0..std.num.max(client.options().concurrency, 1) { crew.push_linear(move fork { work_alone(s, client, on) }) }
+        std.Vec.drain_with(move crew) { move one => one.join_ok() }
+    }
+}
+
+priv fn work_alone<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>)
+    needs { discord.Io, Io } {
+    while !client.is_stopping() {
+        match (try s.next(BLOCK_MS)) {
+            .Ok(.None) => (),
+            .Ok(.Some(d)) => {
+                let event = discord.Event.from_json(d.name, std.bytes.of_str(d.json))
+                match (try client.claim(event)) {
+                    .Ok(is_new) => {
+                        if is_new { client.handle(event, on) }
+                        if (try s.ack(d)) is .Err(e) { std.sys.Stdio.eprintln("can't acknowledge ${d.name}: $e") }
+                    },
+                    .Err(e) => {
+                        std.sys.Stdio.eprintln("${d.name} has to wait: $e")
+                        s.retry(d)
+                    },
+                }
+            },
+            .Err(e) => {
+                std.sys.Stdio.eprintln("can't get events: $e")
+                std.sys.Clock.sleep(std.time.nanos(1_000_000_000))
+            },
+        }
+    }
 }
 
 /// Waits up to `wait_ms` for an event. Call [[Subscriber.ack]] when it is done.

@@ -1,0 +1,16 @@
+namespace club.games
+
+@derive(discord.Commands)
+pub enum Command {
+    /// Starts a quiz
+    Quiz {
+        /// What it is about
+        topic: str,
+    },
+}
+
+pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Quiz { topic } => ctx.reply("The first question about $topic:")?,
+    }
+}

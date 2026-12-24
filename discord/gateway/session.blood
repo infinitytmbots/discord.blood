@@ -1,0 +1,199 @@
+/// The gateway protocol: what to send, and what an incoming frame means. Does no I/O.
+namespace discord.gateway
+
+/// What a shard needs to pick up where it left off.
+@derive(Eq, std.Json)
+priv struct Saved {
+    id: str,
+    /// The number of the last event.
+    seq: u64,
+    /// Where Discord wants the shard to resume. Empty to use the usual address.
+    url: str,
+}
+
+/// One shard's side of the conversation. It outlives connections.
+priv struct Session {
+    shard: u64,
+    shards: u64,
+    /// Hand events on without reading them.
+    raw: bool = false,
+    ignore_events: Vec<str> = [],
+    saved: Option<Saved> = .None,
+    /// Nanoseconds between heartbeats. 0 before Hello.
+    interval: u64 = 0,
+    next_beat: u64 = 0,
+    /// When the last heartbeat went out, if it wasn't acknowledged yet.
+    beat_sent: Option<u64> = .None,
+    latency: Option<u64> = .None,
+    /// Set after Hello until Discord may be asked for a new session.
+    wants_identify: bool = false,
+    /// When the shard became ready, on this connection.
+    ready_at: Option<u64> = .None,
+    /// Commands to send when the limit allows.
+    commands: std.VecDeque<str> = std.VecDeque.new(),
+    /// When the recent frames went out.
+    sent_at: Vec<u64> = [],
+}
+
+/// What follows from a frame or from time passing.
+priv enum Step {
+    Nothing,
+    /// Send this now.
+    Send(str),
+    Event(discord.Event),
+    /// Drop the connection and open another, after a pause. A new session follows if `saved` is
+    /// gone.
+    Reconnect { reason: str, pause: bool },
+}
+
+priv const MS: u64 = 1_000_000
+priv const SECOND: u64 = 1_000_000_000
+
+/// Discord allows 120 frames a minute. The rest is for heartbeats and logging in.
+priv const COMMANDS_PER_MINUTE: u64 = 110
+
+/// The largest frame Discord accepts.
+pub const MAX_COMMAND: u64 = 4096
+
+/// A frame from Discord.
+@derive(std.Json)
+priv struct WireFrame {
+    op: u64,
+    s: Option<u64> = .None,
+    t: Option<str> = .None,
+    @std.Json(raw: true)
+    d: str = "null",
+}
+
+@derive(std.Json)
+priv struct WireReady { session_id: str, resume_gateway_url: str = "" }
+
+@derive(Copy, std.Json)
+priv struct WireHello { heartbeat_interval: u64 }
+
+/// Starts over on a new connection.
+priv fn session_opened(mut s: Session) {
+    s.interval = 0
+    s.beat_sent = .None
+    s.wants_identify = false
+    s.ready_at = .None
+    s.sent_at.clear()
+}
+
+/// Handles one frame. `jitter` is random, and spreads the first heartbeats of many bots.
+priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Step {
+    let f = std.json.decode<WireFrame>(text) catch {
+        bad => return .Event(.Malformed { name: "", reason: bad.format() }),
+    }
+    match f.op {
+        0 => dispatch(mut s, f, now),
+        1 => .Send(heartbeat(s)),
+        7 => .Reconnect { reason: "Discord asked for a new connection", pause: false },
+        9 => {
+            if f.d != "true" { s.saved = .None }
+            .Reconnect { reason: "the session is no longer valid", pause: true }
+        },
+        10 => {
+            let hello = std.json.decode<WireHello>(f.d) catch { bad => return .Reconnect { reason: "unexpected greeting: ${bad.format()}", pause: true } }
+            // A tiny interval would make the shard send without end, and a huge one never.
+            s.interval = std.num.clamp(hello.heartbeat_interval, 1000, 600_000) * MS
+            s.next_beat = now + jitter % s.interval
+            if s.saved is .Some(_) { return .Nothing }
+            s.wants_identify = true
+            .Nothing
+        },
+        11 => {
+            if s.beat_sent is .Some(at) { s.latency = .Some(now.saturating_sub(at)) }
+            s.beat_sent = .None
+            .Nothing
+        },
+        _ => .Nothing,
+    }
+}
+
+priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
+    let name = f.t.clone() ?? ""
+    if name == "READY" {
+        let ready = std.json.decode<WireReady>(f.d) catch { bad => return .Reconnect { reason: "unexpected READY: ${bad.format()}", pause: true } }
+        s.saved = .Some(Saved { id: ready.session_id.clone(), seq: f.s ?? 0, url: if is_gateway_url(ready.resume_gateway_url) { ready.resume_gateway_url.clone() } else { "" } })
+        s.ready_at = .Some(now)
+    } else if f.s is .Some(seq) && s.saved is .Some(old) {
+        s.saved = .Some(Saved { seq, ..old.clone() })
+    }
+    if name == "RESUMED" { s.ready_at = .Some(now) }
+    if !s.ignore_events.is_empty() && name != "READY" && name != "RESUMED" && name != "GUILD_CREATE" && name != "GUILD_DELETE" && s.ignore_events.contains(name) { return .Nothing }
+    if s.raw { return .Event(.Other { name, json: f.d.clone() }) }
+    if name == "RESUMED" {
+        return .Event(.Resumed { shard: s.shard })
+    }
+    .Event(discord.Event.from_json(name, std.bytes.of_str(f.d)))
+}
+
+/// The token is sent to this address, so it must be Discord's and encrypted.
+priv fn is_gateway_url(url: str) -> bool {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    let host = std.text.lower(u.host)
+    u.scheme == "wss" && (host == "gateway.discord.gg" || host.ends_with(".discord.gg")) && u.userinfo.is_empty() && !url.contains("@")
+}
+
+/// What is due at `now`.
+priv fn session_tick(mut s: Session, now: u64, reading: bool = true) -> Step {
+    // An ACK can be waiting unread during backpressure. Start watching again on
+    // the first scheduled heartbeat after the receive loop resumes.
+    if !reading { s.beat_sent = .None }
+    if s.interval == 0 || now < s.next_beat { return .Nothing }
+    if s.beat_sent is .Some(_) { return .Reconnect { reason: "Discord stopped answering", pause: false } }
+    s.next_beat = now + s.interval
+    if reading { s.beat_sent = .Some(now) }
+    .Send(heartbeat(s))
+}
+
+/// The next command, if one is waiting and the limit allows it.
+priv fn session_command(mut s: Session, now: u64) -> Option<str> {
+    if s.commands.is_empty() || s.ready_at is .None { return .None }
+    let recent = [at for at in s.sent_at if now.saturating_sub(at) < 60 * SECOND]
+    s.sent_at = recent
+    if s.sent_at.len() >= COMMANDS_PER_MINUTE { return .None }
+    s.sent_at.push(now)
+    s.commands.pop_front()
+}
+
+/// What a close code means. `.None` if the shard should reconnect.
+priv fn session_closed(mut s: Session, code: Option<u64>) -> Option<discord.Error> {
+    let c = code ?? return .None
+    let reason = match c {
+        4004 => return .Some(.Unauthorized),
+        4010 => "the shard number is wrong",
+        4011 => "the bot is in too many servers for this many shards",
+        4012 => "this gateway version is no longer supported",
+        4013 => "the intents are invalid",
+        4014 => "an intent isn't turned on for the bot. Turn on the privileged intents you use on the Bot page of the Developer Portal",
+        _ => {
+            // These sessions can't be resumed.
+            if c == 4003 || c == 4007 || c == 4009 { s.saved = .None }
+            return .None
+        },
+    }
+    .Some(.Closed { code: c, reason })
+}
+
+priv fn heartbeat(s: Session) -> str {
+    match s.saved {
+        .Some(saved) => "{\"op\":1,\"d\":${saved.seq}}",
+        .None => "{\"op\":1,\"d\":null}",
+    }
+}
+
+priv fn os_name() -> str { match std.os.target() { .Linux => "linux", .MacOs => "macos", .Windows => "windows", .Wasm => "wasm" } }
+
+/// Asks for a new session.
+priv fn identify(s: Session, token: std.Redacted<str>, intents: u64, presence: Option<discord.Presence>, large_threshold: Option<u64>) -> str {
+    let shown = match presence { .Some(p) => ",\"presence\":${p.to_body()}", .None => "" }
+    let large = match large_threshold { .Some(n) => ",\"large_threshold\":${std.num.clamp(n, 50, 250)}", .None => "" }
+    "{\"op\":2,\"d\":{\"token\":${std.json.encode(token.expose().to_owned())},\"intents\":$intents,\"shard\":[${s.shard},${s.shards}],\"properties\":{\"os\":\"${os_name()}\",\"browser\":\"discord.blood\",\"device\":\"discord.blood\"}$shown$large}}"
+}
+
+/// Picks up a session.
+priv fn resume(saved: Saved, token: std.Redacted<str>) -> str {
+    "{\"op\":6,\"d\":{\"token\":${std.json.encode(token.expose().to_owned())},\"session_id\":${std.json.encode(saved.id)},\"seq\":${saved.seq}}}"
+}

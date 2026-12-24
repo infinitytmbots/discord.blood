@@ -13,10 +13,10 @@ permalink: /reference/
 
 Every public item, from the comments in the code.
 
-| Package | |
+| | |
 |---|---|
-| [`discord`](discord.html) | the client that most bots use, and its fake for tests |
-| [`discord.model`](discord-model.html) | messages, embeds, components, commands, events and permissions |
+| [`discord`](discord.html) | running a bot, its commands, buttons and forms, and the fake for tests |
+| [`discord types`](discord-types.html) | messages, embeds, components, events and permissions |
 | [`discord.rest`](discord-rest.html) | Discord's HTTP API with rate limits, retries and uploads |
 | [`discord.gateway`](discord-gateway.html) | one gateway shard with login, heartbeats and resuming |
 | [`discord.store`](discord-store.html) | what a bot remembers, in memory |

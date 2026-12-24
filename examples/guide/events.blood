@@ -1,0 +1,25 @@
+namespace guide.events
+
+@derive(discord.Commands)
+enum Slash {
+    /// Says hello
+    Hello {
+        /// To whom
+        name: str,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Event(discord.Event) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Hello { name }) => hello(ctx, name)?,
+        .Event(.MessageCreate(m)) if m.content.starts_with("!hello ") => hello(ctx, m.content[7..])?,
+        .Event(.GuildMemberAdd(new)) => std.sys.Stdio.eprintln("${new.member.display_name()} joined"),
+        .Event(_) => (),
+    }
+}
+
+/// The same for the command and the message.
+fn hello(ctx: discord.Context, name: str) needs { discord.Io } fails { discord.Error } { ctx.reply("Hello, $name!")? }

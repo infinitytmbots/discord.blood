@@ -1,0 +1,17 @@
+namespace club
+
+test "every file has its own commands" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.run("/play song:Yesterday") { ctx, action => try on_action(ctx, action) }?
+        assert fake.reply().content == "Now playing: Yesterday"
+        fake.run("/quiz topic:cities") { ctx, action => try on_action(ctx, action) }?
+        assert fake.reply().content.starts_with("The first question")
+        fake.handle(fake.command("birthday")) { ctx, action => try on_action(ctx, action) }
+        assert fake.reply().content.contains("/birthday")
+        fake.leave_server()
+        fake.run("/quiz topic:cities") { ctx, action => try on_action(ctx, action) }?
+        assert fake.reply().content == "This only works in a server."
+    }
+}

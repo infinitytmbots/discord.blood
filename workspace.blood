@@ -1,6 +1,6 @@
 Workspace {
-    members: ["model", "store", "rest", "gateway", "discord", "redis", "examples/ping"]
-    toolchain: "0.0.20"
+    members: ["discord", "redis", "examples/first", "examples/moderation", "examples/scaled", "examples/points", "examples/guide", "examples/modules"]
+    toolchain: "0.0.21"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

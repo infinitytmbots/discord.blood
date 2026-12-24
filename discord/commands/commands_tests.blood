@@ -1,0 +1,255 @@
+/// `@derive(discord.Commands)`: from an enum to what Discord registers, and back.
+namespace discord.commands_tests
+
+@derive(discord.Choices, Copy, Eq, Show)
+enum Unit { Minutes, Hours, @discord.Choices(name: "Whole days", value: "d") Days }
+
+@derive(discord.Commands, Eq, Show)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Rolls a die
+    /// or two
+    ///
+    /// This paragraph is only for readers of the code.
+    @discord.Commands(cooldown: 5)
+    RollDice {
+        /// How many sides
+        @discord.Commands(min: 2, max: 1000)
+        sides: Option<i64>,
+        /// How many dice
+        @discord.Commands(max: 10)
+        count: Option<u64>,
+    },
+    /// Bans someone
+    @discord.Commands(permission: .BanMembers, bot_permission: .BanMembers)
+    Ban {
+        /// Who to ban
+        @discord.Commands(name: "user")
+        who: discord.User,
+        /// Shown in the audit log
+        @discord.Commands(min_length: 3, max_length: 400, autocomplete)
+        reason: Option<str>,
+    },
+    /// Everything an option can be
+    @discord.Commands(guild_only, nsfw, owner_only, permissions: "KickMembers | ManageRoles")
+    All {
+        /// Yes or no
+        yes: bool,
+        /// A number
+        ratio: f64,
+        /// A member
+        member: discord.Member,
+        /// A role
+        role: discord.Role,
+        /// A place to talk
+        @discord.Commands(channels: "GuildText | GuildAnnouncement")
+        channel: discord.Channel,
+        /// A picture
+        @discord.Commands(file_types: "image .pdf")
+        file: discord.Attachment,
+        /// Anyone
+        target: discord.Mentionable,
+        /// How long
+        unit: Unit,
+        /// Only their id
+        id: Option<discord.UserId>,
+    },
+    /// Notes for later
+    Tag(Tag),
+    /// Where the bot may be used
+    @discord.Commands(dm_only, user_install)
+    Private,
+    @discord.Commands(menu: .User, name: "Show avatar")
+    Avatar { user: discord.User },
+    @discord.Commands(menu: .Message, name: "Report")
+    Report { message: discord.Message },
+}
+
+@derive(discord.Commands, Eq, Show)
+enum Tag {
+    /// Shows a note
+    Show {
+        /// Its name
+        name: str,
+    },
+    /// Changes who may write notes
+    @discord.Commands(permission: .ManageGuild)
+    Access(Access),
+}
+
+@derive(discord.Commands, Eq, Show)
+enum Access {
+    /// Lets a role write notes
+    Add {
+        /// Which role
+        role: discord.Role,
+    },
+    /// Forgets all roles
+    @discord.Commands(permission: .Administrator, cooldown: 60)
+    Clear,
+}
+
+fn find(name: str) -> discord.Command {
+    for c in discord.commands<Slash>() { if c.name == name { return c.clone() } }
+    discord.Command.new("missing", "")
+}
+
+test "names and descriptions come from the variants and their comments" {
+    let list = discord.commands<Slash>()
+    assert [c.name.clone() for c in list] == ["ping", "roll_dice", "ban", "all", "tag", "private", "Show avatar", "Report"]
+    assert find("roll_dice").description == "Rolls a die or two"
+    let ban = find("ban")
+    assert [o.name.clone() for o in ban.options] == ["user", "reason"]
+    assert ban.options[0].description == "Who to ban"
+    for c in list { c.validate()? }
+}
+
+test "limits, choices and the like reach Discord" {
+    let roll = find("roll_dice")
+    assert !roll.options[0].required && roll.options[0].min_value == .Some(.Integer(2)) && roll.options[0].max_value == .Some(.Integer(1000))
+    assert roll.options[1].min_value == .Some(.Integer(0)) && roll.options[1].max_value == .Some(.Integer(10))
+    let ban = find("ban")
+    assert ban.options[0].required && ban.options[1].autocomplete && ban.options[1].min_length == .Some(3) && ban.options[1].max_length == .Some(400)
+    let all = find("all").options
+    assert [o.kind for o in all] == [.Boolean, .Number, .User, .Role, .Channel, .Attachment, .Mentionable, .String, .User]
+    assert all[4].channel_types == [.GuildText, .GuildAnnouncement] && all[5].file_types == ["image", ".pdf"]
+    assert [c.name.clone() for c in all[7].choices] == ["Minutes", "Hours", "Whole days"]
+    assert all[7].choices[0].value == .String("minutes") && all[7].choices[2].value == .String("d")
+}
+
+test "who sees a command, and where" {
+    assert find("ping").default_member_permissions is .None && find("ping").contexts == .Some([0, 1]) && find("ping").integration_types == .Some([0])
+    // Needing a permission only makes sense in a server.
+    assert find("ban").default_member_permissions == .Some(discord.Permissions.of([.BanMembers])) && find("ban").contexts == .Some([0])
+    assert find("all").nsfw && find("all").default_member_permissions == .Some(discord.Permissions.of([.KickMembers, .ManageRoles]))
+    assert find("private").contexts == .Some([1]) && find("private").integration_types == .Some([0, 1])
+}
+
+test "nested enums are subcommands and groups" {
+    let tag = find("tag")
+    assert tag.description == "Notes for later" && tag.options.len() == 2
+    assert tag.options[0].kind is .SubCommand && tag.options[0].name == "show" && tag.options[0].options[0].name == "name"
+    assert tag.options[1].kind is .SubCommandGroup && [o.name.clone() for o in tag.options[1].options] == ["add", "clear"]
+    assert tag.options[1].options[0].kind is .SubCommand && tag.options[1].options[0].options[0].required
+}
+
+test "menu commands have a kind and no description" {
+    assert find("Show avatar").kind is .User && find("Show avatar").description == "" && find("Show avatar").options == []
+    assert find("Report").kind is .Message
+}
+
+/// A command as Discord sends it.
+fn used(data: str) -> discord.Event fails { std.json.Bad } {
+    .InteractionCreate(discord.Interaction.from_json(std.bytes.of_str("{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"user\":{\"id\":\"5\"},\"data\":$data}"))?)
+}
+
+fn read(data: str) -> Option<Slash> fails { std.json.Bad, discord.Error } { discord.Events.read(used(data)?)? }
+
+test "a used command arrives as its variant" {
+    assert read(r#"{"id":"1","name":"ping","type":1}"#)? == .Some(.Ping)
+    assert read(r#"{"id":"1","name":"roll_dice","type":1,"options":[{"name":"sides","type":4,"value":20}]}"#)? == .Some(.RollDice { sides: .Some(20), count: .None })
+    let ban = read(r#"{"id":"1","name":"ban","type":1,"options":[{"name":"user","type":6,"value":"9"}],"resolved":{"users":{"9":{"id":"9","username":"eve"}}}}"#)?
+    assert ban is .Some(.Ban { who, reason }) && who.username == "eve" && reason is .None
+}
+
+test "every kind of option is read" {
+    let all = read("""
+        {"id":"1","name":"all","type":1,"options":[{"name":"yes","type":5,"value":true},{"name":"ratio","type":10,"value":2},
+        {"name":"member","type":6,"value":"9"},{"name":"role","type":8,"value":"8"},{"name":"channel","type":7,"value":"7"},
+        {"name":"file","type":11,"value":"6"},{"name":"target","type":9,"value":"8"},{"name":"unit","type":3,"value":"d"},{"name":"id","type":6,"value":"9"}],
+        "resolved":{"users":{"9":{"id":"9","username":"eve"}},"members":{"9":{"nick":"E","roles":[]}},"roles":{"8":{"id":"8","name":"mods"}},
+        "channels":{"7":{"id":"7","type":0,"name":"general"}},"attachments":{"6":{"id":"6","filename":"a.png","size":3,"url":"u","proxy_url":"p"}}}}
+        """)?
+    let .Some(.All { yes, ratio, member, role, channel, file, target, unit, id }) = all else { fail discord.Error.Config("not read") }
+    assert yes && ratio == 2.0 && member.display_name() == "E" && role.name == "mods" && channel.name == .Some("general")
+    assert file.filename == "a.png" && target is .Role(r) && r.name == "mods" && unit == .Days && id == .Some(discord.UserId.new(9))
+}
+
+test "subcommands and groups arrive as nested variants" {
+    assert read(r#"{"id":"1","name":"tag","type":1,"options":[{"name":"show","type":1,"options":[{"name":"name","type":3,"value":"rules"}]}]}"#)? == .Some(.Tag(.Show { name: "rules" }))
+    assert read(r#"{"id":"1","name":"tag","type":1,"options":[{"name":"access","type":2,"options":[{"name":"clear","type":1}]}]}"#)? == .Some(.Tag(.Access(.Clear)))
+}
+
+test "menu commands are told apart from slash commands" {
+    let target = r#""target_id":"9","resolved":{"users":{"9":{"id":"9","username":"eve"}},"messages":{"9":{"id":"9","channel_id":"3","content":"hi","author":{"id":"5"}}}}"#
+    assert read("{\"id\":\"1\",\"name\":\"Show avatar\",\"type\":2,$target}")? is .Some(.Avatar { user }) && user.username == "eve"
+    assert read("{\"id\":\"1\",\"name\":\"Report\",\"type\":3,$target}")? is .Some(.Report { message }) && message.content == "hi"
+    assert read("{\"id\":\"1\",\"name\":\"ping\",\"type\":2,$target}")? is .None
+}
+
+test "a command the enum doesn't have is not read" {
+    assert read(r#"{"id":"1","name":"other","type":1}"#)? is .None
+    assert read(r#"{"id":"1","name":"tag","type":1,"options":[{"name":"gone","type":1}]}"#)? is .None
+}
+
+test "an option that no longer fits is an error, not a wrong value" {
+    assert (try discord.Events.read<Slash>(used(r#"{"id":"1","name":"ban","type":1}"#)?)) is .Err(.Config(_))
+    assert (try discord.Events.read<Slash>(used(r#"{"id":"1","name":"all","type":1,"options":[{"name":"yes","type":3,"value":"x"}]}"#)?)) is .Err(.Config(_))
+}
+
+test "a member option refuses someone who isn't in the server" {
+    let data = r#"{"id":"1","name":"all","type":1,"options":[{"name":"yes","type":5,"value":true},{"name":"ratio","type":10,"value":2},{"name":"member","type":6,"value":"9"}],"resolved":{"users":{"9":{"id":"9"}}}}"#
+    assert (try discord.Events.read<Slash>(used(data)?)) is .Err(.Refused(_))
+}
+
+test "rules come with the variant, and a group's rules hold for what is in it" {
+    let ban = discord.Events.rules(Slash.Ban { who: discord.User { id: discord.UserId.new(1) }, reason: .None })
+    assert ban.permissions == discord.Permissions.of([.BanMembers]) && ban.bot_permissions == discord.Permissions.of([.BanMembers]) && ban.guild_only
+    assert discord.Events.rules(Slash.Ping) == discord.Rules {}
+    assert discord.Events.rules(Slash.RollDice { sides: .None, count: .None }).cooldown_s == 5
+    let clear = discord.Events.rules(Slash.Tag(.Access(.Clear)))
+    assert clear.permissions == discord.Permissions.of([.ManageGuild, .Administrator]) && clear.cooldown_s == 60 && clear.guild_only
+}
+
+/// Commands of one part of a bot, as they would be in a file of its own.
+@derive(discord.Commands, Eq, Show)
+enum Music {
+    /// Plays a song
+    Play {
+        /// Which song
+        song: str,
+    },
+    /// Stops the music
+    @discord.Commands(guild_only)
+    Stop,
+}
+
+@derive(discord.Commands, Eq, Show)
+enum Joined {
+    /// Shows what the bot can do
+    Help,
+    @discord.Commands(flatten)
+    Music(Music),
+    @discord.Commands(flatten)
+    Tags(Tags),
+}
+
+@derive(discord.Commands, Eq, Show)
+enum Tags {
+    /// Notes
+    Tag(Tag),
+}
+
+test "the enums of several files become one list of commands" {
+    assert [c.name.clone() for c in discord.commands<Joined>()] == ["help", "play", "stop", "tag"]
+    let play: Option<Joined> = discord.Events.read(used(r#"{"id":"1","name":"play","type":1,"options":[{"name":"song","type":3,"value":"x"}]}"#)?)?
+    assert play == .Some(.Music(.Play { song: "x" }))
+    let show: Option<Joined> = discord.Events.read(used(r#"{"id":"1","name":"tag","type":1,"options":[{"name":"show","type":1,"options":[{"name":"name","type":3,"value":"rules"}]}]}"#)?)?
+    assert show == .Some(.Tags(.Tag(.Show { name: "rules" })))
+    let other: Option<Joined> = discord.Events.read(used(r#"{"id":"1","name":"nope","type":1}"#)?)?
+    assert other is .None
+    assert discord.Events.rules(Joined.Music(.Stop)).guild_only && discord.Events.rules(Joined.Help) == discord.Rules {}
+}
+
+@derive(discord.Events)
+enum WithRest { Command(Music), Other(discord.CommandData), Event(discord.Event) }
+
+test "a command that no enum has can be handled by hand" {
+    let known: Option<WithRest> = discord.Events.read(used(r#"{"id":"1","name":"stop","type":1}"#)?)?
+    assert known is .Some(.Command(.Stop))
+    let own: Option<WithRest> = discord.Events.read(used(r#"{"id":"1","name":"welcome","type":1,"options":[{"name":"to","type":3,"value":"Ada"}]}"#)?)?
+    assert own is .Some(.Other(data)) && data.name == "welcome" && data.get_string("to") == .Some("Ada")
+    let event: Option<WithRest> = discord.Events.read(discord.Event.Resumed { shard: 1 })?
+    assert event is .Some(.Event(_))
+}

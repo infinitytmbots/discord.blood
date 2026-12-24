@@ -1,0 +1,238 @@
+/// Forms described by an enum.
+namespace discord
+
+/// What `@discord.Modals(..)` can say about a form, on its variant, or about an input, on its field.
+/// See [[CommandsAttrs]] for the rules.
+pub struct ModalsAttrs {
+    /// What the id starts with, if it isn't the variant's name in lower case.
+    pub name: str = "",
+    /// What is over the form, if it isn't the comment. At most 45 characters.
+    pub title: str = "",
+    pub permission: Permission = .Administrator,
+    pub permissions: str = "",
+    pub bot_permission: Permission = .Administrator,
+    pub bot_permissions: str = "",
+    pub guild_only: bool = false,
+    pub dm_only: bool = false,
+    pub owner_only: bool = false,
+    pub cooldown: i64 = 0,
+
+    /// Keeps the field in the form's `custom_id` instead of asking for it. The person can read it.
+    pub state: bool = false,
+    /// What is over the input, if it isn't the comment. At most 45 characters.
+    pub label: str = "",
+    /// Smaller text under the label.
+    pub description: str = "",
+    /// Shown until something is filled in.
+    pub placeholder: str = "",
+    /// Several lines of text instead of one.
+    pub paragraph: bool = false,
+    pub min_length: i64 = 0,
+    pub max_length: i64 = 0,
+    /// How many to pick or upload, for a `Vec`.
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    /// Something must be picked, though the field is an `Option` or a `Vec`.
+    pub required: bool = false,
+    /// Which kinds of channel to offer, such as `"GuildText | GuildVoice"`.
+    pub channels: str = "",
+    /// Which files to offer: `image`, `video`, `audio` or endings, as in `"image .pdf"`.
+    pub file_types: str = "",
+}
+
+/// Makes an enum the bot's forms. Each variant is one, and its fields are the inputs:
+///
+/// ```blood
+/// @derive(discord.Modals)
+/// enum Form {
+///     /// Report someone
+///     Report {
+///         @discord.Modals(state)
+///         who: discord.UserId,
+///         /// What happened?
+///         @discord.Modals(paragraph, max_length: 500)
+///         what: str,
+///     },
+/// }
+///
+/// ctx.show_modal(Form.Report { who, what: "" })?
+/// ```
+///
+/// The form opens with the values you give it, and comes back as the same variant with what the person
+/// wrote. An input is a `str`, a `bool` for a checkbox, an enum with [[Choices]] for a menu, or a
+/// [[User]], [[Member]], [[Role]], [[Channel]], [[Mentionable]] or [[Attachment]] in an `Option` or
+/// `Vec`. Discord allows five.
+@deriver(
+    discord.internal.derive_modals,
+    attrs: ModalsAttrs,
+    outputs: ["default", "impl discord.IntoModal for {T}", "impl discord.Events for {T}"],
+    uses: [
+        Rules, Events, IntoModal, FormInput, InCustomId, Modal, std.Vec, std.NotFound,
+        discord.internal.rules, discord.internal.no_commands, discord.internal.read_modal, discord.internal.id_parts, discord.internal.id_name,
+        discord.internal.id_add, discord.internal.id_part, discord.internal.new_modal, discord.internal.Look,
+        discord.internal.input_one, discord.internal.input_optional, discord.internal.input_many,
+        discord.internal.sent_one, discord.internal.sent_optional, discord.internal.sent_many,
+    ],
+)
+pub trait Modals {
+    /// The form that was sent. Fails with `std.NotFound` if its id isn't one of the enum's.
+    fn read(data: ModalData) -> Self fails { std.NotFound, Error };
+    fn rules(x: Self) -> Rules;
+}
+
+/// What can be opened as a form: a [[Modal]], or an enum with [[Modals]].
+pub trait IntoModal { fn into_modal(x: Self) -> Modal; }
+
+impl IntoModal for Modal { fn into_modal(x: Self) -> Modal { x.clone() } }
+
+/// What the attributes of an input say.
+@derive(Eq, Show)
+pub struct InputOptions {
+    pub custom_id: str,
+    pub required: bool = false,
+    pub placeholder: str = "",
+    pub paragraph: bool = false,
+    pub min_length: Option<u64> = .None,
+    pub max_length: Option<u64> = .None,
+    pub min_values: u64 = 0,
+    pub max_values: u64 = 1,
+    pub channel_types: Vec<ChannelType> = [],
+    pub file_types: Vec<str> = [],
+}
+
+/// A type that a form can ask for. It always handles a list, which has one value at most unless the
+/// field is a `Vec`.
+pub trait FormInput {
+    fn input(now: Vec<Self>, options: InputOptions) -> Component;
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self>;
+}
+
+impl FormInput for str {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component {
+        .TextInput(TextInput {
+            custom_id: o.custom_id.clone(), paragraph: o.paragraph, placeholder: o.placeholder.clone(), value: now.get_cloned(0) ?? "",
+            min_length: o.min_length, max_length: o.max_length, required: o.required,
+        })
+    }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> {
+        let text = data.get_text(custom_id) ?? return []
+        if text.is_empty() { [] } else { [text] }
+    }
+}
+
+impl FormInput for bool {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { .Checkbox { custom_id: o.custom_id.clone(), selected: now.contains(true) } }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { if data.get_text(custom_id) is .Some(text) { [text == "true"] } else { [] } }
+}
+
+impl FormInput for Attachment {
+    fn input(_now: Vec<Self>, o: InputOptions) -> Component {
+        .FileUpload(FileUpload { custom_id: o.custom_id.clone(), min_values: o.min_values, max_values: o.max_values, required: o.required, file_types: o.file_types.clone() })
+    }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { data.get_files(custom_id) }
+}
+
+priv fn entity_input(kind: EntityKind, now: Vec<DefaultValue>, o: InputOptions) -> Component {
+    .EntitySelect(EntitySelect {
+        kind, custom_id: o.custom_id.clone(), placeholder: o.placeholder.clone(), min_values: o.min_values, max_values: o.max_values,
+        required: o.required, channel_types: o.channel_types.clone(), default_values: now.clone(),
+    })
+}
+
+priv fn default_value(id: u64, kind: str) -> DefaultValue { DefaultValue { id: Snowflake.new(id), kind: kind.clone() } }
+
+impl FormInput for User {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.User, [default_value(u.id.get(), "user") for u in now], o) }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { User.picked(data.get_values(custom_id), data.resolved) }
+}
+
+impl FormInput for Member {
+    fn input(_now: Vec<Self>, o: InputOptions) -> Component { entity_input(.User, [], o) }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Member.picked(data.get_values(custom_id), data.resolved) }
+}
+
+impl FormInput for Role {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Role, [default_value(r.id.get(), "role") for r in now], o) }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Role.picked(data.get_values(custom_id), data.resolved) }
+}
+
+impl FormInput for Channel {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Channel, [default_value(c.id.get(), "channel") for c in now], o) }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Channel.picked(data.get_values(custom_id), data.resolved) }
+}
+
+impl FormInput for Mentionable {
+    fn input(now: Vec<Self>, o: InputOptions) -> Component {
+        entity_input(.Mentionable, [match m { .User(u) => default_value(u.id.get(), "user"), .Role(r) => default_value(r.id.get(), "role") } for m in now], o)
+    }
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Mentionable.picked(data.get_values(custom_id), data.resolved) }
+}
+
+// What the code written by the derives calls.
+
+pub fn discord.internal.choice_input<T: Choices>(now: Vec<T>, o: InputOptions) -> Component {
+    let chosen: Vec<str> = [T.to_value(x) for x in now]
+    let options: Vec<SelectOption> = []
+    for c in T.choices() { if c.value is .String(value) { options.push(SelectOption { label: c.name.clone(), value: value.clone(), selected: chosen.contains(value) }) } }
+    let most = std.num.min(o.max_values, options.len())
+    .StringSelect(StringSelect { custom_id: o.custom_id.clone(), options, placeholder: o.placeholder.clone(), min_values: o.min_values, max_values: most, required: o.required })
+}
+
+pub fn discord.internal.choice_sent<T: Choices>(data: ModalData, custom_id: str) -> Vec<T> { discord.internal.pick_choices(data.get_values(custom_id)) }
+
+pub fn discord.internal.read_modal<T: Modals>(event: Event) -> Option<T> fails { Error } {
+    let .InteractionCreate(i) = event else { return .None }
+    let .ModalSubmit(data) = i.data else { return .None }
+    .Some(T.read(data) catch { std.NotFound {} => return .None, _ => ? })
+}
+
+pub fn discord.internal.new_modal(custom_id: str, title: str) -> Modal { Modal.new(custom_id, title) }
+
+/// How an input looks. `more` is what else its attributes say, as in [[discord.internal.add_option]].
+pub struct discord.internal.Look { pub label: str, pub description: str, pub placeholder: str, pub more: str }
+
+/// Adds an input to the form.
+priv fn add_input<T: FormInput>(mut m: Modal, now: Vec<T>, custom_id: str, look: discord.internal.Look) {
+    let o = InputOptions { custom_id: custom_id.clone(), placeholder: look.placeholder.clone() }
+    for part in look.more.split(";") {
+        let at = part.find("=") ?? part.len()
+        let value = if at < part.len() { part[at + 1..].clone() } else { "" }
+        let number = std.num.parse_u64(value) ?? 0
+        match part[0..at] {
+            "required" => o.required = true,
+            "paragraph" => o.paragraph = true,
+            "min_length" => o.min_length = .Some(number),
+            "max_length" => o.max_length = .Some(number),
+            "min" => o.min_values = number,
+            "max" => o.max_values = number,
+            "channels" => o.channel_types = [channel_type_of(std.num.parse_u64(n) ?? 0) for n in value.split(",")],
+            "file_types" => o.file_types = [t.clone() for t in value.split(" ") if !t.is_empty()],
+            _ => (),
+        }
+    }
+    m.components.push(.Label { label: look.label.clone(), description: if look.description.is_empty() { .None } else { .Some(look.description.clone()) }, component: T.input(now, o) })
+}
+
+pub fn discord.internal.input_one<T: FormInput + std.Clone>(mut m: Modal, now: T, custom_id: str, look: discord.internal.Look) {
+    let list: Vec<T> = [now.clone()]
+    add_input(mut m, list, custom_id, look)
+}
+
+pub fn discord.internal.input_optional<T: FormInput + std.Clone>(mut m: Modal, now: Option<T>, custom_id: str, look: discord.internal.Look) {
+    let list: Vec<T> = if now is .Some(x) { [x.clone()] } else { [] }
+    add_input(mut m, list, custom_id, look)
+}
+
+pub fn discord.internal.input_many<T: FormInput + std.Clone>(mut m: Modal, now: Vec<T>, custom_id: str, look: discord.internal.Look) { add_input(mut m, now, custom_id, look) }
+
+pub fn discord.internal.sent_one<T: FormInput + std.Clone>(data: ModalData, custom_id: str) -> T fails { Error } {
+    let list: Vec<T> = FormInput.sent(data, custom_id)
+    list.get_cloned(0) ?? fail .Config("the form came back without `$custom_id`")
+}
+
+pub fn discord.internal.sent_optional<T: FormInput + std.Clone>(data: ModalData, custom_id: str) -> Option<T> {
+    let list: Vec<T> = FormInput.sent(data, custom_id)
+    list.get_cloned(0)
+}
+
+pub fn discord.internal.sent_many<T: FormInput + std.Clone>(data: ModalData, custom_id: str) -> Vec<T> { FormInput.sent(data, custom_id) }

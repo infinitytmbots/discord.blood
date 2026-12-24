@@ -54,7 +54,7 @@ test "Redis: another worker takes over what a crashed one left, but not forever"
             defer w.close()
             assert (try w.next(100)) is .Ok(found) && found.is_some()
             assert (try w.next(50)) is .Ok(again) && again.is_none()
-            std.sys.Clock.sleep(std.time.nanos(250_000_000))
+            pause(std.time.nanos(250_000_000))
         }
         let d = discord.redis.Subscriber.new(url, "d", options)
         defer d.close()
@@ -123,9 +123,12 @@ test "Redis: the same worker can release and reclaim after a page of open delive
         let .Some(last) = s.next(500)? else { assert false; return }
         assert s.next(0)? is .None
         s.retry(last)
-        std.sys.Clock.sleep(std.time.nanos(100_000_000))
+        pause(std.time.nanos(100_000_000))
         let .Some(recovered) = s.next(3000)? else { assert false; return }
         assert recovered.id == last.id
         s.ack(recovered)?
     }
 }
+
+/// Tests with several tasks or a real server need real time.
+fn pause(d: std.time.Duration) needs { std.sys.Clock } { std.sys.Clock.sleep(d) }

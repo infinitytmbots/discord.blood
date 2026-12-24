@@ -1,0 +1,549 @@
+/// Discord's REST API.
+///
+/// - [[Client]] sends requests, and has a method for each common one.
+/// - [[FakeApi]] stands in for Discord in tests.
+///
+/// Most bots use the `discord` package, whose client has one of these inside.
+namespace discord.rest
+
+/// Everything a request may use. Write `needs { discord.rest.Io }` on functions that send some.
+pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Random }
+
+/// The real thing, for `provide` in `main`. State is kept in memory.
+pub bundle Live = { http.Client.Host, discord.store.Memory }
+
+priv const VERSION: str = "0.2.0"
+priv const MS: u64 = 1_000_000
+
+/// How a [[Client]] behaves.
+@derive(Eq, Show)
+pub struct Config {
+    /// How long one call may wait for rate limits before it fails with `Error.RateLimited`.
+    pub max_wait_ms: u64 = 60_000,
+    /// How often a failed request is tried again, when that can't do anything twice.
+    pub max_retries: u64 = 3,
+    /// Discord allows 50 unless it has raised the limit for your bot.
+    pub requests_per_second: u64 = 50,
+    /// Discord blocks an address for a while after 10,000 requests in ten minutes that were refused
+    /// with status 401, 403 or 429. The client stops at this number, and goes on when the ten
+    /// minutes are over.
+    pub max_invalid_requests: u64 = 9_000,
+    /// Names the outbound address that invalid requests are counted for.
+    pub egress: str = "default",
+    /// How long one request may take.
+    pub timeout_ms: u64 = 60_000,
+    /// Who messages may ping, unless a message says otherwise.
+    pub allowed_mentions: discord.AllowedMentions = discord.AllowedMentions {},
+    /// Where the API is, for a proxy such as nirn-proxy that keeps to the limits for many programs.
+    ///
+    /// **The token is sent there.** Use a plain `http://` address only within your own private
+    /// network, and see [[ProxyHost]] for what to provide in `main`.
+    pub api_url: str = "https://discord.com/api/v10",
+}
+
+/// Whom a client speaks for.
+@derive(Copy)
+priv enum Auth { Bot, Bearer, Nobody }
+
+/// Sends requests to Discord as a bot. One client can serve many tasks.
+///
+/// It waits for rate limits by itself, and repeats a request after a broken connection or an error
+/// on Discord's side if that can't do anything twice.
+pub struct Client {
+    priv auth: Auth,
+    priv token: std.Redacted<str>,
+    priv config: Config,
+    /// `config.api_url` without a slash at the end.
+    priv base: str,
+    /// What the client's keys in the shared store start with.
+    priv prefix: str,
+    priv limits: std.sync.Mutex<Limiter>,
+    /// Set once Discord has refused the token.
+    priv refused: std.sync.Atomic<bool>,
+    /// Set in tests: answers instead of Discord.
+    priv script: Option<Script>,
+}
+
+/// An answer from Discord.
+priv struct Answer {
+    status: u64,
+    body: Vec<u8>,
+    seen: Option<Seen> = .None,
+    retry_after_ns: Option<u64> = .None,
+    /// True if the refusal is for all requests, not only for this route.
+    global: bool = false,
+    /// True if others used up the limit, which Discord doesn't hold against the bot.
+    shared: bool = false,
+}
+
+/// A request that got no answer.
+priv struct Lost { reason: str, sent: bool }
+
+/// Makes a client for a bot's token. Nothing is sent yet.
+pub fn Client.new(token: std.Redacted<str>, config: Config = Config {}) -> Client fails { discord.Error } {
+    new_client(token, config, .None)?
+}
+
+/// Makes a client that acts for a user, with a token from OAuth2. It can only do what the token's
+/// scopes allow.
+pub fn Client.bearer(token: discord.Token, config: Config = Config {}) -> Client fails { discord.Error } {
+    let text: view str = token.expose()
+    if text.is_empty() { fail .Config("the access token is empty") }
+    for i in 0..text.len() { if text.byte(i) <= ' ' || text.byte(i) >= 127 { fail .Config("the access token has characters that can't be in one") } }
+    // The hash only keeps the limits of different users apart.
+    build(.Bearer, std.Redacted.new(text.to_owned()), "discord:user${std.Hash.hash(text.to_owned())}", config, .None)?
+}
+
+/// Makes a client without a token, which is enough to post through webhooks.
+pub fn Client.without_token(config: Config = Config {}) -> Client fails { discord.Error } {
+    build(.Nobody, std.Redacted.new(""), "discord:anyone", config, .None)?
+}
+
+priv fn new_client(token: std.Redacted<str>, config: Config, move script: Option<Script>) -> Client fails { discord.Error } {
+    let id = discord.bot_id_of(token) catch {
+        e => {
+            drop_script(move script)
+            fail e
+        },
+    }
+    build(.Bot, std.Redacted.new(token.expose().to_owned()), "discord:$id", config, move script)?
+}
+
+priv fn build(move auth: Auth, move token: std.Redacted<str>, prefix: str, config: Config, move script: Option<Script>) -> Client fails { discord.Error } {
+    if !is_api_url(config.api_url) {
+        drop_script(move script)
+        fail .Config("`api_url` must be a plain address such as https://discord.com/api/v10")
+    }
+    let base = if config.api_url.ends_with("/") { config.api_url[0..config.api_url.len() - 1].clone() } else { config.api_url.clone() }
+    Client {
+        auth, token, config: config.clone(), base, prefix: prefix.clone(), limits: std.sync.Mutex.new(Limiter {}), refused: std.sync.Atomic.new(false), script,
+    }
+}
+
+priv fn is_api_url(url: str) -> bool {
+    for i in 0..url.len() { if url.byte(i) <= ' ' || url.byte(i) >= 127 { return false } }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    (u.scheme == "https" || u.scheme == "http") && !u.host.is_empty() && u.userinfo.is_empty() && !url.contains("@") && u.query is .None && u.fragment is .None
+}
+
+/// Frees the client. Write `defer client.close()` right after making it.
+pub fn Client.close(move c: Client) {
+    let Client { limits, script, .. } = move c
+    let _ = std.sync.Mutex.into_inner(move limits)
+    drop_script(move script)
+}
+
+/// Sends a request that this package has no method for. Returns the answer's JSON, or an empty
+/// text if there is none.
+///
+/// `path` is what follows `/api/v10`, such as `/guilds/123/invites`. Put only encoded text in it.
+/// A request that isn't a `Get`, `Put` or `Delete` is sent once, because it may not be safe to repeat.
+pub fn Client.request(c: Client, method: http.Method, path: str, json: str = "") -> str needs { Io } fails { discord.Error } {
+    if !path.starts_with("/") || path.contains("..") { fail .Config("a path starts with a slash and has no `..`") }
+    for i in 0..path.len() { if path.byte(i) <= ' ' || path.byte(i) >= 127 || path.byte(i) == '#' { fail .Config("a path only has encoded characters") } }
+    let repeatable = method is .Get | .Put | .Delete
+    std.text.from_utf8_lossy(client_send(c, route_of(method, path), Payload { json: json.clone() }, repeatable)?.body)
+}
+
+/// OAuth token requests must never fall back to the client's bot or bearer token.
+priv enum RequestAuth { Client, Basic(discord.ApplicationId, discord.Token), Public }
+
+/// What a request carries.
+priv struct Payload {
+    json: str = "",
+    files: Vec<discord.File> = [],
+    /// Form fields. With files they are parts next to them, and `json` stays empty.
+    form: Vec<(str, str)> = [],
+    /// Named multipart field for a single upload. Empty for message attachments.
+    file_field: str = "",
+    auth: RequestAuth = .Client,
+    /// For the server's audit log.
+    reason: str = "",
+}
+
+/// How often a request may be refused for its rate limit before the client gives up.
+priv const MAX_REFUSALS: u64 = 5
+
+/// Sends a request, waiting and repeating as needed. Fails unless Discord accepts it.
+priv fn client_send(c: Client, r: Route, p: Payload, repeatable: bool) -> Answer needs { Io } fails { discord.Error } {
+    let start = std.sys.Clock.now()
+    let respond_by = if r.exempt { start.saturating_add(3000 * MS) } else { std.u64.MAX }
+    let deadline = std.num.min(respond_by, start.saturating_add(c.config.max_wait_ms.saturating_mul(MS)))
+    let lost: u64 = 0
+    let refusals: u64 = 0
+    loop {
+        if c.refused.load(.Acquire) { fail .Unauthorized }
+        let key = c.wait_turn(r, deadline)?
+        let remaining_ms = respond_by.saturating_sub(std.sys.Clock.now()) / MS
+        if r.exempt && remaining_ms == 0 { fail .Network { reason: "the answer to the interaction is too late", sent: lost > 0 } }
+        let sent = try c.transmit(r, p, std.num.min(c.config.timeout_ms, remaining_ms))
+        let now = std.sys.Clock.now()
+        let a = match move sent {
+            .Err(e) => {
+                c.limits.with { mut l => finish(mut l, r, key, .None, false, now) }
+                if (repeatable || !e.sent) && lost < c.config.max_retries {
+                    if !pause_before_retry(lost, respond_by) { fail .Network { reason: e.reason, sent: e.sent } }
+                    lost += 1
+                    continue
+                }
+                fail .Network { reason: e.reason, sent: e.sent }
+            },
+            .Ok(a) => a,
+        }
+        c.limits.with { mut l => finish(mut l, r, key, a.seen, true, now) }
+        if !r.exempt && a.seen is .Some(seen) && seen.remaining == 0 && seen.reset_after_ns > 0 {
+            tell_others(c.shared_key(r), seen.reset_after_ns)
+        }
+        if a.status == 401 || a.status == 403 || (a.status == 429 && !a.shared) { c.count_invalid() }
+        if a.status == 429 {
+            refusals += 1
+            let wait = a.retry_after_ns ?? 1000 * MS
+            c.hold_back(r, wait, a.global)
+            if refusals > MAX_REFUSALS || std.sys.Clock.now().saturating_add(wait) >= deadline { fail .RateLimited { route: r.shown.clone(), retry_after_ms: wait / MS } }
+            // Initial callbacks bypass the global limiter, but their own Retry-After still applies.
+            if r.exempt { std.sys.Clock.sleep(std.time.nanos(wait)) }
+            continue
+        }
+        if a.status >= 200 && a.status < 300 { return a }
+        // A proxy answers 408 if Discord was too slow for it.
+        if (a.status >= 500 || a.status == 408) && repeatable && lost < c.config.max_retries {
+            if !pause_before_retry(lost, respond_by) { fail .Api(api_error(r, a)) }
+            lost += 1
+            continue
+        }
+        let e = api_error(r, a)
+        // An interaction or webhook can have a bad token of its own.
+        if a.status == 401 && !r.shown.contains(":token") && !(c.auth is .Nobody) && p.auth is .Client {
+            c.refused.store(true, .Release)
+            fail .Unauthorized
+        }
+        if e.code == UNKNOWN_WEBHOOK && r.key.contains(":token") { c.limits.with { mut l => remember_gone(mut l, r) } }
+        // The first try did get through before its connection broke.
+        if e.code == ALREADY_ANSWERED && lost > 0 { return Answer { status: 204, body: [] } }
+        fail .Api(e)
+    }
+}
+
+/// Discord's code for an interaction that already has an answer.
+priv const ALREADY_ANSWERED: u64 = 40060
+
+/// Discord's code for a webhook that doesn't exist, or doesn't any more.
+priv const UNKNOWN_WEBHOOK: u64 = 10015
+
+/// Discord counts invalid requests for ten minutes.
+priv const INVALID_WINDOW_MS: u64 = 600_000
+
+/// Count locally by receipt time even when the shared store is unavailable.
+/// Across processes, include the two previous five-minute buckets conservatively.
+priv fn Client.count_invalid(c: Client) needs { discord.store.Store, std.sys.Clock } {
+    let prefix = "discord:egress:${c.config.egress}"
+    let slot = wall_ms() / (INVALID_WINDOW_MS / 2)
+    let now = std.sys.Clock.now()
+    let local = c.limits.with { mut l =>
+        while l.invalid.front() is .Some(at) && now.saturating_sub(at) >= INVALID_WINDOW_MS * MS {
+            let _ = l.invalid.pop_front()
+        }
+        l.invalid.push_back(now)
+        if l.invalid.len() > c.config.max_invalid_requests { let _ = l.invalid.pop_front() }
+        l.invalid.len()
+    }
+    let shared: u64 = discord.store.Store.increment("$prefix:invalid:$slot", 3 * INVALID_WINDOW_MS / 2) ?? 0
+    for age in 1..3 {
+        if slot >= age {
+            let prior = discord.store.Store.get("$prefix:invalid:${slot - age}") ?? Option<str>.None
+            if prior is .Some(n) { shared = shared.saturating_add(std.num.parse_u64(n) ?? 0) }
+        }
+    }
+    if std.num.max(local, shared) < c.config.max_invalid_requests { return }
+    c.limits.with { mut l => block_all(mut l, INVALID_WINDOW_MS * MS, now) }
+    tell_others("$prefix:blocked", INVALID_WINDOW_MS * MS)
+    // Only the current bucket can still overlap the window after a full pause.
+    // Retire its old count so a new refusal cannot trigger the same pause again.
+    discord.store.Store.delete("$prefix:invalid:$slot") ?? ()
+}
+
+/// Waits until `r` may be sent. Returns the key to report the answer under.
+priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io } fails { discord.Error } {
+    if r.exempt { return "" }
+    // Discord blocks those who keep calling webhooks that are gone.
+    if c.limits.with({ mut l => l.gone.contains(r.major) }) {
+        fail .Api(discord.ApiError { route: r.shown.clone(), status: 404, code: UNKNOWN_WEBHOOK, message: "Unknown Webhook", details: "" })
+    }
+    loop {
+        let now = std.sys.Clock.now()
+        let shared = c.shared_wait(r)
+        let (verdict, key) = if shared > 0 { (Verdict.Wait(shared), "") } else { c.limits.with { mut l => (admit(mut l, r, now), bucket_key(l, r)) } }
+        let wait: u64 = match verdict {
+            .Go => {
+                if c.count_request() { return key }
+                // Too many this second. Give the place back.
+                c.limits.with { mut l => finish(mut l, r, key, .None, false, now) }
+                50 * MS
+            },
+            .Wait(ns) => ns,
+            .WaitForOthers => 5 * MS,
+        }
+        if now.saturating_add(wait) > deadline { fail .RateLimited { route: r.shown.clone(), retry_after_ms: wait / MS } }
+        std.sys.Clock.sleep(std.time.nanos(wait))
+    }
+}
+
+/// Counts a request towards the limit that all processes of the bot share. False if it is used up.
+///
+/// If the store fails, this process still keeps to the limits it knows itself.
+priv fn Client.count_request(c: Client) -> bool needs { discord.store.Store, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let local = c.limits.with { mut l =>
+        if now >= l.request_reset {
+            l.requests = 0
+            l.request_reset = now.saturating_add(1000 * MS)
+        }
+        l.requests += 1
+        l.requests
+    }
+    if local > c.config.requests_per_second { return false }
+    (discord.store.Store.increment("${c.prefix}:requests", 1000) ?? local) <= c.config.requests_per_second
+}
+
+priv fn wall_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// Names a limit for the shared store. A webhook's or interaction's token must not end up there, so
+/// only a hash of it does.
+priv fn Client.shared_key(c: Client, r: Route) -> str {
+    let place = if r.key.contains(":token") { "#${std.Hash.hash(r.major)}" } else { r.major.clone() }
+    "${c.prefix}:limit:${r.key}|$place"
+}
+
+/// How long other processes said to wait, in nanoseconds.
+priv fn Client.shared_wait(c: Client, r: Route) -> u64 needs { discord.store.Store, std.sys.Clock } {
+    let wait: u64 = 0
+    for key in ["${c.prefix}:limit:all", "discord:egress:${c.config.egress}:blocked", c.shared_key(r)] {
+        let held: Option<str> = discord.store.Store.get(key) ?? Option<str>.None
+        if held is .Some(until) {
+            wait = std.num.max(wait, (std.num.parse_u64(until) ?? 0).saturating_sub(wall_ms()))
+        }
+    }
+    std.num.min(wait.saturating_mul(MS), MAX_WAIT_NS)
+}
+
+/// Remembers a refusal, and tells the bot's other processes.
+priv fn Client.hold_back(c: Client, r: Route, wait_ns: u64, global: bool) needs { discord.store.Store, std.sys.Clock } {
+    if r.exempt { return }
+    if global { return c.stop_all(wait_ns) }
+    let now = std.sys.Clock.now()
+    c.limits.with { mut l => block(mut l, r, wait_ns, now) }
+    tell_others(c.shared_key(r), wait_ns)
+}
+
+/// Stops all requests of all processes.
+priv fn Client.stop_all(c: Client, wait_ns: u64) needs { discord.store.Store, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    c.limits.with { mut l => block_all(mut l, wait_ns, now) }
+    tell_others("${c.prefix}:limit:all", wait_ns)
+}
+
+priv fn tell_others(key: str, wait_ns: u64) needs { discord.store.Store, std.sys.Clock } {
+    let ms = std.num.max(wait_ns.saturating_add(MS - 1) / MS, 1)
+    discord.store.Store.set(key, "${wall_ms().saturating_add(ms)}", ms) ?? ()
+}
+
+/// Waits longer after each failure, and never exactly as long as other clients do.
+priv fn pause_before_retry(attempt: u64, deadline: u64) -> bool needs { std.sys.Clock, std.sys.Random } {
+    let base = 250 * MS << std.num.min(attempt, 6)
+    let delay = base + random_u64() % base
+    if std.sys.Clock.now().saturating_add(delay) >= deadline { return false }
+    std.sys.Clock.sleep(std.time.nanos(delay))
+    true
+}
+
+/// The clock is good enough if the system has no randomness: nothing secret depends on this.
+priv fn random_u64() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let bytes = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => return std.sys.Clock.now() }
+    if bytes.len() < 8 { std.sys.Clock.now() } else { std.bytes.load_u64_le(bytes, 0) }
+}
+
+/// Sends a request once.
+priv fn Client.transmit(c: Client, r: Route, p: Payload, timeout_ms: u64) -> Answer needs { http.Client, std.sys.Random, std.sys.Clock } fails { Lost } {
+    if c.script is .Some(script) { return script_answer(script, r, p)? }
+    let auth = match p.auth {
+        .Basic(app, secret) => "Basic ${std.enc.base64_str("$app:${secret.expose()}", .Standard)}",
+        .Public => "",
+        .Client => match c.auth { .Bot => "Bot ${c.token.expose()}", .Bearer => "Bearer ${c.token.expose()}", .Nobody => "" },
+    }
+    defer std.text.zeroize(mut auth)
+    let built: Result<http.ClientRequest, http.InvalidHeader> = try {
+        let req = http.ClientRequest.new(r.method, "${c.base}${r.path}")
+            .with_timeout(http.ClientTimeout { total_ms: timeout_ms, headers_ms: timeout_ms, ..http.ClientTimeout.default() })
+            .with_header("User-Agent", "DiscordBot (https://github.com/infinitytmbots/discord.blood, $VERSION)")?
+        if !auth.is_empty() { req = req.with_header("Authorization", auth)? }
+        if !p.reason.is_empty() {
+            let encoded = ""
+            std.url.encode_component(mut encoded, p.reason)
+            req = req.with_header("X-Audit-Log-Reason", encoded)?
+        }
+        if !p.files.is_empty() {
+            let boundary = "blood-${random_u64()}-${random_u64()}"
+            let body = if p.file_field.is_empty() { multipart_body(boundary, p.json, p.files) } else { multipart_form(boundary, p.form, p.file_field, p.files[0]) }
+            req = req.with_header("Content-Type", "multipart/form-data; boundary=$boundary")?.with_bytes_body(body)
+        } else if !p.form.is_empty() {
+            req = req.with_header("Content-Type", "application/x-www-form-urlencoded")?.with_bytes_body(std.bytes.of_str(form_body(p.form)))
+        } else if !p.json.is_empty() {
+            req = req.with_json_body(p.json)
+        } else if !(r.method is .Get | .Delete) {
+            // Discord's front server wants a length even for nothing.
+            req = req.with_json_body("{}")
+        }
+        .Ok(req)
+    } catch { e => .Err(e) }
+    let req = match move built {
+        .Ok(q) => q,
+        .Err(e) => fail Lost { reason: "invalid request: $e", sent: false },
+    }
+    let resp = http.Client.execute(req) catch { e => fail lost_because(e) }
+    Answer {
+        status: resp.status.to_u64(),
+        seen: seen_in(resp),
+        retry_after_ns: retry_after(resp.header("retry-after"), resp.body),
+        shared: resp.header("x-ratelimit-scope") == .Some("shared"),
+        global: resp.header("x-ratelimit-global") is .Some(_) || resp.header("x-ratelimit-bucket") is .None,
+        body: resp.body,
+    }
+}
+
+/// The reason without the request's address, which can contain a token.
+priv fn lost_because(e: http.ClientError) -> Lost {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Connect { detail } => Lost { reason: detail.clone(), sent: false },
+            .Dns { host, detail } => Lost { reason: "$host: $detail", sent: false },
+            .Tls { detail, .. } => Lost { reason: "TLS failed: $detail", sent: false },
+            .Timeout { phase } => Lost { reason: "it took too long", sent: !(phase is .Connect) },
+            .Cancelled => Lost { reason: "the task was cancelled", sent: true },
+            .Transport { detail } | .BodyRead { detail } => Lost { reason: detail.clone(), sent: true },
+            _ => Lost { reason: "the request was refused before it was sent", sent: false },
+        },
+        .Response { kind, .. } => match kind {
+            .BodyTooLarge { max, .. } => Lost { reason: "the answer is larger than $max bytes", sent: true },
+            _ => Lost { reason: "the answer isn't valid HTTP", sent: true },
+        },
+    }
+}
+
+priv fn seen_in(resp: http.ClientResponse) -> Option<Seen> {
+    let .Some(bucket) = resp.header("x-ratelimit-bucket") else { return .None }
+    let .Some(limit) = resp.header("x-ratelimit-limit") else { return .None }
+    let .Some(remaining) = resp.header("x-ratelimit-remaining") else { return .None }
+    let .Some(reset_after) = resp.header("x-ratelimit-reset-after") else { return .None }
+    make_seen(Headers { bucket, limit, remaining, reset_after })
+}
+
+/// The `X-RateLimit-` headers.
+priv struct Headers { bucket: str, limit: str, remaining: str, reset_after: str }
+
+/// Reads the headers. A server that sends nonsense is treated like one that sends nothing.
+priv fn make_seen(h: Headers) -> Option<Seen> {
+    let .Some(reset_after_ns) = seconds_to_ns(h.reset_after) else { return .None }
+    if h.bucket.is_empty() || h.bucket.len() > 128 { return .None }
+    let most = std.num.parse_u64(h.limit) catch { std.Malformed { .. } | std.Overflow {} => return .None }
+    let left = std.num.parse_u64(h.remaining) catch { std.Malformed { .. } | std.Overflow {} => return .None }
+    .Some(Seen { bucket: h.bucket.clone(), limit: most, remaining: left, reset_after_ns })
+}
+
+@derive(std.Json)
+priv struct Refusal {
+    code: u64 = 0,
+    message: str = "",
+    @std.Json(raw: true)
+    errors: str = "null",
+    @std.Json(raw: true)
+    retry_after: str = "null",
+}
+
+/// The body is more exact than the header, which is in whole seconds.
+priv fn retry_after(header: Option<str>, body: [u8]) -> Option<u64> {
+    if (try std.json.decode_bytes<Refusal>(body)) is .Ok(told) {
+        let ns = seconds_to_ns(told.retry_after)
+        if ns.is_some() { return ns }
+    }
+    if header is .Some(text) { seconds_to_ns(text) } else { .None }
+}
+
+/// Details can be long, and end up in logs.
+priv const MAX_DETAILS: u64 = 1000
+
+priv fn api_error(r: Route, a: Answer) -> discord.ApiError {
+    let told = std.json.decode_bytes<Refusal>(a.body) catch { std.json.Bad { .. } => Refusal {} }
+    let details = if told.errors == "null" { "" } else { told.errors[0..told.errors.floor_char_boundary(std.num.min(told.errors.len(), MAX_DETAILS))].clone() }
+    let message = if told.message.is_empty() { "Discord gave no reason" } else { told.message.clone() }
+    discord.ApiError { route: r.shown.clone(), status: a.status, code: told.code, message, details }
+}
+
+/// Reads the JSON of an answer.
+priv fn read<T: std.Json>(r: Route, a: Answer) -> T fails { discord.Error } {
+    std.json.decode_bytes(a.body) catch { bad => fail .Decode { route: r.shown.clone(), reason: bad.format() } }
+}
+
+/// Asks for something and reads the answer.
+priv fn fetch<T: std.Json>(c: Client, path: str) -> T needs { Io } fails { discord.Error } {
+    let r = route_of(.Get, path)
+    read(r, client_send(c, r, Payload {}, true)?)?
+}
+
+/// Changes something, and reads what it is now. `safe` is true if doing it twice is the same as once.
+priv fn change<T: std.Json>(c: Client, r: Route, json: str, reason: str, safe: bool) -> T needs { Io } fails { discord.Error } {
+    read(r, client_send(c, r, Payload { json: json.clone(), reason: reason.clone() }, safe)?)?
+}
+
+/// Changes something, when there is nothing to read.
+priv fn tell(c: Client, r: Route, json: str, reason: str, safe: bool) needs { Io } fails { discord.Error } {
+    let _ = client_send(c, r, Payload { json: json.clone(), reason: reason.clone() }, safe)?
+}
+
+/// Which part of a long list to get. `before` and `after` are ids, such as the last one of the part
+/// before. Set at most one of them.
+@derive(Copy, Eq, Show)
+pub struct Page {
+    /// How many at most. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    pub before: Option<u64> = .None,
+    pub after: Option<u64> = .None,
+}
+
+/// `path` with the page as its query, after `more` such as `with_counts=true`.
+priv fn paged(path: str, page: Page, more: str = "") -> str {
+    let query = more.clone()
+    if page.limit is .Some(n) { query.push("&limit=$n") }
+    if page.before is .Some(n) { query.push("&before=$n") }
+    if page.after is .Some(n) { query.push("&after=$n") }
+    if query.is_empty() { return path.clone() }
+    "$path?${if query.starts_with("&") { query[1..].clone() } else { query }}"
+}
+
+/// Text from a user as part of a path.
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    // `.` and `..` would be read as folders.
+    if out == "." || out == ".." { out.replace(".", "%2E") } else { out }
+}
+
+/// What to provide in `main` instead of [[Live]] for a proxy with a plain `http://` address:
+///
+/// ```blood
+/// provide { discord.rest.ProxyHost, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory } { .. }
+/// ```
+pub bundle ProxyHost = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup }
+
+/// Lets `http` connect without encryption, and to private addresses.
+pub fn proxy_config() -> http.ClientReactorConfig { http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true) }
+
+/// Fills in who may be pinged, if the message doesn't say.
+priv fn with_mentions(c: Client, move m: discord.MessageOptions) -> discord.MessageOptions {
+    if m.allowed_mentions is .None { m.allowed_mentions = .Some(c.config.allowed_mentions.clone()) }
+    m
+}
+
+priv fn edit_with_mentions(c: Client, move m: discord.MessageEdit) -> discord.MessageEdit {
+    if m.allowed_mentions is .None { m.allowed_mentions = .Some(c.config.allowed_mentions.clone()) }
+    m
+}

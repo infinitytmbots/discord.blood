@@ -1,0 +1,8 @@
+/// A bot whose commands are spread over several files.
+Package {
+    name: "club"
+    entry: "club.main"
+    deps: [
+        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

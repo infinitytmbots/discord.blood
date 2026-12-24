@@ -1,0 +1,19 @@
+namespace club.music
+
+@derive(discord.Commands)
+pub enum Command {
+    /// Plays a song
+    Play {
+        /// Which song
+        song: str,
+    },
+    /// Stops the music
+    Stop,
+}
+
+pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Play { song } => ctx.reply("Now playing: $song")?,
+        .Stop => ctx.reply("Silence.")?,
+    }
+}

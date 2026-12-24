@@ -1,0 +1,204 @@
+/// Commands: what a bot tells Discord it can do.
+namespace discord
+
+/// Where a command shows up.
+@derive(Copy, Eq, Show)
+pub enum CommandType {
+    /// A slash command.
+    ChatInput,
+    /// In the menu of a user.
+    User,
+    /// In the menu of a message.
+    Message,
+    /// Opens the app's activity. See `handler`.
+    PrimaryEntryPoint,
+    Other(u64),
+}
+
+/// What an option takes.
+@derive(Copy, Eq, Show)
+pub enum OptionType { SubCommand, SubCommandGroup, String, Integer, Boolean, User, Channel, Role, Mentionable, Number, Attachment, Other(u64) }
+
+/// A command to register, or one that Discord has.
+///
+/// ```blood
+/// discord.Command.new("echo", "Repeats what you say")
+///     .with_option(discord.CommandOption.new(.String, "text", "What to repeat").required())
+/// ```
+@derive(Eq, Show, std.Json)
+pub struct Command {
+    /// Set by Discord.
+    @std.Json(omit_empty)
+    pub id: Option<CommandId> = .None,
+    @std.Json(rename: "type")
+    pub kind: CommandType = .ChatInput,
+    /// 1 to 32 characters. Slash commands are lowercase, without spaces.
+    pub name: str,
+    /// 1 to 100 characters. Empty for user and message commands.
+    @std.Json(omit_empty)
+    pub description: str = "",
+    @std.Json(omit_empty)
+    pub options: Vec<CommandOption> = [],
+    /// Who sees the command, unless the server's admins change it. `.None` is everyone.
+    @std.Json(omit_empty)
+    pub default_member_permissions: Option<Permissions> = .None,
+    /// Where it can be used: 0 in servers, 1 in direct messages with the bot, 2 in other direct
+    /// messages. `.None` is everywhere the app is installed.
+    @std.Json(omit_empty)
+    pub contexts: Option<Vec<u64>> = .None,
+    /// Where the app must be installed: 0 in the server, 1 for the user. `.None` is as the app is set up.
+    @std.Json(omit_empty)
+    pub integration_types: Option<Vec<u64>> = .None,
+    /// The name and description in other languages, such as `de`.
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub description_localizations: Option<Map<str, str>> = .None,
+    pub nsfw: bool = false,
+    /// For [[CommandType.PrimaryEntryPoint]]: 1 to answer yourself, 2 to let Discord open the activity.
+    @std.Json(omit_empty)
+    pub handler: Option<u64> = .None,
+    /// Set by Discord, like the rest.
+    @std.Json(omit_empty)
+    pub application_id: Option<ApplicationId> = .None,
+    /// Set if it is only for one server.
+    @std.Json(omit_empty)
+    pub guild_id: Option<GuildId> = .None,
+    /// Changes with the command.
+    @std.Json(omit_empty)
+    pub version: Option<Snowflake> = .None,
+}
+
+/// A slash command.
+pub fn Command.new(name: str, description: str) -> Command { Command { name: name.clone(), description: description.clone() } }
+
+/// Adds an option. Required options come before the others.
+pub fn Command.with_option(move c: Command, option: CommandOption) -> Command { c.options.push(option.clone()); c }
+
+/// Shows the command only to members with all of these permissions. The server's admins can change it.
+pub fn Command.with_default_member_permissions(move c: Command, list: Vec<Permission>) -> Command {
+    c.default_member_permissions = .Some(Permissions.of(list))
+    c
+}
+
+/// An option of a command, or a subcommand.
+@derive(Eq, Show, std.Json)
+pub struct CommandOption {
+    @std.Json(rename: "type")
+    pub kind: OptionType,
+    pub name: str,
+    pub description: str = "",
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub description_localizations: Option<Map<str, str>> = .None,
+    pub required: bool = false,
+    /// If there are any, only these values are allowed.
+    @std.Json(omit_empty)
+    pub choices: Vec<Choice> = [],
+    /// The options of a subcommand, or the subcommands of a group.
+    @std.Json(omit_empty)
+    pub options: Vec<CommandOption> = [],
+    /// Kinds of channel to offer.
+    @std.Json(omit_empty)
+    pub channel_types: Vec<ChannelType> = [],
+    @std.Json(omit_empty)
+    pub min_value: Option<ChoiceValue> = .None,
+    @std.Json(omit_empty)
+    pub max_value: Option<ChoiceValue> = .None,
+    @std.Json(omit_empty)
+    pub min_length: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub max_length: Option<u64> = .None,
+    /// For attachments: `image`, `video`, `audio` or endings such as `.pdf`.
+    @std.Json(omit_empty)
+    pub file_types: Vec<str> = [],
+    /// Asks the bot for suggestions while the user types.
+    pub autocomplete: bool = false,
+}
+
+/// An option that people can leave out. [[CommandOption.required]] changes that.
+pub fn CommandOption.new(kind: OptionType, name: str, description: str) -> CommandOption {
+    CommandOption { kind, name: name.clone(), description: description.clone() }
+}
+
+/// The user can't leave this option out.
+pub fn CommandOption.required(move o: CommandOption) -> CommandOption { o.required = true; o }
+
+/// Adds a value to pick from.
+pub fn CommandOption.with_choice(move o: CommandOption, name: str, value: ChoiceValue) -> CommandOption {
+    o.choices.push(Choice { name: name.clone(), value: value.clone() })
+    o
+}
+
+/// Adds an option to a subcommand, or a subcommand to a group.
+pub fn CommandOption.with_option(move o: CommandOption, inner: CommandOption) -> CommandOption { o.options.push(inner.clone()); o }
+
+/// A value to pick from, or a suggestion.
+@derive(Eq, Show, std.Json)
+pub struct Choice {
+    pub name: str,
+    pub value: ChoiceValue,
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+}
+
+/// What a choice stands for.
+@derive(Eq, Show)
+pub enum ChoiceValue { String(str), Integer(i64), Number(f64) }
+
+impl std.Json for ChoiceValue {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .String(s) => s.to_json(mut out, mut at),
+            .Integer(n) => n.to_json(mut out, mut at),
+            .Number(n) => n.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw: RawJson = std.Json.from_json_at(bytes, mut at, depth)?
+        if raw.json.starts_with("\"") { return .String(std.json.decode(raw.json)?) }
+        if (try std.json.decode<i64>(raw.json)) is .Ok(n) { return .Integer(n) }
+        .Number(std.json.decode(raw.json)?)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a value", found: .Missing } }
+}
+
+priv fn command_type_code(k: CommandType) -> u64 { match k { .ChatInput => 1, .User => 2, .Message => 3, .PrimaryEntryPoint => 4, .Other(n) => n } }
+
+priv fn command_type_of(n: u64) -> CommandType { match n { 1 => .ChatInput, 2 => .User, 3 => .Message, 4 => .PrimaryEntryPoint, _ => .Other(n) } }
+
+impl std.Json for CommandType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { command_type_code(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { command_type_of(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { .ChatInput }
+}
+
+priv fn option_type_code(k: OptionType) -> u64 {
+    match k {
+        .SubCommand => 1, .SubCommandGroup => 2, .String => 3, .Integer => 4, .Boolean => 5, .User => 6,
+        .Channel => 7, .Role => 8, .Mentionable => 9, .Number => 10, .Attachment => 11, .Other(n) => n,
+    }
+}
+
+priv fn option_type_of(n: u64) -> OptionType {
+    match n {
+        1 => .SubCommand, 2 => .SubCommandGroup, 3 => .String, 4 => .Integer, 5 => .Boolean, 6 => .User,
+        7 => .Channel, 8 => .Role, 9 => .Mentionable, 10 => .Number, 11 => .Attachment, _ => .Other(n),
+    }
+}
+
+impl std.Json for OptionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { option_type_code(x).to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { option_type_of(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { option_type_of(std.Json.absent()?) }
+}
+
+/// A command in the menu of users.
+pub fn Command.for_user(name: str) -> Command { Command { name: name.clone(), kind: .User } }
+
+/// A command in the menu of messages.
+pub fn Command.for_message(name: str) -> Command { Command { name: name.clone(), kind: .Message } }

@@ -1,0 +1,116 @@
+/// Interactions over HTTP, handled by the same function.
+namespace discord.serve_tests
+
+const SEED: [u8; 32] = [7u8; 32]
+
+@derive(discord.Commands, Copy)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Ends the bot
+    Stop,
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Ping => ctx.reply("Pong!")?,
+        .Stop => {
+            ctx.reply("Bye")?
+            ctx.client.stop()
+        },
+    }
+}
+
+fn endpoint() -> discord.Endpoint { discord.Endpoint { public_key: std.enc.hex_str(std.crypto.ed25519_public(SEED)) } }
+
+fn use_command(id: u64, name: str) -> str { "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}" }
+
+fn headers(body: str) -> str needs { std.sys.Clock } {
+    let now = "${std.sys.Clock.wall().ns / 1_000_000_000}"
+    "X-Signature-Ed25519: ${std.enc.hex_str(std.crypto.ed25519_sign_bytes(SEED, std.bytes.of_str("$now$body")))}\r\nX-Signature-Timestamp: $now\r\n"
+}
+
+test "only what Discord signed is taken, and only once" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let key = discord.Verifier.new(endpoint().public_key)?
+        provide { discord.Web(f.client(), key, "/interactions") } {
+            let ping = r#"{"id":"1","application_id":"1","type":1,"token":"x"}"#
+            let hello = http.call(.Post, "/interactions", headers(ping), ping)
+            assert hello.status == 200 && std.text.from_utf8_lossy(hello.body.as_bytes()) == r#"{"type":1}"#
+            assert http.call(.Post, "/interactions", "", ping).status == 401
+            assert http.call(.Post, "/interactions", headers(ping), "$ping ").status == 401
+            assert http.call(.Post, "/other", headers(ping), ping).status == 404
+            let bad = "{}"
+            assert http.call(.Post, "/interactions", headers(bad), bad).status == 400
+            let command = use_command(7, "ping")
+            let first = http.call(.Post, "/interactions", headers(command), command)
+            assert first.status == 202 && http.call(.Post, "/interactions", headers(command), command).status == 409
+        }
+        // One of the two waits for a handler.
+        assert f.client().next_event() is .Some(.InteractionCreate(i)) && i.id.get() == 7
+    }
+}
+
+test "when too much waits, Discord hears so at once" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let key = discord.Verifier.new(endpoint().public_key)?
+        provide { discord.Web(f.client(), key, "/interactions") } {
+            let last: u64 = 0
+            for id in 1..1100 {
+                let body = use_command(id, "ping")
+                last = http.call(.Post, "/interactions", headers(body), body).status.to_u64()
+                if last != 202 {
+                    assert last == 503 && f.client().next_event().is_some()
+                    assert http.call(.Post, "/interactions", headers(body), body).status == 202
+                    assert http.call(.Post, "/interactions", headers(body), body).status == 409
+                    break
+                }
+            }
+            assert last == 503
+        }
+    }
+}
+
+test "a whole bot over HTTP" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let port: u16 = 38771
+        scope {
+            let bot = fork { f.client().serve(discord.Endpoint { port, ..endpoint() }) { ctx, command => try on_command(ctx, command) }? }
+            for (id, name) in [(21u64, "ping"), (22u64, "stop")] {
+                let body = use_command(id, name)
+                let now = "${std.sys.Clock.wall().ns / 1_000_000_000}"
+                let signature = std.enc.hex_str(std.crypto.ed25519_sign_bytes(SEED, std.bytes.of_str("$now$body")))
+                let status = post(port, signature, now, body)
+                assert status == 202
+            }
+            assert bot.join() is .Ok(_)
+        }
+        let said = [s.body.contains("Pong!") for s in f.sent() if s.route.starts_with("POST /interactions/")]
+        assert said.len() == 2 && said.contains(true)
+    }
+}
+
+/// A request to this machine, without the client that refuses such addresses.
+fn post(port: u16, signature: str, now: str, body: str) -> u64 needs { std.sys.Net, std.sys.Clock } {
+    for _ in 0..100 {
+        let sent = try send(port, "POST /interactions HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Signature-Ed25519: $signature\r\nX-Signature-Timestamp: $now\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+        if sent is .Ok(answer) && answer.len() > 12 { return std.num.parse_u64(answer[9..12]) ?? 0 }
+        std.sys.Clock.sleep(std.time.nanos(20_000_000))
+    }
+    0
+}
+
+fn send(port: u16, request: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str(request))?
+    let answer = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut answer)? > 0 {}
+    std.text.from_utf8_lossy(answer.view_of())
+}

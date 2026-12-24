@@ -8,7 +8,7 @@ priv const MESSAGE_TTL_MS: u64 = 3_600_000
 
 /// Without the right intent nobody would tell the client about changes.
 priv fn caches(c: Client, kind: Cached) -> bool {
-    let intent: discord.model.Intent = match kind {
+    let intent: discord.Intent = match kind {
         .Guilds | .Channels => .Guilds,
         .Members => .GuildMembers,
         // They only come from events.
@@ -27,17 +27,17 @@ priv fn place(c: Client, kind: Cached, key: str) -> str {
 /// A departure invalidates all older records, even for workers that did not receive the event.
 @derive(std.Json)
 priv struct Record {
-    guild: Option<discord.model.GuildId>,
+    guild: Option<discord.GuildId>,
     at: i64,
     @std.Json(raw: true)
     value: str,
 }
 
-priv fn record<T: std.Json>(guild: Option<discord.model.GuildId>, value: T) -> str needs { std.sys.Clock } {
+priv fn record<T: std.Json>(guild: Option<discord.GuildId>, value: T) -> str needs { std.sys.Clock } {
     std.json.encode(Record { guild, at: std.sys.Clock.wall().ns, value: std.json.encode(value) })
 }
 
-priv fn put<T: std.Json>(c: Client, kind: Cached, key: str, value: T, guild: Option<discord.model.GuildId> = .None) needs { discord.store.Store, std.sys.Clock } {
+priv fn put<T: std.Json>(c: Client, kind: Cached, key: str, value: T, guild: Option<discord.GuildId> = .None) needs { discord.store.Store, std.sys.Clock } {
     if !caches(c, kind) { return }
     discord.store.Store.set(place(c, kind, key), record(guild, value), if kind is .Messages { MESSAGE_TTL_MS } else { CACHE_TTL_MS }) ?? ()
 }
@@ -58,16 +58,16 @@ priv fn look_up<T: std.Json>(c: Client, kind: Cached, key: str) -> Option<T> nee
 }
 
 /// A server, from the cache or else from Discord.
-pub fn Client.guild(c: Client, id: discord.model.GuildId) -> discord.model.Guild needs { Io } fails { discord.model.Error } {
-    if look_up<discord.model.Guild>(c, .Guilds, "$id") is .Some(g) { return g.clone() }
+pub fn Client.guild(c: Client, id: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error } {
+    if look_up<discord.Guild>(c, .Guilds, "$id") is .Some(g) { return g.clone() }
     let g = c.api.get_guild(id)?
     put(c, .Guilds, "$id", g)
     g
 }
 
 /// A channel or thread, from the cache or else from Discord.
-pub fn Client.channel(c: Client, id: discord.model.ChannelId) -> discord.model.Channel needs { Io } fails { discord.model.Error } {
-    if look_up<discord.model.Channel>(c, .Channels, "$id") is .Some(found) { return found.clone() }
+pub fn Client.channel(c: Client, id: discord.ChannelId) -> discord.Channel needs { Io } fails { discord.Error } {
+    if look_up<discord.Channel>(c, .Channels, "$id") is .Some(found) { return found.clone() }
     let found = c.api.get_channel(id)?
     // No events tell about changes to direct messages.
     if found.guild_id.is_some() { put(c, .Channels, "$id", found, found.guild_id) }
@@ -75,8 +75,8 @@ pub fn Client.channel(c: Client, id: discord.model.ChannelId) -> discord.model.C
 }
 
 /// A member of a server, from the cache or else from Discord.
-pub fn Client.member(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.Member needs { Io } fails { discord.model.Error } {
-    if look_up<discord.model.Member>(c, .Members, "$guild:$user") is .Some(m) { return m.clone() }
+pub fn Client.member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error } {
+    if look_up<discord.Member>(c, .Members, "$guild:$user") is .Some(m) { return m.clone() }
     let m = c.api.get_member(guild, user)?
     put(c, .Members, "$guild:$user", m, .Some(guild))
     m
@@ -86,19 +86,19 @@ pub fn Client.member(c: Client, guild: discord.model.GuildId, user: discord.mode
 ///
 /// The cache also has messages that were deleted in the last hour, so that a bot can say what was in
 /// them. It doesn't count reactions.
-pub fn Client.message(c: Client, channel: discord.model.ChannelId, id: discord.model.MessageId) -> discord.model.Message needs { Io } fails { discord.model.Error } {
-    look_up<discord.model.Message>(c, .Messages, "$channel:$id") ?? c.api.get_message(channel, id)?
+pub fn Client.message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error } {
+    look_up<discord.Message>(c, .Messages, "$channel:$id") ?? c.api.get_message(channel, id)?
 }
 
 /// In which voice channel a user is, from the cache or else from Discord. Fails with `is_not_found`
 /// if they are in none.
-pub fn Client.voice_state(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> discord.model.VoiceState needs { Io } fails { discord.model.Error } {
-    look_up<discord.model.VoiceState>(c, .VoiceStates, "$guild:$user") ?? c.api.get_voice_state(guild, user)?
+pub fn Client.voice_state(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.VoiceState needs { Io } fails { discord.Error } {
+    look_up<discord.VoiceState>(c, .VoiceStates, "$guild:$user") ?? c.api.get_voice_state(guild, user)?
 }
 
 /// Whether a user is online, and what they are doing. Only from the cache, because Discord can't be
 /// asked. `.None` usually means offline.
-pub fn Client.presence(c: Client, guild: discord.model.GuildId, user: discord.model.UserId) -> Option<discord.model.PresenceUpdate> needs { discord.store.Store } { look_up(c, .Presences, "$guild:$user") }
+pub fn Client.presence(c: Client, guild: discord.GuildId, user: discord.UserId) -> Option<discord.PresenceUpdate> needs { discord.store.Store } { look_up(c, .Presences, "$guild:$user") }
 
 /// Whether [[learn]] has a use for the event that Discord calls `name`.
 priv fn is_useful(c: Client, name: str) -> bool {
@@ -118,22 +118,22 @@ priv fn is_useful(c: Client, name: str) -> bool {
 }
 
 /// Takes in what an event says about the bot, its servers and what is cached.
-priv fn remember(c: Client, event: discord.model.Event, shard: u64) needs { discord.store.Store, std.sys.Clock } {
+priv fn remember(c: Client, event: discord.Event, shard: u64) needs { discord.store.Store, std.sys.Clock } {
     if event is .Other { name, json } && c.options.raw {
-        if is_useful(c, name) { learn(c, discord.model.Event.from_json(name, std.bytes.of_str(json)), shard) }
+        if is_useful(c, name) { learn(c, discord.Event.from_json(name, std.bytes.of_str(json)), shard) }
         return
     }
     learn(c, event, shard)
 }
 
-priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord.store.Store, std.sys.Clock } {
+priv fn learn(c: Client, event: discord.Event, shard: u64) needs { discord.store.Store, std.sys.Clock } {
     match event {
         .Ready(r) => {
             let removed = c.state.with { mut s =>
                 s.user = .Some(r.user.clone())
                 s.application = .Some(r.application.id)
                 let missing: Map<u64, ()> = Map.new()
-                for id in s.guilds.keys() { if shard_of(discord.model.GuildId.new(id), s.total_shards) == shard { missing.insert(id, ()) } }
+                for id in s.guilds.keys() { if shard_of(discord.GuildId.new(id), s.total_shards) == shard { missing.insert(id, ()) } }
                 for g in r.guilds {
                     let _ = missing.remove(g.id.get())
                     s.guilds.insert(g.id.get(), ())
@@ -141,7 +141,7 @@ priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord
                 for id in missing.keys() { let _ = s.guilds.remove(id) }
                 missing.keys()
             }
-            for id in removed { forget_guild(c, discord.model.GuildId.new(id)) }
+            for id in removed { forget_guild(c, discord.GuildId.new(id)) }
             if c.options.resume_after_restart { save_identity(c, shard) }
         },
         .GuildCreate(g) => {
@@ -149,8 +149,8 @@ priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord
             if !g.guild.unavailable { learn_guild(c, g) }
         },
         .GuildUpdate(g) => {
-            let count: Option<u64> = if look_up<discord.model.Guild>(c, .Guilds, "${g.id}") is .Some(old) { old.member_count } else { .None }
-            put(c, .Guilds, "${g.id}", discord.model.Guild { member_count: count, ..g.clone() })
+            let count: Option<u64> = if look_up<discord.Guild>(c, .Guilds, "${g.id}") is .Some(old) { old.member_count } else { .None }
+            put(c, .Guilds, "${g.id}", discord.Guild { member_count: count, ..g.clone() })
         },
         .GuildDelete(g) => if !g.unavailable {
             c.state.with { mut s => let _ = s.guilds.remove(g.id.get()) }
@@ -158,15 +158,15 @@ priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord
         },
         .GuildRoleCreate(r) | .GuildRoleUpdate(r) => change_roles(c, r.guild_id, r.role.id, .Some(r.role.clone())),
         .GuildRoleDelete(r) => change_roles(c, r.guild_id, r.role_id, .None),
-        .GuildEmojisUpdate(e) => if look_up<discord.model.Guild>(c, .Guilds, "${e.guild_id}") is .Some(g) {
-            put(c, .Guilds, "${e.guild_id}", discord.model.Guild { emojis: e.emojis.clone(), ..g.clone() })
+        .GuildEmojisUpdate(e) => if look_up<discord.Guild>(c, .Guilds, "${e.guild_id}") is .Some(g) {
+            put(c, .Guilds, "${e.guild_id}", discord.Guild { emojis: e.emojis.clone(), ..g.clone() })
         },
-        .GuildStickersUpdate(e) => if look_up<discord.model.Guild>(c, .Guilds, "${e.guild_id}") is .Some(g) {
-            put(c, .Guilds, "${e.guild_id}", discord.model.Guild { stickers: e.stickers.clone(), ..g.clone() })
+        .GuildStickersUpdate(e) => if look_up<discord.Guild>(c, .Guilds, "${e.guild_id}") is .Some(g) {
+            put(c, .Guilds, "${e.guild_id}", discord.Guild { stickers: e.stickers.clone(), ..g.clone() })
         },
         .ChannelCreate(ch) | .ChannelUpdate(ch) | .ThreadCreate(ch) | .ThreadUpdate(ch) => put(c, .Channels, "${ch.id}", ch, ch.guild_id),
         .ChannelDelete(ch) | .ThreadDelete(ch) => drop(c, .Channels, "${ch.id}"),
-        .ThreadListSync(t) => for ch in t.threads { put(c, .Channels, "${ch.id}", discord.model.Channel { guild_id: .Some(t.guild_id), ..ch.clone() }, .Some(t.guild_id)) },
+        .ThreadListSync(t) => for ch in t.threads { put(c, .Channels, "${ch.id}", discord.Channel { guild_id: .Some(t.guild_id), ..ch.clone() }, .Some(t.guild_id)) },
         .GuildMemberAdd(m) | .GuildMemberUpdate(m) => learn_member(c, m.guild_id, m.member),
         .GuildMemberRemove(m) => {
             for kind in [Cached.Members, .VoiceStates, .Presences] { drop(c, kind, "${m.guild_id}:${m.user.id}") }
@@ -180,7 +180,7 @@ priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord
             put(c, .Messages, "${m.channel_id}:${m.id}", m, m.guild_id)
             // Webhooks aren't members.
             if m.member is .Some(who) && m.guild_id is .Some(guild) && m.webhook_id is .None {
-                learn_member(c, guild, discord.model.Member { user: .Some(m.author.clone()), ..who.clone() })
+                learn_member(c, guild, discord.Member { user: .Some(m.author.clone()), ..who.clone() })
             }
         },
         .MessageUpdate(m) => put(c, .Messages, "${m.channel_id}:${m.id}", m, m.guild_id),
@@ -191,32 +191,32 @@ priv fn learn(c: Client, event: discord.model.Event, shard: u64) needs { discord
 }
 
 /// Discord leaves the server's id out of what a server contains.
-priv fn learn_guild(c: Client, g: discord.model.GuildCreate) needs { discord.store.Store, std.sys.Clock } {
+priv fn learn_guild(c: Client, g: discord.GuildCreate) needs { discord.store.Store, std.sys.Clock } {
     let id = g.guild.id
     put(c, .Guilds, "$id", g.guild)
     let batch: Vec<(str, str)> = []
     if caches(c, .Channels) {
-        for ch in g.channels { add(mut batch, place(c, .Channels, "${ch.id}"), id, discord.model.Channel { guild_id: .Some(id), ..ch.clone() }) }
-        for t in g.threads { add(mut batch, place(c, .Channels, "${t.id}"), id, discord.model.Channel { guild_id: .Some(id), ..t.clone() }) }
+        for ch in g.channels { add(mut batch, place(c, .Channels, "${ch.id}"), id, discord.Channel { guild_id: .Some(id), ..ch.clone() }) }
+        for t in g.threads { add(mut batch, place(c, .Channels, "${t.id}"), id, discord.Channel { guild_id: .Some(id), ..t.clone() }) }
     }
     batch_members(c, mut batch, id, g.members, g.presences)
     if caches(c, .VoiceStates) {
         for v in g.voice_states {
             if v.channel_id is .None { drop(c, .VoiceStates, "$id:${v.user_id}") }
-            else { add(mut batch, place(c, .VoiceStates, "$id:${v.user_id}"), id, discord.model.VoiceState { guild_id: .Some(id), ..v.clone() }) }
+            else { add(mut batch, place(c, .VoiceStates, "$id:${v.user_id}"), id, discord.VoiceState { guild_id: .Some(id), ..v.clone() }) }
         }
     }
     flush(mut batch)
 }
 
-priv fn batch_members(c: Client, mut batch: Vec<(str, str)>, id: discord.model.GuildId, members: Vec<discord.model.Member>, presences: Vec<discord.model.PresenceUpdate>) needs { discord.store.Store, std.sys.Clock } {
+priv fn batch_members(c: Client, mut batch: Vec<(str, str)>, id: discord.GuildId, members: Vec<discord.Member>, presences: Vec<discord.PresenceUpdate>) needs { discord.store.Store, std.sys.Clock } {
     if caches(c, .Members) {
         for m in members { if m.user is .Some(u) { add(mut batch, place(c, .Members, "$id:${u.id}"), id, m) } }
     }
     if caches(c, .Presences) { for p in presences { add(mut batch, place(c, .Presences, "$id:${p.user.id}"), id, p) } }
 }
 
-priv fn add<T: std.Json>(mut batch: Vec<(str, str)>, key: str, guild: discord.model.GuildId, value: T) needs { discord.store.Store, std.sys.Clock } {
+priv fn add<T: std.Json>(mut batch: Vec<(str, str)>, key: str, guild: discord.GuildId, value: T) needs { discord.store.Store, std.sys.Clock } {
     batch.push((key.clone(), record(.Some(guild), value)))
     if batch.len() >= 128 { flush(mut batch) }
 }
@@ -227,34 +227,34 @@ priv fn flush(mut batch: Vec<(str, str)>) needs { discord.store.Store } {
     batch.clear()
 }
 
-priv fn learn_member(c: Client, guild: discord.model.GuildId, m: discord.model.Member) needs { discord.store.Store, std.sys.Clock } { if m.user is .Some(u) { put(c, .Members, "$guild:${u.id}", m, .Some(guild)) } }
+priv fn learn_member(c: Client, guild: discord.GuildId, m: discord.Member) needs { discord.store.Store, std.sys.Clock } { if m.user is .Some(u) { put(c, .Members, "$guild:${u.id}", m, .Some(guild)) } }
 
-priv fn learn_voice(c: Client, guild: discord.model.GuildId, v: discord.model.VoiceState) needs { discord.store.Store, std.sys.Clock } {
-    if v.channel_id is .None { drop(c, .VoiceStates, "$guild:${v.user_id}") } else { put(c, .VoiceStates, "$guild:${v.user_id}", discord.model.VoiceState { guild_id: .Some(guild), ..v.clone() }, .Some(guild)) }
+priv fn learn_voice(c: Client, guild: discord.GuildId, v: discord.VoiceState) needs { discord.store.Store, std.sys.Clock } {
+    if v.channel_id is .None { drop(c, .VoiceStates, "$guild:${v.user_id}") } else { put(c, .VoiceStates, "$guild:${v.user_id}", discord.VoiceState { guild_id: .Some(guild), ..v.clone() }, .Some(guild)) }
 }
 
 /// Puts a role into a cached server, or takes it out.
-priv fn change_roles(c: Client, guild: discord.model.GuildId, role: discord.model.RoleId, new: Option<discord.model.Role>) needs { discord.store.Store, std.sys.Clock } {
-    let .Some(g) = look_up<discord.model.Guild>(c, .Guilds, "$guild") else { return }
+priv fn change_roles(c: Client, guild: discord.GuildId, role: discord.RoleId, new: Option<discord.Role>) needs { discord.store.Store, std.sys.Clock } {
+    let .Some(g) = look_up<discord.Guild>(c, .Guilds, "$guild") else { return }
     let roles = [r.clone() for r in g.roles if r.id != role]
     if new is .Some(r) { roles.push(r.clone()) }
-    put(c, .Guilds, "$guild", discord.model.Guild { roles, ..g.clone() })
+    put(c, .Guilds, "$guild", discord.Guild { roles, ..g.clone() })
 }
 
-priv fn forget_guild(c: Client, id: discord.model.GuildId) needs { discord.store.Store, std.sys.Clock } {
+priv fn forget_guild(c: Client, id: discord.GuildId) needs { discord.store.Store, std.sys.Clock } {
     drop(c, .Guilds, "$id")
     discord.store.Store.set("${c.prefix}:removed:$id", "${std.sys.Clock.wall().ns}", CACHE_TTL_MS) ?? ()
 }
 
 /// A resume doesn't repeat READY. Keep only the identity and server ids for each shard.
 @derive(std.Json)
-priv struct Identity { user: discord.model.User, application: discord.model.ApplicationId, guilds: Vec<u64> }
+priv struct Identity { user: discord.User, application: discord.ApplicationId, guilds: Vec<u64> }
 
 priv fn save_identity(c: Client, shard: u64) needs { discord.store.Store } {
     let (total, saved) = c.state.with { mut s =>
         let total = s.total_shards
         if s.user is .Some(user) && s.application is .Some(application) {
-            let guilds = [id for id in s.guilds.keys() if shard_of(discord.model.GuildId.new(id), total) == shard]
+            let guilds = [id for id in s.guilds.keys() if shard_of(discord.GuildId.new(id), total) == shard]
             return (total, Option<Identity>.Some(Identity { user: user.clone(), application, guilds }))
         }
         (total, Option<Identity>.None)

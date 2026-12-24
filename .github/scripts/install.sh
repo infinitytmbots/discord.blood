@@ -14,27 +14,45 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.1.0
+    git -C "$work/repo" tag v0.2.0
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
 cd "$work/app"
-python3 - "$root/docs/index.md" "$source_url" <<'P'
+python3 - "$root/docs/setup.md" "$source_url" <<'P'
 import os, re, sys
 from pathlib import Path
 code = re.findall(r"```rust\n(.*?)```", Path(sys.argv[1]).read_text(), re.S)
 if os.environ.get("GITHUB_REF_TYPE") == "tag" and sys.argv[2].startswith("https:"):
     tag = os.environ["GITHUB_REF_NAME"]
-    if f'tag: "{tag}"' not in code[0]:
+    if f'tag: "{tag}"' not in code[1]:
         raise SystemExit("Installation guide tag differs from the release tag")
-Path("package.blood").write_text(code[0].replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
-Path("main.blood").write_text(code[1])
+Path("package.blood").write_text(code[1].replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
+Path("main.blood").write_text(code[0])
 P
 export BLOOD_PKG_CACHE="$work/cache"
 blood pkg lock
 blood check
 status=0
-env -u DISCORD_TOKEN blood run app.main >out.txt 2>&1 || status=$?
+blood run -- try /since who:500 2>&1 | grep -q "user500 joined Discord"
+env -u DISCORD_TOKEN blood run >out.txt 2>&1 || status=$?
 cat out.txt
 test "$status" -eq 1
-grep -q "that isn't a bot token" out.txt
+grep -q "DISCORD_TOKEN" out.txt
+
+# The same with the Redis package, which depends on the first one inside the repository.
+mkdir "$work/scaled"
+cd "$work/scaled"
+cp "$root"/examples/scaled/{bot,main}.blood .
+python3 - "$root/docs" "$source_url" <<'P'
+import re, sys
+from pathlib import Path
+blocks = lambda name: re.findall(r"```rust\n(.*?)```", (Path(sys.argv[1]) / name).read_text(), re.S)
+manifest = blocks("setup.md")[1].replace('"mybot', '"scaled')
+dep = next(b for b in blocks("scaling.md") if b.startswith("Dep {"))
+grant = next(b for b in blocks("scaling.md") if b.startswith("Grant {"))
+manifest = manifest.replace("    ]\n    grants: [\n", dep + "    ]\n    grants: [\n" + grant)
+Path("package.blood").write_text(manifest.replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
+P
+blood pkg lock
+blood check

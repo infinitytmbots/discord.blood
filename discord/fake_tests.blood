@@ -1,0 +1,146 @@
+/// Testing a bot is as short as writing it.
+namespace discord.fake_tests
+
+@derive(discord.Choices, Copy, Eq, Show)
+enum Unit { Minutes, Hours }
+
+@derive(discord.Commands)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Mutes someone
+    @discord.Commands(permission: .ModerateMembers, bot_permission: .ModerateMembers)
+    Mute {
+        /// Who
+        who: discord.Member,
+        /// How long
+        time: i64,
+        /// Minutes or hours
+        unit: Option<Unit>,
+        /// Shown in the audit log
+        reason: Option<str>,
+    },
+    /// Notes
+    Tag(Tag),
+    /// Opens a form
+    Report {
+        /// Who
+        who: discord.UserId,
+    },
+}
+
+@derive(discord.Commands)
+enum Tag {
+    /// Shows a note
+    Show {
+        /// Its name
+        @discord.Commands(autocomplete)
+        name: str,
+    },
+}
+
+@derive(discord.Components, Copy)
+enum Click { Undo { who: discord.UserId } }
+
+@derive(discord.Modals)
+enum Form {
+    /// Report someone
+    Report {
+        @discord.Modals(state)
+        who: discord.UserId,
+        /// What happened?
+        what: str,
+        /// How bad
+        how: Unit,
+        /// Seen by
+        witness: Option<discord.User>,
+        /// Anonymous
+        hidden: bool,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Ping) => ctx.reply("Pong!")?,
+        .Command(.Mute { who, time, unit, reason }) => ctx.reply(discord.MessageOptions {
+            content: "${who.display_name()} is quiet for $time ${if unit is .Some(.Hours) { "hours" } else { "minutes" }}: ${reason ?? "no reason"}"
+            components: [.buttons([discord.Button.new(.Secondary, Click.Undo { who: ctx.user()?.id }, "Undo")])]
+            ephemeral: true
+        })?,
+        .Command(.Tag(.Show { name })) => ctx.reply("$name says hi")?,
+        .Command(.Report { who }) => ctx.show_modal(Form.Report { who, what: "", how: .Minutes, witness: .None, hidden: false })?,
+        .Click(.Undo { who }) => ctx.update("$who may talk again")?,
+        .Form(.Report { who, what, how, witness, hidden }) => ctx.reply("$who: $what, ${how == .Hours}, ${if witness is .Some(w) { w.username.clone() } else { "nobody" }}, $hidden")?,
+        .Autocomplete(a) => ctx.respond(["${a.command}/${a.option}/${a.text}"])?,
+    }
+}
+
+test "a command is a value, so a test can hand it to the bot" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        on_action(f.context(), .Command(.Ping))?
+        assert f.reply().content == "Pong!"
+    }
+}
+
+test "or it types the command, and goes through everything a person would" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/mute who:@500 time:5 unit:Hours reason:said: no way") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "You need the permission Moderate Members." && f.reply().ephemeral
+        f.allow([.ModerateMembers])
+        f.run("/mute who:@500 time:5 unit:Hours reason:said: no way") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "user500 is quiet for 5 hours: said: no way" && f.reply().ephemeral && f.reply().components.len() == 1
+        f.run("/mute who: <@7> time: -5") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "user7 is quiet for -5 minutes: no reason"
+        f.allow_bot([.SendMessages])
+        f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "I need the permission Moderate Members."
+        f.run("/tag show name:rules") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "rules says hi"
+    }
+}
+
+test "what Discord wouldn't let through is an error in the test" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for typed in ["/pong", "/ping loud:yes", "/mute who:5", "/mute who:x time:5", "/mute who:5 time:soon", "/mute who:5 time:5 unit:Days", "/tag", "/tag hide", "ping"] {
+            assert (try f.run(typed) { ctx, a => try on_action(ctx, a) }) is .Err(.Config(_))
+        }
+        assert f.sent().is_empty() && f.reply().content == ""
+    }
+}
+
+test "clicks, forms and suggestions" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.handle(f.click(Click.Undo { who: discord.UserId.new(9) })) { ctx, a => try on_action(ctx, a) }
+        assert f.reply().content == "9 may talk again"
+        f.run("/report who:9") { ctx, a => try on_action(ctx, a) }?
+        let .Some(form) = f.form() else { fail discord.Error.Config("no form") }
+        assert form.title == "Report someone" && form.components.len() == 4
+        let witness = discord.User { id: discord.UserId.new(8), username: "eve" }
+        f.handle(f.submit(Form.Report { who: discord.UserId.new(9), what: "He \"spams\"", how: .Hours, witness: .Some(witness), hidden: true })) { ctx, a => try on_action(ctx, a) }
+        assert f.reply().content == "9: He \"spams\", true, user8, true"
+        f.handle(f.typing("/tag show name:ru")) { ctx, a => try on_action(ctx, a) }
+        assert f.suggestions() == ["tag show/name/ru"]
+    }
+}
+
+test "in direct messages" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.leave_server()
+        f.allow([.ModerateMembers])
+        f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "This only works in a server."
+    }
+}

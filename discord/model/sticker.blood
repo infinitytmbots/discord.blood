@@ -1,0 +1,66 @@
+/// Stickers.
+namespace discord
+
+/// A sticker: one of Discord's own, or a server's.
+@derive(Eq, Show, std.Json)
+pub struct Sticker {
+    pub id: StickerId,
+    /// Only for Discord's own.
+    pub pack_id: Option<StickerPackId> = .None,
+    pub name: str = "",
+    pub description: Option<str> = .None,
+    /// Words that suggest the sticker.
+    pub tags: str = "",
+    /// 1 for Discord's own, 2 for a server's.
+    @std.Json(rename: "type")
+    pub kind: u64 = 2,
+    /// 1 PNG, 2 animated PNG, 3 Lottie, 4 GIF.
+    pub format_type: u64 = 1,
+    /// False if the server has lost the boosts it needs.
+    pub available: bool = true,
+    pub guild_id: Option<GuildId> = .None,
+    pub user: Option<User> = .None,
+    /// Its place in the pack.
+    pub sort_value: Option<u64> = .None,
+}
+
+/// A sticker in a message.
+@derive(Eq, Show, std.Json)
+pub struct StickerItem { pub id: StickerId, pub name: str = "", pub format_type: u64 = 1 }
+
+priv fn sticker_url(id: StickerId, format: u64) -> str {
+    match format {
+        3 => "https://cdn.discordapp.com/stickers/$id.json",
+        4 => "https://media.discordapp.net/stickers/$id.gif",
+        _ => "https://cdn.discordapp.com/stickers/$id.png",
+    }
+}
+
+/// The address of the picture, or of a Lottie file.
+pub fn Sticker.url(s: Sticker) -> str { sticker_url(s.id, s.format_type) }
+
+/// The address of the picture.
+pub fn StickerItem.url(s: StickerItem) -> str { sticker_url(s.id, s.format_type) }
+
+/// Stickers that belong together.
+@derive(Eq, Show, std.Json)
+pub struct StickerPack {
+    pub id: StickerPackId,
+    pub name: str = "",
+    pub description: str = "",
+    pub stickers: Vec<Sticker> = [],
+    pub sku_id: Option<SkuId> = .None,
+    pub cover_sticker_id: Option<StickerId> = .None,
+    pub banner_asset_id: Option<Snowflake> = .None,
+}
+
+/// Changes to a sticker. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct StickerEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub tags: Option<str> = .None,
+}

@@ -1,0 +1,58 @@
+/// OAuth2: acting for users who allow it.
+namespace discord.rest
+
+/// Swaps the code that Discord added to your address for the user's access token. `redirect_uri` is
+/// the same as in `discord.authorization_url`, and `code_verifier` is for PKCE.
+///
+/// Check first that `state` came back unchanged. Works with any client, also [[Client.without_token]].
+pub fn Client.exchange_code(c: Client, app: discord.ApplicationId, secret: discord.Token, code: str, redirect_uri: str, code_verifier: str = "") -> discord.AccessToken
+    needs { Io } fails { discord.Error } {
+    let form: Vec<(str, str)> = [("grant_type", "authorization_code"), ("code", code.clone()), ("redirect_uri", redirect_uri.clone())]
+    if !code_verifier.is_empty() { form.push(("code_verifier", code_verifier.clone())) }
+    // A code works once.
+    ask_token(c, .Basic(app, secret.clone()), form)?
+}
+
+/// Exchanges a code without a client secret. Check the returned state and issuer first.
+/// Use the original random verifier for the S256 challenge passed to `discord.authorization_url`.
+pub fn Client.exchange_code_pkce(c: Client, app: discord.ApplicationId, code: str, redirect_uri: str, code_verifier: str) -> discord.AccessToken
+    needs { Io } fails { discord.Error } {
+    if code_verifier.len() < 43 || code_verifier.len() > 128 { fail .Config("a PKCE verifier must have 43 to 128 characters") }
+    for ch in code_verifier.chars() {
+        if !(ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '.' || ch == '_' || ch == '~') {
+            fail .Config("invalid character in PKCE verifier")
+        }
+    }
+    ask_token(c, .Public, [("grant_type", "authorization_code"), ("client_id", "$app"), ("code", code.clone()),
+        ("redirect_uri", redirect_uri.clone()), ("code_verifier", code_verifier.clone())])?
+}
+
+/// Refreshes a token without a secret. Requires Public Client in the Developer Portal.
+/// Confidential clients use [[Client.refresh_token]] even after a PKCE exchange.
+pub fn Client.refresh_public_token(c: Client, app: discord.ApplicationId, refresh_token: discord.Token) -> discord.AccessToken
+    needs { Io } fails { discord.Error } {
+    ask_token(c, .Public, [("grant_type", "refresh_token"), ("client_id", "$app"), ("refresh_token", refresh_token.expose().to_owned())])?
+}
+
+/// Gets a new access token. The old refresh token stops working, so store the new one.
+pub fn Client.refresh_token(c: Client, app: discord.ApplicationId, secret: discord.Token, refresh_token: discord.Token) -> discord.AccessToken
+    needs { Io } fails { discord.Error } {
+    ask_token(c, .Basic(app, secret.clone()), [("grant_type", "refresh_token"), ("refresh_token", refresh_token.expose().to_owned())])?
+}
+
+/// Gets an access token for the app's owner without asking anyone, to try things out. A team's app
+/// only gets the scopes `identify` and `applications.commands.update`.
+pub fn Client.client_credentials(c: Client, app: discord.ApplicationId, secret: discord.Token, scopes: Vec<str>) -> discord.AccessToken
+    needs { Io } fails { discord.Error } {
+    ask_token(c, .Basic(app, secret.clone()), [("grant_type", "client_credentials"), ("scope", std.text.join(scopes, " "))])?
+}
+
+/// Ends what a user has allowed. Takes the access token or the refresh token, and ends both.
+pub fn Client.revoke_token(c: Client, app: discord.ApplicationId, secret: discord.Token, token: discord.Token) needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Post, "/oauth2/token/revoke"), Payload { form: [("token", token.expose().to_owned())], auth: .Basic(app, secret.clone()) }, true)?
+}
+
+priv fn ask_token(c: Client, move auth: RequestAuth, move form: Vec<(str, str)>) -> discord.AccessToken needs { Io } fails { discord.Error } {
+    let r = route_of(.Post, "/oauth2/token")
+    read(r, client_send(c, r, Payload { form, auth }, false)?)?
+}

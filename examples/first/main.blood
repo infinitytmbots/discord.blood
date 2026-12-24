@@ -1,0 +1,22 @@
+namespace mybot
+
+@derive(discord.Commands)
+enum Slash {
+    /// Shows since when someone has been on Discord
+    Since {
+        /// Whose account
+        who: discord.User,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Since { who } => ctx.reply("${who.display_name()} joined Discord on ${discord.time_mention(who.id.created_at(), .LongDate)}")?,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live } {
+        discord.run { ctx, command => try on_command(ctx, command) }
+    }
+}

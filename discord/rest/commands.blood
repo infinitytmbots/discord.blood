@@ -1,0 +1,76 @@
+/// Commands one at a time, and who may use them.
+namespace discord.rest
+
+@derive(std.Json)
+priv struct WireCommandPermissions { permissions: Vec<discord.CommandPermission> = [] }
+
+/// Returns the global command.
+pub fn Client.get_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/commands/$command")?
+}
+
+/// Adds a command, or replaces the one with the same name.
+pub fn Client.create_global_command(c: Client, app: discord.ApplicationId, options: discord.Command) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/applications/$app/commands"), std.json.encode(options), "", true)?
+}
+
+/// Changes the global command.
+pub fn Client.edit_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId, options: discord.Command) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/applications/$app/commands/$command"), std.json.encode(options), "", true)?
+}
+
+/// Deletes the global command.
+pub fn Client.delete_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/applications/$app/commands/$command"), "", "", true)?
+}
+
+/// The bot's commands in one server. Names and descriptions in other languages only come with `with_localizations`.
+pub fn Client.get_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, with_localizations: bool = false) -> Vec<discord.Command>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/guilds/$guild/commands${if with_localizations { "?with_localizations=true" } else { "" }}")?
+}
+
+/// Returns the server's command.
+pub fn Client.get_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/guilds/$guild/commands/$command")?
+}
+
+/// Adds a command, or replaces the one with the same name.
+pub fn Client.create_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, options: discord.Command) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/applications/$app/guilds/$guild/commands"), std.json.encode(options), "", true)?
+}
+
+/// Changes the server's command.
+pub fn Client.edit_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, options: discord.Command) -> discord.Command
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/applications/$app/guilds/$guild/commands/$command"), std.json.encode(options), "", true)?
+}
+
+/// Deletes the server's command.
+pub fn Client.delete_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/applications/$app/guilds/$guild/commands/$command"), "", "", true)?
+}
+
+/// Commands whose use a server's admins have changed.
+pub fn Client.get_guild_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId) -> Vec<discord.CommandPermissions>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/guilds/$guild/commands/permissions")?
+}
+
+/// Returns the command permissions.
+pub fn Client.get_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.CommandPermissions
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/guilds/$guild/commands/$command/permissions")?
+}
+
+/// Needs a [[Client.bearer]] client of a user who manages the server. Bots can't do this.
+pub fn Client.edit_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, permissions: Vec<discord.CommandPermission>) -> discord.CommandPermissions
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/applications/$app/guilds/$guild/commands/$command/permissions"), std.json.encode(WireCommandPermissions { permissions: permissions.clone() }), "", true)?
+}

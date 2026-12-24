@@ -1,14 +1,15 @@
 ---
 title: Scaling
 description: "Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently."
-nav_order: 6
+parent: When you need more
+nav_order: 4
 ---
 
 # Scaling
 
-Start with `discord.Live` and `client.run`, as in the [ping bot](index.html#first-program). The client runs each shard in its own task, keeps state in memory and passes typed events to one handler.
+`discord.run` is enough for most bots, up to many thousands of servers. It opens as many connections as Discord recommends, keeps what it must remember in memory, and calls your function for several events at once.
 
-You can scale the gateway and your handlers independently. If a slow database call makes commands queue up, [run more handlers](#handle-several-events-at-once). If one machine is doing too much gateway work, [divide the shards](#several-processes). If you want to deploy handlers while the gateway stays connected, [use Redis workers](#events-for-other-processes).
+You can scale the gateway and your handlers independently. If slow database calls make commands queue up, [run more handlers](#many-events-at-once). If one machine is doing too much gateway work, [divide the shards](#several-processes). If you want to deploy handlers while the gateway stays connected, [use Redis workers](#events-for-workers). The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/examples/scaled) runs one bot in all of these forms.
 
 ## Shards
 
@@ -16,46 +17,29 @@ Each shard opens a gateway connection for a subset of servers. Discord assigns s
 
 `Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count. The count stays fixed until restart.
 
-The client rejects configurations above 200 shards per process. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
+The client rejects configurations above 200 shards per process, or above 240 shards and handlers together. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
 
-## Handle several events at once
+## Many events at once
 
-`client.run` handles events in order. To process independent events concurrently, run `client.connect()` in one task and let several tasks pull from `client.next_event()`. Each calls the same `handle(client, event)` function as the starter bot.
+`discord.run` handles up to 32 events at once. `Options.concurrency` changes that.
 
-```rust
-fn run_wide(client: discord.Client) needs { discord.Io, std.sys.Stdio } fails { discord.model.Error } {
-    let ended: Result<(), discord.model.Error> = scope {
-        let shards = fork { client.connect()? }
-        std.tasks.for_n_unordered(8, 8) { _ => work(client) }
-        shards.join()
-    }
-    if ended is .Err(e) { fail e.clone() }
-}
+- Events **start** in the order in which they arrive on each shard. They can **end** in any order, so two messages from one channel can be handled at the same time.
+- With `concurrency: 1`, each waits for the one before it.
+- If all handlers are busy, events wait, and commands too. Discord drops a command after three seconds without an answer. Call `ctx.defer_reply()?` before slow work, and raise the number if handlers mostly wait for something.
 
-fn work(client: discord.Client) needs { discord.Io, std.sys.Stdio } {
-    while client.next_event() is .Some(event) {
-        if (try handle(client, event)) is .Err(e) { std.sys.Stdio.eprintln("$e") }
-    }
-}
-```
-
-This example limits concurrency to eight handlers. Two messages from one channel can finish out of order. If order matters, serialize work for that channel. For a slow slash command, [defer the reply](commands.html#answer-in-time) before starting the work.
+A handler takes a thread for as long as your function runs. Blood gives a process about 256 of them. In a test with small messages, a bot with 32 handlers used 36 MB of memory, and one with 128 used 93 MB.
 
 ## Several processes
 
 For a bot with 16 shards, one process can run shards 0–7 and another can run 8–15. Give both the same `total` and assign each shard to exactly one process. These are the options for the second process.
 
 ```rust
-fn part_two() -> discord.ClientOptions {
-    discord.ClientOptions { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
+fn part_two() -> discord.Options {
+    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
 }
 ```
 
-Both processes use the same bot token. Give them a shared store to coordinate session starts, REST request counts and rate-limit pauses. With the optional [`discord.redis` package](reference/discord-redis.html), replace `discord.Live` with the following providers. Use a Redis address reachable from every process.
-
-```rust
-provide { discord.Host, discord.redis.Live("redis://localhost:6379") } { .. }
-```
+Both processes use the same bot token. Give them a shared store to coordinate session starts, REST request counts and rate-limit pauses. With the [`discord.redis` package](reference/discord-redis.html), replace `discord.Live` with the following providers. Use a Redis address reachable from every process: `provide { discord.Host, discord.redis.Live(url) }`.
 
 If Redis becomes unavailable, REST clients continue enforcing their local limits. Shards wait up to a minute for the store to recover. If they still can't reserve a session start, the login fails with `Error.Store`.
 
@@ -80,68 +64,76 @@ With `resume_after_restart: true` and a persistent store, the client restores th
 
 The saved sequence advances when the client receives an event. Your handler may still be processing it. A crash, outage or failed publish can lose or repeat events. Use the interaction or message ID to make writes idempotent.
 
-## Events for other processes
+## Events for workers
 
-Keep the gateway connections open while you roll out new commands or add workers. Gateway processes publish events to a Redis stream. Workers in the same consumer group divide the events among themselves and reply through REST.
+Keep the gateway connections open while you roll out new commands or add workers. One process holds the connections and passes every event into a Redis stream. Workers in the same group share the events among themselves, and answer through Discord's API. This needs the [`discord.redis`](reference/discord-redis.html) package. Add it to your [`package.blood`](setup.html#2-make-a-project):
+
+```rust
+Dep {
+    name: "discord.redis"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "redis" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+It needs one more grant:
+
+```rust
+Grant { via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
+```
 
 ### Gateway process
 
-Set `raw: true` in `ClientOptions` to receive each dispatch as a name and JSON payload. Use one stream per bot and restrict Redis access to its keys. This example logs publish failures and moves on, so monitor the logs for gaps.
+With `raw: true`, the client passes events on without reading them.
 
 ```rust
-fn forward(events: discord.redis.Publisher, event: discord.model.Event) needs { discord.redis.Io, std.sys.Stdio } {
-    if event is .Other { name, json } {
-        if (try events.publish(name, json)) is .Err(e) { std.sys.Stdio.eprintln("$e") }
-    }
+/// Keeps the connection to the gateway, and passes events on to the workers.
+fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options { raw: true })?
+    defer client.close()
+    let events = discord.redis.Publisher.new(url)
+    defer events.close()
+    events.forward(client)?
 }
 ```
 
-```rust
-let events = discord.redis.Publisher.new(url, "discord:123:events")
-defer events.close()
-client.run { event => forward(events, event) }?
-```
+If Redis can't be reached, this waits for it, up to a minute for each event. The connection to Discord stays open meanwhile. An event that is given up is named on standard error.
 
 ### Worker process
 
-Create a client with the same token, but leave the gateway connection to the publisher. The worker decodes the event, calls your handler and acknowledges a successful delivery. If a request may already have succeeded, [check the outcome](errors.html) before retrying it.
+The client in a worker never connects. The handler is the same as in one process.
 
 ```rust
-fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
-    let delivery = events.next(5000)? ?? return
-    let event = discord.model.Event.from_json(delivery.name, std.bytes.of_str(delivery.json))
-    match (try handle(client, event)) {
-        .Ok(_) => events.ack(delivery)?,
-        .Err(e) => {
-            std.sys.Stdio.eprintln("$e")
-            events.retry(delivery)
-        },
-    }
+/// Handles events. There can be many of these, each with a name of its own.
+fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options {})?
+    defer client.close()
+    let events = discord.redis.Subscriber.new(url, name)
+    defer events.close()
+    events.work(client) { ctx, command => try on_command(ctx, command) }?
 }
 ```
 
-```rust
-let events = discord.redis.Subscriber.new(url, "worker-1", discord.redis.SubscriberOptions { stream: "discord:123:events" })
-defer events.close()
-while true { handle_next(events, client)? }
-```
+- Provide `discord.redis.Live(url)` in both, so that they share rate limits and cooldowns.
+- Give each worker a unique name. Use one stream per bot, and restrict Redis access to its keys.
+- An event is acknowledged when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after `retry_after_ms`, 30 seconds by default, up to three times in total. Choose a time longer than your slowest handler.
+- A command, click or form is only handled once, even if it arrives twice. Other events can come twice after a crash or a broken connection, so make writes idempotent.
+- `max_open` bounds unacknowledged work per subscriber. `dropped()` counts deliveries that were given up.
+- The stream keeps about 10,000 events by default. Workers that fall further behind miss some.
+- Give workers and gateway processes the same `intents` and `cache` settings, so that workers can read what the gateway has cached.
+- `wait_for`, `fetch_members` and `set_presence` need the connection, so they don't work in a worker.
 
-- By default, an event becomes eligible for redelivery after 30 seconds without an acknowledgment. The limit is three attempts in total.
-- Give each worker a unique name. `retry(delivery)` releases the local claim. A worker can reclaim that delivery after the idle timeout. Choose a timeout longer than the slowest handler.
-- `max_open` bounds unacknowledged work per subscriber. `dropped()` counts exhausted deliveries retired by that subscriber. Save failed work separately if it must survive the retry limit.
-- The publisher retains about 10,000 events by default. Workers that fall further behind can miss events.
-- Give workers and gateway processes the same store, `intents` and `cache` settings so workers can read entries populated by the gateway.
-- Keep `wait_for`, `fetch_members` and `set_presence` in a gateway process. They require an active connection.
+`Subscriber.next`, `ack` and `retry` do the same step by step.
 
 ## A proxy for requests
 
-The shared store coordinates per-second counts, global pauses and route cooldowns. In-flight reservations and learned bucket aliases stay local. Use the same `rest.egress` across bots sharing a public IP.
+The shared store coordinates per-second counts, global pauses and route cooldowns. In-flight reservations and learned bucket aliases stay local.
 
 If other programs use the same token, you can route requests through a proxy such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy). Set `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }`. Plain HTTP requires [`discord.rest.ProxyHost`](reference/discord-rest.html#proxyhost) and sends the token unencrypted. Keep the proxy on the same machine or a private network.
 
 ## The cache
 
-Choose which records the client updates from gateway events with `ClientOptions.cache`. The default selects guilds and channels. Enable the corresponding [intents](messages.html#intents) to receive those events.
+Choose which records the client updates from gateway events with `Options.cache`. The default selects guilds and channels. Enable the corresponding [intents](events.html) to receive those events.
 
 | `cache` | Read it with | Needs the intent |
 |---|---|---|
@@ -163,3 +155,5 @@ The in-memory cache uses at most 64 MB, or 100,000 entries, and drops what was u
 ## Your own store
 
 Implement the seven operations of [`discord.store.Store`](reference/discord-store.html) to use another database. The basic operations are `get`, `set` and `delete`. Use `set_many` for independent cache writes. Make `set_if_absent`, `increment` and `increment_from` atomic across processes. The last one increments from the larger of the saved count and Discord’s reported count, preserving the original expiry.
+
+Next: [Commands over HTTP](http-interactions.html)

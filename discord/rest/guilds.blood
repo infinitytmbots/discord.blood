@@ -1,0 +1,108 @@
+/// Servers, members, roles and users.
+namespace discord.rest
+
+/// Returns the server.
+pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild?with_counts=true")? }
+
+/// The server's channels, without threads.
+pub fn Client.get_guild_channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild/channels")? }
+
+/// Returns the server's roles.
+pub fn Client.get_guild_roles(c: Client, guild: discord.GuildId) -> Vec<discord.Role> needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild/roles")? }
+
+/// Returns the member.
+pub fn Client.get_member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/members/$user")?
+}
+
+/// Up to 1000 members, in the order of their ids. For the next ones pass the last id as `after`.
+/// Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
+pub fn Client.list_members(c: Client, guild: discord.GuildId, limit: u64 = 1000, after: discord.UserId = discord.UserId.new(0)) -> Vec<discord.Member>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/members?limit=$limit&after=$after")?
+}
+
+/// Gives a role to a member.
+pub fn Client.add_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Put, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Takes a role from a member.
+pub fn Client.remove_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Sets a member's nickname. An empty one removes it.
+pub fn Client.set_nickname(c: Client, guild: discord.GuildId, user: discord.UserId, nick: str, reason: str = "") needs { Io } fails { discord.Error } {
+    let json = "{\"nick\":${std.json.encode(nick)}}"
+    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json, reason: reason.clone() }, true)?
+}
+
+/// Keeps a member from talking until a time, at most 28 days ahead. `.None` ends a timeout.
+pub fn Client.timeout_member(c: Client, guild: discord.GuildId, user: discord.UserId, until: Option<std.time.Timestamp>, reason: str = "") needs { Io } fails { discord.Error } {
+    let when = match until { .Some(t) => std.json.encode(std.time.format_rfc3339(t)), .None => "null" }
+    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json: "{\"communication_disabled_until\":$when}", reason: reason.clone() }, true)?
+}
+
+/// Removes a member, who can join again.
+pub fn Client.kick_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
+pub fn Client.ban_member(c: Client, guild: discord.GuildId, user: discord.UserId, delete_message_seconds: u64 = 0, reason: str = "") needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Put, "/guilds/$guild/bans/$user"), Payload { json: "{\"delete_message_seconds\":$delete_message_seconds}", reason: reason.clone() }, true)?
+}
+
+/// Lifts a ban.
+pub fn Client.unban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error } {
+    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/bans/$user"), Payload { reason: reason.clone() }, true)?
+}
+
+/// Returns the user.
+pub fn Client.get_user(c: Client, user: discord.UserId) -> discord.User needs { Io } fails { discord.Error } { fetch(c, "/users/$user")? }
+
+/// The bot itself.
+pub fn Client.get_current_user(c: Client) -> discord.User needs { Io } fails { discord.Error } { fetch(c, "/users/@me")? }
+
+/// How to connect to the gateway.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SessionStartLimit {
+    /// Connections allowed per day.
+    pub total: u64,
+    pub remaining: u64,
+    /// Milliseconds until `remaining` is `total` again.
+    pub reset_after: u64,
+    /// How many shards may connect every five seconds.
+    pub max_concurrency: u64 = 1,
+}
+
+/// How Discord wants the bot to connect.
+@derive(Eq, Show, std.Json)
+pub struct GatewayBot {
+    pub url: str,
+    /// How many shards Discord recommends.
+    pub shards: u64,
+    pub session_start_limit: SessionStartLimit,
+}
+
+/// Where to connect, with how many shards, and how often.
+pub fn Client.get_gateway_bot(c: Client) -> GatewayBot needs { Io } fails { discord.Error } { fetch(c, "/gateway/bot")? }
+
+/// Lists applications to join the server. For pending applications use `SUBMITTED`.
+pub fn Client.get_guild_join_requests(c: Client, guild: discord.GuildId, status: str = "SUBMITTED", page: Page = Page {}) -> discord.GuildJoinRequests needs { Io } fails { discord.Error } {
+    fetch(c, paged("/guilds/$guild/requests", page, "status=${encoded(status)}"))?
+}
+
+/// What to do with a request to join.
+@derive(Eq, Show)
+pub enum JoinDecision { Approve, Reject(str) }
+
+/// Reviews one application. A rejection can include a reason.
+pub fn Client.review_guild_join_request(c: Client, guild: discord.GuildId, request: discord.Snowflake, decision: JoinDecision) -> discord.GuildJoinRequest needs { Io } fails { discord.Error } {
+    let body = match decision {
+        .Approve => r#"{"action":"APPROVED"}"#,
+        .Reject(reason) => "{\"action\":\"REJECTED\",\"rejection_reason\":${std.json.encode(reason)}}",
+    }
+    change(c, route_of(.Patch, "/guilds/$guild/requests/$request"), body, "", false)?
+}

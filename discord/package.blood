@@ -1,14 +1,11 @@
 /// A Discord bot library. Not for production yet: Blood's cryptography and TLS are unaudited.
 Package {
     name: "discord"
-    version: "0.1.0"
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    version: "0.2.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "discord.model", caps: [] }
-        Dep { name: "discord.store", caps: [.Clock] }
-        Dep { name: "discord.rest", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Dep { name: "discord.gateway", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "cache", source: .Blood, caps: [] }
     ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
 }

@@ -1,0 +1,130 @@
+/// Trying a bot out before it is on Discord.
+namespace discord
+
+/// Uses one command without Discord and without a token, and prints what the bot says. [[run]] does this
+/// if the program is started with `try`:
+///
+/// ```sh
+/// blood run -- try "/roll sides:20"
+/// ```
+///
+/// The person has all permissions. Without a command, this lists them all. Everything else your function
+/// does is real, such as writing to your database.
+pub fn try_out<A: Events, E: Failure + std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>) -> u8 needs { Io } {
+    match (try try_command(options, std.text.join(words, " ").trim(), on)) {
+        .Ok(_) => 0,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("$e")
+            1
+        },
+    }
+}
+
+priv fn try_command<A: Events, E: Failure + std.Show>(options: Options, typed: str, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error } {
+    if typed.is_empty() {
+        for c in check_events<A>()? { for line in usage(c) { std.sys.Stdio.eprintln(line) } }
+        return
+    }
+    let f = Fake.new(options)?
+    defer f.close()
+    f.allow(std.Variants.values<Permission>())
+    f.run(if typed.starts_with("/") { typed.clone() } else { "/$typed" }, on)?
+    if f.form() is .Some(form) { return print_form(form) }
+    let said = f.reply()
+    for line in spoken(said) { std.sys.Stdio.eprintln(line) }
+}
+
+/// `/roll [sides]  Rolls a die`, once for each subcommand.
+priv fn usage(c: Command) -> Vec<str> {
+    if !(c.kind is .ChatInput) { return ["${c.name}  (in the menu of ${if c.kind is .User { "users" } else { "messages" }})"] }
+    let out: Vec<str> = []
+    add_usage("/${c.name}", c.description, c.options, mut out)
+    out
+}
+
+priv fn add_usage(path: str, description: str, options: Vec<CommandOption>, mut out: Vec<str>) {
+    if !options.is_empty() && options[0].kind is .SubCommand | .SubCommandGroup {
+        for o in options { add_usage("$path ${o.name}", o.description, o.options, mut out) }
+        return
+    }
+    let line = path.clone()
+    for o in options { line.push(if o.required { " ${o.name}" } else { " [${o.name}]" }) }
+    out.push("$line  $description")
+}
+
+priv fn print_form(form: Modal) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Form: ${form.title}")
+    for c in form.components { if c is .Label { label, .. } { std.sys.Stdio.eprintln("- $label") } }
+}
+
+/// A message as lines of text.
+priv fn spoken(said: Said) -> Vec<str> {
+    let out: Vec<str> = []
+    if !said.content.is_empty() { out.push(said.content.clone()) }
+    for e in said.embeds {
+        for part in [e.title.clone() ?? "", e.description.clone() ?? ""] { if !part.is_empty() { out.push("| $part") } }
+        for f in e.fields { out.push("| ${f.name}: ${f.value}") }
+    }
+    for c in said.components {
+        let .ActionRow(parts) = c else { continue }
+        let row: Vec<str> = []
+        for part in parts {
+            match part {
+                .Button(b) => row.push("[${b.label}]"),
+                .StringSelect(s) => row.push("[${std.text.join([o.label.clone() for o in s.options], " | ")}]"),
+                _ => row.push("[menu]"),
+            }
+        }
+        out.push(std.text.join(row, " "))
+    }
+    if out.is_empty() { out.push("The bot said nothing.") }
+    if said.ephemeral { out.push("(only visible to the person)") }
+    out
+}
+
+/// Checks the token, the intents and the connection, and prints what it finds. It changes nothing on
+/// Discord, and uses up one of the bot's daily logins for each shard. [[run]] does this if the program is
+/// started with `check`:
+///
+/// ```sh
+/// blood run -- check
+/// ```
+///
+/// A client connects once, so make a new one afterwards.
+pub fn Client.check_login<A: Events>(c: Client) needs { Io } fails { Error } {
+    let commands = check_events<A>()?
+    let me = c.api.get_current_user()?
+    std.sys.Stdio.eprintln("The token is right: this is ${me.username}.")
+    let app = c.api.get_current_application()?
+    if !(c.options.register is .No) {
+        for t in c.options.translations { translate(mut commands, t)? }
+        c.state.with { mut s => s.application = .Some(app.id) }
+        let d = compare(c, commands, c.options.register)?
+        if d.changed.is_empty() { std.sys.Stdio.eprintln("All commands are registered.") }
+        else { std.sys.Stdio.eprintln("Not registered yet, or changed: ${std.text.join([w.name.clone() for w in d.changed], ", ")}. This happens when the bot starts.") }
+    }
+    let trouble: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(.None)
+    let ended = try c.for_each_event { event => watch_login(c, event, trouble) }
+    let reason = std.sync.Mutex.into_inner(move trouble)
+    if ended is .Err(e) { fail e.clone() }
+    if reason is .Some(why) { fail .Network { reason: why.clone(), sent: false } }
+    std.sys.Stdio.eprintln(match app.approximate_guild_count {
+        .Some(0) => "Connected. The bot is in no server yet: open the link under Installation in the Developer Portal to invite it.",
+        .Some(1) => "Connected. The bot is in one server.",
+        .Some(n) => "Connected. The bot is in $n servers.",
+        .None => "Connected.",
+    })
+}
+
+/// Stops the client as soon as the first shard is logged in, or isn't.
+priv fn watch_login(c: Client, event: Event, trouble: std.sync.Mutex<Option<str>>) {
+    match event {
+        .Ready(_) | .Resumed { .. } => c.stop(),
+        .Other { name, .. } if c.options.raw && (name == "READY" || name == "RESUMED") => c.stop(),
+        .Disconnected { reason, .. } => {
+            if !c.is_stopping() { trouble.with { mut t => t = .Some(reason.clone()) } }
+            c.stop()
+        },
+        _ => (),
+    }
+}

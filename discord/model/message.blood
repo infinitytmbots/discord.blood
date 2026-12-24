@@ -1,0 +1,492 @@
+/// Messages, received and sent.
+namespace discord
+
+/// A message in a channel.
+@derive(Eq, Show, std.Json)
+pub struct Message {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    /// Missing in direct messages, and in messages read over REST.
+    pub guild_id: Option<GuildId> = .None,
+    pub author: User,
+    /// The author's membership. Only in [[Event.MessageCreate]] and [[Event.MessageUpdate]].
+    pub member: Option<Member> = .None,
+    /// Empty without the [[Intent.MessageContent]] intent, except in direct messages, in messages
+    /// that mention the bot, and in its own.
+    pub content: str = "",
+    /// ISO 8601.
+    pub timestamp: str = "",
+    pub edited_timestamp: Option<str> = .None,
+    /// 0 for an ordinary message and 19 for a reply. Discord's documentation lists the others.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    pub mentions: Vec<User> = [],
+    pub mention_roles: Vec<RoleId> = [],
+    pub mention_everyone: bool = false,
+    pub attachments: Vec<Attachment> = [],
+    pub embeds: Vec<Embed> = [],
+    pub components: Vec<Component> = [],
+    pub reactions: Vec<Reaction> = [],
+    pub pinned: bool = false,
+    /// Set if a webhook wrote the message.
+    pub webhook_id: Option<WebhookId> = .None,
+    pub flags: u64 = 0,
+    pub message_reference: Option<MessageReference> = .None,
+    /// What a reply answers. Missing if it was deleted.
+    pub referenced_message: Option<ReferencedMessage> = .None,
+    /// What a forwarded message says.
+    pub message_snapshots: Vec<MessageSnapshot> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+    pub poll: Option<Poll> = .None,
+    /// The thread that was started from this message.
+    pub thread: Option<Channel> = .None,
+    /// Set if the message answers an interaction, or an app's webhook sent it.
+    pub application_id: Option<ApplicationId> = .None,
+    /// The interaction this message answers.
+    pub interaction_metadata: Option<InteractionMetadata> = .None,
+    pub tts: bool = false,
+    /// About where it is in its thread.
+    pub position: Option<u64> = .None,
+    /// Only in [[Event.MessageCreate]].
+    pub channel_type: Option<ChannelType> = .None,
+    /// Only in messages from an announcement channel of another server.
+    pub mention_channels: Vec<ChannelMention> = [],
+    /// Details on what the message's menus have picked before.
+    pub resolved: Option<Resolved> = .None,
+    /// An invitation to join a game.
+    pub activity: Option<MessageActivity> = .None,
+    /// The game.
+    pub application: Option<Application> = .None,
+    pub call: Option<MessageCall> = .None,
+    pub role_subscription_data: Option<RoleSubscriptionData> = .None,
+    pub shared_client_theme: Option<ClientTheme> = .None,
+    /// Who caused a system message, if it wasn't its author.
+    pub actor: Option<User> = .None,
+}
+
+/// Opens the message in Discord.
+pub fn Message.url(m: Message) -> str {
+    let place = match m.guild_id { .Some(id) => "$id", .None => "@me" }
+    "https://discord.com/channels/$place/${m.channel_id}/${m.id}"
+}
+
+/// A message as it was when someone forwarded it.
+@derive(Eq, Show, std.Json)
+pub struct MessageSnapshot { pub message: ForwardedMessage }
+
+/// Discord doesn't say who wrote it.
+@derive(Eq, Show, std.Json)
+pub struct ForwardedMessage {
+    pub content: str = "",
+    /// ISO 8601.
+    pub timestamp: str = "",
+    pub attachments: Vec<Attachment> = [],
+    pub embeds: Vec<Embed> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+}
+
+/// Who used which interaction to make the bot send a message.
+@derive(Eq, Show, std.Json)
+pub struct InteractionMetadata {
+    pub id: InteractionId,
+    pub user: User,
+    /// As in Discord's documentation: 2 for a command, 3 for a component, 5 for a modal.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    /// See [[Interaction]].
+    pub authorizing_integration_owners: Map<str, str> = Map.new(),
+    /// The first answer. Only in later ones.
+    pub original_response_message_id: Option<MessageId> = .None,
+    /// What a menu command was used on.
+    pub target_user: Option<User> = .None,
+    pub target_message_id: Option<MessageId> = .None,
+    /// The message with the component.
+    pub interacted_message_id: Option<MessageId> = .None,
+    /// What opened the modal, as JSON.
+    @std.Json(raw: true)
+    pub triggering_interaction_metadata: str = "null",
+}
+
+/// A channel of another server that a message names.
+@derive(Eq, Show, std.Json)
+pub struct ChannelMention {
+    pub id: ChannelId,
+    pub guild_id: GuildId,
+    @std.Json(rename: "type")
+    pub kind: ChannelType,
+    pub name: str = "",
+}
+
+/// An invitation to join a game or a call.
+@derive(Eq, Show, std.Json)
+pub struct MessageActivity {
+    /// 1 join, 2 spectate, 3 listen, 5 ask to join.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    pub party_id: Option<str> = .None,
+}
+
+/// A call in a direct message.
+@derive(Eq, Show, std.Json)
+pub struct MessageCall {
+    pub participants: Vec<UserId> = [],
+    /// ISO 8601. `.None` while it goes on.
+    pub ended_timestamp: Option<str> = .None,
+}
+
+/// Someone subscribed to a role.
+@derive(Eq, Show, std.Json)
+pub struct RoleSubscriptionData {
+    pub role_subscription_listing_id: SkuId,
+    pub tier_name: str = "",
+    pub total_months_subscribed: u64 = 0,
+    pub is_renewal: bool = false,
+}
+
+/// Colors for Discord's app that a message shares.
+@derive(Eq, Show, std.Json)
+pub struct ClientTheme {
+    /// Up to five, such as `5865F2`.
+    pub colors: Vec<str> = [],
+    /// 0 to 360.
+    pub gradient_angle: u64 = 0,
+    /// How strong the colors are, 0 to 100.
+    pub base_mix: u64 = 0,
+    /// 1 dark, 2 light, 3 darker, 4 midnight.
+    @std.Json(omit_empty)
+    pub base_theme: Option<u64> = .None,
+}
+
+/// The message that another one replies to.
+@derive(Eq, Show, std.Json)
+pub struct ReferencedMessage {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    pub author: User,
+    pub content: str = "",
+    pub attachments: Vec<Attachment> = [],
+    pub embeds: Vec<Embed> = [],
+}
+
+/// The message that another one replies to or forwards.
+@derive(Eq, Show, std.Json)
+pub struct MessageReference {
+    /// 1 if the message is forwarded.
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub message_id: Option<MessageId> = .None,
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+    @std.Json(omit_empty)
+    pub guild_id: Option<GuildId> = .None,
+    /// Set this to false to send the message even if the other one is gone.
+    @std.Json(omit_empty)
+    pub fail_if_not_exists: Option<bool> = .None,
+}
+
+/// A file in a message.
+@derive(Eq, Show, std.Json)
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub filename: str = "",
+    pub description: Option<str> = .None,
+    /// What the sender's app called it. It can be wrong.
+    pub content_type: Option<str> = .None,
+    /// In bytes.
+    pub size: u64 = 0,
+    /// Stops working after a while.
+    pub url: str = "",
+    /// Of a voice message.
+    pub duration_secs: Option<f64> = .None,
+    pub flags: u64 = 0,
+    /// Of an image or a video.
+    pub width: Option<u64> = .None,
+    pub height: Option<u64> = .None,
+    pub placeholder: Option<str> = .None,
+    pub placeholder_version: Option<u64> = .None,
+    pub title: Option<str> = .None,
+    /// Discord's copy, which can be a little smaller.
+    pub proxy_url: str = "",
+    /// True if Discord deletes it after a while.
+    pub ephemeral: bool = false,
+    /// Of a voice message, in Base64.
+    pub waveform: Option<str> = .None,
+}
+
+/// How often an emoji was used on a message.
+@derive(Eq, Show, std.Json)
+pub struct Reaction {
+    pub count: u64 = 0,
+    /// True if the bot reacted like this too.
+    pub me: bool = false,
+    pub emoji: Emoji,
+    pub count_details: ReactionCounts = ReactionCounts {},
+    /// True if the bot used a super reaction.
+    pub me_burst: bool = false,
+    pub burst_colors: Vec<str> = [],
+}
+
+/// How many reactions are super reactions, and how many aren't.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ReactionCounts { pub burst: u64 = 0, pub normal: u64 = 0 }
+
+/// A message to send.
+///
+/// Wherever a function takes one, plain text or an [[Embed]] works too.
+///
+/// ```blood
+/// client.send(channel_id, discord.MessageOptions {
+///     content: "Choose:",
+///     components: [.buttons([discord.Button.new(.Success, "yes", "Yes")])],
+/// })?
+/// ```
+@derive(Eq, Show)
+pub struct MessageOptions {
+    /// Up to 2000 characters.
+    pub content: str = "",
+    pub embeds: Vec<Embed> = [],
+    pub components: Vec<Component> = [],
+    pub files: Vec<File> = [],
+    pub poll: Option<NewPoll> = .None,
+    /// Up to three stickers of the server.
+    pub sticker_ids: Vec<StickerId> = [],
+    /// `.None` uses the client's setting: see `discord.rest.Config`.
+    pub allowed_mentions: Option<AllowedMentions> = .None,
+    /// Makes this a reply.
+    pub reply_to: Option<MessageId> = .None,
+    /// Forwards this message instead of writing one. Leave the rest empty.
+    pub forward: Option<(ChannelId, MessageId)> = .None,
+    /// Reads the message aloud.
+    pub tts: bool = false,
+    /// Only the person who used the command or button sees it. Only for interactions.
+    pub ephemeral: bool = false,
+    /// Sends it without a notification.
+    pub silent: bool = false,
+    /// Hides the previews of links.
+    pub suppress_embeds: bool = false,
+    /// Other message flags, as bits.
+    pub flags: u64 = 0,
+}
+
+/// Changes to a message. `.None` leaves a part as it is.
+@derive(Eq, Show)
+pub struct MessageEdit {
+    pub content: Option<str> = .None,
+    pub embeds: Option<Vec<Embed>> = .None,
+    pub components: Option<Vec<Component>> = .None,
+    /// Files to add. The ones already there stay.
+    pub files: Vec<File> = [],
+    /// The attachments to keep. `.None` keeps all.
+    pub attachments: Option<Vec<AttachmentId>> = .None,
+    /// Hides or shows the previews of links.
+    pub suppress_embeds: Option<bool> = .None,
+    pub allowed_mentions: Option<AllowedMentions> = .None,
+}
+
+/// A file to upload.
+@derive(Eq)
+pub struct File {
+    pub name: str,
+    pub data: Vec<u8>,
+    /// Alternative text for people who can't see it.
+    pub description: Option<str> = .None,
+}
+
+/// A file from its name and contents.
+pub fn File.new(name: str, move data: Vec<u8>) -> File { File { name: name.clone(), data } }
+
+impl std.Show for File { fn show(f: Self, mut out: str) { out.push("File { name: ${f.name}, ${f.data.len()} bytes }") } }
+
+/// Who a message may ping. Everyone else it names is shown, but not notified.
+///
+/// The default allows users and the author of the message you reply to, and never roles or
+/// `@everyone`, because the text may come from someone else.
+@derive(Eq, Show, std.Json)
+pub struct AllowedMentions {
+    /// Kinds of mention to look for in the text: `users`, `roles` and `everyone`.
+    pub parse: Vec<str> = ["users"],
+    @std.Json(omit_empty)
+    pub users: Vec<UserId> = [],
+    @std.Json(omit_empty)
+    pub roles: Vec<RoleId> = [],
+    pub replied_user: bool = true,
+}
+
+/// Pings nobody.
+pub fn AllowedMentions.none() -> AllowedMentions { AllowedMentions { parse: [], replied_user: false } }
+
+/// Pings everybody the text names, `@everyone` and roles included.
+pub fn AllowedMentions.all() -> AllowedMentions { AllowedMentions { parse: ["users", "roles", "everyone"] } }
+
+/// What can be sent as a message: text, an [[Embed]], or [[MessageOptions]].
+pub trait IntoMessage { fn into_message(x: Self) -> MessageOptions; }
+
+impl IntoMessage for str { fn into_message(x: Self) -> MessageOptions { MessageOptions { content: x.clone() } } }
+impl IntoMessage for Embed { fn into_message(x: Self) -> MessageOptions { MessageOptions { embeds: [x.clone()] } } }
+impl IntoMessage for MessageOptions { fn into_message(x: Self) -> MessageOptions { x.clone() } }
+
+/// What a message can become: new text, an [[Embed]], or a [[MessageEdit]].
+pub trait IntoEdit { fn into_edit(x: Self) -> MessageEdit; }
+
+impl IntoEdit for str { fn into_edit(x: Self) -> MessageEdit { MessageEdit { content: .Some(x.clone()) } } }
+impl IntoEdit for Embed { fn into_edit(x: Self) -> MessageEdit { MessageEdit { embeds: .Some([x.clone()]) } } }
+impl IntoEdit for MessageEdit { fn into_edit(x: Self) -> MessageEdit { x.clone() } }
+
+/// The message as a change to one that is there already. What a change can't hold is left out.
+priv fn as_edit(m: MessageOptions) -> MessageEdit {
+    MessageEdit {
+        content: .Some(m.content.clone()), embeds: .Some(m.embeds.clone()), components: .Some(m.components.clone()), files: m.files.clone(),
+        suppress_embeds: if m.suppress_embeds { .Some(true) } else { .None }, allowed_mentions: m.allowed_mentions.clone(),
+    }
+}
+
+@derive(std.Json)
+priv struct WireFile {
+    id: u64,
+    @std.Json(omit_empty)
+    filename: str,
+    @std.Json(omit_empty)
+    description: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct WireMessage {
+    @std.Json(omit_empty)
+    content: str = "",
+    @std.Json(omit_empty)
+    embeds: Vec<Embed> = [],
+    @std.Json(omit_empty)
+    components: Vec<Component> = [],
+    @std.Json(omit_empty)
+    attachments: Vec<WireFile> = [],
+    @std.Json(omit_empty)
+    poll: Option<NewPoll> = .None,
+    @std.Json(omit_empty)
+    sticker_ids: Vec<StickerId> = [],
+    allowed_mentions: AllowedMentions,
+    @std.Json(omit_empty)
+    message_reference: Option<MessageReference> = .None,
+    @std.Json(omit_empty)
+    tts: Option<bool> = .None,
+    @std.Json(omit_empty)
+    flags: Option<u64> = .None,
+    @std.Json(omit_empty)
+    nonce: str = "",
+    @std.Json(omit_empty)
+    enforce_nonce: Option<bool> = .None,
+    @std.Json(omit_empty)
+    username: str = "",
+    @std.Json(omit_empty)
+    avatar_url: str = "",
+    @std.Json(omit_empty)
+    thread_name: str = "",
+    @std.Json(omit_empty)
+    applied_tags: Vec<ForumTagId> = [],
+}
+
+@derive(std.Json)
+priv struct WireEdit {
+    @std.Json(omit_empty)
+    content: Option<str> = .None,
+    @std.Json(omit_empty)
+    embeds: Option<Vec<Embed>> = .None,
+    @std.Json(omit_empty)
+    components: Option<Vec<Component>> = .None,
+    @std.Json(omit_empty)
+    attachments: Option<Vec<KeptFile>> = .None,
+    @std.Json(omit_empty)
+    flags: Option<u64> = .None,
+    allowed_mentions: AllowedMentions,
+}
+
+/// An attachment that stays, or the place of a file that is added.
+@derive(std.Json)
+priv struct KeptFile {
+    id: Snowflake,
+    @std.Json(omit_empty)
+    filename: str = "",
+    @std.Json(omit_empty)
+    description: Option<str> = .None,
+}
+
+priv const SUPPRESS_EMBEDS: u64 = 1 << 2
+priv const EPHEMERAL: u64 = 1 << 6
+priv const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12
+priv const HAS_LAYOUT: u64 = 1 << 15
+
+priv fn wire_files(files: Vec<File>) -> Vec<WireFile> {
+    [WireFile { id: i, filename: files[i].name.clone(), description: files[i].description.clone() } for i in 0..files.len()]
+}
+
+/// The message as Discord's API takes it. Files are described here, but their contents aren't
+/// included. If there is a `nonce`, Discord drops a second message with the same one, so a send
+/// can be repeated safely.
+pub fn MessageOptions.to_body(m: MessageOptions, nonce: str = "") -> str { std.json.encode(wire_message(m, nonce)) }
+
+/// How a webhook's message differs from others.
+@derive(Eq, Show)
+pub struct WebhookOptions {
+    /// Shown instead of the webhook's own name and avatar.
+    pub username: str = "",
+    pub avatar_url: str = "",
+    /// Posts in this thread.
+    pub thread_id: Option<ChannelId> = .None,
+    /// Starts a post with this name, if the webhook is for a forum.
+    pub thread_name: str = "",
+    pub applied_tags: Vec<ForumTagId> = [],
+}
+
+/// The message as a webhook takes it.
+pub fn MessageOptions.to_webhook_body(m: MessageOptions, options: WebhookOptions) -> str {
+    let w = wire_message(m, "")
+    w.username = options.username.clone()
+    w.avatar_url = options.avatar_url.clone()
+    w.thread_name = options.thread_name.clone()
+    w.applied_tags = options.applied_tags.clone()
+    std.json.encode(w)
+}
+
+priv fn wire_message(m: MessageOptions, nonce: str) -> WireMessage {
+    let flags = m.flags | (if m.ephemeral { EPHEMERAL } else { 0 }) | (if m.silent { SUPPRESS_NOTIFICATIONS } else { 0 })
+        | (if m.suppress_embeds { SUPPRESS_EMBEDS } else { 0 }) | (if has_layout(m.components) { HAS_LAYOUT } else { 0 })
+    let reference: Option<MessageReference> = match m.forward {
+        .Some(from) => .Some(MessageReference { kind: .Some(1), channel_id: .Some(from.0), message_id: .Some(from.1) }),
+        .None => match m.reply_to { .Some(id) => .Some(MessageReference { message_id: .Some(id) }), .None => .None },
+    }
+    WireMessage {
+        content: m.content.clone(),
+        embeds: outgoing_embeds(m.embeds),
+        components: [outgoing_component(x) for x in m.components],
+        attachments: wire_files(m.files),
+        poll: m.poll.clone(),
+        sticker_ids: m.sticker_ids.clone(),
+        allowed_mentions: m.allowed_mentions.clone() ?? AllowedMentions {},
+        message_reference: reference,
+        tts: if m.tts { .Some(true) } else { .None },
+        flags: if flags == 0 { .None } else { .Some(flags) },
+        nonce: nonce.clone(),
+        enforce_nonce: if nonce.is_empty() { .None } else { .Some(true) },
+    }
+}
+
+/// The change as Discord's API takes it, without the contents of files.
+pub fn MessageEdit.to_body(m: MessageEdit) -> str {
+    let layout = if m.components is .Some(list) { has_layout(list) } else { false }
+    let flags = (if m.suppress_embeds ?? false { SUPPRESS_EMBEDS } else { 0 }) | (if layout { HAS_LAYOUT } else { 0 })
+    let attachments: Option<Vec<KeptFile>> = match m.attachments {
+        .Some(kept) => {
+            // With this list Discord drops everything that isn't in it, new files included.
+            let all = [KeptFile { id: Snowflake.new(id.get()) } for id in kept]
+            for i in 0..m.files.len() { all.push(KeptFile { id: Snowflake.new(i), filename: m.files[i].name.clone(), description: m.files[i].description.clone() }) }
+            .Some(all)
+        },
+        .None => .None,
+    }
+    std.json.encode(WireEdit {
+        content: m.content.clone(), attachments,
+        embeds: match m.embeds { .Some(items) => .Some(outgoing_embeds(items)), .None => .None },
+        components: match m.components { .Some(items) => .Some([outgoing_component(x) for x in items]), .None => .None },
+        flags: if layout || m.suppress_embeds.is_some() { .Some(flags) } else { .None }, allowed_mentions: m.allowed_mentions.clone() ?? AllowedMentions {},
+    })
+}

@@ -1,0 +1,77 @@
+/// `can_ban_member`: who may ban whom, from what Discord says right now.
+namespace discord.ban_tests
+
+fn on_command(client: discord.Client, i: discord.Interaction, c: discord.CommandData) needs { discord.Io } fails { discord.Error } {
+    match c.name {
+        "ban" => {
+            let guild = i.guild_id ?? return
+            client.defer_reply(i, true)?
+            let target: Option<discord.UserId> = match (c.get("who"), c.get_string("user_id")) {
+                (.Some(.User(id)), .None) => .Some(id),
+                (.None, .Some(text)) => (try discord.UserId.from_str(text)).ok(),
+                _ => .None,
+            }
+            let .Some(id) = target else {
+                let _ = client.edit_reply(i, "Choose one user or enter one valid user ID.")?
+                return
+            }
+            if !client.can_ban_member(i, id)? {
+                let _ = client.edit_reply(i, "Check both Ban Members permissions and role positions.")?
+                return
+            }
+            client.rest().ban_member(guild, id, 0, "Requested by ${i.user.id}")?
+            let _ = client.edit_reply(i, "User banned.")?
+        },
+        _ => (),
+    }
+}
+
+test "a ban is declined when the caller lacks permission" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let .InteractionCreate(i) = discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str(r#"{"id":"1","application_id":"2","token":"t","type":2,"guild_id":"200","member":{"user":{"id":"3"},"permissions":"0"},"app_permissions":"4","data":{"id":"7","name":"ban","options":[{"name":"who","type":6,"value":"4"}],"resolved":{"users":{"4":{"id":"4","username":"Ada"}}}}}"#)) else { assert false; return }
+        let .Command(c) = i.data else { assert false; return }
+        on_command(fake.client(), i, c)?
+        for sent in fake.sent() { assert sent.route != "PUT /guilds/200/bans/4" }
+    }
+}
+
+test "ban checks fresh permissions and both ranks before acting" {
+    provide { discord.Live } {
+        for (actor, bot, victim, allowed) in [("10", "11", "12", true), ("12", "11", "12", false), ("10", "12", "12", false), ("10", "11", "90", false), ("13", "11", "12", false)] {
+            let fake = discord.Fake.new(discord.Options {}, true)?
+            defer fake.close()
+            let i = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","token":"t","type":2,"guild_id":"200","member":{"user":{"id":"3"},"permissions":"4"},"app_permissions":"4","data":{"id":"7","name":"ban","options":[{"name":"who","type":6,"value":"4"}],"resolved":{"users":{"4":{"id":"4"}}}}}"#))?
+            let .Command(c) = i.data else { assert false; return }
+            fake.api().reply("GET /users/@me", .Json(r#"{"id":"1","bot":true}"#))
+            fake.api().reply("GET /guilds/200", .Json(r#"{"id":"200","owner_id":"100","roles":[{"id":"10","position":2,"permissions":"4"},{"id":"11","position":3,"permissions":"4"},{"id":"12","position":1,"permissions":"4"},{"id":"13","position":4,"permissions":"0"}]}"#))
+            for (id, role) in [("1", bot.clone()), ("3", actor.clone()), ("4", victim.clone())] {
+                fake.api().reply("GET /guilds/200/members/$id", .Json("{\"user\":{\"id\":\"$id\"},\"roles\":[\"$role\"]}"))
+            }
+            on_command(fake.client(), i, c)?
+            let bans = [sent.route.clone() for sent in fake.sent() if sent.route == "PUT /guilds/200/bans/4"]
+            assert bans.len() == (if allowed { 1u64 } else { 0u64 })
+        }
+    }
+}
+
+test "ban by ID skips target hierarchy only on Unknown Member and still checks both actors" {
+    provide { discord.Live } {
+        for (code, caller, bot, allowed) in [(10007u64, "4", "4", true), (10007, "0", "4", false), (10007, "4", "0", false), (10004, "4", "4", false), (50013, "4", "4", false)] {
+            let fake = discord.Fake.new(discord.Options {}, true)?
+            defer fake.close()
+            let i = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","token":"t","type":2,"guild_id":"200","member":{"user":{"id":"3"},"permissions":"4"},"app_permissions":"4","data":{"id":"7","name":"ban","options":[{"name":"user_id","type":3,"value":"4"}]}}"#))?
+            let .Command(c) = i.data else { assert false; return }
+            fake.api().reply("GET /users/@me", .Json(r#"{"id":"1","bot":true}"#))
+            fake.api().reply("GET /guilds/200", .Json("{\"id\":\"200\",\"owner_id\":\"100\",\"roles\":[{\"id\":\"10\",\"permissions\":\"$caller\"},{\"id\":\"11\",\"permissions\":\"$bot\"}]}"))
+            fake.api().reply("GET /guilds/200/members/4", .Status { status: if code == 50013 { 403 } else { 404 }, json: "{\"code\":$code,\"message\":\"lookup failed\"}" })
+            fake.api().reply("GET /guilds/200/members/3", .Json(r#"{"user":{"id":"3"},"roles":["10"]}"#))
+            fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["11"]}"#))
+            let result = try on_command(fake.client(), i, c)
+            if code == 10007 { assert result.is_ok() } else { assert result is .Err(e) && e.code() == .Some(code) }
+            let bans = [s.route.clone() for s in fake.sent() if s.route == "PUT /guilds/200/bans/4"]
+            assert bans.len() == (if allowed { 1u64 } else { 0u64 })
+        }
+    }
+}

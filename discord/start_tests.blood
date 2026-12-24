@@ -1,0 +1,125 @@
+/// The first minutes with the library: starting, trying things out, and what errors say.
+namespace discord.start_tests
+
+@derive(discord.Commands)
+enum Slash {
+    /// Rolls a die
+    Roll {
+        /// How many sides
+        @discord.Commands(min: 2)
+        sides: Option<u64>,
+    },
+    /// Bans someone
+    @discord.Commands(permission: .BanMembers, bot_permission: .BanMembers)
+    Ban {
+        /// Who
+        who: discord.User,
+    },
+    /// Asks something
+    Ask,
+}
+
+@derive(discord.Modals)
+enum Form {
+    /// A question
+    Ask {
+        /// Your name
+        name: str,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Roll { sides } => ctx.reply("A die with ${sides ?? 6} sides")?,
+        .Ban { who } => ctx.reply(discord.MessageOptions {
+            content: "Ban ${who.username}?"
+            embeds: [discord.Embed.new().with_title("Careful").with_description("This is for good")]
+            components: [.buttons([discord.Button.new(.Danger, "yes", "Ban"), discord.Button.new(.Secondary, "no", "Cancel")])]
+            ephemeral: true
+        })?,
+        .Ask => ctx.show_modal(Form.Ask { name: "" })?,
+    }
+}
+
+fn tried(words: Vec<str>) -> (u8, str) needs { discord.Io, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = discord.try_out(discord.Options {}, words) { ctx, command => try on_command(ctx, command) }
+    (code, std.sys.Stdio.Capture.stderr_text()?)
+}
+
+test "commands can be tried without a token" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            assert tried(["/roll", "sides:20"])? == (0, "A die with 20 sides\n")
+            assert tried(["roll"])? == (0, "A die with 6 sides\n")
+            assert tried(["/ban who:5"])? == (0, "Ban user5?\n| Careful\n| This is for good\n[Ban] [Cancel]\n(only visible to the person)\n")
+            assert tried(["/ask"])? == (0, "Form: A question\n- Your name\n")
+            assert tried([])? == (0, "/roll [sides]  Rolls a die\n/ban who  Bans someone\n/ask  Asks something\n")
+            let (code, said) = tried(["/rol"])?
+            assert code == 1 && said.contains("there is no `/rol`")
+        }
+    }
+}
+
+test "the login can be checked without changing anything" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options { shards: .Count(1) })?
+            defer f.close()
+            f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+            f.api().reply("GET /applications/@me", .Json(r#"{"id":"1","approximate_guild_count":0}"#))
+            f.client().check_login<Slash>()?
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("The token is right: this is dicebot.") && said.contains("Connected. The bot is in no server yet") && said.contains("Not registered yet, or changed: roll, ban, ask.")
+            for s in f.sent() { assert s.route.starts_with("GET ") }
+        }
+    }
+}
+
+test "a check says what is wrong" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { intents: [.MessageContent] })?
+        defer f.close()
+        f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+        f.gateway().fail_with(.RefuseLogin(4014))
+        assert (try f.client().check_login<Slash>()) is .Err(.Closed { code: 4014, .. })
+    }
+}
+
+test "errors say what to do" {
+    for (e, wanted) in [
+        (discord.Error.Unauthorized, "Bot page of the Developer Portal"),
+        (discord.Error.Closed { code: 4014, reason: "Disallowed intents" }, "Privileged Gateway Intents"),
+        (failure(404, 10062, "Unknown interaction"), "ctx.defer_reply()?"),
+        (failure(400, 40060, "Interaction has already been acknowledged"), "running twice"),
+        (failure(403, 50013, "Missing Permissions"), "role"),
+        (failure(403, 50001, "Missing Access"), "can't see"),
+    ] { assert "$e".contains(wanted) }
+    assert "${failure(400, 50035, "Invalid Form Body")}" == "POST /x failed: Invalid Form Body (status 400, code 50035)"
+}
+
+fn failure(status: u64, code: u64, message: str) -> discord.Error { .Api(discord.ApiError { route: "POST /x", status, code, message: message.clone(), details: "" }) }
+
+test "commands are registered without asking for it" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.client().prepare<Slash>()?
+        assert [s.route.clone() for s in f.sent()] == ["GET /applications/@me", "GET /applications/1/commands", "PUT /applications/1/commands"]
+    }
+}
+
+test "a bot that waits for messages without asking Discord for them is told" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options { register: .No })?
+            defer f.close()
+            f.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+            f.client().run { ctx, event: discord.Event =>
+                if event is .TypingStart(_) { ctx.client.stop() }
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("`intents`")
+        }
+    }
+}

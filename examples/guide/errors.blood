@@ -1,0 +1,31 @@
+namespace guide.errors
+
+@derive(discord.Commands)
+enum Slash {
+    /// Fetches the last message
+    Last {
+        /// From where
+        channel: discord.Channel,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Last { channel } => {
+            let messages = ctx.client.rest().get_messages(channel.id, discord.rest.MessageQuery { limit: 1 })?
+            if messages.is_empty() { fail .Refused("It is quiet there.") }
+            ctx.reply(messages[0].content)?
+        },
+    }
+}
+
+/// Catches what goes wrong in `on_command`, for example to send it to a log of your own.
+fn handle(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    on_command(ctx, command) catch {
+        discord.Error.Refused(why) => fail .Refused(why),
+        e => {
+            std.sys.Stdio.eprintln("for my log: $e")
+            fail .Refused("That didn't work, and we know about it.")
+        },
+    }
+}

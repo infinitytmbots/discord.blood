@@ -1,0 +1,588 @@
+/// Discord's data types: messages, embeds, commands, events and the rest. This package does no I/O.
+///
+/// Fields that Discord adds later are ignored, and new kinds of things arrive as `Other`, so an
+/// update on Discord's side doesn't break decoding.
+namespace discord
+
+/// The id of anything on Discord. Most things have a type of their own for it, such as [[UserId]],
+/// so that ids of different things can't be mixed up.
+///
+/// A snowflake holds the time it was made, and sorts by it.
+@derive(Copy, Eq, Hash)
+pub struct Snowflake { priv raw: u64 }
+
+/// The first millisecond of 2015, from which ids count.
+priv const EPOCH_MS: u64 = 1_420_070_400_000
+
+/// Makes an id from its number.
+pub fn Snowflake.new(raw: u64) -> Snowflake { Snowflake { raw } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn Snowflake.from_str(text: str) -> Snowflake fails { std.Malformed } {
+    if text.is_empty() || !is_digit(text.byte(0)) { fail std.Malformed { at: 0 } }
+    let raw = std.num.parse_u64(text) catch {
+        std.Malformed { at } => fail std.Malformed { at },
+        std.Overflow {} => fail std.Malformed { at: 0 },
+    }
+    Snowflake { raw }
+}
+
+/// The id as a number.
+pub fn Snowflake.get(id: Snowflake) -> u64 { id.raw }
+
+/// When the thing was made.
+pub fn Snowflake.created_at(id: Snowflake) -> std.time.Timestamp {
+    std.time.Timestamp { ns: (((id.raw >> 22) + EPOCH_MS) * 1_000_000).to_i64() }
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+impl std.Show for Snowflake { fn show(x: Self, mut out: str) { out.push_u64(x.raw) } }
+
+/// JSON readers in other languages lose digits of large numbers, so Discord sends ids as strings.
+impl std.Json for Snowflake {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { "${x.raw}".to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        // Discord writes a few ids as numbers, such as those of its own sounds.
+        if at < bytes.len() && is_digit(bytes[at]) { return Snowflake { raw: std.Json.from_json_at(bytes, mut at, depth)? } }
+        let text: str = std.Json.from_json_at(bytes, mut at, depth)?
+        Snowflake.from_str(text) catch { std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a Discord id", found: .Str } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a Discord id", found: .Missing } }
+}
+
+/// The id of an app, and of its bot in most cases.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct ApplicationId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn ApplicationId.new(raw: u64) -> ApplicationId { ApplicationId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn ApplicationId.from_str(text: str) -> ApplicationId fails { std.Malformed } { ApplicationId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn ApplicationId.get(x: ApplicationId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn ApplicationId.created_at(x: ApplicationId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for ApplicationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a file in a message.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct AttachmentId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn AttachmentId.new(raw: u64) -> AttachmentId { AttachmentId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn AttachmentId.from_str(text: str) -> AttachmentId fails { std.Malformed } { AttachmentId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn AttachmentId.get(x: AttachmentId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn AttachmentId.created_at(x: AttachmentId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for AttachmentId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of an entry in an audit log.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct AuditLogEntryId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn AuditLogEntryId.new(raw: u64) -> AuditLogEntryId { AuditLogEntryId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn AuditLogEntryId.from_str(text: str) -> AuditLogEntryId fails { std.Malformed } { AuditLogEntryId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn AuditLogEntryId.get(x: AuditLogEntryId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn AuditLogEntryId.created_at(x: AuditLogEntryId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for AuditLogEntryId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of an auto moderation rule.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct AutoModerationRuleId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn AutoModerationRuleId.new(raw: u64) -> AutoModerationRuleId { AutoModerationRuleId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn AutoModerationRuleId.from_str(text: str) -> AutoModerationRuleId fails { std.Malformed } { AutoModerationRuleId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn AutoModerationRuleId.get(x: AutoModerationRuleId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn AutoModerationRuleId.created_at(x: AutoModerationRuleId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for AutoModerationRuleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a channel, thread or direct message.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct ChannelId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn ChannelId.new(raw: u64) -> ChannelId { ChannelId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn ChannelId.from_str(text: str) -> ChannelId fails { std.Malformed } { ChannelId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn ChannelId.get(x: ChannelId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn ChannelId.created_at(x: ChannelId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for ChannelId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a registered command.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct CommandId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn CommandId.new(raw: u64) -> CommandId { CommandId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn CommandId.from_str(text: str) -> CommandId fails { std.Malformed } { CommandId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn CommandId.get(x: CommandId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn CommandId.created_at(x: CommandId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for CommandId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a server's own emoji.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct EmojiId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn EmojiId.new(raw: u64) -> EmojiId { EmojiId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn EmojiId.from_str(text: str) -> EmojiId fails { std.Malformed } { EmojiId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn EmojiId.get(x: EmojiId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn EmojiId.created_at(x: EmojiId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for EmojiId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of an entitlement.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct EntitlementId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn EntitlementId.new(raw: u64) -> EntitlementId { EntitlementId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn EntitlementId.from_str(text: str) -> EntitlementId fails { std.Malformed } { EntitlementId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn EntitlementId.get(x: EntitlementId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn EntitlementId.created_at(x: EntitlementId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for EntitlementId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a tag of a forum.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct ForumTagId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn ForumTagId.new(raw: u64) -> ForumTagId { ForumTagId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn ForumTagId.from_str(text: str) -> ForumTagId fails { std.Malformed } { ForumTagId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn ForumTagId.get(x: ForumTagId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn ForumTagId.created_at(x: ForumTagId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for ForumTagId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a server.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct GuildId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn GuildId.new(raw: u64) -> GuildId { GuildId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn GuildId.from_str(text: str) -> GuildId fails { std.Malformed } { GuildId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn GuildId.get(x: GuildId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn GuildId.created_at(x: GuildId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for GuildId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of an integration.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct IntegrationId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn IntegrationId.new(raw: u64) -> IntegrationId { IntegrationId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn IntegrationId.from_str(text: str) -> IntegrationId fails { std.Malformed } { IntegrationId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn IntegrationId.get(x: IntegrationId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn IntegrationId.created_at(x: IntegrationId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for IntegrationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of an interaction.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct InteractionId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn InteractionId.new(raw: u64) -> InteractionId { InteractionId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn InteractionId.from_str(text: str) -> InteractionId fails { std.Malformed } { InteractionId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn InteractionId.get(x: InteractionId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn InteractionId.created_at(x: InteractionId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for InteractionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a message.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct MessageId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn MessageId.new(raw: u64) -> MessageId { MessageId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn MessageId.from_str(text: str) -> MessageId fails { std.Malformed } { MessageId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn MessageId.get(x: MessageId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn MessageId.created_at(x: MessageId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for MessageId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a role.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct RoleId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn RoleId.new(raw: u64) -> RoleId { RoleId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn RoleId.from_str(text: str) -> RoleId fails { std.Malformed } { RoleId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn RoleId.get(x: RoleId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn RoleId.created_at(x: RoleId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for RoleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a scheduled event.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct ScheduledEventId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn ScheduledEventId.new(raw: u64) -> ScheduledEventId { ScheduledEventId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn ScheduledEventId.from_str(text: str) -> ScheduledEventId fails { std.Malformed } { ScheduledEventId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn ScheduledEventId.get(x: ScheduledEventId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn ScheduledEventId.created_at(x: ScheduledEventId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for ScheduledEventId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of something an app sells.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct SkuId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn SkuId.new(raw: u64) -> SkuId { SkuId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn SkuId.from_str(text: str) -> SkuId fails { std.Malformed } { SkuId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn SkuId.get(x: SkuId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn SkuId.created_at(x: SkuId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for SkuId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a soundboard sound.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct SoundId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn SoundId.new(raw: u64) -> SoundId { SoundId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn SoundId.from_str(text: str) -> SoundId fails { std.Malformed } { SoundId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn SoundId.get(x: SoundId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn SoundId.created_at(x: SoundId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for SoundId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a live stage.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct StageInstanceId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn StageInstanceId.new(raw: u64) -> StageInstanceId { StageInstanceId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn StageInstanceId.from_str(text: str) -> StageInstanceId fails { std.Malformed } { StageInstanceId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn StageInstanceId.get(x: StageInstanceId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn StageInstanceId.created_at(x: StageInstanceId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for StageInstanceId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a sticker.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct StickerId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn StickerId.new(raw: u64) -> StickerId { StickerId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn StickerId.from_str(text: str) -> StickerId fails { std.Malformed } { StickerId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn StickerId.get(x: StickerId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn StickerId.created_at(x: StickerId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for StickerId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a pack of stickers.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct StickerPackId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn StickerPackId.new(raw: u64) -> StickerPackId { StickerPackId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn StickerPackId.from_str(text: str) -> StickerPackId fails { std.Malformed } { StickerPackId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn StickerPackId.get(x: StickerPackId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn StickerPackId.created_at(x: StickerPackId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for StickerPackId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a subscription.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct SubscriptionId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn SubscriptionId.new(raw: u64) -> SubscriptionId { SubscriptionId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn SubscriptionId.from_str(text: str) -> SubscriptionId fails { std.Malformed } { SubscriptionId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn SubscriptionId.get(x: SubscriptionId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn SubscriptionId.created_at(x: SubscriptionId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for SubscriptionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a user, bots included.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct UserId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn UserId.new(raw: u64) -> UserId { UserId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn UserId.from_str(text: str) -> UserId fails { std.Malformed } { UserId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn UserId.get(x: UserId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn UserId.created_at(x: UserId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for UserId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// The id of a webhook.
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(transparent)
+pub struct WebhookId { priv id: Snowflake }
+
+/// Makes the id from its number.
+pub fn WebhookId.new(raw: u64) -> WebhookId { WebhookId { id: Snowflake { raw } } }
+
+/// Reads decimal digits, as Discord writes ids.
+pub fn WebhookId.from_str(text: str) -> WebhookId fails { std.Malformed } { WebhookId { id: Snowflake.from_str(text)? } }
+
+/// The id as a number.
+pub fn WebhookId.get(x: WebhookId) -> u64 { x.id.raw }
+
+/// When the thing was made.
+pub fn WebhookId.created_at(x: WebhookId) -> std.time.Timestamp { x.id.created_at() }
+
+impl std.Show for WebhookId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+
+/// Text that pings a user.
+pub fn user_mention(id: UserId) -> str { "<@$id>" }
+
+/// Text that links to a channel.
+pub fn channel_mention(id: ChannelId) -> str { "<#$id>" }
+
+/// Text that pings a role.
+pub fn role_mention(id: RoleId) -> str { "<@&$id>" }
+
+/// Text that runs a slash command when clicked. `name` can include a subcommand, such as `role add`.
+pub fn command_mention(name: str, id: CommandId) -> str { "</$name:$id>" }
+
+/// How [[time_mention]] shows a time.
+@derive(Copy, Eq, Show)
+pub enum TimeStyle {
+    /// 16:20
+    ShortTime,
+    /// 16:20:30
+    LongTime,
+    /// 20/04/2026
+    ShortDate,
+    /// 20 April 2026
+    LongDate,
+    /// 20 April 2026 16:20
+    ShortDateTime,
+    /// Monday, 20 April 2026 16:20
+    LongDateTime,
+    /// in 2 months
+    Relative,
+}
+
+/// Text that shows a time in each reader's own time zone and language.
+pub fn time_mention(at: std.time.Timestamp, style: TimeStyle) -> str {
+    let letter = match style {
+        .ShortTime => "t", .LongTime => "T", .ShortDate => "d", .LongDate => "D", .ShortDateTime => "f", .LongDateTime => "F", .Relative => "R",
+    }
+    "<t:${at.ns / 1_000_000_000}:$letter>"
+}
+
+/// `text` with a backslash before everything that Discord would format, so that it shows as written.
+/// Mentions still work: see `AllowedMentions` for who they ping.
+pub fn escape_markdown(text: str) -> str {
+    let out = std.text.with_capacity(text.len() + 8)
+    for c in text.chars() {
+        if c == '\\' || c == '*' || c == '_' || c == '~' || c == '`' || c == '|' || c == '>' || c == '#' || c == '-' || c == '[' || c == ']' || c == '(' || c == ')' { out.push("\\") }
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+
+/// A picture or sound as Discord's API takes it, for avatars, icons, emojis and soundboard sounds.
+/// The kind is read from the first bytes: PNG, JPEG, GIF, WebP, MP3 or Ogg.
+pub fn data_uri(bytes: [u8]) -> str {
+    let kind = if starts_with(bytes, [137, 80, 78, 71]) { "image/png" }
+        else if starts_with(bytes, [255, 216, 255]) { "image/jpeg" }
+        else if starts_with(bytes, [71, 73, 70, 56]) { "image/gif" }
+        else if starts_with(bytes, [82, 73, 70, 70]) { "image/webp" }
+        else if starts_with(bytes, [79, 103, 103, 83]) { "audio/ogg" }
+        else if starts_with(bytes, [73, 68, 51]) || starts_with(bytes, [255, 251]) { "audio/mpeg" }
+        else { "application/octet-stream" }
+    "data:$kind;base64,${std.enc.base64_str(bytes, .Standard)}"
+}
+
+priv fn starts_with(bytes: [u8], with: [u8]) -> bool { bytes.len() >= with.len() && bytes[0..with.len()] == with }
+
+/// Text that must not end up in a log, such as a webhook's token. It shows as `<redacted>`.
+pub struct Token { priv text: std.Redacted<str> }
+
+/// Wraps a token, so that it isn't printed by accident.
+pub fn Token.new(text: str) -> Token { Token { text: std.Redacted.new(text.clone()) } }
+
+/// The token itself. Keep it out of logs.
+pub fn Token.expose(t: Token) -> view str from { t } { t.text.expose() }
+
+/// True if the token only has letters, digits, `_`, `-` and dots between them, as Discord's do.
+pub fn Token.is_plain(t: Token) -> bool {
+    let text: view str = t.expose()
+    if text.is_empty() || text.starts_with(".") || text.contains("..") { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') { return false }
+    }
+    true
+}
+
+impl std.Show for Token { fn show(_t: Self, mut out: str) { out.push("<redacted>") } }
+impl std.Eq for Token { fn eq(a: Self, b: Self) -> bool { a.text.eq_str(b.text.expose()) } }
+impl std.Json for Token {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text.expose().to_owned().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let text: str = std.Json.from_json_at(bytes, mut at, depth)?
+        Token { text: std.Redacted.new(text) }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a token", found: .Missing } }
+}

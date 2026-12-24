@@ -1,0 +1,406 @@
+/// The way from an event to the bot's own function, and what people see when something is wrong.
+namespace discord.run_tests
+
+/// The bot's own service.
+shareable service Notes { fn count(what: str) -> u64; }
+
+layer Notes.Memory: Notes {
+    let seen: std.sync.Mutex<Map<str, u64>> = std.sync.Mutex.new(Map.new())
+    fn count(what: str) -> u64 {
+        seen.with { mut m =>
+            let n = (m.lookup(what) ?? 0) + 1
+            m.insert(what.clone(), n)
+            n
+        }
+    }
+}
+
+@derive(discord.Commands)
+enum Slash {
+    /// Replies with Pong!
+    Ping,
+    /// Takes its time
+    Slow,
+    /// Says no
+    Refuse,
+    /// Goes wrong
+    Break {
+        /// When
+        after: str,
+    },
+    /// Talks a lot
+    Chatty,
+    /// Bans someone
+    @discord.Commands(permission: .BanMembers, bot_permissions: "BanMembers | ManageRoles")
+    Ban,
+    /// Only once
+    @discord.Commands(cooldown: 60)
+    Once,
+    /// In servers
+    @discord.Commands(guild_only)
+    Server,
+    /// Alone
+    @discord.Commands(dm_only)
+    Alone,
+    /// For the owner
+    @discord.Commands(owner_only)
+    Shutdown,
+}
+
+@derive(discord.Components, Copy)
+enum Click { Yes, Later }
+
+@derive(discord.Events)
+enum Action { Command(Slash), Click(Click), Event(discord.Event) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io, Notes } fails { discord.Error } {
+    match action {
+        .Command(command) => on_command(ctx, command)?,
+        .Click(.Yes) => ctx.update("Done")?,
+        .Click(.Later) => {
+            ctx.defer_update()?
+            ctx.update("Changed")?
+            ctx.reply("And more")?
+        },
+        .Event(.MessageCreate(m)) if m.content == "!hi" => ctx.reply("Hi ${ctx.user()?.display_name()}")?,
+        .Event(.MessageCreate(m)) if m.content == "!stop" => ctx.client.stop(),
+        .Event(.MessageCreate(m)) if m.content == "!break" => fail .Config("broken"),
+        .Event(_) => (),
+    }
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io, Notes } fails { discord.Error } {
+    let _ = Notes.count("used")
+    match command {
+        .Ping | .Ban | .Once | .Server | .Alone | .Shutdown => ctx.reply("Pong!")?,
+        .Slow => {
+            ctx.defer_reply()?
+            ctx.reply("Ready")?
+        },
+        .Refuse => fail .Refused("The queue is full."),
+        .Break { after } => {
+            match after {
+                "reply" => ctx.reply("So far so good")?,
+                "defer" => ctx.defer_reply()?,
+                _ => (),
+            }
+            fail .Config("secret detail")
+        },
+        .Chatty => {
+            ctx.reply("One")?
+            ctx.reply("Two")?
+            ctx.edit_reply("Uno")?
+        },
+    }
+}
+
+fn handle(f: discord.Fake, event: discord.Event) needs { discord.Io, Notes, std.sys.Stdio } {
+    f.client().handle(event) { ctx, action => try on_action(ctx, action) }
+}
+
+fn routes(f: discord.Fake) -> Vec<str> { [s.route.clone() for s in f.sent()] }
+
+test "a command is answered" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        handle(f, f.command("ping"))
+        assert f.sent().len() == 1 && f.sent()[0].route.ends_with("/callback") && f.sent()[0].body.contains(r#""type":4"#) && f.sent()[0].body.contains("Pong!")
+    }
+}
+
+test "reply fills in a deferred answer, and adds messages after the first" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new(discord.Options {}, true)?
+        defer f.close()
+        handle(f, f.command("slow"))
+        assert routes(f) == ["POST /interactions/9000/token-9000/callback", "PATCH /webhooks/1/token-9000/messages/@original"]
+        handle(f, f.command("chatty"))
+        assert routes(f)[2..].to_vec() == ["POST /interactions/9001/token-9001/callback", "POST /webhooks/1/token-9001", "PATCH /webhooks/1/token-9001/messages/@original"]
+    }
+}
+
+test "a click changes its message" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new(discord.Options {}, true)?
+        defer f.close()
+        handle(f, f.click("yes"))
+        assert f.sent()[0].body.contains(r#""type":7"#)
+        handle(f, f.click("later"))
+        assert routes(f)[1..].to_vec() == ["POST /interactions/9001/token-9001/callback", "PATCH /webhooks/1/token-9001/messages/@original", "POST /webhooks/1/token-9001"]
+    }
+}
+
+test "a message can be replied to" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        handle(f, f.message("!hi"))
+        assert routes(f) == ["POST /channels/100/messages"] && f.sent()[0].body.contains("Hi Ada") && f.sent()[0].body.contains(r#""message_reference":{"message_id":"9000"}"#)
+    }
+}
+
+test "a refusal is told to the person and not logged" {
+    provide { discord.Live, Notes.Memory } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            handle(f, f.command("refuse"))
+            assert f.sent().len() == 1 && f.sent()[0].body.contains("The queue is full.") && f.sent()[0].body.contains(r#""flags":64"#)
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+        }
+    }
+}
+
+test "a fault is logged, and the person only reads that something went wrong" {
+    provide { discord.Live, Notes.Memory } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options {}, true)?
+            defer f.close()
+            handle(f, f.command("break", r#"[{"name":"after","type":3,"value":"nothing"}]"#))
+            handle(f, f.command("break", r#"[{"name":"after","type":3,"value":"defer"}]"#))
+            handle(f, f.command("break", r#"[{"name":"after","type":3,"value":"reply"}]"#))
+            handle(f, f.message("!break"))
+            assert routes(f) == [
+                "POST /interactions/9000/token-9000/callback",
+                "POST /interactions/9001/token-9001/callback", "DELETE /webhooks/1/token-9001/messages/@original", "POST /webhooks/1/token-9001",
+                "POST /interactions/9002/token-9002/callback", "POST /webhooks/1/token-9002",
+            ]
+            for s in f.sent() { assert !s.body.contains("secret detail") }
+            assert f.sent()[0].body.contains("went wrong") && f.sent()[3].body.contains("went wrong") && f.sent()[3].body.contains(r#""flags":64"#) && f.sent()[5].body.contains("went wrong") && f.sent()[5].body.contains(r#""flags":64"#)
+            let log = std.sys.Stdio.Capture.stderr_text()?
+            assert log == "/break failed: secret detail\n/break failed: secret detail\n/break failed: secret detail\nmessage_create failed: broken\n"
+        }
+    }
+}
+
+fn answer_to(name: str, member: str, more: str = "") -> str needs { discord.Io, Notes, std.sys.Stdio } fails { discord.Error } {
+    let f = discord.Fake.new()?
+    defer f.close()
+    f.api().reply("GET /applications/@me", .Json(r#"{"id":"1","owner":{"id":"500"}}"#))
+    let json = "{\"id\":\"7\",\"application_id\":\"1\",\"type\":2,\"token\":\"t\",\"channel_id\":\"100\",$member,\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}$more}"
+    handle(f, discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str(json)))
+    f.sent()[f.sent().len() - 1].body.clone()
+}
+
+const ALONE: str = r#""user":{"id":"500"}"#
+
+fn member(permissions: u64) -> str { "\"guild_id\":\"200\",\"member\":{\"user\":{\"id\":\"500\"},\"roles\":[],\"permissions\":\"$permissions\"}" }
+
+test "rules are checked before the command runs" {
+    provide { discord.Live, Notes.Memory } {
+        assert answer_to("server", ALONE)?.contains("only works in a server") && answer_to("server", member(0))?.contains("Pong!")
+        assert answer_to("alone", member(0))?.contains("only works in direct messages") && answer_to("alone", ALONE)?.contains("Pong!")
+        assert answer_to("ban", ALONE)?.contains("only works in a server")
+        assert answer_to("ban", member(0))?.contains("You need the permission Ban Members")
+        assert answer_to("ban", member(4), r#","app_permissions":"4""#)?.contains("I need the permission Manage Roles")
+        assert answer_to("ban", member(0), r#","app_permissions":"268435460""#)?.contains("You need the permission Ban Members")
+        assert answer_to("ban", member(4), r#","app_permissions":"268435460""#)?.contains("Pong!")
+        // An administrator may do everything.
+        assert answer_to("ban", member(8), r#","app_permissions":"8""#)?.contains("Pong!")
+        assert Notes.count("used") == 5
+    }
+}
+
+test "only the owner, or a team's admins and developers, may use an owner command" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new(discord.Options { owners: [discord.UserId.new(77)] })?
+        defer f.close()
+        let me = r#"{"id":"1","owner":{"id":"900"},"team":{"id":"5","owner_user_id":"501","members":[{"user":{"id":"502"},"role":"developer","membership_state":2},{"user":{"id":"503"},"role":"read_only","membership_state":2},{"user":{"id":"504"},"role":"admin","membership_state":1}]}}"#
+        f.api().reply("GET /applications/@me", .Json(me))
+        let allowed: Vec<u64> = []
+        for id in [900u64, 501, 502, 503, 504, 77] {
+            let before = f.sent().len()
+            handle(f, discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str("{\"id\":\"7$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"$id\"},\"data\":{\"id\":\"1\",\"name\":\"shutdown\",\"type\":1}}")))
+            if f.sent()[f.sent().len() - 1].body.contains("Pong!") { allowed.push(id) }
+            assert f.sent().len() > before
+        }
+        // Asked once. The team's owner counts, the user that stands for the team doesn't.
+        assert allowed == [501, 502, 77] && [r.clone() for r in routes(f) if r == "GET /applications/@me"].len() == 1
+    }
+}
+
+test "a cooldown says when it is over, and is per person and command" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        handle(f, f.command("once"))
+        handle(f, f.command("once"))
+        handle(f, f.command("ping"))
+        let sent = f.sent()
+        assert sent[0].body.contains("Pong!") && sent[1].body.contains("again <t:") && sent[1].body.contains(":R>") && sent[2].body.contains("Pong!")
+        assert Notes.count("used") == 3
+    }
+}
+
+test "someone who uses a command that is gone is told" {
+    provide { discord.Live, Notes.Memory } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            f.client().handle(f.command("old")) { ctx, command: Slash => try on_command(ctx, command) }
+            assert f.sent()[0].body.contains("isn't available any more") && std.sys.Stdio.Capture.stderr_text()?.contains("/old")
+            // A click may be for a collector, so it is left alone.
+            f.client().handle(f.click("old")) { ctx, command: Slash => try on_command(ctx, command) }
+            assert f.sent().len() == 1
+        }
+    }
+}
+
+test "the bot's own words, in the person's language" {
+    provide { discord.Live, Notes.Memory } {
+        let german = discord.Translation { locale: "de", words: discord.Words { guild_only: "Nur auf Servern" } }
+        let f = discord.Fake.new(discord.Options { words: discord.Words { guild_only: "Servers only" }, translations: [german] })?
+        defer f.close()
+        for (locale, id) in [("en-US", 1u64), ("de", 2u64)] {
+            handle(f, discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str("{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"locale\":\"$locale\",\"user\":{\"id\":\"500\"},\"data\":{\"id\":\"1\",\"name\":\"server\",\"type\":1}}")))
+        }
+        assert f.sent()[0].body.contains("Servers only") && f.sent()[1].body.contains("Nur auf Servern")
+    }
+}
+
+@derive(Eq, Show)
+enum Trouble { Discord(discord.Error), Full }
+
+impl discord.Failure for Trouble { fn refusal(e: Self) -> Option<str> { match e { .Discord(d) => discord.Failure.refusal(d), .Full => .Some("No room") } } }
+
+test "the bot can fail with a type of its own" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.client().handle(f.command("ping")) { _, _command: Slash => Result<(), Trouble>.Err(.Full) }
+        assert f.sent()[0].body.contains("No room")
+    }
+}
+
+test "an answer that may have arrived is not sent as a second message" {
+    provide { discord.Live, Notes.Memory } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options {}, true)?
+            defer f.close()
+            handle(f, f.command("chatty"))
+            // The follow-up is lost on the way back: it isn't repeated, and what comes after is about the fault.
+            f.api().reply("POST /webhooks/1/token-9001", .Disconnect)
+            handle(f, f.command("chatty"))
+            let twos = [s.body.clone() for s in f.sent() if s.body.contains("Two")]
+            assert twos.len() == 2
+        }
+    }
+}
+
+/// Runs before every command, and knows which one it is.
+fn guarded(ctx: discord.Context, action: Action) needs { discord.Io, Notes } fails { discord.Error } {
+    if ctx.command() is .Some(name) && name == "ping" { fail .Refused("`/$name` is closed today.") }
+    on_action(ctx, action)?
+}
+
+test "one function can check every command before it runs" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/ping") { ctx, action => try guarded(ctx, action) }?
+        assert f.reply().content == "`/ping` is closed today." && Notes.count("used") == 1
+        f.run("/slow") { ctx, action => try guarded(ctx, action) }?
+        assert f.reply().content == "Ready"
+    }
+}
+
+fn refuse_after_defer(ctx: discord.Context, private_reply: bool) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply(private_reply)?
+    fail .Refused("Personal detail")
+}
+
+test "a refusal remains private after either kind of defer" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.handle(f.command("slow")) { ctx, _: Slash => try refuse_after_defer(ctx, false) }
+        assert routes(f) == ["POST /interactions/9000/token-9000/callback", "DELETE /webhooks/1/token-9000/messages/@original", "POST /webhooks/1/token-9000"]
+        assert !f.sent()[0].body.contains("Personal detail") && f.reply().ephemeral && f.reply().content == "Personal detail"
+        f.handle(f.command("slow")) { ctx, _: Slash => try refuse_after_defer(ctx, true) }
+        assert f.sent()[3].body.contains(r#""flags":64"#) && f.sent()[4].route.starts_with("PATCH ") && f.reply().content == "Personal detail"
+        // Failing to clear a public answer must never fall back to posting the reason.
+        f.api().reply("DELETE /webhooks/1/token-9002/messages/@original", .Status { status: 403, json: "{}" })
+        f.handle(f.command("slow")) { ctx, _: Slash => try refuse_after_defer(ctx, false) }
+        assert f.sent().len() == 7 && f.sent()[6].route.starts_with("DELETE ")
+    }
+}
+
+@derive(discord.Commands)
+enum Lookup {
+    /// Private records
+    @discord.Commands(owner_only)
+    Private {
+        /// Search term
+        @discord.Commands(autocomplete)
+        term: str,
+    },
+    /// Moderation records
+    @discord.Commands(permission: .BanMembers)
+    Records(Records),
+}
+
+@derive(discord.Commands)
+enum Records {
+    /// Search
+    @discord.Commands(bot_permission: .ManageRoles, cooldown: 60)
+    Search {
+        /// Search term
+        @discord.Commands(autocomplete)
+        term: str,
+        /// Another required option
+        count: u64,
+    },
+}
+
+@derive(discord.Commands)
+enum Combined { @discord.Commands(flatten) Lookup(Lookup) }
+
+@derive(discord.Events)
+enum SearchAction { Commands(Combined), Typing(discord.Autocomplete) }
+
+fn on_search(ctx: discord.Context, action: SearchAction) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Typing(_) => ctx.respond(["record"])?,
+        .Commands(_) => ctx.reply("Found")?,
+    }
+}
+
+fn suggestions(f: discord.Fake, line: str) -> Vec<str> needs { discord.Io } {
+    f.handle(f.typing(line)) { ctx, a => try on_search(ctx, a) }
+    f.suggestions()
+}
+
+test "suggestions check owner, parent and child permissions without starting cooldowns" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert suggestions(f, "/private term:a").is_empty()
+        assert suggestions(f, "/records search term:a").is_empty()
+        f.allow([.BanMembers])
+        f.allow_bot([])
+        assert suggestions(f, "/records search term:a").is_empty()
+        f.allow_bot([.ManageRoles])
+        assert suggestions(f, "/records search term:a") == ["record"]
+        f.run("/records search term:a count:2") { ctx, a => try on_search(ctx, a) }?
+        assert f.reply().content == "Found"
+        f.leave_server()
+        assert suggestions(f, "/records search term:a").is_empty()
+        let owner = discord.Fake.new(discord.Options { owners: [discord.UserId.new(500)] })?
+        defer owner.close()
+        assert suggestions(owner, "/private term:a") == ["record"]
+    }
+}
+
+@derive(discord.Components, Copy)
+enum Button { @discord.Components(cooldown: 60) Once }
+
+test "a command and its button can have separate cooldowns with the same name" {
+    provide { discord.Live, Notes.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        handle(f, f.command("once"))
+        for _ in 0..2 { f.handle(f.click(Button.Once)) { ctx, _: Button => try ctx.reply("clicked") } }
+        assert f.sent()[1].body.contains("clicked") && f.sent()[2].body.contains("again <t:")
+    }
+}

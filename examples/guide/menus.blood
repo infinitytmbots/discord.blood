@@ -1,0 +1,44 @@
+namespace guide.menus
+
+@derive(discord.Commands)
+enum Slash {
+    /// Plans a party
+    Party {
+        /// Where it is
+        place: str,
+    },
+}
+
+@derive(discord.Components)
+enum Pick {
+    Snacks { picked: Vec<Snack> },
+    Guests { picked: Vec<discord.User> },
+}
+
+@derive(discord.Choices, Copy)
+enum Snack { Crisps, Nuts, Cake }
+
+@derive(discord.Events)
+enum Action { Command(Slash), Pick(Pick) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Party { place }) => ctx.reply(discord.MessageOptions {
+            content: "What do we need in $place?"
+            components: [
+                .ActionRow([.StringSelect(discord.StringSelect {
+                    custom_id: discord.custom_id(Pick.Snacks { picked: [] })
+                    options: discord.options<Snack>()
+                    max_values: 3
+                })]),
+                .ActionRow([.EntitySelect(discord.EntitySelect {
+                    kind: .User
+                    custom_id: discord.custom_id(Pick.Guests { picked: [] })
+                    max_values: 10
+                })]),
+            ]
+        })?,
+        .Pick(.Snacks { picked }) => ctx.reply("${picked.len()} kinds of snacks.")?,
+        .Pick(.Guests { picked }) => ctx.reply("Coming: ${std.text.join([u.display_name() for u in picked], ", ")}")?,
+    }
+}

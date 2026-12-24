@@ -1,0 +1,32 @@
+namespace points
+
+@derive(discord.Commands)
+enum Slash {
+    /// Gives someone a point
+    @discord.Commands(guild_only)
+    Thanks {
+        /// Who helped you
+        who: discord.User,
+    },
+    /// Shows how many points someone has
+    Points {
+        /// Whose points
+        who: discord.User,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io, Points } fails { discord.Error } {
+    match command {
+        .Thanks { who } => {
+            if who.id == ctx.user()?.id { fail .Refused("You can't thank yourself.") }
+            ctx.reply("Thank you, ${who.mention()}! Points: ${Points.add(who.id)?}")?
+        },
+        .Points { who } => ctx.reply("Points of ${who.display_name()}: ${Points.count(who.id)?}")?,
+    }
+}
+
+pub fn main() -> u8 fails { discord.Error } {
+    provide { discord.Live, Points.Stored("points.db") } {
+        discord.run { ctx, command => try on_command(ctx, command) }
+    }
+}

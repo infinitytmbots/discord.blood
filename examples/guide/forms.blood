@@ -1,0 +1,35 @@
+namespace guide.forms
+
+@derive(discord.Commands)
+enum Slash {
+    /// Tells us what you think
+    Feedback {
+        /// What it is about
+        topic: str,
+    },
+}
+
+@derive(discord.Modals)
+enum Form {
+    /// Your feedback
+    Feedback {
+        @discord.Modals(state)
+        topic: str,
+        /// What do you think?
+        @discord.Modals(paragraph, max_length: 1000)
+        text: str,
+        /// Your name
+        @discord.Modals(placeholder: "You can leave this out")
+        name: Option<str>,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Form(Form) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    match action {
+        .Command(.Feedback { topic }) => ctx.show_modal(Form.Feedback { topic: topic.clone(), text: "", name: .None })?,
+        .Form(.Feedback { topic, text, name }) => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
+    }
+}

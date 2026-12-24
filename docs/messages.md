@@ -1,120 +1,138 @@
 ---
-title: Messages
-description: "Send, reply to, edit and delete Discord messages in Blood, with embeds, layouts, files, webhooks and safe mentions."
-nav_order: 2
+title: 3. Replies
+description: "Answer Discord commands in Blood with text, embeds, private messages and files, and take your time when something is slow."
+nav_order: 4
 ---
 
-# Messages
+# Replies
 
-## Intents
-
-Discord only sends what a bot asks for. List the groups of events you need:
+At the end of this page, your bot answers with an embed, privately, and after taking its time.
 
 ```rust
-fn options() -> discord.ClientOptions {
-    discord.ClientOptions { intents: [.Guilds, .GuildMessages, .DirectMessages, .MessageContent] }
+@derive(discord.Commands)
+enum Slash {
+    /// Shows someone's profile
+    Profile {
+        /// Whose
+        who: discord.User,
+    },
+    /// Tells you a secret
+    Secret,
+    /// Writes a long report
+    Report,
 }
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Profile { who } => ctx.reply(profile(who))?,
+        .Secret => ctx.reply(discord.MessageOptions { content: "Only you can read this.", ephemeral: true })?,
+        .Report => {
+            ctx.defer_reply()?
+            ctx.reply(write_report())?
+        },
+    }
+}
+
+fn profile(who: discord.User) -> discord.Embed {
+    discord.Embed.new()
+        .with_title(who.display_name())
+        .with_description("On Discord since ${discord.time_mention(who.id.created_at(), .LongDate)}")
+        .with_thumbnail(who.avatar_url())
+        .with_color(0x5865F2)
+}
+
+/// This may take longer than three seconds.
+fn write_report() -> str { "The report is ready." }
 ```
 
-- `GuildMessages` and `DirectMessages` bring messages. Without `MessageContent` their `content` is empty, except in direct messages and where the bot is mentioned.
-- `Guilds` brings servers, channels and roles, and lets the client cache them.
-- `MessageContent`, `GuildMembers` and `GuildPresences` are **privileged**. Turn them on in the Developer Portal, or Discord closes the connection with code 4014.
+- `ctx.reply` takes text, an embed, or `discord.MessageOptions`, which has everything a message can have.
+- An *embed* is the box with a colored stripe. `.with_field("Name", "value")` adds a line to it.
+- `ephemeral: true` means that only the person who used the command sees the answer.
+- **Discord waits three seconds for an answer.** If the work takes longer, call `ctx.defer_reply()?` first. Discord shows "thinking…", and you have 15 minutes. Use `ctx.defer_reply(true)?` if only the person should see the answer.
 
-## Send
+## More than one message
 
-Wherever a message is expected, you can pass text, an `Embed` or `MessageOptions`.
+The first `ctx.reply` answers the command. Every further one adds a message.
+
+| | |
+|---|---|
+| `ctx.edit_reply("New text")?` | Changes the answer |
+| `ctx.delete_reply()?` | Deletes it |
+
+## Files
 
 ```rust
-fn announce(client: discord.Client, channel: discord.model.ChannelId) needs { discord.Io } fails { discord.model.Error } {
+ctx.reply(discord.MessageOptions {
+    content: "Here you are."
+    files: [discord.File.new("hello.txt", std.bytes.of_str("Hello!"))]
+})?
+```
+
+## Messages elsewhere
+
+`ctx.client` does everything that isn't an answer:
+
+```rust
+fn announce(client: discord.Client, channel: discord.ChannelId) needs { discord.Io } fails { discord.Error } {
     let sent = client.send(channel, "Hello!")?
     client.react(sent, "👍")?
-    let _ = client.send(channel, discord.model.Embed.new().with_title("News").with_description("Version 2 is out."))?
+    let _ = client.send(channel, discord.Embed.new().with_title("News").with_description("Version 2 is out."))?
     let _ = client.edit(sent, "Hello, everyone!")?
-    let _ = client.reply(sent, discord.model.MessageOptions {
+    let _ = client.reply(sent, discord.MessageOptions {
         content: "The full list is attached.",
-        files: [discord.model.File.new("changes.txt", std.bytes.of_str("..."))],
+        files: [discord.File.new("changes.txt", std.bytes.of_str("..."))],
     })?
 }
 ```
 
-To write to a user, open the direct channel first:
-
 ```rust
-fn tell(client: discord.Client, user: discord.model.UserId, text: str) needs { discord.Io } fails { discord.model.Error } {
+fn tell(client: discord.Client, user: discord.UserId, text: str) needs { discord.Io } fails { discord.Error } {
     let direct = client.rest().create_dm(user)?
     let _ = client.send(direct.id, text)?
 }
 ```
 
+## Mentions
+
+`user.mention()`, `role.mention()` and `channel.mention()` give the text for a mention.
+
+A message pings the users it names. It never pings roles or `@everyone`, because the text may come from someone else. To change that, set `allowed_mentions` to `.Some(discord.AllowedMentions.all())`, or to `.none()` to ping nobody.
+
 ## Layouts
 
-Instead of text and embeds, a message can be a layout of texts, pictures, sections and frames, which Discord calls Components V2. The library sets the flag for it:
+A message can also be built from texts, pictures and frames. Discord calls this Components V2. `content` and `embeds` stay empty then.
 
 ```rust
-fn release_notes() -> discord.model.MessageOptions {
-    discord.model.MessageOptions {
+fn release_notes() -> discord.MessageOptions {
+    discord.MessageOptions {
         components: [.Container {
             accent_color: .Some(0x5865F2),
             components: [
                 .TextDisplay("## Version 2"),
-                .Section { texts: ["Faster, and with **pictures**."], accessory: .Button(discord.model.Button.link("https://example.com", "Read more")) },
+                .Section { texts: ["Faster, and with **pictures**."], accessory: .Button(discord.Button.link("https://example.com", "Read more")) },
                 .Separator {},
-                .MediaGallery([discord.model.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
+                .MediaGallery([discord.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
             ],
         }],
     }
 }
 ```
 
-`content` and `embeds` must stay empty then.
-
 ## Webhooks
 
-A webhook posts to one channel without a bot. Its address is as secret as a token.
+A *webhook* is an address that posts into one channel, without a bot. The address is as secret as a token.
 
 ```rust
-fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.model.Error } {
-    let (id, token) = discord.model.parse_webhook_url(url)?
+fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error } {
+    let (id, token) = discord.parse_webhook_url(url)?
     let api = discord.rest.Client.without_token()?
     defer api.close()
-    let _ = api.execute_webhook(id, token, text, discord.model.WebhookOptions { username: "Build" })?
+    let _ = api.execute_webhook(id, token, text, discord.WebhookOptions { username: "Build" })?
 }
 ```
 
-`provide { discord.rest.Live }` is enough for this. A webhook that is gone is remembered, because Discord blocks those who keep calling it.
+`provide { discord.rest.Live }` in `main` is enough for this.
 
-## Mentions
+[Everything a message can have](reference/discord-types.html#messageoptions) · [everything the client can do](reference/discord-rest.html)
 
-`user.mention()`, `role.mention()` and `channel.mention()` give the text for a mention.
-
-A message pings the users it names, and nobody else. `@everyone` and roles stay quiet, because the text may come from someone else. To change that, set `allowed_mentions` to `.all()`, `.none()`, or your own list.
-
-## Read
-
-Discord can turn a link into a [component embed](https://docs.discord.com/developers/link-previews/component-embeds). For an embed with `kind` set to `.Some("components")`, read `embed.components`. A received `Component.File` can include `name` and `size` in bytes. Missing size and zero bytes are distinct. The [file component](https://docs.discord.com/developers/components/reference#file) still takes just `url` and an optional `spoiler` when sending.
-
-Discord can add [content scanning flags](https://docs.discord.com/developers/resources/message#embed-object-embed-flags) after a message arrives. Check `MessageUpdate` as well as `MessageCreate` before reposting user media. Read `embed.flags`, `attachment.flags` and `metadata.content_scan_metadata` on files, thumbnails and gallery items. A missing scan gives no assurance of safety.
-
-The cache retains received previews and metadata. Sends and edits include only rich embeds and omit response-only media fields. To send a file again, supply its bytes and use an `attachment://` URL.
-
-```rust
-fn last_words(client: discord.Client, channel: discord.model.ChannelId) -> Vec<str> needs { discord.Io } fails { discord.model.Error } {
-    let recent = client.rest().get_messages(channel, discord.rest.MessageQuery { limit: 10 })?
-    [m.content.clone() for m in recent]
-}
-```
-
-`client.message(channel, id)` gets a single one. With `.Messages` in the options' `cache`, it even finds messages that were deleted in the last hour:
-
-```rust
-fn with_messages() -> discord.ClientOptions {
-    discord.ClientOptions { intents: [.Guilds, .GuildMessages, .MessageContent], cache: [.Guilds, .Channels, .Messages] }
-}
-
-fn log_deleted(client: discord.Client, log: discord.model.ChannelId, gone: discord.model.MessageDelete) needs { discord.Io } fails { discord.model.Error } {
-    let message = client.message(gone.channel_id, gone.id)?
-    let _ = client.send(log, "${message.author.username} deleted: ${discord.model.escape_markdown(message.content)}")?
-}
-```
-
-`client.rest()` has the other calls of Discord's HTTP API: pins, search, threads, forum posts, polls, members, roles, bans, invites, scheduled events and more. Those that change a server take a `reason` for its audit log. See the [reference](reference/discord-rest.html).
+Next: [Buttons and menus](components.html)

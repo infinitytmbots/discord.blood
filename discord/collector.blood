@@ -44,15 +44,15 @@ pub fn Client.collector(c: Client) -> Collector {
 
 /// Waits up to `timeout_ms` for an event that `filter` accepts, and skips the others. `.None` if
 /// there was none, or if the client has stopped. The filter runs outside the shared lock.
-pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.model.Event -> bool) -> Option<discord.model.Event> needs { std.sys.Clock } {
+pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event> needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now().saturating_add(timeout_ms.saturating_mul(1_000_000))
     loop {
         let (found, ended) = std.sync.Shared.with_mutex(k.log) { mut log =>
             let at = std.num.max(log.places.lookup(k.id) ?? log.first, log.first)
             let end = log.first + log.events.len()
-            if at >= end { return (Option<discord.model.Event>.None, log.ended) }
+            if at >= end { return (Option<discord.Event>.None, log.ended) }
             let event = log.events.get(at - log.first)
-            let copy = if event is .Some(e) { Option<discord.model.Event>.Some(e.event.clone()) } else { Option<discord.model.Event>.None }
+            let copy = if event is .Some(e) { Option<discord.Event>.Some(e.event.clone()) } else { Option<discord.Event>.None }
             log.places.insert(k.id, at + 1)
             (copy, log.ended)
         }
@@ -68,6 +68,7 @@ pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.model.Event
     }
 }
 
+/// Stops collecting. Write `defer votes.close()` right after making it.
 pub fn Collector.close(move k: Collector) {
     let Collector { log, id } = move k
     std.sync.Shared.with_mutex(log) { mut l =>
@@ -87,7 +88,7 @@ pub fn Collector.close(move k: Collector) {
 /// Events from before the call don't count. If something could happen between two calls, use
 /// [[Client.collector]]. Inside [[Client.run]] this works too, but the bot does nothing else until
 /// it returns.
-pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.model.Event -> bool) -> Option<discord.model.Event> needs { std.sys.Clock } {
+pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event> needs { std.sys.Clock } {
     let k = c.collector()
     let found = k.next(timeout_ms, filter)
     k.close()
@@ -125,15 +126,15 @@ priv fn is_collecting(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { m
 priv fn end_collecting(c: Client) { std.sync.Shared.with_mutex(c.log) { mut log => log.ended = true } }
 
 priv struct MemberFetch {
-    guild: discord.model.GuildId,
-    parts: Map<u64, Vec<discord.model.Member>> = Map.new(),
+    guild: discord.GuildId,
+    parts: Map<u64, Vec<discord.Member>> = Map.new(),
     expected: u64 = 0,
     retry_ms: Option<u64> = .None,
 }
 
 /// Keep manual requests and other guilds on the normal event path. Index parts so
 /// replaying a chunk neither duplicates its members nor completes the fetch early.
-priv fn accept_chunk(mut log: Log, event: discord.model.Event) -> bool {
+priv fn accept_chunk(mut log: Log, event: discord.Event) -> bool {
     let nonce = match event {
         .GuildMembersChunk(part) => part.nonce.clone(),
         .RateLimited(limit) if limit.opcode == 8 => limit.meta.nonce.clone(),
@@ -169,8 +170,8 @@ priv fn forget_fetch(c: Client, nonce: str) {
 /// 1000 members. See `discord.rest` for `search_members` and `list_members`, which work without a
 /// connection. Matching chunks go to the caller and any active collectors. To receive
 /// chunks in the ordinary event loop instead, use [[Client.request_guild_members]].
-pub fn Client.fetch_members(c: Client, guild: discord.model.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}, timeout_ms: u64 = 30_000) -> Vec<discord.model.Member>
-    needs { std.sys.Clock } fails { discord.model.Error } {
+pub fn Client.fetch_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}, timeout_ms: u64 = 30_000) -> Vec<discord.Member>
+    needs { std.sys.Clock } fails { discord.Error } {
     if c.options.raw { fail .Config("a client with `raw` can't read the answer") }
     if c.options.ignore_events.contains("GUILD_MEMBERS_CHUNK") { fail .Config("member chunks are disabled by ignore_events") }
     let (nonce, here) = c.state.with { mut s =>
@@ -194,7 +195,7 @@ pub fn Client.fetch_members(c: Client, guild: discord.model.GuildId, request: di
         }
         if ready is .Some(fetch) {
             if fetch.retry_ms is .Some(ms) { fail .RateLimited { route: "request guild members", retry_after_ms: ms } }
-            let members: Vec<discord.model.Member> = []
+            let members: Vec<discord.Member> = []
             for index in 0..count { members.append_move(fetch.parts.remove(index) ?? []) }
             return members
         }
