@@ -1,0 +1,2753 @@
+{
+ "ActivitiesAttachment": {
+  "": "The picture that [[discord.rest.Client.upload_application_attachment]] has uploaded.",
+  "fields": {}
+ },
+ "Activity": {
+  "": "Something a user is doing.",
+  "fields": {
+   "name": "",
+   "type": "",
+   "url": "",
+   "details": "",
+   "state": "The text of a custom status.",
+   "emoji": "",
+   "application_id": "",
+   "created_at": "Milliseconds since 1970.",
+   "timestamps": "",
+   "party": "",
+   "assets": "",
+   "secrets": "",
+   "instance": "",
+   "flags": "",
+   "buttons": "The labels.",
+   "status_display_type": "What the member list shows.",
+   "details_url": "",
+   "state_url": ""
+  }
+ },
+ "ActivityAssets": {
+  "": "Pictures, and the text over them.",
+  "fields": {
+   "large_image": "",
+   "large_text": "",
+   "large_url": "",
+   "small_image": "",
+   "small_text": "",
+   "small_url": "",
+   "invite_cover_image": ""
+  }
+ },
+ "ActivityDisplay": {
+  "": "Which part of an activity the member list shows.",
+  "fields": {}
+ },
+ "ActivityInstance": {
+  "": "A running activity of the app.",
+  "fields": {
+   "application_id": "",
+   "instance_id": "",
+   "launch_id": "",
+   "location": "",
+   "users": ""
+  }
+ },
+ "ActivityLocation": {
+  "": "Where an activity runs.",
+  "fields": {
+   "id": "",
+   "kind": "`gc` in a server, `pc` in a direct message.",
+   "channel_id": "",
+   "guild_id": ""
+  }
+ },
+ "ActivityLocationKind": {
+  "": "Where an activity runs: `gc` is a server's channel, and `pc` a private one.",
+  "fields": {}
+ },
+ "ActivityParty": {
+  "": "How many are in someone's group.",
+  "fields": {
+   "id": "",
+   "size": "How many there are, and how many there can be."
+  }
+ },
+ "ActivitySecrets": {
+  "": "What others need to join or watch.",
+  "fields": {
+   "join": "",
+   "spectate": "",
+   "match": ""
+  }
+ },
+ "ActivityTimestamps": {
+  "": "Milliseconds since 1970.",
+  "fields": {
+   "start": "",
+   "end": ""
+  }
+ },
+ "ActivityType": {
+  "": "The words before an activity's name.",
+  "fields": {
+   "Playing": "",
+   "Streaming": "",
+   "Listening": "",
+   "Watching": "",
+   "Custom": "",
+   "Competing": ""
+  }
+ },
+ "AddLobbyMember": {
+  "": "What to remember about a member of a lobby.",
+  "fields": {}
+ },
+ "AfkTimeout": {
+  "": "How long quiet members stay in a voice channel, in seconds.",
+  "fields": {}
+ },
+ "AllowedMentionType": {
+  "": "What to look for in a message's text, to ping it.",
+  "fields": {
+   "Users": "",
+   "Roles": "",
+   "Everyone": "`@everyone` and `@here`."
+  }
+ },
+ "AllowedMentions": {
+  "": "Who a message may ping. Everyone else it names is shown, but not notified.\n\nThe default allows users and the author of the message you reply to, and never roles or\n`@everyone`, because the text may come from someone else.",
+  "fields": {
+   "parse": "Kinds of mention to look for in the text: `users`, `roles` and `everyone`.",
+   "users": "",
+   "roles": "",
+   "replied_user": ""
+  }
+ },
+ "Application": {
+  "": "An app.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "icon": "",
+   "description": "",
+   "bot_public": "False if only the owner can add the bot.",
+   "bot": "",
+   "owner": "",
+   "team": "",
+   "verify_key": "Checks interactions that arrive over HTTP: see [[Verifier]].",
+   "flags": "",
+   "approximate_guild_count": "",
+   "approximate_user_install_count": "",
+   "interactions_endpoint_url": "",
+   "tags": "",
+   "guild_id": "The app's support server.",
+   "primary_sku_id": "What it sells, if it is a game.",
+   "slug": "",
+   "cover_image": "",
+   "terms_of_service_url": "",
+   "privacy_policy_url": "",
+   "rpc_origins": "",
+   "bot_require_code_grant": "",
+   "redirect_uris": "",
+   "approximate_user_authorization_count": "",
+   "role_connections_verification_url": "",
+   "event_webhooks_url": "",
+   "event_webhooks_status": "",
+   "event_webhooks_types": "",
+   "install_params": "",
+   "integration_types_config": "By where the app is installed: `0` in servers, `1` for users.",
+   "custom_install_url": ""
+  }
+ },
+ "ApplicationContentFilter": {
+  "": "Whose pictures Discord scans in an app's messages.",
+  "fields": {}
+ },
+ "ApplicationEdit": {
+  "": "Changes to the app. `.None` leaves a part as it is.",
+  "fields": {
+   "description": "",
+   "icon": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "interactions_endpoint_url": "Where Discord sends interactions, instead of to the gateway.",
+   "tags": "",
+   "cover_image": "",
+   "custom_install_url": "",
+   "role_connections_verification_url": "",
+   "install_params": "",
+   "integration_types_config": "",
+   "flags": "Only the limited versions of the privileged intents can be set.",
+   "event_webhooks_url": "",
+   "event_webhooks_status": "",
+   "event_webhooks_types": ""
+  }
+ },
+ "ApplicationType": {
+  "": "What an app is for.",
+  "fields": {}
+ },
+ "ArchiveAfter": {
+  "": "How long a quiet thread stays in the list, in minutes.",
+  "fields": {}
+ },
+ "Attachment": {
+  "": "A file in a message.",
+  "fields": {
+   "id": "",
+   "filename": "",
+   "description": "",
+   "content_type": "What the sender's app called it. It can be wrong.",
+   "size": "In bytes.",
+   "url": "Stops working after a while.",
+   "duration_secs": "Of a voice message.",
+   "flags": "",
+   "width": "Of an image or a video.",
+   "height": "",
+   "placeholder": "",
+   "placeholder_version": "",
+   "title": "",
+   "proxy_url": "Discord's copy, which can be a little smaller.",
+   "ephemeral": "True if Discord deletes it after a while.",
+   "waveform": "Of a voice message, in Base64."
+  }
+ },
+ "AuditLog": {
+  "": "Part of a server's audit log, newest first, with the people and things it names.",
+  "fields": {
+   "audit_log_entries": "",
+   "users": "",
+   "webhooks": "",
+   "threads": "",
+   "guild_scheduled_events": "",
+   "auto_moderation_rules": "",
+   "application_commands": "",
+   "integrations": ""
+  }
+ },
+ "AuditLogAction": {
+  "": "What was done.",
+  "fields": {
+   "GuildUpdate": "",
+   "ChannelCreate": "",
+   "ChannelUpdate": "",
+   "ChannelDelete": "",
+   "ChannelOverwriteCreate": "",
+   "ChannelOverwriteUpdate": "",
+   "ChannelOverwriteDelete": "",
+   "ChannelPositionUpdate": "",
+   "MemberKick": "",
+   "MemberPrune": "",
+   "MemberBanAdd": "",
+   "MemberBanRemove": "",
+   "MemberUpdate": "",
+   "MemberRoleUpdate": "",
+   "MemberMove": "",
+   "MemberDisconnect": "",
+   "BotAdd": "",
+   "RoleCreate": "",
+   "RoleUpdate": "",
+   "RoleDelete": "",
+   "RolePositionUpdate": "",
+   "InviteCreate": "",
+   "InviteUpdate": "",
+   "InviteDelete": "",
+   "WebhookCreate": "",
+   "WebhookUpdate": "",
+   "WebhookDelete": "",
+   "EmojiCreate": "",
+   "EmojiUpdate": "",
+   "EmojiDelete": "",
+   "MessageDelete": "",
+   "MessageBulkDelete": "",
+   "MessagePin": "",
+   "MessageUnpin": "",
+   "IntegrationCreate": "",
+   "IntegrationUpdate": "",
+   "IntegrationDelete": "",
+   "StageInstanceCreate": "",
+   "StageInstanceUpdate": "",
+   "StageInstanceDelete": "",
+   "StickerCreate": "",
+   "StickerUpdate": "",
+   "StickerDelete": "",
+   "ScheduledEventCreate": "",
+   "ScheduledEventUpdate": "",
+   "ScheduledEventDelete": "",
+   "ThreadCreate": "",
+   "ThreadUpdate": "",
+   "ThreadDelete": "",
+   "CommandPermissionUpdate": "",
+   "SoundCreate": "",
+   "SoundUpdate": "",
+   "SoundDelete": "",
+   "AutoModerationRuleCreate": "",
+   "AutoModerationRuleUpdate": "",
+   "AutoModerationRuleDelete": "",
+   "AutoModerationBlockMessage": "",
+   "AutoModerationFlagToChannel": "",
+   "AutoModerationTimeout": "",
+   "AutoModerationQuarantine": "",
+   "Other": "Another one, by Discord's number for it."
+  }
+ },
+ "AuditLogChange": {
+  "": "One thing that was changed, before and after.",
+  "fields": {
+   "key": "The field, such as `name`.",
+   "old_value": "As JSON. `null` if there was none.",
+   "new_value": ""
+  }
+ },
+ "AuditLogEntry": {
+  "": "One change.",
+  "fields": {
+   "id": "",
+   "guild_id": "Only in [[Event.GuildAuditLogEntryCreate]].",
+   "target_id": "What was changed. What the id belongs to depends on `action_type`.",
+   "user_id": "Who changed it.",
+   "action_type": "",
+   "changes": "",
+   "options": "More about some actions, as JSON.",
+   "reason": ""
+  }
+ },
+ "AuthToken": {
+  "": "A login of another service, to trade for a provisional account.",
+  "fields": {}
+ },
+ "AuthType": {
+  "": "What kind of login another service gives out.",
+  "fields": {}
+ },
+ "AuthUnmerge": {
+  "": "A login of another service whose provisional account is separated again.",
+  "fields": {}
+ },
+ "Authorization": {
+  "": "What an access token belongs to.",
+  "fields": {
+   "application": "",
+   "scopes": "",
+   "expires": "ISO 8601.",
+   "user": ""
+  }
+ },
+ "AutoModerationAction": {
+  "": "What happens when a rule finds something.",
+  "fields": {
+   "type": "",
+   "metadata": ""
+  }
+ },
+ "AutoModerationActionOptions": {
+  "": "The details of an [[AutoModerationAction]].",
+  "fields": {
+   "channel_id": "Where to send alerts.",
+   "duration_seconds": "Of a timeout, at most four weeks.",
+   "custom_message": "Shown to someone whose message was blocked."
+  }
+ },
+ "AutoModerationActionType": {
+  "": "What a rule does.",
+  "fields": {
+   "BlockMessage": "",
+   "SendAlertMessage": "",
+   "Timeout": "",
+   "BlockMemberInteraction": "",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "AutoModerationEvent": {
+  "": "When a rule is checked.",
+  "fields": {}
+ },
+ "AutoModerationExecution": {
+  "": "A rule did something.",
+  "fields": {
+   "guild_id": "",
+   "action": "",
+   "rule_id": "",
+   "rule_trigger_type": "",
+   "user_id": "",
+   "channel_id": "",
+   "message_id": "Missing if the message was blocked.",
+   "alert_system_message_id": "",
+   "content": "Empty without the [[Intent.MessageContent]] intent.",
+   "matched_keyword": "",
+   "matched_content": ""
+  }
+ },
+ "AutoModerationFilter": {
+  "": "What a rule looks for. Which fields count depends on the trigger.",
+  "fields": {
+   "keyword_filter": "Words, with `*` for any other letters: `cat*`, `*cat`, `*cat*`.",
+   "regex_patterns": "Regular expressions, as in Rust.",
+   "presets": "Discord's own lists of words.",
+   "allow_list": "Words that are fine after all.",
+   "mention_total_limit": "Different users and roles that one message may mention.",
+   "mention_raid_protection_enabled": ""
+  }
+ },
+ "AutoModerationPreset": {
+  "": "One of Discord's own lists of words.",
+  "fields": {}
+ },
+ "AutoModerationRule": {
+  "": "A rule.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "name": "",
+   "creator_id": "",
+   "event_type": "When the rule is checked.",
+   "trigger_type": "",
+   "trigger_metadata": "",
+   "actions": "",
+   "enabled": "",
+   "exempt_roles": "",
+   "exempt_channels": ""
+  }
+ },
+ "AutoModerationRuleOptions": {
+  "": "A rule to make, or changes to one. `.None` leaves a part as it is.\n\nA new one needs `name`, `event_type`, `trigger_type` and `actions`. The trigger can't be changed later.",
+  "fields": {
+   "name": "",
+   "event_type": "",
+   "trigger_type": "",
+   "trigger_metadata": "",
+   "actions": "",
+   "enabled": "",
+   "exempt_roles": "",
+   "exempt_channels": ""
+  }
+ },
+ "AutoModerationTrigger": {
+  "": "What a rule reacts to.",
+  "fields": {
+   "Keyword": "",
+   "Spam": "",
+   "KeywordPreset": "Words from Discord's own lists.",
+   "MentionSpam": "",
+   "MemberProfile": "",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "AvatarDecoration": {
+  "": "The frame around an avatar.",
+  "fields": {
+   "asset": "",
+   "sku_id": ""
+  }
+ },
+ "Ban": {
+  "": "A banned user, and why.",
+  "fields": {
+   "reason": "",
+   "user": ""
+  }
+ },
+ "BaseTheme": {
+  "": "What a shared theme is based on.",
+  "fields": {}
+ },
+ "BoostLevel": {
+  "": "What a server has unlocked with boosts.",
+  "fields": {}
+ },
+ "BulkBan": {
+  "": "Which users of a list were banned.",
+  "fields": {
+   "banned_users": "",
+   "failed_users": ""
+  }
+ },
+ "ButtonStyle": {
+  "": "The look of a button.",
+  "fields": {
+   "Primary": "",
+   "Secondary": "",
+   "Success": "",
+   "Danger": "",
+   "Link": "",
+   "Premium": "",
+   "Other": ""
+  }
+ },
+ "Channel": {
+  "": "A channel in a server, a thread, or a direct message.",
+  "fields": {
+   "id": "",
+   "type": "",
+   "guild_id": "Missing in direct messages.",
+   "name": "",
+   "topic": "",
+   "parent_id": "The category, or the channel a thread is in.",
+   "position": "",
+   "nsfw": "",
+   "permission_overwrites": "",
+   "rate_limit_per_user": "Seconds between messages of one user.",
+   "last_message_id": "",
+   "owner_id": "Who started a thread.",
+   "recipients": "The other people in a direct message.",
+   "flags": "See [[Channel.is_obfuscated]].",
+   "bitrate": "Of voice channels, in bits per second.",
+   "user_limit": "",
+   "rtc_region": "`.None` picks one automatically.",
+   "thread_metadata": "Only for threads.",
+   "message_count": "",
+   "member_count": "",
+   "applied_tags": "The tags of a forum post.",
+   "available_tags": "The tags a forum has.",
+   "default_reaction_emoji": "",
+   "default_auto_archive_duration": "",
+   "permissions": "What the user and the bot may do there. Only in interactions.",
+   "app_permissions": "",
+   "icon": "Of a group direct message.",
+   "application_id": "The bot that made a group direct message.",
+   "managed": "",
+   "last_pin_timestamp": "ISO 8601.",
+   "video_quality_mode": "",
+   "member": "The bot's own membership, if it is in the thread.",
+   "total_message_sent": "Like `message_count`, but counts deleted ones too.",
+   "default_thread_rate_limit_per_user": "What new threads start with, in seconds.",
+   "default_sort_order": "Of forum posts.",
+   "default_forum_layout": ""
+  }
+ },
+ "ChannelInfo": {
+  "": "The answer to `request_channel_info`.",
+  "fields": {
+   "guild_id": "",
+   "channels": ""
+  }
+ },
+ "ChannelMention": {
+  "": "A channel of another server that a message names.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "type": "",
+   "name": ""
+  }
+ },
+ "ChannelOptions": {
+  "": "A channel to make, or changes to one or to a thread. `.None` leaves a part as it is, and\n`.Some(.None)` removes it.\n\nA new channel needs a `name`.",
+  "fields": {
+   "name": "",
+   "type": "",
+   "topic": "",
+   "nsfw": "",
+   "parent_id": "The category.",
+   "position": "",
+   "permission_overwrites": "All that should apply.",
+   "rate_limit_per_user": "Seconds between messages of one user, at most six hours.",
+   "bitrate": "For voice channels.",
+   "user_limit": "",
+   "rtc_region": "",
+   "available_tags": "For forums.",
+   "default_reaction_emoji": "",
+   "default_auto_archive_duration": "",
+   "default_sort_order": "Of forum posts.",
+   "default_forum_layout": "",
+   "flags": "",
+   "archived": "For threads, like the rest.",
+   "auto_archive_duration": "",
+   "locked": "",
+   "invitable": "",
+   "applied_tags": "",
+   "video_quality_mode": "For voice channels.",
+   "default_thread_rate_limit_per_user": "What new threads start with, in seconds."
+  }
+ },
+ "ChannelPins": {
+  "": "When something was last pinned in a channel.",
+  "fields": {
+   "channel_id": "",
+   "guild_id": "",
+   "last_pin_timestamp": "ISO 8601. `.None` if nothing is pinned."
+  }
+ },
+ "ChannelPosition": {
+  "": "A new place in the list, for a channel or a role.",
+  "fields": {
+   "id": "",
+   "position": "",
+   "lock_permissions": "Takes over the permissions of a new category.",
+   "parent_id": ""
+  }
+ },
+ "ChannelType": {
+  "": "What sort of channel it is.",
+  "fields": {
+   "GuildText": "",
+   "Dm": "",
+   "GuildVoice": "",
+   "GroupDm": "",
+   "GuildCategory": "",
+   "GuildAnnouncement": "",
+   "AnnouncementThread": "",
+   "PublicThread": "",
+   "PrivateThread": "",
+   "GuildStageVoice": "",
+   "GuildDirectory": "",
+   "GuildForum": "",
+   "GuildMedia": "",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "Choice": {
+  "": "A value to pick from, or a suggestion.",
+  "fields": {
+   "name": "",
+   "value": "",
+   "name_localizations": ""
+  }
+ },
+ "ChoiceValue": {
+  "": "What a choice stands for.",
+  "fields": {
+   "String": "",
+   "Integer": "",
+   "Number": ""
+  }
+ },
+ "ClientStatus": {
+  "": "The status in each kind of app. `.None` where the user isn't online.",
+  "fields": {
+   "desktop": "",
+   "mobile": "",
+   "web": "",
+   "vr": ""
+  }
+ },
+ "ClientTheme": {
+  "": "Colors for Discord's app that a message shares.",
+  "fields": {
+   "colors": "Up to five, such as `5865F2`.",
+   "gradient_angle": "0 to 360.",
+   "base_mix": "How strong the colors are, 0 to 100.",
+   "base_theme": ""
+  }
+ },
+ "Collectibles": {
+  "": "What someone has bought to decorate their name.",
+  "fields": {
+   "nameplate": ""
+  }
+ },
+ "Command": {
+  "": "A command to register, or one that Discord has.\n\n```blood\ndiscord.Command.new(\"echo\", \"Repeats what you say\")\n    .with_option(discord.CommandOption.new(.String, \"text\", \"What to repeat\").required())\n```",
+  "fields": {
+   "id": "Set by Discord.",
+   "type": "",
+   "name": "1 to 32 characters. Slash commands are lowercase, without spaces.",
+   "description": "1 to 100 characters. Empty for user and message commands.",
+   "options": "",
+   "default_member_permissions": "Who sees the command, unless the server's admins change it. `.None` is everyone.",
+   "contexts": "Where it can be used. `.None` is everywhere the app is installed.",
+   "integration_types": "Where the app must be installed. `.None` is as the app is set up.",
+   "name_localizations": "The name and description in other languages, such as `de`.",
+   "description_localizations": "",
+   "nsfw": "",
+   "handler": "Who answers a [[CommandType.PrimaryEntryPoint]].",
+   "application_id": "Set by Discord, like the rest.",
+   "guild_id": "Set if it is only for one server.",
+   "version": "Changes with the command."
+  }
+ },
+ "CommandHandler": {
+  "": "Who answers when someone opens an activity.",
+  "fields": {}
+ },
+ "CommandOption": {
+  "": "An option of a command, or a subcommand.",
+  "fields": {
+   "type": "",
+   "name": "",
+   "description": "",
+   "name_localizations": "",
+   "description_localizations": "",
+   "required": "",
+   "choices": "If there are any, only these values are allowed.",
+   "options": "The options of a subcommand, or the subcommands of a group.",
+   "channel_types": "Kinds of channel to offer.",
+   "min_value": "",
+   "max_value": "",
+   "min_length": "",
+   "max_length": "",
+   "file_types": "For attachments: `image`, `video`, `audio` or endings such as `.pdf`.",
+   "autocomplete": "Asks the bot for suggestions while the user types."
+  }
+ },
+ "CommandPermission": {
+  "": "Whether a role, user or channel may use a command.",
+  "fields": {
+   "id": "The role, user or channel.",
+   "type": "",
+   "permission": ""
+  }
+ },
+ "CommandPermissionType": {
+  "": "Whom a permission for a command is for.",
+  "fields": {}
+ },
+ "CommandPermissions": {
+  "": "Who may use a command in a server.",
+  "fields": {
+   "id": "The command's id, or the application's for all commands without settings of their own.",
+   "application_id": "",
+   "guild_id": "",
+   "permissions": ""
+  }
+ },
+ "CommandType": {
+  "": "Where a command shows up.",
+  "fields": {
+   "ChatInput": "A slash command.",
+   "User": "In the menu of a user.",
+   "Message": "In the menu of a message.",
+   "PrimaryEntryPoint": "Opens the app's activity. See `handler`.",
+   "Other": ""
+  }
+ },
+ "Component": {
+  "": "A part of a message or modal.\n\nA message holds either text and embeds, with action rows under them, or a layout: text displays,\nsections, containers and the like. With a layout, `content` and `embeds` must stay empty.\nA modal holds labels, with one input each, and text displays.",
+  "fields": {
+   "ActionRow": "Up to five buttons and overflow menus, or one menu.",
+   "Button": "",
+   "StringSelect": "",
+   "EntitySelect": "A menu that Discord fills with users, roles or channels.",
+   "OverflowMenu": "A button that opens a small menu of actions.",
+   "TextDisplay": "Layout: text with Discord's formatting. A layout can have 4000 characters in all.",
+   "Section": "Layout: one to three texts, with a button, thumbnail or overflow menu next to them.",
+   "Thumbnail": "A small picture next to a section.",
+   "MediaGallery": "Layout: one to ten pictures or videos.",
+   "File": "Layout: a file that is sent with the message, as `attachment://name`.\nReceived files may include the file `name` and its `size` in bytes.",
+   "Separator": "Layout: space, with a line unless `divider` is false.",
+   "Container": "Layout: a frame around other parts, with a stripe in `accent_color`.",
+   "Collapsible": "Layout: parts that people can open and close.",
+   "Label": "In modals: a name for the input inside.",
+   "TextInput": "",
+   "FileUpload": "",
+   "RadioGroup": "In modals: exactly one of two to ten options.",
+   "CheckboxGroup": "In modals: any of one to ten options.",
+   "Checkbox": "",
+   "ColorPicker": "In modals: a color, as a number.",
+   "Other": "One this version doesn't know, as JSON. It can be sent too."
+  }
+ },
+ "ConnectedAccountGuild": {
+  "": "The server of an integration.",
+  "fields": {}
+ },
+ "Connection": {
+  "": "An account that a user has linked.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "type": "Such as `github`.",
+   "verified": "",
+   "revoked": "",
+   "friend_sync": "",
+   "show_activity": "",
+   "two_way_link": "",
+   "visibility": "",
+   "integrations": ""
+  }
+ },
+ "ConnectionType": {
+  "": "A service that can be linked to an account.",
+  "fields": {}
+ },
+ "ConnectionVisibility": {
+  "": "Who sees a linked account.",
+  "fields": {}
+ },
+ "ContentFilter": {
+  "": "Whose pictures Discord scans in a server.",
+  "fields": {}
+ },
+ "ContentScanMetadata": {
+  "": "What Discord found when it looked at a file.",
+  "fields": {
+   "flags": ""
+  }
+ },
+ "CurrentMemberEdit": {
+  "": "Changes to the bot's own profile in a server.",
+  "fields": {
+   "nick": "`.Some(.None)` removes it.",
+   "avatar": "From [[data_uri]].",
+   "banner": "",
+   "bio": ""
+  }
+ },
+ "CurrentUserEdit": {
+  "": "Changes to the bot itself.",
+  "fields": {
+   "username": "",
+   "avatar": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "banner": ""
+  }
+ },
+ "DefaultReaction": {
+  "": "The emoji that a forum suggests for posts.",
+  "fields": {
+   "emoji_id": "",
+   "emoji_name": ""
+  }
+ },
+ "DefaultValue": {
+  "": "Something that is picked from the start in an [[EntitySelect]].",
+  "fields": {
+   "id": "",
+   "type": "`user`, `role` or `channel`."
+  }
+ },
+ "DefaultValueType": {
+  "": "What is picked from the start in a menu.",
+  "fields": {}
+ },
+ "Embed": {
+  "": "A framed block under a message, with a title, text, fields and images.\n\n```blood\nlet embed = discord.Embed.new()\n    .with_title(\"Weather\")\n    .with_description(\"Sunny, 21 °C\")\n    .with_color(0xF5C400)\n    .with_field(\"Wind\", \"8 km/h\", true)\n```\n\nDiscord allows 10 embeds in a message and 25 fields in an embed.",
+  "fields": {
+   "title": "",
+   "description": "",
+   "url": "Where the title links to.",
+   "timestamp": "ISO 8601. Shown next to the footer.",
+   "color": "The stripe's color, such as `0x5865F2`.",
+   "footer": "",
+   "image": "",
+   "thumbnail": "",
+   "author": "",
+   "fields": "",
+   "type": "The type of preview Discord created, such as `rich`, `video` or `components`.",
+   "video": "",
+   "provider": "",
+   "components": "Layout of a `components` link preview. Only Discord can generate these.",
+   "audio": "",
+   "flags": "Content scanning can add flags in a later message update."
+  }
+ },
+ "EmbedAudio": {
+  "": "A received audio link preview.",
+  "fields": {
+   "url": "",
+   "proxy_url": "",
+   "content_type": "",
+   "description": ""
+  }
+ },
+ "EmbedAuthor": {
+  "": "The line above the title of an embed.",
+  "fields": {
+   "name": "",
+   "url": "",
+   "icon_url": "",
+   "proxy_icon_url": ""
+  }
+ },
+ "EmbedField": {
+  "": "A name with a value in an embed.",
+  "fields": {
+   "name": "",
+   "value": "",
+   "inline": ""
+  }
+ },
+ "EmbedFooter": {
+  "": "The small text at the bottom of an embed.",
+  "fields": {
+   "text": "",
+   "icon_url": "",
+   "proxy_icon_url": ""
+  }
+ },
+ "EmbedImage": {
+  "": "A picture in an embed.",
+  "fields": {
+   "url": "`https://..`, or `attachment://name.png` for a file sent with the message.",
+   "proxy_url": "Discord's copy. Set by Discord, like the size.",
+   "width": "",
+   "height": "",
+   "description": "",
+   "content_type": "",
+   "placeholder": "",
+   "placeholder_version": "",
+   "flags": ""
+  }
+ },
+ "EmbedProvider": {
+  "": "The website that a link's preview is from.",
+  "fields": {
+   "name": "",
+   "url": ""
+  }
+ },
+ "Emoji": {
+  "": "An emoji: a Unicode one, or a server's own.",
+  "fields": {
+   "id": "Missing for Unicode emojis.",
+   "name": "The character itself for Unicode emojis. Missing if a custom one was deleted.",
+   "animated": "",
+   "roles": "Who may use it. Empty for everyone.",
+   "user": "Who uploaded it.",
+   "managed": "",
+   "available": "False if the server has lost the boosts it needs."
+  }
+ },
+ "Entitlement": {
+  "": "Someone's right to something an app sells.",
+  "fields": {
+   "id": "",
+   "sku_id": "",
+   "application_id": "",
+   "user_id": "",
+   "guild_id": "",
+   "type": "",
+   "deleted": "",
+   "starts_at": "ISO 8601.",
+   "ends_at": "",
+   "consumed": "For things that can be used up."
+  }
+ },
+ "EntitlementType": {
+  "": "How someone got an entitlement.",
+  "fields": {}
+ },
+ "EntityKind": {
+  "": "What an [[EntitySelect]] offers.",
+  "fields": {
+   "User": "",
+   "Role": "",
+   "Mentionable": "",
+   "Channel": ""
+  }
+ },
+ "Error": {
+  "": "Every failure in this library. None of them contains the bot's token or an interaction's.",
+  "fields": {
+   "Refused": "The bot says no to a person, who gets to read why. Fail with this in a command, as in\n`fail .Refused(\"The queue is full.\")`. It isn't logged, because nothing went wrong.",
+   "Config": "The token doesn't look like one, or an option is wrong.",
+   "Unauthorized": "Discord refused the token. Nothing more is sent after this.",
+   "Api": "Discord understood the request and refused it.",
+   "RateLimited": "Waiting for the rate limit would take longer than the client is allowed to wait.",
+   "Network": "The connection failed. `sent` is true if the request may have reached Discord, and so may\nhave worked.",
+   "Decode": "Discord's answer wasn't as documented. The request itself worked.",
+   "Closed": "Discord closed the gateway connection for a reason that trying again can't fix.",
+   "SessionLimit": "The bot has connected too often today. Discord resets the token of a bot that goes over the\nlimit, so the client stops first.",
+   "Store": "The shared store failed where going on without it would be unsafe."
+  }
+ },
+ "Event": {
+  "": "Something that happened.\n\nThe names are Discord's. Match the ones you need and end with `_ => ()`.",
+  "fields": {
+   "Ready": "A shard has connected. Its servers follow as [[Event.GuildCreate]].",
+   "Resumed": "A shard is back after a broken connection, and has caught up on what it missed.",
+   "Disconnected": "A shard lost its connection. It reconnects by itself, and resumes if it can.",
+   "GuildCreate": "The bot joined a server, or a server it is in became available. After connecting there is\none for each.",
+   "GuildDelete": "The bot left a server, or was removed from it. With `unavailable` it is only an outage.",
+   "ThreadDelete": "Only the ids and the type are set.",
+   "GuildAuditLogEntryCreate": "Someone changed something in a server. Needs the `ViewAuditLog` permission.",
+   "GuildEmojisUpdate": "All of the server's emojis, after a change.",
+   "ThreadMemberUpdate": "The bot itself joined a thread, or its settings there changed.",
+   "UserUpdate": "The bot itself changed.",
+   "VoiceStateUpdate": "Someone joined, left or moved between voice channels, or muted themselves.",
+   "SoundboardSounds": "The answer to `request_soundboard_sounds`.",
+   "WebhooksUpdate": "A channel's webhooks changed. Discord doesn't say how.",
+   "RateLimited": "Discord ignored a gateway command because there were too many.",
+   "Other": "An event this version doesn't know, with Discord's name for it and its JSON.",
+   "Malformed": "An event that didn't look as documented. It is reported instead of being dropped silently."
+  }
+ },
+ "EventWebhooksStatus": {
+  "": "Whether Discord sends events to an address of the app.",
+  "fields": {}
+ },
+ "ExpireBehavior": {
+  "": "What happens to members who stop subscribing.",
+  "fields": {}
+ },
+ "ExpireGracePeriod": {
+  "": "How many days they have before that.",
+  "fields": {}
+ },
+ "FollowedChannel": {
+  "": "The messages of an announcement channel now also go to another channel, through this webhook.",
+  "fields": {
+   "channel_id": "",
+   "webhook_id": ""
+  }
+ },
+ "FormField": {
+  "": "A question in a server's form for new members, with the answer.",
+  "fields": {}
+ },
+ "FormFieldType": {
+  "": "What kind of question it is.",
+  "fields": {}
+ },
+ "ForumLayout": {
+  "": "How a forum shows its posts.",
+  "fields": {}
+ },
+ "ForumSort": {
+  "": "In which order a forum shows its posts.",
+  "fields": {}
+ },
+ "ForumTag": {
+  "": "A label for the posts of a forum.",
+  "fields": {
+   "id": "Leave it out for a new tag.",
+   "name": "",
+   "moderated": "True if only moderators can use it.",
+   "emoji_id": "",
+   "emoji_name": ""
+  }
+ },
+ "ForwardedMessage": {
+  "": "Discord doesn't say who wrote it.",
+  "fields": {
+   "content": "",
+   "timestamp": "ISO 8601.",
+   "attachments": "",
+   "embeds": "",
+   "sticker_items": ""
+  }
+ },
+ "Frequency": {
+  "": "How often an event repeats.",
+  "fields": {}
+ },
+ "FulfillmentStatus": {
+  "": "How far the delivery of a purchase is.",
+  "fields": {}
+ },
+ "GatewayBot": {
+  "": "How Discord wants the bot to connect.",
+  "fields": {
+   "url": "",
+   "shards": "How many shards Discord recommends.",
+   "session_start_limit": ""
+  }
+ },
+ "GatewayRateLimit": {
+  "": "The bot asked for something too often.",
+  "fields": {
+   "opcode": "8 for member requests.",
+   "retry_after": "Seconds.",
+   "meta": ""
+  }
+ },
+ "GatewayRateLimitMeta": {
+  "": "Which request was refused.",
+  "fields": {
+   "guild_id": "",
+   "nonce": ""
+  }
+ },
+ "Guild": {
+  "": "A server.",
+  "fields": {
+   "id": "",
+   "name": "Empty while the server is unavailable.",
+   "owner_id": "",
+   "icon": "",
+   "description": "",
+   "roles": "",
+   "emojis": "",
+   "features": "",
+   "preferred_locale": "",
+   "stickers": "",
+   "banner": "",
+   "verification_level": "How much new members must have proved.",
+   "nsfw_level": "",
+   "premium_tier": "",
+   "premium_subscription_count": "",
+   "afk_channel_id": "",
+   "system_channel_id": "Where welcome messages go.",
+   "rules_channel_id": "",
+   "public_updates_channel_id": "",
+   "vanity_url_code": "",
+   "approximate_member_count": "Only from `get_guild`.",
+   "approximate_presence_count": "",
+   "member_count": "",
+   "unavailable": "True while Discord has an outage that affects this server.",
+   "splash": "The picture behind an invite.",
+   "discovery_splash": "",
+   "afk_timeout": "Seconds until quiet members move to the AFK channel.",
+   "default_message_notifications": "",
+   "explicit_content_filter": "Whose pictures Discord scans.",
+   "mfa_level": "Whether moderators need two-factor authentication.",
+   "application_id": "Set if a bot made the server.",
+   "system_channel_flags": "Which system messages are off, as bits.",
+   "safety_alerts_channel_id": "",
+   "widget_enabled": "",
+   "widget_channel_id": "",
+   "max_members": "",
+   "max_presences": "",
+   "max_video_channel_users": "",
+   "max_stage_video_channel_users": "",
+   "premium_progress_bar_enabled": "",
+   "welcome_screen": "Only in invites.",
+   "incidents_data": "What was stopped against a raid.",
+   "owner": "Whether it is the user's own server. Only from `get_current_user_guilds`.",
+   "permissions": "What the user may do there. Only from `get_current_user_guilds`."
+  }
+ },
+ "GuildEdit": {
+  "": "Changes to a server. `.None` leaves a part as it is, and `.Some(.None)` removes it.",
+  "fields": {
+   "name": "",
+   "description": "",
+   "icon": "From [[data_uri]].",
+   "banner": "",
+   "splash": "",
+   "verification_level": "",
+   "default_message_notifications": "",
+   "explicit_content_filter": "Whose pictures Discord scans.",
+   "afk_channel_id": "",
+   "afk_timeout": "Seconds.",
+   "system_channel_id": "",
+   "system_channel_flags": "",
+   "rules_channel_id": "",
+   "public_updates_channel_id": "",
+   "safety_alerts_channel_id": "",
+   "preferred_locale": "",
+   "features": "All that should be on.",
+   "premium_progress_bar_enabled": "",
+   "discovery_splash": ""
+  }
+ },
+ "GuildEmojis": {
+  "": "All emojis of a server.",
+  "fields": {
+   "guild_id": "",
+   "emojis": ""
+  }
+ },
+ "GuildJoinRequest": {
+  "": "An application to join a guild.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "user_id": "",
+   "user": "",
+   "created_at": "",
+   "application_status": "",
+   "reviewed_at": "",
+   "rejection_reason": "",
+   "actioned_by_user": "",
+   "form_responses": ""
+  }
+ },
+ "GuildJoinRequests": {
+  "": "One part of the list of requests to join.",
+  "fields": {
+   "total": "",
+   "guild_join_requests": ""
+  }
+ },
+ "GuildMembersChunk": {
+  "": "Some of the members that were asked for with `request_guild_members`.",
+  "fields": {
+   "guild_id": "",
+   "members": "",
+   "chunk_index": "",
+   "chunk_count": "",
+   "nonce": "",
+   "not_found": "Ids that were asked for and aren't members.",
+   "presences": ""
+  }
+ },
+ "GuildPreview": {
+  "": "A server as everyone can see it, if it can be discovered.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "icon": "",
+   "description": "",
+   "emojis": "",
+   "stickers": "",
+   "features": "",
+   "approximate_member_count": "",
+   "approximate_presence_count": "",
+   "splash": "",
+   "discovery_splash": ""
+  }
+ },
+ "GuildProductPurchase": {
+  "": "Something bought in a server's shop.",
+  "fields": {}
+ },
+ "GuildRole": {
+  "": "A role and its server.",
+  "fields": {
+   "guild_id": "",
+   "role": ""
+  }
+ },
+ "GuildRoleDelete": {
+  "": "Which role was deleted.",
+  "fields": {
+   "guild_id": "",
+   "role_id": ""
+  }
+ },
+ "GuildSounds": {
+  "": "All sounds of a server.",
+  "fields": {
+   "guild_id": "",
+   "soundboard_sounds": ""
+  }
+ },
+ "GuildStickers": {
+  "": "All stickers of a server.",
+  "fields": {
+   "guild_id": "",
+   "stickers": ""
+  }
+ },
+ "GuildTemplate": {
+  "": "A copy of a server's channels, roles and settings.",
+  "fields": {
+   "code": "",
+   "name": "",
+   "description": "",
+   "usage_count": "",
+   "creator": "",
+   "created_at": "ISO 8601.",
+   "updated_at": "",
+   "source_guild_id": "",
+   "is_dirty": "True if the server has changed since.",
+   "creator_id": "",
+   "serialized_source_guild": "The server as it was, as JSON."
+  }
+ },
+ "GuildUser": {
+  "": "A user and a server.",
+  "fields": {
+   "guild_id": "",
+   "user": ""
+  }
+ },
+ "IncidentActions": {
+  "": "Stops invites or direct messages during a raid.",
+  "fields": {
+   "invites_disabled_until": "ISO 8601, at most 24 hours ahead. `.None` allows them again.",
+   "dms_disabled_until": "",
+   "dm_spam_detected_at": "Set by Discord, like the next one.",
+   "raid_detected_at": ""
+  }
+ },
+ "InstallParams": {
+  "": "What the link that adds the app asks for.",
+  "fields": {
+   "scopes": "",
+   "permissions": ""
+  }
+ },
+ "InstallType": {
+  "": "For whom an app is installed.",
+  "fields": {}
+ },
+ "Integration": {
+  "": "An app, or a Twitch or YouTube account, that is connected to a server.",
+  "fields": {
+   "id": "",
+   "guild_id": "Only in events.",
+   "name": "",
+   "type": "`twitch`, `youtube`, `discord` or `guild_subscription`.",
+   "enabled": "",
+   "role_id": "",
+   "user": "",
+   "account": "",
+   "scopes": "",
+   "application": "The app, if `kind` is `discord`.",
+   "syncing": "Only for Twitch and YouTube, like the rest.",
+   "enable_emoticons": "",
+   "expire_behavior": "What happens to those who stop subscribing.",
+   "expire_grace_period": "Days until then.",
+   "synced_at": "ISO 8601.",
+   "subscriber_count": "",
+   "revoked": ""
+  }
+ },
+ "IntegrationAccount": {
+  "": "The account behind an integration.",
+  "fields": {
+   "id": "",
+   "name": ""
+  }
+ },
+ "IntegrationDelete": {
+  "": "Which integration was removed.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "application_id": ""
+  }
+ },
+ "IntegrationType": {
+  "": "What an integration connects.",
+  "fields": {}
+ },
+ "IntegrationTypeConfig": {
+  "": "What the app asks for in one kind of installation.",
+  "fields": {
+   "oauth2_install_params": ""
+  }
+ },
+ "Intent": {
+  "": "A group of events. Ask only for the ones you use.",
+  "fields": {
+   "Guilds": "Servers, roles, channels and threads.",
+   "GuildMembers": "Members joining, leaving and changing. **Privileged:** turn it on in the Developer Portal.",
+   "GuildModeration": "Bans and audit log entries.",
+   "GuildExpressions": "",
+   "GuildIntegrations": "",
+   "GuildWebhooks": "",
+   "GuildInvites": "",
+   "GuildVoiceStates": "",
+   "GuildPresences": "Who is online. **Privileged:** turn it on in the Developer Portal.",
+   "GuildMessages": "Messages in servers.",
+   "GuildMessageReactions": "",
+   "GuildMessageTyping": "",
+   "DirectMessages": "",
+   "DirectMessageReactions": "",
+   "DirectMessageTyping": "",
+   "MessageContent": "The text of messages. Without it, `content` is empty in most of them.\n**Privileged:** turn it on in the Developer Portal.",
+   "GuildScheduledEvents": "",
+   "AutoModerationConfiguration": "",
+   "AutoModerationExecution": "",
+   "GuildMessagePolls": "",
+   "DirectMessagePolls": ""
+  }
+ },
+ "InteractionContextType": {
+  "": "Where a command can be used.",
+  "fields": {}
+ },
+ "InteractionData": {
+  "": "What was used.",
+  "fields": {
+   "Ping": "",
+   "Command": "",
+   "Autocomplete": "The user is typing. Answer with suggestions.",
+   "Component": "",
+   "ModalSubmit": "",
+   "Other": "One this version doesn't know, by its number."
+  }
+ },
+ "InteractionMetadata": {
+  "": "Who used which interaction to make the bot send a message.",
+  "fields": {
+   "id": "",
+   "user": "",
+   "type": "",
+   "authorizing_integration_owners": "See [[Interaction]].",
+   "original_response_message_id": "The first answer. Only in later ones.",
+   "target_user": "What a menu command was used on.",
+   "target_message_id": "",
+   "interacted_message_id": "The message with the component.",
+   "triggering_interaction_metadata": "What opened the modal, as JSON."
+  }
+ },
+ "InteractionType": {
+  "": "What someone did.",
+  "fields": {}
+ },
+ "Invite": {
+  "": "An invite to a server.",
+  "fields": {
+   "code": "",
+   "guild": "",
+   "channel": "",
+   "inviter": "",
+   "target_user": "",
+   "approximate_member_count": "Only if asked for.",
+   "approximate_presence_count": "",
+   "expires_at": "ISO 8601. `.None` if it never ends.",
+   "guild_scheduled_event": "",
+   "roles": "Given to whoever accepts.",
+   "uses": "How often it was used. Only in lists of a server's or channel's invites, like the rest.",
+   "max_uses": "0 for no limit.",
+   "max_age": "Seconds. 0 for no end.",
+   "temporary": "",
+   "created_at": "",
+   "type": "",
+   "target_type": "What the invite opens in a voice channel.",
+   "target_application": "",
+   "flags": ""
+  }
+ },
+ "InviteCreate": {
+  "": "Someone made an invite.",
+  "fields": {
+   "code": "",
+   "channel_id": "",
+   "guild_id": "",
+   "inviter": "",
+   "max_age": "",
+   "max_uses": "",
+   "temporary": "",
+   "created_at": "",
+   "expires_at": "",
+   "target_user": "",
+   "role_ids": "",
+   "target_type": "What the invite opens in a voice channel.",
+   "target_application": "",
+   "uses": ""
+  }
+ },
+ "InviteDelete": {
+  "": "Which invite was deleted.",
+  "fields": {
+   "code": "",
+   "channel_id": "",
+   "guild_id": ""
+  }
+ },
+ "InviteTargetJob": {
+  "": "Progress of a target user upload. Status 1 is processing, 2 completed, 3 failed.",
+  "fields": {
+   "status": "",
+   "total_users": "",
+   "processed_users": "",
+   "created_at": "",
+   "completed_at": "",
+   "error_message": ""
+  }
+ },
+ "InviteTargetType": {
+  "": "What an invite to a voice channel opens.",
+  "fields": {}
+ },
+ "InviteType": {
+  "": "What an invite is for.",
+  "fields": {}
+ },
+ "JoinRequestStatus": {
+  "": "How far a request to join is.",
+  "fields": {}
+ },
+ "Lobby": {
+  "": "A group of players in a game, who can talk to each other.",
+  "fields": {}
+ },
+ "LobbyEdit": {
+  "": "Changes to a lobby.",
+  "fields": {}
+ },
+ "LobbyInvite": {
+  "": "An invite to the server of a lobby's channel.",
+  "fields": {}
+ },
+ "LobbyJoin": {
+  "": "The lobby to join, or to make.",
+  "fields": {}
+ },
+ "LobbyLink": {
+  "": "The channel to link to a lobby. `.None` takes the link away.",
+  "fields": {}
+ },
+ "LobbyMember": {
+  "": "A player in a lobby.",
+  "fields": {}
+ },
+ "LobbyMemberOptions": {
+  "": "A player to put into a new lobby.",
+  "fields": {}
+ },
+ "LobbyMemberUpdate": {
+  "": "Adds, changes or removes a player.",
+  "fields": {}
+ },
+ "LobbyMessage": {
+  "": "A message in a lobby.",
+  "fields": {}
+ },
+ "Member": {
+  "": "A user in a server.",
+  "fields": {
+   "user": "Missing in messages, where the author is next to it.",
+   "nick": "",
+   "avatar": "The avatar's hash for this server only.",
+   "roles": "",
+   "joined_at": "ISO 8601.",
+   "premium_since": "When they started boosting the server, in ISO 8601.",
+   "deaf": "In voice channels, by the server's moderators.",
+   "mute": "",
+   "flags": "",
+   "communication_disabled_until": "When a timeout ends, in ISO 8601.",
+   "pending": "True until the member has accepted the server's rules.",
+   "permissions": "What the member may do in the channel. Only in interactions.",
+   "banner": "",
+   "avatar_decoration_data": "",
+   "collectibles": ""
+  }
+ },
+ "MemberEdit": {
+  "": "Changes to a member. `.None` leaves a part as it is.",
+  "fields": {
+   "nick": "Empty to remove it.",
+   "roles": "All of the roles the member should have.",
+   "mute": "Only while the member is in a voice channel.",
+   "deaf": "",
+   "channel_id": "Moves the member to another voice channel. `.Some(.None)` disconnects them.",
+   "communication_disabled_until": "When a timeout ends, at most 28 days ahead, in ISO 8601. `.Some(.None)` ends it.",
+   "flags": ""
+  }
+ },
+ "Message": {
+  "": "A message in a channel.",
+  "fields": {
+   "id": "",
+   "channel_id": "",
+   "guild_id": "Missing in direct messages, and in messages read over REST.",
+   "author": "",
+   "member": "The author's membership. Only in [[Event.MessageCreate]] and [[Event.MessageUpdate]].",
+   "content": "Empty without the [[Intent.MessageContent]] intent, except in direct messages, in messages\nthat mention the bot, and in its own.",
+   "timestamp": "ISO 8601.",
+   "edited_timestamp": "",
+   "type": "",
+   "mentions": "",
+   "mention_roles": "",
+   "mention_everyone": "",
+   "attachments": "",
+   "embeds": "",
+   "components": "",
+   "reactions": "",
+   "pinned": "",
+   "webhook_id": "Set if a webhook wrote the message.",
+   "flags": "",
+   "message_reference": "",
+   "referenced_message": "What a reply answers. Missing if it was deleted.",
+   "message_snapshots": "What a forwarded message says.",
+   "sticker_items": "",
+   "poll": "",
+   "thread": "The thread that was started from this message.",
+   "application_id": "Set if the message answers an interaction, or an app's webhook sent it.",
+   "interaction_metadata": "The interaction this message answers.",
+   "tts": "",
+   "position": "About where it is in its thread.",
+   "channel_type": "Only in [[Event.MessageCreate]].",
+   "mention_channels": "Only in messages from an announcement channel of another server.",
+   "resolved": "Details on what the message's menus have picked before.",
+   "activity": "An invitation to join a game.",
+   "application": "The game.",
+   "call": "",
+   "role_subscription_data": "",
+   "shared_client_theme": "",
+   "actor": "Who caused a system message, if it wasn't its author."
+  }
+ },
+ "MessageActivity": {
+  "": "An invitation to join a game or a call.",
+  "fields": {
+   "type": "",
+   "party_id": ""
+  }
+ },
+ "MessageActivityType": {
+  "": "What an invitation to a game offers.",
+  "fields": {}
+ },
+ "MessageCall": {
+  "": "A call in a direct message.",
+  "fields": {
+   "participants": "",
+   "ended_timestamp": "ISO 8601. `.None` while it goes on."
+  }
+ },
+ "MessageDelete": {
+  "": "Which message was deleted.",
+  "fields": {
+   "id": "",
+   "channel_id": "",
+   "guild_id": ""
+  }
+ },
+ "MessageDeleteBulk": {
+  "": "Which messages were deleted at once.",
+  "fields": {
+   "ids": "",
+   "channel_id": "",
+   "guild_id": ""
+  }
+ },
+ "MessageInteraction": {
+  "": "The interaction that a message answers, in the old form. Use [[InteractionMetadata]].",
+  "fields": {}
+ },
+ "MessageLobbyMember": {
+  "": "The author's membership of the lobby.",
+  "fields": {}
+ },
+ "MessageReaction": {
+  "": "Someone's reaction to a message.",
+  "fields": {
+   "user_id": "",
+   "channel_id": "",
+   "message_id": "",
+   "guild_id": "",
+   "emoji": "",
+   "member": "Only when a reaction is added in a server.",
+   "message_author_id": "Only when a reaction is added, like `burst_colors`.",
+   "burst": "True for a super reaction.",
+   "burst_colors": ""
+  }
+ },
+ "MessageReactionRemoveAll": {
+  "": "All reactions to a message were removed.",
+  "fields": {
+   "message_id": "",
+   "channel_id": "",
+   "guild_id": ""
+  }
+ },
+ "MessageReactionRemoveEmoji": {
+  "": "All reactions with one emoji were removed.",
+  "fields": {
+   "message_id": "",
+   "channel_id": "",
+   "guild_id": "",
+   "emoji": ""
+  }
+ },
+ "MessageReference": {
+  "": "The message that another one replies to or forwards.",
+  "fields": {
+   "type": "",
+   "message_id": "",
+   "channel_id": "",
+   "guild_id": "",
+   "fail_if_not_exists": "Set this to false to send the message even if the other one is gone."
+  }
+ },
+ "MessageReferenceType": {
+  "": "Whether a message replies to another one or forwards it.",
+  "fields": {}
+ },
+ "MessageSnapshot": {
+  "": "A message as it was when someone forwarded it.",
+  "fields": {
+   "message": ""
+  }
+ },
+ "MessageType": {
+  "": "Why a message is there. Most are `Default` or `Reply`.",
+  "fields": {}
+ },
+ "MetadataItemType": {
+  "": "How a linked role compares a value.",
+  "fields": {}
+ },
+ "MfaLevel": {
+  "": "Whether moderators need two-factor authentication.",
+  "fields": {}
+ },
+ "Month": {
+  "": "A month of the year.",
+  "fields": {}
+ },
+ "Nameplate": {
+  "": "The background of a user's name in the list of members.",
+  "fields": {
+   "sku_id": "",
+   "asset": "",
+   "label": "",
+   "palette": ""
+  }
+ },
+ "NameplatePalette": {
+  "": "The color behind a nameplate.",
+  "fields": {}
+ },
+ "NewAttachment": {
+  "": "A file to describe in a message.",
+  "fields": {}
+ },
+ "NewInvite": {
+  "": "An invite to make.",
+  "fields": {
+   "max_age": "Seconds, at most a week. 0 for no end.",
+   "max_uses": "At most 100. 0 for no limit.",
+   "temporary": "Kicks members when they go offline, unless they got a role.",
+   "unique": "Makes a new invite even if there is one like it.",
+   "role_ids": "Given to whoever accepts.",
+   "target_user_ids": "If there are any, only these users can accept.",
+   "target_type": "What to open in a voice channel: the stream of `target_user_id`, or the activity `target_application_id`.",
+   "target_user_id": "",
+   "target_application_id": ""
+  }
+ },
+ "NewLobby": {
+  "": "A lobby to make.",
+  "fields": {}
+ },
+ "NewLobbyMessage": {
+  "": "A message for a lobby.",
+  "fields": {}
+ },
+ "NewMemberAction": {
+  "": "Something that new members should do.",
+  "fields": {}
+ },
+ "NewMemberActionType": {
+  "": "What a new member should do.",
+  "fields": {}
+ },
+ "NewPoll": {
+  "": "A poll to send.\n\n```blood\ndiscord.NewPoll.new(\"Pizza?\").with_answer(\"Yes\").with_answer(\"No\")\n```",
+  "fields": {
+   "question": "",
+   "answers": "",
+   "duration": "Hours, at most 32 days.",
+   "allow_multiselect": ""
+  }
+ },
+ "NewPollAnswer": {
+  "": "An answer for a poll that you make.",
+  "fields": {
+   "poll_media": ""
+  }
+ },
+ "NewSound": {
+  "": "A sound to upload.",
+  "fields": {
+   "name": "",
+   "sound": "MP3 or Ogg, from [[data_uri]].",
+   "volume": "",
+   "emoji_id": "",
+   "emoji_name": ""
+  }
+ },
+ "NewThread": {
+  "": "A thread to start.",
+  "fields": {
+   "name": "",
+   "type": "Only for a thread without a message. [[ChannelType.PrivateThread]] unless you say otherwise.",
+   "auto_archive_duration": "",
+   "rate_limit_per_user": "",
+   "invitable": "Whether members can add others to a private thread."
+  }
+ },
+ "NitroType": {
+  "": "A user's Nitro subscription.",
+  "fields": {}
+ },
+ "NotificationLevel": {
+  "": "What members are notified about, unless they change it.",
+  "fields": {}
+ },
+ "NsfwLevel": {
+  "": "What Discord thinks of a server's content.",
+  "fields": {}
+ },
+ "NthWeekday": {
+  "": "Such as the second Tuesday of a month: `n` 2, `day` 1.",
+  "fields": {
+   "n": "",
+   "day": ""
+  }
+ },
+ "OAuth2Key": {
+  "": "A key that checks a signature.",
+  "fields": {}
+ },
+ "OAuth2Keys": {
+  "": "Discord's public keys.",
+  "fields": {}
+ },
+ "OAuth2Scope": {
+  "": "What an app may do for a user.",
+  "fields": {}
+ },
+ "Onboarding": {
+  "": "The questions that new members answer to get roles and channels.",
+  "fields": {
+   "guild_id": "",
+   "prompts": "",
+   "default_channel_ids": "",
+   "enabled": "",
+   "mode": "What counts towards Discord's minimum of channels."
+  }
+ },
+ "OnboardingMode": {
+  "": "What counts towards Discord's minimum of channels.",
+  "fields": {}
+ },
+ "OnboardingOption": {
+  "": "An answer to an [[OnboardingPrompt]].",
+  "fields": {
+   "id": "",
+   "title": "",
+   "description": "",
+   "channel_ids": "",
+   "role_ids": "",
+   "emoji": ""
+  }
+ },
+ "OnboardingPrompt": {
+  "": "A question for new members.",
+  "fields": {
+   "id": "",
+   "type": "",
+   "title": "",
+   "options": "",
+   "single_select": "",
+   "required": "",
+   "in_onboarding": ""
+  }
+ },
+ "OnboardingPromptType": {
+  "": "How the answers are shown.",
+  "fields": {}
+ },
+ "OnlyGuild": {
+  "": "A server's id.",
+  "fields": {
+   "guild_id": ""
+  }
+ },
+ "OpenIdUser": {
+  "": "A user as OpenID Connect describes people.",
+  "fields": {}
+ },
+ "OptionType": {
+  "": "What an option takes.",
+  "fields": {
+   "SubCommand": "",
+   "SubCommandGroup": "",
+   "String": "",
+   "Integer": "",
+   "Boolean": "",
+   "User": "",
+   "Channel": "",
+   "Role": "",
+   "Mentionable": "",
+   "Number": "",
+   "Attachment": "",
+   "Other": ""
+  }
+ },
+ "OptionValue": {
+  "": "What someone filled in.",
+  "fields": {
+   "String": "",
+   "Integer": "",
+   "Number": "",
+   "Boolean": "",
+   "User": "",
+   "Channel": "",
+   "Role": "",
+   "Attachment": "",
+   "Mentionable": "A user or a role.",
+   "Other": "One this version doesn't know, as JSON."
+  }
+ },
+ "Overwrite": {
+  "": "Changes to what a role or member may do in one channel.",
+  "fields": {
+   "id": "The role's or member's id.",
+   "type": "",
+   "allow": "",
+   "deny": ""
+  }
+ },
+ "OverwriteType": {
+  "": "Whom an [[Overwrite]] is for.",
+  "fields": {}
+ },
+ "Permission": {
+  "": "One permission.",
+  "fields": {
+   "CreateInstantInvite": "",
+   "KickMembers": "",
+   "BanMembers": "",
+   "Administrator": "",
+   "ManageChannels": "",
+   "ManageGuild": "",
+   "AddReactions": "",
+   "ViewAuditLog": "",
+   "PrioritySpeaker": "",
+   "Stream": "",
+   "ViewChannel": "",
+   "SendMessages": "",
+   "SendTtsMessages": "",
+   "ManageMessages": "",
+   "EmbedLinks": "",
+   "AttachFiles": "",
+   "ReadMessageHistory": "",
+   "MentionEveryone": "",
+   "UseExternalEmojis": "",
+   "ViewGuildInsights": "",
+   "Connect": "",
+   "Speak": "",
+   "MuteMembers": "",
+   "DeafenMembers": "",
+   "MoveMembers": "",
+   "UseVad": "",
+   "ChangeNickname": "",
+   "ManageNicknames": "",
+   "ManageRoles": "",
+   "ManageWebhooks": "",
+   "ManageGuildExpressions": "",
+   "UseApplicationCommands": "",
+   "RequestToSpeak": "",
+   "ManageEvents": "",
+   "ManageThreads": "",
+   "CreatePublicThreads": "",
+   "CreatePrivateThreads": "",
+   "UseExternalStickers": "",
+   "SendMessagesInThreads": "",
+   "UseEmbeddedActivities": "",
+   "ModerateMembers": "",
+   "ViewCreatorMonetizationAnalytics": "",
+   "UseSoundboard": "",
+   "CreateGuildExpressions": "",
+   "CreateEvents": "",
+   "UseExternalSounds": "",
+   "SendVoiceMessages": "",
+   "SetVoiceChannelStatus": "",
+   "SendPolls": "",
+   "UseExternalApps": "",
+   "PinMessages": "",
+   "BypassSlowmode": ""
+  }
+ },
+ "Pin": {
+  "": "A message that is pinned.",
+  "fields": {
+   "pinned_at": "ISO 8601.",
+   "message": ""
+  }
+ },
+ "Pins": {
+  "": "One part of a channel's pinned messages.",
+  "fields": {
+   "items": "",
+   "has_more": ""
+  }
+ },
+ "PlayerToken": {
+  "": "One of your players, for a provisional account.",
+  "fields": {}
+ },
+ "PlayerUnmerge": {
+  "": "One of your players whose provisional account is separated again.",
+  "fields": {}
+ },
+ "Poll": {
+  "": "A poll in a message.",
+  "fields": {
+   "question": "",
+   "answers": "",
+   "expiry": "ISO 8601.",
+   "allow_multiselect": "",
+   "results": "Missing if Discord hasn't counted, which doesn't mean that nobody voted."
+  }
+ },
+ "PollAnswer": {
+  "": "One answer of a poll.",
+  "fields": {
+   "answer_id": "",
+   "poll_media": ""
+  }
+ },
+ "PollAnswerCount": {
+  "": "How many chose one answer.",
+  "fields": {
+   "id": "",
+   "count": "",
+   "me_voted": ""
+  }
+ },
+ "PollLayout": {
+  "": "How a poll looks.",
+  "fields": {}
+ },
+ "PollMedia": {
+  "": "A question or an answer. Questions only have text.",
+  "fields": {
+   "text": "",
+   "emoji": ""
+  }
+ },
+ "PollResults": {
+  "": "How people have voted.",
+  "fields": {
+   "is_finalized": "True once the votes are counted exactly.",
+   "answer_counts": ""
+  }
+ },
+ "PollVote": {
+  "": "Someone's vote, given or taken back.",
+  "fields": {
+   "user_id": "",
+   "channel_id": "",
+   "message_id": "",
+   "guild_id": "",
+   "answer_id": ""
+  }
+ },
+ "PresenceUpdate": {
+  "": "Someone's status changed, or what they are doing.",
+  "fields": {
+   "user": "",
+   "guild_id": "",
+   "status": "`online`, `idle`, `dnd` or `offline`.",
+   "activities": "",
+   "client_status": ""
+  }
+ },
+ "PrimaryGuild": {
+  "": "The server whose tag a user shows next to their name.",
+  "fields": {
+   "identity_guild_id": "",
+   "identity_enabled": "False if the user hides the tag. `.None` if Discord removed it.",
+   "tag": "",
+   "badge": ""
+  }
+ },
+ "ProvisionalToken": {
+  "": "Access to a provisional account.",
+  "fields": {}
+ },
+ "PurchaseNotification": {
+  "": "Someone bought something.",
+  "fields": {}
+ },
+ "PurchaseType": {
+  "": "What was bought.",
+  "fields": {}
+ },
+ "Reaction": {
+  "": "How often an emoji was used on a message.",
+  "fields": {
+   "count": "",
+   "me": "True if the bot reacted like this too.",
+   "emoji": "",
+   "count_details": "",
+   "me_burst": "True if the bot used a super reaction.",
+   "burst_colors": ""
+  }
+ },
+ "ReactionCounts": {
+  "": "How many reactions are super reactions, and how many aren't.",
+  "fields": {
+   "burst": "",
+   "normal": ""
+  }
+ },
+ "ReactionType": {
+  "": "Whether it is a super reaction.",
+  "fields": {}
+ },
+ "Ready": {
+  "": "The bot has logged in.",
+  "fields": {
+   "user": "The bot itself.",
+   "guilds": "The servers on this shard. Only the ids are set.",
+   "shard": "`[shard, number of shards]`.",
+   "application": ""
+  }
+ },
+ "RecurrenceRule": {
+  "": "How often an event repeats. Discord accepts only some combinations, which its documentation lists.",
+  "fields": {
+   "start": "ISO 8601.",
+   "frequency": "",
+   "interval": "",
+   "by_weekday": "",
+   "by_n_weekday": "",
+   "by_month": "",
+   "by_month_day": "",
+   "end": "ISO 8601. Discord doesn't let bots set it, or `count`.",
+   "count": ""
+  }
+ },
+ "Resolved": {
+  "": "Discord's details on the things that an interaction names, by id.",
+  "fields": {
+   "users": "",
+   "members": "",
+   "roles": "",
+   "channels": "",
+   "messages": "",
+   "attachments": ""
+  }
+ },
+ "ResourceChannel": {
+  "": "A channel with something to read, in a server's guide.",
+  "fields": {}
+ },
+ "Role": {
+  "": "A role in a server.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "permissions": "",
+   "position": "",
+   "color": "",
+   "colors": "",
+   "icon": "",
+   "unicode_emoji": "",
+   "flags": "",
+   "hoist": "True if its members are listed separately.",
+   "managed": "True if it belongs to a bot or another integration.",
+   "mentionable": "",
+   "tags": "What a managed role belongs to."
+  }
+ },
+ "RoleColors": {
+  "": "One color, or two for a gradient.",
+  "fields": {
+   "primary_color": "",
+   "secondary_color": "",
+   "tertiary_color": ""
+  }
+ },
+ "RoleConnection": {
+  "": "What an app knows about a user, for linked roles.",
+  "fields": {
+   "platform_name": "",
+   "platform_username": "",
+   "metadata": ""
+  }
+ },
+ "RoleConnectionMetadata": {
+  "": "One of the facts that a server can ask of members for a linked role.",
+  "fields": {
+   "type": "How the value is compared.",
+   "key": "",
+   "name": "",
+   "description": ""
+  }
+ },
+ "RoleOptions": {
+  "": "A role to make, or changes to one. `.None` leaves a part as it is.",
+  "fields": {
+   "name": "",
+   "permissions": "",
+   "colors": "",
+   "hoist": "Lists the members separately.",
+   "icon": "From [[data_uri]].",
+   "unicode_emoji": "",
+   "mentionable": ""
+  }
+ },
+ "RolePosition": {
+  "": "A new place for a role.",
+  "fields": {
+   "id": "",
+   "position": ""
+  }
+ },
+ "RoleSubscriptionData": {
+  "": "Someone subscribed to a role.",
+  "fields": {
+   "role_subscription_listing_id": "",
+   "tier_name": "",
+   "total_months_subscribed": "",
+   "is_renewal": ""
+  }
+ },
+ "ScheduledEvent": {
+  "": "Something planned in a server.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "channel_id": "`.None` if it takes place elsewhere.",
+   "creator_id": "",
+   "name": "",
+   "description": "",
+   "scheduled_start_time": "ISO 8601.",
+   "scheduled_end_time": "",
+   "status": "",
+   "entity_type": "",
+   "entity_metadata": "",
+   "creator": "",
+   "user_count": "",
+   "image": "",
+   "recurrence_rule": "",
+   "entity_id": "The stage, once it has started."
+  }
+ },
+ "ScheduledEventException": {
+  "": "One occurrence of a recurring event that differs from its schedule.",
+  "fields": {
+   "event_id": "",
+   "event_exception_id": "",
+   "scheduled_start_time": "",
+   "scheduled_end_time": "",
+   "is_canceled": ""
+  }
+ },
+ "ScheduledEventExceptionOptions": {
+  "": "Changes to one date of an event that repeats.",
+  "fields": {
+   "scheduled_start_time": "",
+   "scheduled_end_time": "",
+   "is_canceled": ""
+  }
+ },
+ "ScheduledEventInterest": {
+  "": "Someone became interested in an event, or no longer is.",
+  "fields": {
+   "guild_scheduled_event_id": "",
+   "user_id": "",
+   "guild_id": ""
+  }
+ },
+ "ScheduledEventOptions": {
+  "": "An event to plan, or changes to one. `.None` leaves a part out, or as it is.\n\nA new one needs `name`, `scheduled_start_time` and `entity_type`. In a channel it needs\n`channel_id`, and elsewhere `entity_metadata` and `scheduled_end_time`.",
+  "fields": {
+   "name": "",
+   "description": "",
+   "channel_id": "`.Some(.None)` when an event moves from a channel to elsewhere.",
+   "scheduled_start_time": "ISO 8601.",
+   "scheduled_end_time": "",
+   "entity_type": "",
+   "entity_metadata": "",
+   "status": "Starts, ends or cancels an event.",
+   "image": "The cover, from [[data_uri]].",
+   "recurrence_rule": "",
+   "privacy_level": ""
+  }
+ },
+ "ScheduledEventPlace": {
+  "": "Where an event takes place, if that isn't on Discord.",
+  "fields": {
+   "location": ""
+  }
+ },
+ "ScheduledEventPrivacy": {
+  "": "Who can see an event.",
+  "fields": {}
+ },
+ "ScheduledEventResponse": {
+  "": "Whether someone is interested.",
+  "fields": {}
+ },
+ "ScheduledEventStatus": {
+  "": "How far an event is.",
+  "fields": {
+   "Scheduled": "",
+   "Active": "",
+   "Completed": "",
+   "Canceled": "",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "ScheduledEventType": {
+  "": "Where an event takes place.",
+  "fields": {
+   "Stage": "",
+   "Voice": "",
+   "External": "Outside of Discord, or in no particular channel.",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "ScheduledEventUser": {
+  "": "Someone who is interested in an event.",
+  "fields": {
+   "guild_scheduled_event_id": "",
+   "user": "",
+   "member": ""
+  }
+ },
+ "ScheduledEventUserCount": {
+  "": "How many people are interested in a scheduled event.",
+  "fields": {}
+ },
+ "ServerGuide": {
+  "": "What new members see first.",
+  "fields": {}
+ },
+ "SessionStartLimit": {
+  "": "How to connect to the gateway.",
+  "fields": {
+   "total": "Connections allowed per day.",
+   "remaining": "",
+   "reset_after": "Milliseconds until `remaining` is `total` again.",
+   "max_concurrency": "How many shards may connect every five seconds."
+  }
+ },
+ "Sku": {
+  "": "Something an app sells.",
+  "fields": {
+   "id": "",
+   "type": "",
+   "application_id": "",
+   "name": "",
+   "slug": "",
+   "flags": ""
+  }
+ },
+ "SkuType": {
+  "": "What sort of thing it is.",
+  "fields": {
+   "Durable": "Bought once, and kept.",
+   "Consumable": "Bought once, and used up.",
+   "Subscription": "",
+   "SubscriptionGroup": "Made by Discord for each subscription.",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "Sound": {
+  "": "A sound that can be played in voice channels.",
+  "fields": {
+   "sound_id": "",
+   "name": "",
+   "volume": "From 0 to 1.",
+   "emoji_id": "",
+   "emoji_name": "",
+   "guild_id": "",
+   "available": "",
+   "user": ""
+  }
+ },
+ "SoundDelete": {
+  "": "Which sound was deleted.",
+  "fields": {
+   "sound_id": "",
+   "guild_id": ""
+  }
+ },
+ "SoundEdit": {
+  "": "Changes to a sound. `.None` leaves a part as it is.",
+  "fields": {
+   "name": "",
+   "volume": "",
+   "emoji_id": "",
+   "emoji_name": ""
+  }
+ },
+ "SourceChannel": {
+  "": "The channel that is followed.",
+  "fields": {
+   "id": "",
+   "name": ""
+  }
+ },
+ "SourceGuild": {
+  "": "The server that a followed channel is in.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "icon": ""
+  }
+ },
+ "StageInstance": {
+  "": "A stage that is live.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "channel_id": "",
+   "topic": "",
+   "guild_scheduled_event_id": ""
+  }
+ },
+ "StagePrivacy": {
+  "": "Who can see a stage.",
+  "fields": {}
+ },
+ "Status": {
+  "": "The dot next to a user's name.",
+  "fields": {
+   "Online": "",
+   "Idle": "",
+   "DoNotDisturb": "",
+   "Invisible": ""
+  }
+ },
+ "Sticker": {
+  "": "A sticker: one of Discord's own, or a server's.",
+  "fields": {
+   "id": "",
+   "pack_id": "Only for Discord's own.",
+   "name": "",
+   "description": "",
+   "tags": "Words that suggest the sticker.",
+   "type": "",
+   "format_type": "",
+   "available": "False if the server has lost the boosts it needs.",
+   "guild_id": "",
+   "user": "",
+   "sort_value": "Its place in the pack."
+  }
+ },
+ "StickerEdit": {
+  "": "Changes to a sticker. `.None` leaves a part as it is.",
+  "fields": {
+   "name": "",
+   "description": "",
+   "tags": ""
+  }
+ },
+ "StickerFormatType": {
+  "": "The format of a sticker's picture.",
+  "fields": {}
+ },
+ "StickerItem": {
+  "": "A sticker in a message.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "format_type": ""
+  }
+ },
+ "StickerPack": {
+  "": "Stickers that belong together.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "description": "",
+   "stickers": "",
+   "sku_id": "",
+   "cover_sticker_id": "",
+   "banner_asset_id": ""
+  }
+ },
+ "StickerType": {
+  "": "Discord's own stickers, or a server's.",
+  "fields": {}
+ },
+ "Subscription": {
+  "": "What someone pays for regularly.",
+  "fields": {
+   "id": "",
+   "user_id": "",
+   "sku_ids": "",
+   "entitlement_ids": "",
+   "renewal_sku_ids": "",
+   "current_period_start": "ISO 8601.",
+   "current_period_end": "",
+   "status": "",
+   "canceled_at": "",
+   "country": ""
+  }
+ },
+ "SubscriptionStatus": {
+  "": "Whether a subscription goes on.",
+  "fields": {}
+ },
+ "TargetJobStatus": {
+  "": "How far Discord is with a list of users.",
+  "fields": {}
+ },
+ "Team": {
+  "": "The team that owns an app.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "owner_user_id": "",
+   "members": "",
+   "icon": ""
+  }
+ },
+ "TeamMember": {
+  "": "Someone in a [[Team]].",
+  "fields": {
+   "user": "",
+   "role": "",
+   "membership_state": ""
+  }
+ },
+ "TeamMembership": {
+  "": "Whether someone has accepted.",
+  "fields": {}
+ },
+ "TeamRole": {
+  "": "What someone may do with a team's apps.",
+  "fields": {}
+ },
+ "ThreadList": {
+  "": "Threads, with the bot's own membership in those it has joined.",
+  "fields": {
+   "threads": "",
+   "members": "",
+   "has_more": "True if there are more to ask for."
+  }
+ },
+ "ThreadListSync": {
+  "": "The bot can see a channel it couldn't before, and these are its threads.",
+  "fields": {
+   "guild_id": "",
+   "channel_ids": "Empty for the whole server.",
+   "threads": "",
+   "members": ""
+  }
+ },
+ "ThreadMember": {
+  "": "Someone who is in a thread.",
+  "fields": {
+   "id": "The thread.",
+   "user_id": "",
+   "guild_id": "Only in [[Event.ThreadMemberUpdate]].",
+   "join_timestamp": "ISO 8601.",
+   "member": "Only if asked for.",
+   "flags": ""
+  }
+ },
+ "ThreadMembersUpdate": {
+  "": "People were added to a thread or removed from it.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "member_count": "Stops at 50.",
+   "added_members": "",
+   "removed_member_ids": ""
+  }
+ },
+ "ThreadMetadata": {
+  "": "The state of a thread.",
+  "fields": {
+   "archived": "",
+   "auto_archive_duration": "Minutes without a message until the thread is hidden.",
+   "archive_timestamp": "ISO 8601.",
+   "locked": "True if only moderators can open it again.",
+   "invitable": "",
+   "create_timestamp": ""
+  }
+ },
+ "ThreadSearchResult": {
+  "": "Threads that fit a search.",
+  "fields": {
+   "threads": "",
+   "members": "",
+   "first_messages": "",
+   "has_more": "",
+   "total_results": ""
+  }
+ },
+ "TimeStyle": {
+  "": "How [[time_mention]] shows a time.",
+  "fields": {
+   "ShortTime": "16:20",
+   "LongTime": "16:20:30",
+   "ShortDate": "20/04/2026",
+   "LongDate": "20 April 2026",
+   "ShortDateTime": "20 April 2026 16:20",
+   "LongDateTime": "Monday, 20 April 2026 16:20",
+   "Relative": "in 2 months"
+  }
+ },
+ "TypingStart": {
+  "": "Someone started typing.",
+  "fields": {
+   "channel_id": "",
+   "user_id": "",
+   "guild_id": "",
+   "timestamp": "In seconds since 1970.",
+   "member": "Only in servers."
+  }
+ },
+ "User": {
+  "": "A person, a bot or a webhook.",
+  "fields": {
+   "id": "",
+   "username": "The unique name. Webhooks can use any text here.",
+   "global_name": "The display name, if one is set.",
+   "bot": "",
+   "avatar": "The avatar's hash. See [[User.avatar_url]].",
+   "banner": "Only when the user was asked for by id.",
+   "accent_color": "",
+   "system": "True for Discord's own messages.",
+   "public_flags": "Badges, as bits.",
+   "discriminator": "`0`, except for bots.",
+   "avatar_decoration_data": "The frame around the avatar.",
+   "collectibles": "",
+   "primary_guild": "The server whose tag the user shows.",
+   "flags": "All badges, as bits. Only for the bot itself, and with an access token, like the rest.",
+   "locale": "The user's language.",
+   "mfa_enabled": "",
+   "premium_type": "",
+   "email": "Needs the `email` scope.",
+   "verified": "True if the user has confirmed the email address."
+  }
+ },
+ "VerificationLevel": {
+  "": "How much new members must have proved.",
+  "fields": {}
+ },
+ "VideoQuality": {
+  "": "How a voice channel shows cameras.",
+  "fields": {}
+ },
+ "VoiceChannelEffect": {
+  "": "An emoji or a sound that someone sent into a voice channel the bot is in.",
+  "fields": {
+   "channel_id": "",
+   "guild_id": "",
+   "user_id": "",
+   "emoji": "",
+   "sound_id": "",
+   "sound_volume": "",
+   "animation_type": "0 for Nitro's, 1 for the basic one.",
+   "animation_id": ""
+  }
+ },
+ "VoiceChannelInfo": {
+  "": "A voice channel's status or start time. Which of them changed is in the event's name.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "status": "",
+   "voice_start_time": "In seconds since 1970."
+  }
+ },
+ "VoiceRegion": {
+  "": "Where Discord runs voice servers.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "optimal": "The closest one to the bot.",
+   "deprecated": "",
+   "custom": ""
+  }
+ },
+ "VoiceServerUpdate": {
+  "": "Where to connect for voice, after asking to join a channel.",
+  "fields": {
+   "token": "",
+   "guild_id": "",
+   "endpoint": "Missing while the server is being replaced."
+  }
+ },
+ "VoiceState": {
+  "": "Someone's connection to a voice channel.",
+  "fields": {
+   "guild_id": "",
+   "channel_id": "`.None` when they have left.",
+   "user_id": "",
+   "member": "",
+   "session_id": "",
+   "deaf": "Set by the server's moderators.",
+   "mute": "",
+   "self_deaf": "",
+   "self_mute": "",
+   "self_stream": "Sharing the screen.",
+   "self_video": "",
+   "suppress": "In the audience of a stage.",
+   "request_to_speak_timestamp": "When they asked to speak on a stage, in ISO 8601."
+  }
+ },
+ "Webhook": {
+  "": "An address that posts messages to a channel.",
+  "fields": {
+   "id": "",
+   "type": "",
+   "guild_id": "",
+   "channel_id": "",
+   "user": "",
+   "name": "",
+   "avatar": "",
+   "token": "Whoever has it can post. Only for [[WebhookType.Incoming]].",
+   "application_id": "",
+   "source_guild": "Where a [[WebhookType.ChannelFollower]] copies from.",
+   "source_channel": "",
+   "url": "For posting. As secret as `token`."
+  }
+ },
+ "WebhookEdit": {
+  "": "Changes to a webhook. `.None` leaves a part as it is.",
+  "fields": {
+   "name": "",
+   "avatar": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "channel_id": ""
+  }
+ },
+ "WebhookEventType": {
+  "": "An event that Discord sends to an address of the app.",
+  "fields": {}
+ },
+ "WebhookType": {
+  "": "What sort of webhook it is.",
+  "fields": {
+   "Incoming": "Posts what is sent to it.",
+   "ChannelFollower": "Copies the messages of an announcement channel.",
+   "Application": "Belongs to interactions.",
+   "Other": "One this version doesn't know."
+  }
+ },
+ "WebhooksUpdate": {
+  "": "The channel whose webhooks changed.",
+  "fields": {
+   "guild_id": "",
+   "channel_id": ""
+  }
+ },
+ "Weekday": {
+  "": "A day of the week.",
+  "fields": {}
+ },
+ "WelcomeChannel": {
+  "": "A channel on the welcome screen.",
+  "fields": {
+   "channel_id": "",
+   "description": "",
+   "emoji_id": "",
+   "emoji_name": ""
+  }
+ },
+ "WelcomeMessage": {
+  "": "A greeting in a server's guide.",
+  "fields": {}
+ },
+ "WelcomeScreen": {
+  "": "What new members see first.",
+  "fields": {
+   "description": "",
+   "welcome_channels": "Up to five."
+  }
+ },
+ "WelcomeScreenEdit": {
+  "": "Changes to the welcome screen. `.None` leaves a part as it is.",
+  "fields": {
+   "enabled": "",
+   "description": "",
+   "welcome_channels": ""
+  }
+ },
+ "Widget": {
+  "": "What a server shows on other sites.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "instant_invite": "",
+   "presence_count": "",
+   "channels": "Voice channels that everyone can see.",
+   "members": "Up to 100 who are online."
+  }
+ },
+ "WidgetActivity": {
+  "": "What someone in a widget is doing.",
+  "fields": {}
+ },
+ "WidgetChannel": {
+  "": "A voice channel in a widget.",
+  "fields": {
+   "id": "",
+   "name": "",
+   "position": ""
+  }
+ },
+ "WidgetMember": {
+  "": "Discord doesn't say who it is: the `id` is only a number in this list.",
+  "fields": {
+   "id": "",
+   "username": "",
+   "status": "",
+   "avatar_url": ""
+  }
+ },
+ "WidgetSettings": {
+  "": "Whether the server has a widget, and for which channel.",
+  "fields": {
+   "enabled": "",
+   "channel_id": ""
+  }
+ }
+}

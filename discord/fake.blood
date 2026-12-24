@@ -35,6 +35,8 @@ pub struct Said {
     pub content: str = "",
     pub embeds: Vec<Embed> = [],
     pub components: Vec<Component> = [],
+    /// The names of the files that came with it.
+    pub files: Vec<str> = [],
     /// Whether only the person sees it.
     pub ephemeral: bool = false,
 }
@@ -44,6 +46,7 @@ priv const PERSON: str = r#"{"id":"500","username":"ada","global_name":"Ada"}"#
 
 /// Makes a fake. With `strict`, a second first answer to one interaction fails with code 40060, as on Discord.
 pub fn Fake.new(options: Options = Options {}, strict: bool = false) -> Fake fails { discord.Error } {
+    check_cache_rules(options)?
     let api = discord.rest.FakeApi.new(strict)
     errdefer api.close()
     let http_client = api.client(options.rest)?
@@ -107,7 +110,7 @@ pub fn Fake.submit<M: IntoModal>(f: Fake, form: M) -> Event {
             .Checkbox { custom_id, selected } => (custom_id.clone(), "\"value\":$selected"),
             .StringSelect(s) => (s.custom_id.clone(), "\"values\":${std.json.encode([o.value.clone() for o in s.options if o.selected])}"),
             .EntitySelect(e) => {
-                for d in e.default_values { match d.kind { "role" => roles.push("${d.id}"), "channel" => channels.push("${d.id}"), _ => users.push("${d.id}") } }
+                for d in e.default_values { match d.kind { .Role => roles.push("${d.id}"), .Channel => channels.push("${d.id}"), _ => users.push("${d.id}") } }
                 (e.custom_id.clone(), "\"values\":${std.json.encode(["${d.id}" for d in e.default_values])}")
             },
             _ => continue,
@@ -175,6 +178,7 @@ pub fn Fake.reply(f: Fake) -> Said {
         let body = message_in(sent[sent.len() - 1 - n]) ?? continue
         let said = std.json.decode<Said>(body) catch { std.json.Bad { .. } => continue }
         let flags = std.json.decode<OnlyFlags>(body) catch { std.json.Bad { .. } => OnlyFlags {} }
+        said.files = sent[sent.len() - 1 - n].files.clone()
         said.ephemeral = flags.flags & EPHEMERAL != 0
         return said
     }
@@ -292,7 +296,7 @@ priv fn typed_command(commands: Vec<Command>, typed: str) -> str fails { Error }
                 "\"$digits\""
             },
         }
-        given.push("{\"name\":${std.json.encode(name)},\"type\":${option_type_code(o.kind)},\"value\":$json}")
+        given.push("{\"name\":${std.json.encode(name)},\"type\":${o.kind.code()},\"value\":$json}")
     }
     for o in options { if o.required && !names.contains(o.name) { fail wont_send("`${o.name}` is missing") } }
     command_json(path, "[${std.text.join(given, ",")}]", resolved_json(users, roles, channels, files))

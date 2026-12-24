@@ -1,0 +1,359 @@
+/// Writes `docs/reference` from the `///` comments of every public item.
+namespace api
+
+const REFERENCE: str = "docs/reference"
+
+/// A page of the reference.
+struct Package {
+    /// Only these, without the folders in them.
+    folders: Vec<str>
+    title: str
+    /// What it says in search results.
+    about: str
+    /// Where to read about it before looking things up.
+    guide: str
+}
+
+fn packages() -> Vec<Package> {
+    [
+        Package {
+            folders: ["discord", "discord/commands"],
+            title: "discord",
+            about: "running a bot, its commands, buttons and forms, and the fake for tests",
+            guide: "[Start here](../index.html) · [Cheat sheet](../cheat-sheet.html) · [Tests](../testing.html)",
+        },
+        Package {
+            folders: ["discord/model", "discord/model/generated"],
+            title: "discord types",
+            about: "messages, embeds, components, events and permissions",
+            guide: "[Options](../commands.html) · [Replies](../messages.html) · [Events](../events.html)",
+        },
+        Package {
+            folders: ["discord/rest", "discord/rest/generated"],
+            title: "discord.rest",
+            about: "Discord's HTTP API with rate limits, retries and uploads",
+            guide: "[The parts alone](../parts.html)",
+        },
+        Package {
+            folders: ["discord/gateway"],
+            title: "discord.gateway",
+            about: "one gateway shard with login, heartbeats and resuming",
+            guide: "[The parts alone](../parts.html)",
+        },
+        Package { folders: ["discord/store"], title: "discord.store", about: "what a bot remembers, in memory", guide: "[Scaling](../scaling.html)" },
+        Package {
+            folders: ["redis"],
+            title: "discord.redis",
+            about: "what the processes of a bot share, and events for workers, in Redis",
+            guide: "[Scaling](../scaling.html#events-for-workers)",
+        },
+    ]
+}
+
+/// A public item, or the comment of a file without a name.
+struct Item { name: str, code: str, comment: Vec<str> }
+
+/// Every public item of a file, after the comment of the file itself.
+priv fn items_of(text: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let comment: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if line.starts_with("///") {
+            comment.push(drop_start(line[3..].clone(), " "))
+        } else if line.starts_with("namespace") {
+            out.push(Item { name: "", code: "", comment: std.mem.replace(mut comment, []) })
+        } else if is_internal(line) {
+            // Only for the code that the derives write.
+            comment = []
+        } else if public_item(line) is .Some(found) {
+            let rest = lines.slice(i, lines.len())
+            let code = match found.kind {
+                "fn" | "layer" => signature(rest.slice(0, std.num.min(rest.len(), 30))),
+                "const" => line.clone(),
+                _ => declaration(rest),
+            }
+            out.push(Item { name: found.name.clone(), code, comment: std.mem.replace(mut comment, []) })
+        } else if !continues(line) {
+            comment = []
+        }
+    }
+    out
+}
+
+/// True for an attribute, which can span several lines.
+priv fn continues(line: str) -> bool { !line.is_empty() && has_byte("@) \t\r", line.byte(0)) }
+
+priv fn is_internal(line: str) -> bool {
+    let end = word_end(line, 4)
+    line.starts_with("pub ") && end > 4 && line.matches_at(end, " discord.internal.")
+}
+
+struct Declared { kind: str, name: str }
+
+/// What a line declares for everybody.
+priv fn public_item(line: str) -> Option<Declared> {
+    if !line.starts_with("pub ") { return .None }
+    let at: u64 = 4
+    if line.matches_at(at, "linear struct ") { at += 7 }
+    if line.matches_at(at, "shareable service ") { at += 10 }
+    for kind in ["fn", "struct", "enum", "trait", "bundle", "const", "service", "layer", "type"] {
+        if !line.matches_at(at, "$kind ") { continue }
+        let from = at + kind.len() + 1
+        let end = line.skip_bytes(from, { b => is_word(b) || b == '.' })
+        return if end > from { .Some(Declared { kind: kind.clone(), name: line[from..end].clone() }) } else { .None }
+    }
+    .None
+}
+
+/// The declaration of a function or layer, without its body.
+priv fn signature(lines: Vec<str>) -> str {
+    let text = std.text.join(lines, "\n")
+    let depth: i64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '{' && depth == 0 {
+            if !opens_list(text[0..i].clone()) { return std.text.join(text[0..i].split_whitespace(), " ") }
+            i = next(text, "}", i) ?? text.len()
+        } else if has_byte("([{", c) {
+            depth += 1
+        } else if has_byte(")]}", c) {
+            depth -= 1
+        }
+        i += 1
+    }
+    lines[0].clone()
+}
+
+/// True if the next `{` belongs to `from`, `needs` or `fails`, and isn't the body.
+priv fn opens_list(before: str) -> bool {
+    let words = before.split_whitespace()
+    if words.is_empty() { return false }
+    let last = words[words.len() - 1].clone()
+    let start = last.rskip_bytes(last.len(), { b => is_word(b) })
+    let word = last[start..].clone()
+    word == "from" || word == "needs" || word == "fails"
+}
+
+/// A type as written, without its private fields.
+priv fn declaration(lines: Vec<str>) -> str {
+    let kept: Vec<str> = []
+    let comments: Vec<str> = []
+    let hidden = false
+    for line in lines {
+        let text = line.trim()
+        if text.starts_with("///") {
+            comments.push(line.clone())
+        } else if text.starts_with("@") {
+            continue
+        } else if text.starts_with("priv ") {
+            comments = []
+            hidden = true
+        } else {
+            kept.append_move(std.mem.replace(mut comments, []))
+            kept.push(without_private(line))
+        }
+        if line.starts_with("}") || line == lines[0] && line.ends_with("}") { break }
+    }
+    if hidden && kept.len() > 1 {
+        let end = kept[kept.len() - 1].clone()
+        kept.truncate(kept.len() - 1)
+        kept.append_move(["    // private fields", end])
+    }
+    with_links(std.text.join(kept, "\n"), { name => name.clone() })
+}
+
+/// `struct A { priv b: C }` as `struct A {}`.
+priv fn without_private(line: str) -> str {
+    let .Some(open) = next(line, "{ priv ", 0) else { return line.clone() }
+    if line.ends_with(" }") && line.len() >= open + 9 { "${line[0..open].clone()}{}  // private fields" } else { line.clone() }
+}
+
+/// `text` with each `[[name]]` written by `write`.
+priv fn with_links(text: str, write: (str) -> str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while next(text, "[[", at) is .Some(open) {
+        let end = text.skip_bytes(open + 2, { b => is_word(b) || b == '.' })
+        out.push(text[at..open])
+        if end > open + 2 && text.matches_at(end, "]]") {
+            out.push(write(text[open + 2..end].clone()))
+            at = end + 2
+        } else {
+            out.push("[")
+            at = open + 1
+        }
+    }
+    out.push(text[at..])
+    out
+}
+
+/// A name as an address: `Client.new` as `client-new`.
+priv fn slug(text: str) -> str {
+    let words: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.skip_bytes(at, { b => std.text.is_ascii_alnum(b) })
+        if end > at { words.push(text[at..end].lower()) }
+        at = end + 1
+    }
+    std.text.join(words, "-")
+}
+
+/// A comment as Markdown, with links to the names on the same page.
+priv fn prose(comment: str, names: Set<str>) -> str {
+    let text = comment.trim().replace("```blood", "```rust")
+    with_links(text, { name => if names.contains(name) { "[`$name`](#${slug(name)})" } else { "`$name`" } })
+}
+
+/// The files that a page is about: `client` first, and no tests.
+priv fn sources_of(root: str, folders: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let paths: Vec<str> = []
+    for folder in folders { paths.append_move(described_files(root, folder)?) }
+    paths.sort_by_key { path => (file_stem(path) != "client", file_stem(path)) }
+    paths
+}
+
+/// The files with items of a folder, sorted.
+priv fn described_files(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    files_in(root, folder, ".blood")?.filter { path => !path.ends_with("_tests.blood") && file_stem(path) != "package" }
+}
+
+/// The files of a folder with this ending, sorted, without the folders in it. A folder that doesn't exist has none.
+fn files_in(root: str, folder: str, end: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    if !(std.sys.Fs.exists(std.path.join(root, folder)) ?? true) { return [] }
+    let listed = std.sys.Fs.list(std.path.join(root, folder)) catch { e => fail Trouble { text: "$e" } }
+    let out: Vec<str> = []
+    for entry in listed { if entry.name.ends_with(end) { out.push("$folder/${entry.name}") } }
+    sorted(out)
+}
+
+/// `a/b.c` as `b`.
+priv fn file_stem(path: str) -> str {
+    let name = file_name(path)
+    name[0..name.rfind(".") ?? name.len()].clone()
+}
+
+fn file_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+/// A package's page: each type with its methods, then everything else.
+priv fn package_page(root: str, package: Package, order: u64) -> str needs { std.sys.Fs } fails { Trouble } {
+    let found: Vec<Item> = []
+    let intro = ""
+    for path in sources_of(root, package.folders)? {
+        for item in items_of(read(root, path)?) {
+            // The file that introduces the package lists what is in it, or is the only one.
+            let introduces = item.name.is_empty() && intro.is_empty() && item.comment.any({ line => line.starts_with("- [[") })
+            if introduces { intro = std.text.join(item.comment, "\n") }
+            if !item.name.is_empty() { found.push(item.clone()) }
+        }
+    }
+    let names: Set<str> = Set.new()
+    for item in found { if !names.insert(item.name.clone()) { fail Trouble { text: "${package.title} has two public items with one name" } } }
+    let groups = grouped(found)
+    let contents = groups.keys().map { name => "[`$name`](#${slug(name)})" }
+    let text: Vec<str> = [
+        "---\ntitle: ${package.title}\ndescription: \"Reference for ${package.title} in Blood: ${package.about}.\"\nparent: Reference\nnav_order: $order\n---",
+        "<!-- Written by tools/api. Change the comments in the code instead. -->",
+        "{% raw %}",
+        "# ${package.title}",
+        "Guide: ${package.guide}",
+        if intro.is_empty() { "${capitalized(package.about)}." } else { prose(intro, names) },
+        "**Contents:** ${std.text.join(contents, ", ")}",
+    ]
+    for group in groups.values_view() {
+        for item in group {
+            let level = if item.name.contains(".") { "h3" } else { "h2" }
+            text.push("<$level id=\"${slug(item.name)}\">${item.name}</$level>\n\n```rust\n${item.code}\n```")
+            if !item.comment.is_empty() { text.push(prose(std.text.join(item.comment, "\n"), names)) }
+        }
+    }
+    text.push("{% endraw %}")
+    "${std.text.join(text, "\n\n")}\n"
+}
+
+/// The items under the type that they belong to.
+priv fn grouped(found: Vec<Item>) -> Map<str, Vec<Item>> {
+    let groups: Map<str, Vec<Item>> = Map.new()
+    for item in found { if !item.name.contains(".") { groups.push_entry(item.name.clone(), item.clone()) } }
+    for item in found { if item.name.contains(".") { groups.push_entry(item.name.split(".")[0].clone(), item.clone()) } }
+    groups
+}
+
+/// The pages by their names.
+priv fn reference_pages(root: str) -> Map<str, str> needs { std.sys.Fs } fails { Trouble } {
+    let out: Map<str, str> = Map.new()
+    let rows = ""
+    let all = packages()
+    for i in 0..all.len() {
+        let name = slug(all[i].title)
+        out.insert("$name.md", package_page(root, all[i], i + 1)?)
+        rows.push("| [`${all[i].title}`]($name.html) | ${all[i].about} |\n")
+    }
+    let index = """
+        ---
+        title: Reference
+        description: "Every public function and type of the Discord library for the Blood programming language."
+        nav_order: 90
+        has_children: true
+        has_toc: false
+        permalink: /reference/
+        ---
+
+        <!-- Written by tools/api. Change the comments in the code instead. -->
+
+        # Reference
+
+        Every public item, from the comments in the code.
+
+        | | |
+        |---|---|
+        $rows
+        """
+    out.insert("index.md", index)
+    out
+}
+
+/// Writes the reference and the files for AI tools. With `check` it changes nothing, and returns 1 if one is out of
+/// date, an item has no comment, or a guide has code that no test runs.
+fn reference(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let pages = reference_pages(root)?
+    let extra = for_agents(root, pages)?
+    if check {
+        let problems = reference_problems(root, pages, extra)?
+        std.sys.Stdio.write_out("${if problems.is_empty() { "docs are up to date" } else { std.text.join(problems, "\n") }}\n")?
+        return if problems.is_empty() { 0 } else { 1 }
+    }
+    pages.for_each { name, text => write(root, "$REFERENCE/$name", text)? }
+    for path in files_in(root, REFERENCE, ".md")? { if !pages.contains(file_name(path)) { std.sys.Fs.remove(std.path.join(root, path))? } }
+    for file in extra { write(root, file.path, file.text)? }
+    std.sys.Stdio.write_out("wrote ${pages.len()} pages\n")?
+    0
+}
+
+priv fn reference_problems(root: str, pages: Map<str, str>, extra: Vec<File>) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let problems: Vec<str> = []
+    let names = files_in(root, REFERENCE, ".md")?.map { path => file_name(path) }
+    names.append_move(pages.keys())
+    names.sort()
+    names.dedup()
+    for name in names {
+        let file = File { path: "$REFERENCE/$name", text: pages.get_cloned(name) ?? "" }
+        if !pages.contains(name) || !is_current(root, file) { problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api") }
+    }
+    for file in extra { if !is_current(root, file) { problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api") } }
+    for line in untested(root)? { problems.push("no test has this code from $line") }
+    for package in packages() {
+        for folder in package.folders {
+            for path in described_files(root, folder)? {
+                for item in items_of(read(root, path)?) { if !item.name.is_empty() && item.comment.is_empty() { problems.push("${item.name} needs a comment") } }
+            }
+        }
+    }
+    for file in extra { if file.path == FULL && !is_whole(file.text) { problems.push("llms-full.txt must preserve balanced code blocks, the starter and the runtime warning") } }
+    problems
+}
+
+priv fn is_whole(text: str) -> bool { text.count("```") % 2 == 0 && text.contains("pub fn main()") && text.contains("Not for production yet") }

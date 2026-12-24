@@ -90,17 +90,6 @@ pub enum OptionValue {
     Other(str),
 }
 
-/// Discord's details on the things that an interaction names, by id.
-@derive(Eq, Show, std.Json)
-pub struct Resolved {
-    pub users: Map<str, User> = Map.new(),
-    pub members: Map<str, Member> = Map.new(),
-    pub roles: Map<str, Role> = Map.new(),
-    pub channels: Map<str, Channel> = Map.new(),
-    pub messages: Map<str, Message> = Map.new(),
-    pub attachments: Map<str, Attachment> = Map.new(),
-}
-
 /// A button that was clicked, or a menu with what was picked.
 @derive(Eq, Show, std.Json)
 pub struct ComponentData {
@@ -326,7 +315,9 @@ priv fn modal_data(json: str) -> ModalData fails { std.json.Bad } {
 }
 
 /// Reads an interaction as Discord sends it.
-pub fn Interaction.from_json(json: [u8]) -> Interaction fails { std.json.Bad } {
+pub fn Interaction.from_json(json: [u8]) -> Interaction fails { std.json.Bad } { discord.internal.lenient(json) { j => try read_interaction(j) }? }
+
+priv fn read_interaction(json: [u8]) -> Interaction fails { std.json.Bad } {
     let w: WireInteraction = std.json.decode_bytes(json)?
     let inner: Option<User> = if w.member is .Some(m) { m.user.clone() } else { .None }
     let user = if w.kind == 1 { User { id: UserId.new(0) } } else {

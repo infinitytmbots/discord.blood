@@ -173,7 +173,7 @@ fn clean_up(client: discord.Client, message: discord.Message) -> str needs { dis
 }
 
 fn part_two() -> discord.Options {
-    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
+    discord.Options { intents: .Only([.Guilds]), shards: .Range { first: 8, count: 8, total: 16 } }
 }
 
 test "a note can be read after it was written" {
@@ -227,7 +227,7 @@ test "one place for errors" {
 }
 
 fn options() -> discord.Options {
-    discord.Options { intents: [.Guilds, .GuildMessages, .DirectMessages, .MessageContent] }
+    discord.Options { intents: .Only([.Guilds, .GuildMessages, .DirectMessages, .MessageContent]) }
 }
 
 fn announce(client: discord.Client, channel: discord.ChannelId) needs { discord.Io } fails { discord.Error } {
@@ -359,7 +359,42 @@ fn log_deleted(client: discord.Client, log: discord.ChannelId, gone: discord.Mes
 }
 
 fn with_messages() -> discord.Options {
-    discord.Options { intents: [.Guilds, .GuildMessages, .MessageContent], cache: [.Guilds, .Channels, .Messages] }
+    discord.Options { intents: .Only([.Guilds, .GuildMessages, .MessageContent]), cache: [.Guilds, .Channels, .Messages] }
+}
+
+fn grow_early() -> discord.Options {
+    discord.Options { reshard: discord.Reshard { check_every_ms: 3_600_000, at_percent: 60 } }
+}
+
+fn lean_cache() -> discord.Options {
+    discord.Options {
+        cache: [.Guilds, .Channels, .Messages]
+        cache_rules: [
+            .Guilds { without: [.Emojis, .Stickers] },
+            .Channels { only: [.Name, .ParentId] },
+            .Messages { keep_ms: .Some(600_000) },
+        ]
+    }
+}
+
+/// Keeps voice channels, and nothing about bots.
+layer OnlyVoice: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool {
+        match item {
+            .Channel(channel) => channel.kind is .GuildVoice,
+            .Member { member, .. } => if member.user is .Some(user) { !user.bot } else { true },
+            _ => true,
+        }
+    }
+}
+
+test "the options in the guides are accepted" {
+    provide { discord.Live } {
+        provide { OnlyVoice } {
+            for options in [grow_early(), lean_cache()] { discord.Fake.new(options)?.close() }
+            assert !discord.CacheFilter.keeps(.Channel(discord.Channel { id: discord.ChannelId.new(1), kind: .GuildText }))
+        }
+    }
 }
 
 test "a layout is sent as one, and a webhook needs no bot" {
@@ -452,8 +487,14 @@ fn own_words() -> u8 needs { discord.Io, Notes, std.sys.Env } {
     discord.run(discord.Options { words: discord.Words { cooldown: "Slow down! {}" } }) { ctx, command => try on_command(ctx, command) }
 }
 
+fn with_filter() -> u8 needs { discord.Io, Notes, std.sys.Env } {
+    provide { OnlyVoice } {
+        discord.run(lean_cache()) { ctx, command => try on_command(ctx, command) }
+    }
+}
+
 fn with_intents() -> u8 needs { discord.Io, Notes, std.sys.Env } {
-    discord.run(discord.Options { intents: [.GuildMessages, .MessageContent, .GuildMembers] }) { ctx, action => try on_action(ctx, action) }
+    discord.run(discord.Options { intents: .Only([.GuildMessages, .MessageContent, .GuildMembers]) }) { ctx, action => try on_action(ctx, action) }
 }
 
 fn with_file(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {

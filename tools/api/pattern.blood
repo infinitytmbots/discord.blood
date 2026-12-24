@@ -1,0 +1,46 @@
+/// Regular expressions for the guides, which people write in many ways.
+namespace api
+
+/// A pattern where `^` and `$` are at every line, and `.` is any character.
+fn pattern(text: str) -> regex.PcreMatcher fails { Trouble } {
+    let options = regex.PcreOptions { multi_line: true, dot_all: true }
+    regex.compile_pcre_with(text, options) catch { e => fail Trouble { text: "the pattern $text: ${e.why}" } }
+}
+
+/// The groups of the first match, with the whole match before them.
+fn first_match(of: regex.PcreMatcher, text: str) -> Option<Vec<str>> {
+    let .Some(spans) = of.captures_at(text, 0) else { return .None }
+    .Some(group_texts(spans, text))
+}
+
+/// The groups of every match.
+fn all_matches(of: regex.PcreMatcher, text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let at: u64 = 0
+    while of.captures_at(text, at) is .Some(spans) {
+        let .Some(whole) = spans[0] else { break }
+        out.push(group_texts(spans, text))
+        at = std.num.max(whole.hi, at + 1)
+        if at > text.len() { break }
+    }
+    out
+}
+
+/// `text` with every match replaced by what `write` makes from its groups.
+fn replaced(of: regex.PcreMatcher, text: str, write: (Vec<str>) -> str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while of.captures_at(text, at) is .Some(spans) {
+        let .Some(whole) = spans[0] else { break }
+        if whole.hi == at { break }
+        out.push(text[at..whole.lo])
+        out.push(write(group_texts(spans, text)))
+        at = whole.hi
+    }
+    out.push(text[at..])
+    out
+}
+
+priv fn group_texts(spans: Vec<Option<regex.Span>>, text: str) -> Vec<str> {
+    spans.map { span => if span is .Some(found) { text[found.lo..found.hi].clone() } else { "" } }
+}

@@ -1,0 +1,29 @@
+/// Tests of the reference, on small made-up files.
+namespace api
+
+/// The declarations in a file, by name.
+priv fn codes(text: str) -> str { std.text.join(items_of(text).map { item => "${item.name}: ${item.code}" }, "\n") }
+
+test "a function has its signature without the body" {
+    assert codes("pub fn a(x: { b: u64 }) -> u64 needs { Io } fails { E } { x }") == "a: pub fn a(x: { b: u64 }) -> u64 needs { Io } fails { E }"
+    assert codes("pub fn a(\n    x: u64,\n) {\n    x\n}") == "a: pub fn a( x: u64, )"
+}
+
+test "private things are left out" {
+    assert codes("pub struct A {\n    pub a: u64\n    /// Hidden.\n    priv b: u64\n}\n\nfn c() {}") == "A: pub struct A {\n    pub a: u64\n    // private fields\n}"
+    assert codes("pub struct Id { priv raw: u64 }") == "Id: pub struct Id {}  // private fields"
+    assert codes("pub trait discord.internal.A {}").is_empty()
+}
+
+test "a comment stays with its item" {
+    let items = items_of("/// The file.\nnamespace a\n\n/// Lost.\n\n/// Kept.\n@derive(\n    Eq\n)\npub enum B { C }")
+    assert items.len() == 2
+    assert items[0].comment == ["The file."]
+    assert items[1].comment == ["Kept."]
+}
+
+test "names become links on their own page" {
+    let names: Set<str> = Set.new()
+    let _ = names.insert("Client.new")
+    assert prose("[[Client.new]], [[Other]] and [[not a name]]", names) == "[`Client.new`](#client-new), `Other` and [[not a name]]"
+}

@@ -5,7 +5,7 @@ parent: Reference
 nav_order: 4
 ---
 
-<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->
+<!-- Written by tools/api. Change the comments in the code instead. -->
 
 {% raw %}
 
@@ -63,6 +63,15 @@ pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discor
 
 A shard that talks to this fake.
 
+<h3 id="fakegateway-shard-at">FakeGateway.shard_at</h3>
+
+```rust
+pub fn FakeGateway.shard_at(f: FakeGateway, config: Config, number: u64) -> Shard fails { discord.Error }
+```
+
+A shard that has another number at this fake than for Discord. When a bot grows, its new shards count
+from 1000, after that from 2000, and so on.
+
 <h3 id="fakegateway-emit">FakeGateway.emit</h3>
 
 ```rust
@@ -95,6 +104,14 @@ pub fn FakeGateway.sent(f: FakeGateway) -> Vec<str>
 ```
 
 Every frame that shards sent, oldest first, as JSON.
+
+<h3 id="fakegateway-said">FakeGateway.said</h3>
+
+```rust
+pub fn FakeGateway.said(f: FakeGateway, shard: u64) -> Vec<str>
+```
+
+What one shard sent.
 
 <h3 id="fakegateway-close">FakeGateway.close</h3>
 

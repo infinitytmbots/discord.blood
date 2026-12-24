@@ -1,3 +1,20 @@
 @import "./color_schemes/dark";
-$link-color: #ff5a64;
+
+$body-background-color: #090909;
+$sidebar-color: #090909;
+$body-heading-color: #fff;
+$body-text-color: #d4d4d4;
+$link-color: #ff4258;
+$nav-child-link-color: #8a8a8a;
+$border-color: #242424;
 $btn-primary-color: #c4162f;
+$feedback-color: #131211;
+$code-background-color: #131211;
+$code-linenumber-color: #e6e6e6;
+$table-background-color: transparent;
+$search-background-color: #131211;
+$search-result-preview-color: #8a8a8a;
+
+// What people read is in the font of their system, and code in Blood's.
+$body-font-family: system-ui, -apple-system, blinkmacsystemfont, "Segoe UI", roboto, "Helvetica Neue", arial, sans-serif;
+$mono-font-family: OpenMono, ui-monospace, menlo, consolas, monospace;

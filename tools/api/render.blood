@@ -1,0 +1,252 @@
+/// Writes the model as Blood.
+namespace api
+
+/// A file with its comment, its namespace and its parts.
+fn page(text: str, namespace_name: str, parts: Vec<str>) -> str {
+    let out = """
+        /// $text
+        ///
+        /// Written by `tools/api`. Change its rules instead of this file.
+        namespace $namespace_name
+
+        """
+    for part in parts { out.push("\n$part\n") }
+    out
+}
+
+/// An enum with its codes, and the set for one whose values are bits.
+fn Choices.write(one: Choices) -> str {
+    let name = one.name.clone()
+    let is_bits = !one.flags.is_empty()
+    let about = if !one.text.is_empty() { one.text.clone() } else if is_bits { "One of the [[${one.flags}]]." } else { "Discord's ${words(name)}." }
+    let out = wrapped(about)
+    out.push("@derive(${if one.is_text { "" } else { "Copy, " }}Eq, Show${if is_bits { ", std.FromName, std.Variants" } else { "" }})")
+    out.push("pub enum $name {")
+    for value in one.values {
+        if !value.text.is_empty() { out.append_move(wrapped(value.text, "    ")) }
+        out.push("    ${value.variant},")
+    }
+    if !is_bits { out.append_move(["    /// One this version doesn't know.", "    Other(${one.code()}),"]) }
+    out.append_move(["}", ""])
+    out.append_move(if is_bits { one.bit_lines() } else { one.code_lines() })
+    if is_bits && one.flags != "Permissions" && one.flags != "-" { out.append_move(one.set_lines()) }
+    std.text.join(out, "\n")
+}
+
+/// The type of what Discord writes.
+priv fn Choices.code(one: Choices) -> str { if one.is_text { "str" } else { "u64" } }
+
+/// How Blood writes a value.
+priv fn Choices.literal(one: Choices, value: Choice) -> str { if one.is_text { "\"${value.value}\"" } else { value.value.clone() } }
+
+priv fn Choices.bit_lines(one: Choices) -> Vec<str> {
+    let name = one.name.clone()
+    let out: Vec<str> = ["/// Its place in the set, from 0.", "pub fn $name.bit(x: $name) -> u64 {", "    match x {"]
+    for value in one.values { out.push("        .${value.variant} => ${value.value},") }
+    out.append_move(["    }", "}"])
+    out
+}
+
+/// How a value is written and read.
+priv fn Choices.code_lines(one: Choices) -> Vec<str> {
+    let name = one.name.clone()
+    let code = one.code()
+    let copied = if one.is_text { ".clone()" } else { "" }
+    let out: Vec<str> = ["/// How Discord writes it.", "pub fn $name.code(x: $name) -> $code {", "    match x {"]
+    for value in one.values { out.push("        .${value.variant} => ${one.literal(value)},") }
+    out.append_move(["        .Other(other) => other$copied,", "    }", "}", ""])
+    out.append_move(["/// Reads what Discord writes.", "pub fn $name.from_code(x: $code) -> $name {", "    match x {"])
+    for value in one.values { out.push("        ${one.literal(value)} => .${value.variant},") }
+    out.append_move([
+        "        _ => .Other(x$copied),",
+        "    }",
+        "}",
+        "",
+        "impl std.Json for $name {",
+        "    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }",
+        "    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }",
+        "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { $name.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }",
+        "    fn absent() -> Self fails { std.json.Bad } { $name.from_code(std.Json.absent()?) }",
+        "}",
+    ])
+    out
+}
+
+/// The set of an enum whose values are bits.
+priv fn Choices.set_lines(one: Choices) -> Vec<str> {
+    let name = one.flags.clone()
+    let flag = one.name.clone()
+    [
+        "",
+        "/// A set of [[$flag]]s. Bits this version doesn't know are kept.",
+        "@derive(Copy, Eq)",
+        "pub struct $name { pub bits: u64 = 0 }",
+        "",
+        "/// The set with these flags.",
+        "pub fn $name.of(list: Vec<$flag>) -> $name {",
+        "    let bits: u64 = 0",
+        "    for x in list { bits |= 1 << x.bit() }",
+        "    $name { bits }",
+        "}",
+        "",
+        "/// True if the flag is set.",
+        "pub fn $name.contains(set: $name, x: $flag) -> bool { set.bits & (1 << x.bit()) != 0 }",
+        "",
+        "/// The set with one more flag.",
+        "pub fn $name.with(set: $name, x: $flag) -> $name { $name { bits: set.bits | (1 << x.bit()) } }",
+        "",
+        "/// The set without a flag.",
+        "pub fn $name.without(set: $name, x: $flag) -> $name { $name { bits: set.bits & ~(1 << x.bit()) } }",
+        "",
+        "impl std.Show for $name { fn show(x: Self, mut out: str) { out.push_u64(x.bits) } }",
+        "impl std.Json for $name {",
+        "    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.bits.to_json(mut out, mut at) }",
+        "    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }",
+        "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { $name { bits: read_bits(bytes, mut at, depth)? } }",
+        "    fn absent() -> Self fails { std.json.Bad } { $name {} }",
+        "}",
+    ]
+}
+
+fn Struct.write(one: Struct, copied: Vec<str>) -> str {
+    let out = wrapped(one.text)
+    out.push("@derive(${if copied.contains(one.name) { "Copy, " } else { "" }}Eq, Show, std.Json)")
+    if one.fields.is_empty() {
+        out.push("pub struct ${one.name} {}")
+        return std.text.join(out, "\n")
+    }
+    out.push("pub struct ${one.name} {")
+    for field in one.fields {
+        if !field.text.is_empty() { out.append_move(wrapped(field.text, "    ")) }
+        let attributes: Vec<str> = []
+        if field.name != field.key { attributes.push("rename: \"${field.key}\"") }
+        if field.raw { attributes.push("raw: true") }
+        if field.omit { attributes.push("omit_empty") }
+        if !attributes.is_empty() { out.push("    @std.Json(${std.text.join(attributes, ", ")})") }
+        out.push("    pub ${field.name}: ${field.decl},")
+    }
+    out.push("}")
+    std.text.join(out, "\n")
+}
+
+/// An enum of the fields of a struct that can be missing, for the rules of the cache.
+///
+/// What a thing is and where it belongs can't be left out: a voice channel would read as a text channel.
+fn Struct.write_parts(one: Struct, name: str) -> str {
+    let always: Vec<str> = ["id", "type", "guild_id", "channel_id", "user", "user_id"]
+    let listed = one.fields.filter { field => field.has_default() && !always.contains(field.key) }
+    let out: Vec<str> = ["/// A part of a [[${one.name}]] that the cache can leave out.", "@derive(Copy, Eq, Show, std.Variants)", "pub enum $name {"]
+    for field in listed { out.push("    ${pascal(field.name)},") }
+    out.append_move(["}", "", "priv fn ${snake(name)}_key(x: $name) -> str {", "    match x {"])
+    for field in listed { out.push("        .${pascal(field.name)} => \"${field.key}\",") }
+    out.append_move(["    }", "}"])
+    std.text.join(out, "\n")
+}
+
+/// The type of an id.
+fn identifier(name: str, text: str) -> str {
+    """
+    /// $text
+    @derive(Copy, Eq, Hash, std.Json)
+    @std.Json(transparent)
+    pub struct $name { priv id: Snowflake }
+
+    /// Makes the id from its number.
+    pub fn $name.new(raw: u64) -> $name { $name { id: Snowflake { raw } } }
+
+    /// Reads decimal digits, as Discord writes ids.
+    pub fn $name.from_str(text: str) -> $name fails { std.Malformed } { $name { id: Snowflake.from_str(text)? } }
+
+    /// The id as a number.
+    pub fn $name.get(x: $name) -> u64 { x.id.raw }
+
+    /// When the thing was made.
+    pub fn $name.created_at(x: $name) -> std.time.Timestamp { x.id.created_at() }
+
+    impl std.Show for $name { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+    """
+}
+
+/// An event: Discord's name, the variant and the type it holds.
+@derive(Eq)
+struct EventRow { name: str, variant: str, payload: str }
+
+/// The enum of all events, their names and how they are read.
+fn write_events(given: Given, listed: Vec<EventRow>) -> str {
+    let out: Vec<str> = [
+        "/// Something that happened.",
+        "///",
+        "/// The names are Discord's. Match the ones you need and end with `_ => ()`, or name them in an enum",
+        "/// with [[Events]].",
+        "@derive(std.Name)",
+        "pub enum Event {",
+    ]
+    for i in 0..listed.len() {
+        let one = listed[i].clone()
+        let text = given.comment("Event", one.variant)
+        // The first one always has a line, also without words.
+        if i == 0 || !text.is_empty() { out.append_move(wrapped(text, "    ")) }
+        out.push("    ${one.variant}(${one.payload}),")
+        if i == 0 { out.append_move(own_events(given, ["Resumed { shard: u64 }", "Disconnected { shard: u64, reason: str }"])) }
+    }
+    out.append_move(own_events(given, ["Other { name: str, json: str }", "Malformed { name: str, reason: str }"]))
+    out.append_move(["}", "", "/// Discord's dispatch name. Formatting an event never prints its payload or tokens.", "pub fn Event.name(e: Event) -> str {", "    match e {"])
+    out.push("        .Other { name, .. } | .Malformed { name, .. } => name.clone(),")
+    out.push("        .Disconnected { .. } => \"DISCONNECTED\",")
+    out.push("        .Resumed { .. } => \"RESUMED\",")
+    for one in listed { out.push("        .${one.variant}(_) => \"${one.name}\",") }
+    out.append_move(["    }", "}", "", "priv fn read_event(name: str, json: [u8]) -> Event fails { std.json.Bad } {", "    match name {"])
+    for one in listed {
+        let read = if one.payload == "Interaction" { "Interaction.from_json(json)?" } else { "std.json.decode_bytes(json)?" }
+        out.push("        \"${one.name}\" => .${one.variant}($read),")
+    }
+    out.append_move(["        _ => .Other { name: name.clone(), json: std.text.from_utf8_lossy(json) },", "    }", "}"])
+    std.text.join(out, "\n")
+}
+
+/// Events that the library makes itself.
+priv fn own_events(given: Given, declared: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in declared {
+        out.append_move(wrapped(given.comment("Event", one[0..word_end(one, 0)].clone()), "    "))
+        out.push("    $one,")
+    }
+    out
+}
+
+/// For `@derive(discord.Events)`: which variant takes which event.
+fn write_payloads(listed: Vec<EventRow>, copied: Vec<str>) -> str {
+    let types = sorted(listed.map { one => one.payload.clone() })
+    types.dedup()
+    let out: Vec<str> = ["/// The event that a variant is named after, and the type it holds."]
+    out.append_move(["priv fn event_called(variant: str) -> Option<(str, str)> {", "    match variant {"])
+    for one in listed { out.push("        \"${one.variant}\" => .Some((\"${one.name}\", \"discord.${one.payload}\")),") }
+    out.append_move(["        _ => .None,", "    }", "}", ""])
+    out.append_move(["/// True if some event holds this type.", "priv fn is_payload(path: str) -> bool {", "    match path {"])
+    for payload in types { out.push("        \"discord.$payload\" => true,") }
+    out.append_move(["        _ => false,", "    }", "}", ""])
+    out.append_move(["/// Only for the code that the derives write.", "pub trait discord.internal.Payload {"])
+    out.append_move(["    /// What the event called `name` holds, if `event` is one.", "    fn take(event: Event, name: str) -> Option<Self>;", "}"])
+    for payload in types {
+        out.append_move(["", "impl discord.internal.Payload for $payload {", "    fn take(event: Event, name: str) -> Option<Self> {", "        match event {"])
+        let held = if copied.contains(payload) { "x" } else { "x.clone()" }
+        for one in listed { if one.payload == payload { out.push("            .${one.variant}(x) if name == \"${one.name}\" => .Some($held),") } }
+        out.append_move(["            _ => .None,", "        }", "    }", "}"])
+    }
+    std.text.join(out, "\n")
+}
+
+/// Which intents an event needs, and which of them have to be turned on for the bot.
+fn write_intents(listed: Vec<IntentRow>) -> str {
+    let needed: Map<str, Vec<str>> = Map.new()
+    for one in listed { for event in one.events { needed.push_entry(event.clone(), ".${pascal(one.name)}") } }
+    let privileged: Vec<str> = []
+    for one in listed { if one.privileged { privileged.push(".${pascal(one.name)}") } }
+    let out: Vec<str> = ["/// The intents that bring an event, by Discord's name for it. Empty if it always arrives."]
+    out.append_move(["pub fn intents_for(event: str) -> Vec<Intent> {", "    match event {"])
+    needed.for_each { event, found => out.push("        \"$event\" => [${std.text.join(found, ", ")}],") }
+    out.append_move(["        _ => [],", "    }", "}", ""])
+    out.append_move(["/// True if the intent has to be turned on in the Developer Portal first."])
+    out.append_move(["pub fn Intent.is_privileged(x: Intent) -> bool {", "    x is ${std.text.join(privileged, " | ")}", "}"])
+    std.text.join(out, "\n")
+}

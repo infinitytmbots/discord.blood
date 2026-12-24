@@ -1,0 +1,8 @@
+/// Numbers that nobody has to guess, for pauses and nonces.
+namespace discord
+
+/// The clock is good enough if the system has no randomness: nothing secret depends on this.
+pub fn discord.internal.random_u64() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let bytes = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => return std.sys.Clock.now() }
+    if bytes.len() < 8 { std.sys.Clock.now() } else { std.bytes.load_u64_le(bytes, 0) }
+}

@@ -23,7 +23,7 @@ The names are close to what you know. The main difference: commands are one enum
 | `new ModalBuilder()`, `fields.getTextInputValue(..)` | [an enum of forms](forms.html) |
 | `customId: "give:" + id`, `customId.split(":")` | `Click.Give { who }` |
 | `rest.put(Routes.applicationCommands(..))` | happens when the bot starts |
-| `new Client({ intents: [..] })` | `discord.Options { intents: [..] }` |
+| `new Client({ intents: [..] })` | happens by itself, or `discord.Options { intents: .Only([..]) }` |
 | `client.channels.cache.get(id)` | `ctx.client.channel(id)?` |
 
 ## discord.py
@@ -55,6 +55,6 @@ The names are close to what you know. The main difference: commands are one enum
 | `required_permissions = ".."` | `permission: .BanMembers` |
 | `user_cooldown = 10` | `cooldown: 10` |
 | `Data` | [a service](database.html) |
-| `event_handler` | `Event(discord.Event)` in [the enum](events.html) |
+| `event_handler` | `MessageCreate(discord.Message)` and the like in [the enum](events.html) |
 | `on_error` | [a function around yours](errors.html#one-place-for-all-errors) |
 | `register_globally` | happens when the bot starts |

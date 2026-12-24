@@ -1,0 +1,4005 @@
+/// What Discord writes as a number or a word, and means one of a few things.
+///
+/// Written by `tools/api`. Change its rules instead of this file.
+namespace discord
+
+/// Which part of an activity the member list shows.
+@derive(Copy, Eq, Show)
+pub enum ActivityDisplay {
+    Name,
+    State,
+    Details,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ActivityDisplay.code(x: ActivityDisplay) -> u64 {
+    match x {
+        .Name => 0,
+        .State => 1,
+        .Details => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ActivityDisplay.from_code(x: u64) -> ActivityDisplay {
+    match x {
+        0 => .Name,
+        1 => .State,
+        2 => .Details,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ActivityDisplay {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ActivityDisplay.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ActivityDisplay.from_code(std.Json.absent()?) }
+}
+
+/// Where an activity runs: `gc` is a server's channel, and `pc` a private one.
+@derive(Eq, Show)
+pub enum ActivityLocationKind {
+    /// Guild channel.
+    GuildChannel,
+    /// Private channel.
+    PrivateChannel,
+    /// Party.
+    Party,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn ActivityLocationKind.code(x: ActivityLocationKind) -> str {
+    match x {
+        .GuildChannel => "gc",
+        .PrivateChannel => "pc",
+        .Party => "party",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ActivityLocationKind.from_code(x: str) -> ActivityLocationKind {
+    match x {
+        "gc" => .GuildChannel,
+        "pc" => .PrivateChannel,
+        "party" => .Party,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for ActivityLocationKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ActivityLocationKind.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ActivityLocationKind.from_code(std.Json.absent()?) }
+}
+
+/// The words before an activity's name.
+@derive(Copy, Eq, Show)
+pub enum ActivityType {
+    Playing,
+    Streaming,
+    Listening,
+    Watching,
+    Custom,
+    Competing,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ActivityType.code(x: ActivityType) -> u64 {
+    match x {
+        .Playing => 0,
+        .Streaming => 1,
+        .Listening => 2,
+        .Watching => 3,
+        .Custom => 4,
+        .Competing => 5,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ActivityType.from_code(x: u64) -> ActivityType {
+    match x {
+        0 => .Playing,
+        1 => .Streaming,
+        2 => .Listening,
+        3 => .Watching,
+        4 => .Custom,
+        5 => .Competing,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ActivityType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ActivityType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ActivityType.from_code(std.Json.absent()?) }
+}
+
+/// How long quiet members stay in a voice channel, in seconds.
+@derive(Copy, Eq, Show)
+pub enum AfkTimeout {
+    OneMinute,
+    FiveMinutes,
+    FifteenMinutes,
+    ThirtyMinutes,
+    OneHour,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AfkTimeout.code(x: AfkTimeout) -> u64 {
+    match x {
+        .OneMinute => 60,
+        .FiveMinutes => 300,
+        .FifteenMinutes => 900,
+        .ThirtyMinutes => 1800,
+        .OneHour => 3600,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AfkTimeout.from_code(x: u64) -> AfkTimeout {
+    match x {
+        60 => .OneMinute,
+        300 => .FiveMinutes,
+        900 => .FifteenMinutes,
+        1800 => .ThirtyMinutes,
+        3600 => .OneHour,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AfkTimeout {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AfkTimeout.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AfkTimeout.from_code(std.Json.absent()?) }
+}
+
+/// What to look for in a message's text, to ping it.
+@derive(Eq, Show)
+pub enum AllowedMentionType {
+    Users,
+    Roles,
+    /// `@everyone` and `@here`.
+    Everyone,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn AllowedMentionType.code(x: AllowedMentionType) -> str {
+    match x {
+        .Users => "users",
+        .Roles => "roles",
+        .Everyone => "everyone",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AllowedMentionType.from_code(x: str) -> AllowedMentionType {
+    match x {
+        "users" => .Users,
+        "roles" => .Roles,
+        "everyone" => .Everyone,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for AllowedMentionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AllowedMentionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AllowedMentionType.from_code(std.Json.absent()?) }
+}
+
+/// Whose pictures Discord scans in an app's messages.
+@derive(Copy, Eq, Show)
+pub enum ApplicationContentFilter {
+    /// Inherit guild content filter setting.
+    Inherit,
+    /// Interactions will always be scanned.
+    Always,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ApplicationContentFilter.code(x: ApplicationContentFilter) -> u64 {
+    match x {
+        .Inherit => 0,
+        .Always => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ApplicationContentFilter.from_code(x: u64) -> ApplicationContentFilter {
+    match x {
+        0 => .Inherit,
+        1 => .Always,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ApplicationContentFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ApplicationContentFilter.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ApplicationContentFilter.from_code(std.Json.absent()?) }
+}
+
+/// What an app is for.
+@derive(Copy, Eq, Show)
+pub enum ApplicationType {
+    GuildRoleSubscriptions,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ApplicationType.code(x: ApplicationType) -> u64 {
+    match x {
+        .GuildRoleSubscriptions => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ApplicationType.from_code(x: u64) -> ApplicationType {
+    match x {
+        4 => .GuildRoleSubscriptions,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ApplicationType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ApplicationType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ApplicationType.from_code(std.Json.absent()?) }
+}
+
+/// How long a quiet thread stays in the list, in minutes.
+@derive(Copy, Eq, Show)
+pub enum ArchiveAfter {
+    /// One hour.
+    OneHour,
+    /// One day.
+    OneDay,
+    /// Three days.
+    ThreeDay,
+    /// Seven days.
+    SevenDay,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ArchiveAfter.code(x: ArchiveAfter) -> u64 {
+    match x {
+        .OneHour => 60,
+        .OneDay => 1440,
+        .ThreeDay => 4320,
+        .SevenDay => 10080,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ArchiveAfter.from_code(x: u64) -> ArchiveAfter {
+    match x {
+        60 => .OneHour,
+        1440 => .OneDay,
+        4320 => .ThreeDay,
+        10080 => .SevenDay,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ArchiveAfter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ArchiveAfter.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ArchiveAfter.from_code(std.Json.absent()?) }
+}
+
+/// What was done.
+@derive(Copy, Eq, Show)
+pub enum AuditLogAction {
+    GuildUpdate,
+    ChannelCreate,
+    ChannelUpdate,
+    ChannelDelete,
+    ChannelOverwriteCreate,
+    ChannelOverwriteUpdate,
+    ChannelOverwriteDelete,
+    ChannelPositionUpdate,
+    MemberKick,
+    MemberPrune,
+    MemberBanAdd,
+    MemberBanRemove,
+    MemberUpdate,
+    MemberRoleUpdate,
+    MemberMove,
+    MemberDisconnect,
+    BotAdd,
+    RoleCreate,
+    RoleUpdate,
+    RoleDelete,
+    RolePositionUpdate,
+    InviteCreate,
+    InviteUpdate,
+    InviteDelete,
+    WebhookCreate,
+    WebhookUpdate,
+    WebhookDelete,
+    EmojiCreate,
+    EmojiUpdate,
+    EmojiDelete,
+    MessageDelete,
+    MessageBulkDelete,
+    MessagePin,
+    MessageUnpin,
+    IntegrationCreate,
+    IntegrationUpdate,
+    IntegrationDelete,
+    StageInstanceCreate,
+    StageInstanceUpdate,
+    StageInstanceDelete,
+    StickerCreate,
+    StickerUpdate,
+    StickerDelete,
+    ScheduledEventCreate,
+    ScheduledEventUpdate,
+    ScheduledEventDelete,
+    ThreadCreate,
+    ThreadUpdate,
+    ThreadDelete,
+    CommandPermissionUpdate,
+    SoundCreate,
+    SoundUpdate,
+    SoundDelete,
+    AutoModerationRuleCreate,
+    AutoModerationRuleUpdate,
+    AutoModerationRuleDelete,
+    AutoModerationBlockMessage,
+    AutoModerationFlagToChannel,
+    AutoModerationTimeout,
+    AutoModerationQuarantine,
+    CreatorMonetizationRequestCreated,
+    CreatorMonetizationTermsAccepted,
+    OnboardingPromptCreate,
+    OnboardingPromptUpdate,
+    OnboardingPromptDelete,
+    OnboardingCreate,
+    OnboardingUpdate,
+    GuildHomeFeatureItem,
+    GuildHomeRemoveItem,
+    HarmfulLinksBlockedMessage,
+    HomeSettingsCreate,
+    HomeSettingsUpdate,
+    VoiceChannelStatusCreate,
+    VoiceChannelStatusDelete,
+    /// Scheduled event exception was created.
+    ScheduledEventExceptionCreate,
+    /// Scheduled event exception was updated.
+    ScheduledEventExceptionUpdate,
+    /// Scheduled event exception was deleted.
+    ScheduledEventExceptionDelete,
+    GuildProfileUpdate,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AuditLogAction.code(x: AuditLogAction) -> u64 {
+    match x {
+        .GuildUpdate => 1,
+        .ChannelCreate => 10,
+        .ChannelUpdate => 11,
+        .ChannelDelete => 12,
+        .ChannelOverwriteCreate => 13,
+        .ChannelOverwriteUpdate => 14,
+        .ChannelOverwriteDelete => 15,
+        .ChannelPositionUpdate => 16,
+        .MemberKick => 20,
+        .MemberPrune => 21,
+        .MemberBanAdd => 22,
+        .MemberBanRemove => 23,
+        .MemberUpdate => 24,
+        .MemberRoleUpdate => 25,
+        .MemberMove => 26,
+        .MemberDisconnect => 27,
+        .BotAdd => 28,
+        .RoleCreate => 30,
+        .RoleUpdate => 31,
+        .RoleDelete => 32,
+        .RolePositionUpdate => 33,
+        .InviteCreate => 40,
+        .InviteUpdate => 41,
+        .InviteDelete => 42,
+        .WebhookCreate => 50,
+        .WebhookUpdate => 51,
+        .WebhookDelete => 52,
+        .EmojiCreate => 60,
+        .EmojiUpdate => 61,
+        .EmojiDelete => 62,
+        .MessageDelete => 72,
+        .MessageBulkDelete => 73,
+        .MessagePin => 74,
+        .MessageUnpin => 75,
+        .IntegrationCreate => 80,
+        .IntegrationUpdate => 81,
+        .IntegrationDelete => 82,
+        .StageInstanceCreate => 83,
+        .StageInstanceUpdate => 84,
+        .StageInstanceDelete => 85,
+        .StickerCreate => 90,
+        .StickerUpdate => 91,
+        .StickerDelete => 92,
+        .ScheduledEventCreate => 100,
+        .ScheduledEventUpdate => 101,
+        .ScheduledEventDelete => 102,
+        .ThreadCreate => 110,
+        .ThreadUpdate => 111,
+        .ThreadDelete => 112,
+        .CommandPermissionUpdate => 121,
+        .SoundCreate => 130,
+        .SoundUpdate => 131,
+        .SoundDelete => 132,
+        .AutoModerationRuleCreate => 140,
+        .AutoModerationRuleUpdate => 141,
+        .AutoModerationRuleDelete => 142,
+        .AutoModerationBlockMessage => 143,
+        .AutoModerationFlagToChannel => 144,
+        .AutoModerationTimeout => 145,
+        .AutoModerationQuarantine => 146,
+        .CreatorMonetizationRequestCreated => 150,
+        .CreatorMonetizationTermsAccepted => 151,
+        .OnboardingPromptCreate => 163,
+        .OnboardingPromptUpdate => 164,
+        .OnboardingPromptDelete => 165,
+        .OnboardingCreate => 166,
+        .OnboardingUpdate => 167,
+        .GuildHomeFeatureItem => 171,
+        .GuildHomeRemoveItem => 172,
+        .HarmfulLinksBlockedMessage => 180,
+        .HomeSettingsCreate => 190,
+        .HomeSettingsUpdate => 191,
+        .VoiceChannelStatusCreate => 192,
+        .VoiceChannelStatusDelete => 193,
+        .ScheduledEventExceptionCreate => 200,
+        .ScheduledEventExceptionUpdate => 201,
+        .ScheduledEventExceptionDelete => 202,
+        .GuildProfileUpdate => 211,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AuditLogAction.from_code(x: u64) -> AuditLogAction {
+    match x {
+        1 => .GuildUpdate,
+        10 => .ChannelCreate,
+        11 => .ChannelUpdate,
+        12 => .ChannelDelete,
+        13 => .ChannelOverwriteCreate,
+        14 => .ChannelOverwriteUpdate,
+        15 => .ChannelOverwriteDelete,
+        16 => .ChannelPositionUpdate,
+        20 => .MemberKick,
+        21 => .MemberPrune,
+        22 => .MemberBanAdd,
+        23 => .MemberBanRemove,
+        24 => .MemberUpdate,
+        25 => .MemberRoleUpdate,
+        26 => .MemberMove,
+        27 => .MemberDisconnect,
+        28 => .BotAdd,
+        30 => .RoleCreate,
+        31 => .RoleUpdate,
+        32 => .RoleDelete,
+        33 => .RolePositionUpdate,
+        40 => .InviteCreate,
+        41 => .InviteUpdate,
+        42 => .InviteDelete,
+        50 => .WebhookCreate,
+        51 => .WebhookUpdate,
+        52 => .WebhookDelete,
+        60 => .EmojiCreate,
+        61 => .EmojiUpdate,
+        62 => .EmojiDelete,
+        72 => .MessageDelete,
+        73 => .MessageBulkDelete,
+        74 => .MessagePin,
+        75 => .MessageUnpin,
+        80 => .IntegrationCreate,
+        81 => .IntegrationUpdate,
+        82 => .IntegrationDelete,
+        83 => .StageInstanceCreate,
+        84 => .StageInstanceUpdate,
+        85 => .StageInstanceDelete,
+        90 => .StickerCreate,
+        91 => .StickerUpdate,
+        92 => .StickerDelete,
+        100 => .ScheduledEventCreate,
+        101 => .ScheduledEventUpdate,
+        102 => .ScheduledEventDelete,
+        110 => .ThreadCreate,
+        111 => .ThreadUpdate,
+        112 => .ThreadDelete,
+        121 => .CommandPermissionUpdate,
+        130 => .SoundCreate,
+        131 => .SoundUpdate,
+        132 => .SoundDelete,
+        140 => .AutoModerationRuleCreate,
+        141 => .AutoModerationRuleUpdate,
+        142 => .AutoModerationRuleDelete,
+        143 => .AutoModerationBlockMessage,
+        144 => .AutoModerationFlagToChannel,
+        145 => .AutoModerationTimeout,
+        146 => .AutoModerationQuarantine,
+        150 => .CreatorMonetizationRequestCreated,
+        151 => .CreatorMonetizationTermsAccepted,
+        163 => .OnboardingPromptCreate,
+        164 => .OnboardingPromptUpdate,
+        165 => .OnboardingPromptDelete,
+        166 => .OnboardingCreate,
+        167 => .OnboardingUpdate,
+        171 => .GuildHomeFeatureItem,
+        172 => .GuildHomeRemoveItem,
+        180 => .HarmfulLinksBlockedMessage,
+        190 => .HomeSettingsCreate,
+        191 => .HomeSettingsUpdate,
+        192 => .VoiceChannelStatusCreate,
+        193 => .VoiceChannelStatusDelete,
+        200 => .ScheduledEventExceptionCreate,
+        201 => .ScheduledEventExceptionUpdate,
+        202 => .ScheduledEventExceptionDelete,
+        211 => .GuildProfileUpdate,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AuditLogAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AuditLogAction.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AuditLogAction.from_code(std.Json.absent()?) }
+}
+
+/// What kind of login another service gives out.
+@derive(Eq, Show)
+pub enum AuthType {
+    Oidc,
+    EpicOnlineServicesAccessToken,
+    EpicOnlineServicesIdToken,
+    SteamSessionTicket,
+    UnityServicesIdToken,
+    DiscordBotIssuedAccessToken,
+    AppleIdToken,
+    PlaystationNetworkIdToken,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn AuthType.code(x: AuthType) -> str {
+    match x {
+        .Oidc => "OIDC",
+        .EpicOnlineServicesAccessToken => "EPIC_ONLINE_SERVICES_ACCESS_TOKEN",
+        .EpicOnlineServicesIdToken => "EPIC_ONLINE_SERVICES_ID_TOKEN",
+        .SteamSessionTicket => "STEAM_SESSION_TICKET",
+        .UnityServicesIdToken => "UNITY_SERVICES_ID_TOKEN",
+        .DiscordBotIssuedAccessToken => "DISCORD_BOT_ISSUED_ACCESS_TOKEN",
+        .AppleIdToken => "APPLE_ID_TOKEN",
+        .PlaystationNetworkIdToken => "PLAYSTATION_NETWORK_ID_TOKEN",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AuthType.from_code(x: str) -> AuthType {
+    match x {
+        "OIDC" => .Oidc,
+        "EPIC_ONLINE_SERVICES_ACCESS_TOKEN" => .EpicOnlineServicesAccessToken,
+        "EPIC_ONLINE_SERVICES_ID_TOKEN" => .EpicOnlineServicesIdToken,
+        "STEAM_SESSION_TICKET" => .SteamSessionTicket,
+        "UNITY_SERVICES_ID_TOKEN" => .UnityServicesIdToken,
+        "DISCORD_BOT_ISSUED_ACCESS_TOKEN" => .DiscordBotIssuedAccessToken,
+        "APPLE_ID_TOKEN" => .AppleIdToken,
+        "PLAYSTATION_NETWORK_ID_TOKEN" => .PlaystationNetworkIdToken,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for AuthType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AuthType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AuthType.from_code(std.Json.absent()?) }
+}
+
+/// What a rule does.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationActionType {
+    BlockMessage,
+    SendAlertMessage,
+    Timeout,
+    BlockMemberInteraction,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AutoModerationActionType.code(x: AutoModerationActionType) -> u64 {
+    match x {
+        .BlockMessage => 1,
+        .SendAlertMessage => 2,
+        .Timeout => 3,
+        .BlockMemberInteraction => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AutoModerationActionType.from_code(x: u64) -> AutoModerationActionType {
+    match x {
+        1 => .BlockMessage,
+        2 => .SendAlertMessage,
+        3 => .Timeout,
+        4 => .BlockMemberInteraction,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AutoModerationActionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AutoModerationActionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AutoModerationActionType.from_code(std.Json.absent()?) }
+}
+
+/// When a rule is checked.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationEvent {
+    /// A user submitted a message to a channel.
+    MessageSend,
+    /// A user is attempting to join the server or a member's properties were updated.
+    GuildMemberJoinOrUpdate,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AutoModerationEvent.code(x: AutoModerationEvent) -> u64 {
+    match x {
+        .MessageSend => 1,
+        .GuildMemberJoinOrUpdate => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AutoModerationEvent.from_code(x: u64) -> AutoModerationEvent {
+    match x {
+        1 => .MessageSend,
+        2 => .GuildMemberJoinOrUpdate,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AutoModerationEvent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AutoModerationEvent.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AutoModerationEvent.from_code(std.Json.absent()?) }
+}
+
+/// One of Discord's own lists of words.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationPreset {
+    /// Words and phrases that may be considered profanity.
+    Profanity,
+    /// Words and phrases that may be considered as sexual content.
+    SexualContent,
+    /// Words and phrases that may be considered slurs and hate speech.
+    Slurs,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AutoModerationPreset.code(x: AutoModerationPreset) -> u64 {
+    match x {
+        .Profanity => 1,
+        .SexualContent => 2,
+        .Slurs => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AutoModerationPreset.from_code(x: u64) -> AutoModerationPreset {
+    match x {
+        1 => .Profanity,
+        2 => .SexualContent,
+        3 => .Slurs,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AutoModerationPreset {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AutoModerationPreset.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AutoModerationPreset.from_code(std.Json.absent()?) }
+}
+
+/// What a rule reacts to.
+@derive(Copy, Eq, Show)
+pub enum AutoModerationTrigger {
+    Keyword,
+    Spam,
+    /// Words from Discord's own lists.
+    KeywordPreset,
+    MentionSpam,
+    MemberProfile,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn AutoModerationTrigger.code(x: AutoModerationTrigger) -> u64 {
+    match x {
+        .Keyword => 1,
+        .Spam => 3,
+        .KeywordPreset => 4,
+        .MentionSpam => 5,
+        .MemberProfile => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn AutoModerationTrigger.from_code(x: u64) -> AutoModerationTrigger {
+    match x {
+        1 => .Keyword,
+        3 => .Spam,
+        4 => .KeywordPreset,
+        5 => .MentionSpam,
+        6 => .MemberProfile,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for AutoModerationTrigger {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AutoModerationTrigger.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { AutoModerationTrigger.from_code(std.Json.absent()?) }
+}
+
+/// What a shared theme is based on.
+@derive(Copy, Eq, Show)
+pub enum BaseTheme {
+    /// No base theme.
+    Unset,
+    /// Dark base theme.
+    Dark,
+    /// Light base theme.
+    Light,
+    /// Darker base theme.
+    Darker,
+    /// Midnight base theme.
+    Midnight,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn BaseTheme.code(x: BaseTheme) -> u64 {
+    match x {
+        .Unset => 0,
+        .Dark => 1,
+        .Light => 2,
+        .Darker => 3,
+        .Midnight => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn BaseTheme.from_code(x: u64) -> BaseTheme {
+    match x {
+        0 => .Unset,
+        1 => .Dark,
+        2 => .Light,
+        3 => .Darker,
+        4 => .Midnight,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for BaseTheme {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BaseTheme.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { BaseTheme.from_code(std.Json.absent()?) }
+}
+
+/// What a server has unlocked with boosts.
+@derive(Copy, Eq, Show)
+pub enum BoostLevel {
+    /// Guild has not unlocked any Server Boost perks.
+    None,
+    /// Guild has unlocked Server Boost level 1 perks.
+    Tier1,
+    /// Guild has unlocked Server Boost level 2 perks.
+    Tier2,
+    /// Guild has unlocked Server Boost level 3 perks.
+    Tier3,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn BoostLevel.code(x: BoostLevel) -> u64 {
+    match x {
+        .None => 0,
+        .Tier1 => 1,
+        .Tier2 => 2,
+        .Tier3 => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn BoostLevel.from_code(x: u64) -> BoostLevel {
+    match x {
+        0 => .None,
+        1 => .Tier1,
+        2 => .Tier2,
+        3 => .Tier3,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for BoostLevel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BoostLevel.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { BoostLevel.from_code(std.Json.absent()?) }
+}
+
+/// What sort of channel it is.
+@derive(Copy, Eq, Show)
+pub enum ChannelType {
+    Dm,
+    GroupDm,
+    GuildText,
+    GuildVoice,
+    GuildCategory,
+    GuildAnnouncement,
+    AnnouncementThread,
+    PublicThread,
+    PrivateThread,
+    GuildStageVoice,
+    GuildDirectory,
+    GuildForum,
+    GuildMedia,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ChannelType.code(x: ChannelType) -> u64 {
+    match x {
+        .Dm => 1,
+        .GroupDm => 3,
+        .GuildText => 0,
+        .GuildVoice => 2,
+        .GuildCategory => 4,
+        .GuildAnnouncement => 5,
+        .AnnouncementThread => 10,
+        .PublicThread => 11,
+        .PrivateThread => 12,
+        .GuildStageVoice => 13,
+        .GuildDirectory => 14,
+        .GuildForum => 15,
+        .GuildMedia => 16,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ChannelType.from_code(x: u64) -> ChannelType {
+    match x {
+        1 => .Dm,
+        3 => .GroupDm,
+        0 => .GuildText,
+        2 => .GuildVoice,
+        4 => .GuildCategory,
+        5 => .GuildAnnouncement,
+        10 => .AnnouncementThread,
+        11 => .PublicThread,
+        12 => .PrivateThread,
+        13 => .GuildStageVoice,
+        14 => .GuildDirectory,
+        15 => .GuildForum,
+        16 => .GuildMedia,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ChannelType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ChannelType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ChannelType.from_code(std.Json.absent()?) }
+}
+
+/// Who answers when someone opens an activity.
+@derive(Copy, Eq, Show)
+pub enum CommandHandler {
+    /// The app handles the interaction using an interaction token.
+    AppHandler,
+    /// Discord handles the interaction by launching an Activity and sending a follow-up message
+    /// without coordinating with the app.
+    DiscordLaunchActivity,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn CommandHandler.code(x: CommandHandler) -> u64 {
+    match x {
+        .AppHandler => 1,
+        .DiscordLaunchActivity => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn CommandHandler.from_code(x: u64) -> CommandHandler {
+    match x {
+        1 => .AppHandler,
+        2 => .DiscordLaunchActivity,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for CommandHandler {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CommandHandler.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { CommandHandler.from_code(std.Json.absent()?) }
+}
+
+/// Whom a permission for a command is for.
+@derive(Copy, Eq, Show)
+pub enum CommandPermissionType {
+    /// This permission is for a role.
+    Role,
+    /// This permission is for a user.
+    User,
+    /// This permission is for a channel.
+    Channel,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn CommandPermissionType.code(x: CommandPermissionType) -> u64 {
+    match x {
+        .Role => 1,
+        .User => 2,
+        .Channel => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn CommandPermissionType.from_code(x: u64) -> CommandPermissionType {
+    match x {
+        1 => .Role,
+        2 => .User,
+        3 => .Channel,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for CommandPermissionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CommandPermissionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { CommandPermissionType.from_code(std.Json.absent()?) }
+}
+
+/// Where a command shows up.
+@derive(Copy, Eq, Show)
+pub enum CommandType {
+    /// A slash command.
+    ChatInput,
+    /// In the menu of a user.
+    User,
+    /// In the menu of a message.
+    Message,
+    /// Opens the app's activity. See `handler`.
+    PrimaryEntryPoint,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn CommandType.code(x: CommandType) -> u64 {
+    match x {
+        .ChatInput => 1,
+        .User => 2,
+        .Message => 3,
+        .PrimaryEntryPoint => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn CommandType.from_code(x: u64) -> CommandType {
+    match x {
+        1 => .ChatInput,
+        2 => .User,
+        3 => .Message,
+        4 => .PrimaryEntryPoint,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for CommandType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CommandType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { CommandType.from_code(std.Json.absent()?) }
+}
+
+/// A service that can be linked to an account.
+@derive(Eq, Show)
+pub enum ConnectionType {
+    Battlenet,
+    Bluesky,
+    Bungie,
+    Ebay,
+    EpicGames,
+    Facebook,
+    Github,
+    Instagram,
+    Letterboxd,
+    Mastodon,
+    LeagueOfLegends,
+    Paypal,
+    Playstation,
+    Reddit,
+    RiotGames,
+    Roblox,
+    Skype,
+    Spotify,
+    Steam,
+    Tiktok,
+    Twitch,
+    Twitter,
+    Xbox,
+    Youtube,
+    Domain,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn ConnectionType.code(x: ConnectionType) -> str {
+    match x {
+        .Battlenet => "battlenet",
+        .Bluesky => "bluesky",
+        .Bungie => "bungie",
+        .Ebay => "ebay",
+        .EpicGames => "epicgames",
+        .Facebook => "facebook",
+        .Github => "github",
+        .Instagram => "instagram",
+        .Letterboxd => "letterboxd",
+        .Mastodon => "mastodon",
+        .LeagueOfLegends => "leagueoflegends",
+        .Paypal => "paypal",
+        .Playstation => "playstation",
+        .Reddit => "reddit",
+        .RiotGames => "riotgames",
+        .Roblox => "roblox",
+        .Skype => "skype",
+        .Spotify => "spotify",
+        .Steam => "steam",
+        .Tiktok => "tiktok",
+        .Twitch => "twitch",
+        .Twitter => "twitter",
+        .Xbox => "xbox",
+        .Youtube => "youtube",
+        .Domain => "domain",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ConnectionType.from_code(x: str) -> ConnectionType {
+    match x {
+        "battlenet" => .Battlenet,
+        "bluesky" => .Bluesky,
+        "bungie" => .Bungie,
+        "ebay" => .Ebay,
+        "epicgames" => .EpicGames,
+        "facebook" => .Facebook,
+        "github" => .Github,
+        "instagram" => .Instagram,
+        "letterboxd" => .Letterboxd,
+        "mastodon" => .Mastodon,
+        "leagueoflegends" => .LeagueOfLegends,
+        "paypal" => .Paypal,
+        "playstation" => .Playstation,
+        "reddit" => .Reddit,
+        "riotgames" => .RiotGames,
+        "roblox" => .Roblox,
+        "skype" => .Skype,
+        "spotify" => .Spotify,
+        "steam" => .Steam,
+        "tiktok" => .Tiktok,
+        "twitch" => .Twitch,
+        "twitter" => .Twitter,
+        "xbox" => .Xbox,
+        "youtube" => .Youtube,
+        "domain" => .Domain,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for ConnectionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ConnectionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ConnectionType.from_code(std.Json.absent()?) }
+}
+
+/// Who sees a linked account.
+@derive(Copy, Eq, Show)
+pub enum ConnectionVisibility {
+    None,
+    Everyone,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ConnectionVisibility.code(x: ConnectionVisibility) -> u64 {
+    match x {
+        .None => 0,
+        .Everyone => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ConnectionVisibility.from_code(x: u64) -> ConnectionVisibility {
+    match x {
+        0 => .None,
+        1 => .Everyone,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ConnectionVisibility {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ConnectionVisibility.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ConnectionVisibility.from_code(std.Json.absent()?) }
+}
+
+/// Whose pictures Discord scans in a server.
+@derive(Copy, Eq, Show)
+pub enum ContentFilter {
+    /// Media content will not be scanned.
+    Disabled,
+    /// Media content sent by members without roles will be scanned.
+    MembersWithoutRoles,
+    /// Media content sent by all members will be scanned.
+    AllMembers,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ContentFilter.code(x: ContentFilter) -> u64 {
+    match x {
+        .Disabled => 0,
+        .MembersWithoutRoles => 1,
+        .AllMembers => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ContentFilter.from_code(x: u64) -> ContentFilter {
+    match x {
+        0 => .Disabled,
+        1 => .MembersWithoutRoles,
+        2 => .AllMembers,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ContentFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ContentFilter.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ContentFilter.from_code(std.Json.absent()?) }
+}
+
+/// What is picked from the start in a menu.
+@derive(Eq, Show)
+pub enum DefaultValueType {
+    User,
+    Role,
+    Channel,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn DefaultValueType.code(x: DefaultValueType) -> str {
+    match x {
+        .User => "user",
+        .Role => "role",
+        .Channel => "channel",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn DefaultValueType.from_code(x: str) -> DefaultValueType {
+    match x {
+        "user" => .User,
+        "role" => .Role,
+        "channel" => .Channel,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for DefaultValueType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { DefaultValueType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { DefaultValueType.from_code(std.Json.absent()?) }
+}
+
+/// How someone got an entitlement.
+@derive(Copy, Eq, Show)
+pub enum EntitlementType {
+    ApplicationSubscription,
+    QuestReward,
+    Purchase,
+    PremiumSubscription,
+    DeveloperGift,
+    TestModePurchase,
+    FreePurchase,
+    UserGift,
+    PremiumPurchase,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn EntitlementType.code(x: EntitlementType) -> u64 {
+    match x {
+        .ApplicationSubscription => 8,
+        .QuestReward => 10,
+        .Purchase => 1,
+        .PremiumSubscription => 2,
+        .DeveloperGift => 3,
+        .TestModePurchase => 4,
+        .FreePurchase => 5,
+        .UserGift => 6,
+        .PremiumPurchase => 7,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn EntitlementType.from_code(x: u64) -> EntitlementType {
+    match x {
+        8 => .ApplicationSubscription,
+        10 => .QuestReward,
+        1 => .Purchase,
+        2 => .PremiumSubscription,
+        3 => .DeveloperGift,
+        4 => .TestModePurchase,
+        5 => .FreePurchase,
+        6 => .UserGift,
+        7 => .PremiumPurchase,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for EntitlementType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { EntitlementType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { EntitlementType.from_code(std.Json.absent()?) }
+}
+
+/// Whether Discord sends events to an address of the app.
+@derive(Copy, Eq, Show)
+pub enum EventWebhooksStatus {
+    /// Webhook events are disabled by developer.
+    Disabled,
+    /// Webhook events are enabled by developer.
+    Enabled,
+    /// Webhook events are disabled by Discord, usually due to inactivity.
+    DisabledByDiscord,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn EventWebhooksStatus.code(x: EventWebhooksStatus) -> u64 {
+    match x {
+        .Disabled => 1,
+        .Enabled => 2,
+        .DisabledByDiscord => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn EventWebhooksStatus.from_code(x: u64) -> EventWebhooksStatus {
+    match x {
+        1 => .Disabled,
+        2 => .Enabled,
+        3 => .DisabledByDiscord,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for EventWebhooksStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { EventWebhooksStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { EventWebhooksStatus.from_code(std.Json.absent()?) }
+}
+
+/// What happens to members who stop subscribing.
+@derive(Copy, Eq, Show)
+pub enum ExpireBehavior {
+    /// Remove role.
+    RemoveRole,
+    /// Kick.
+    Kick,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ExpireBehavior.code(x: ExpireBehavior) -> u64 {
+    match x {
+        .RemoveRole => 0,
+        .Kick => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ExpireBehavior.from_code(x: u64) -> ExpireBehavior {
+    match x {
+        0 => .RemoveRole,
+        1 => .Kick,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ExpireBehavior {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ExpireBehavior.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ExpireBehavior.from_code(std.Json.absent()?) }
+}
+
+/// How many days they have before that.
+@derive(Copy, Eq, Show)
+pub enum ExpireGracePeriod {
+    /// 1 day.
+    OneDay,
+    /// 3 days.
+    ThreeDays,
+    /// 7 days.
+    SevenDays,
+    /// 14 days.
+    FourteenDays,
+    /// 30 days.
+    ThirtyDays,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ExpireGracePeriod.code(x: ExpireGracePeriod) -> u64 {
+    match x {
+        .OneDay => 1,
+        .ThreeDays => 3,
+        .SevenDays => 7,
+        .FourteenDays => 14,
+        .ThirtyDays => 30,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ExpireGracePeriod.from_code(x: u64) -> ExpireGracePeriod {
+    match x {
+        1 => .OneDay,
+        3 => .ThreeDays,
+        7 => .SevenDays,
+        14 => .FourteenDays,
+        30 => .ThirtyDays,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ExpireGracePeriod {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ExpireGracePeriod.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ExpireGracePeriod.from_code(std.Json.absent()?) }
+}
+
+/// What kind of question it is.
+@derive(Eq, Show)
+pub enum FormFieldType {
+    /// Field requiring applicant to acknowledge list of terms.
+    Terms,
+    /// Short text input field.
+    TextInput,
+    /// Long-form text input field.
+    Paragraph,
+    /// Field where applicant selects one of many options.
+    MultipleChoice,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn FormFieldType.code(x: FormFieldType) -> str {
+    match x {
+        .Terms => "TERMS",
+        .TextInput => "TEXT_INPUT",
+        .Paragraph => "PARAGRAPH",
+        .MultipleChoice => "MULTIPLE_CHOICE",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn FormFieldType.from_code(x: str) -> FormFieldType {
+    match x {
+        "TERMS" => .Terms,
+        "TEXT_INPUT" => .TextInput,
+        "PARAGRAPH" => .Paragraph,
+        "MULTIPLE_CHOICE" => .MultipleChoice,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for FormFieldType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FormFieldType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { FormFieldType.from_code(std.Json.absent()?) }
+}
+
+/// How a forum shows its posts.
+@derive(Copy, Eq, Show)
+pub enum ForumLayout {
+    /// No default has been set for forum channel.
+    Default,
+    /// Display posts as a list.
+    List,
+    /// Display posts as a collection of tiles.
+    Grid,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ForumLayout.code(x: ForumLayout) -> u64 {
+    match x {
+        .Default => 0,
+        .List => 1,
+        .Grid => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ForumLayout.from_code(x: u64) -> ForumLayout {
+    match x {
+        0 => .Default,
+        1 => .List,
+        2 => .Grid,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ForumLayout {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ForumLayout.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ForumLayout.from_code(std.Json.absent()?) }
+}
+
+/// In which order a forum shows its posts.
+@derive(Copy, Eq, Show)
+pub enum ForumSort {
+    /// Sort forum posts by activity.
+    LatestActivity,
+    /// Sort forum posts by creation time (from most recent to oldest).
+    CreationDate,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ForumSort.code(x: ForumSort) -> u64 {
+    match x {
+        .LatestActivity => 0,
+        .CreationDate => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ForumSort.from_code(x: u64) -> ForumSort {
+    match x {
+        0 => .LatestActivity,
+        1 => .CreationDate,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ForumSort {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ForumSort.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ForumSort.from_code(std.Json.absent()?) }
+}
+
+/// How often an event repeats.
+@derive(Copy, Eq, Show)
+pub enum Frequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn Frequency.code(x: Frequency) -> u64 {
+    match x {
+        .Daily => 3,
+        .Weekly => 2,
+        .Monthly => 1,
+        .Yearly => 0,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn Frequency.from_code(x: u64) -> Frequency {
+    match x {
+        3 => .Daily,
+        2 => .Weekly,
+        1 => .Monthly,
+        0 => .Yearly,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for Frequency {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { Frequency.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { Frequency.from_code(std.Json.absent()?) }
+}
+
+/// How far the delivery of a purchase is.
+@derive(Copy, Eq, Show)
+pub enum FulfillmentStatus {
+    Unknown,
+    FulfillmentNotNeeded,
+    FulfillmentNeeded,
+    Fulfilled,
+    FulfillmentFailed,
+    UnfulfillmentNeeded,
+    Unfulfilled,
+    UnfulfillmentFailed,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn FulfillmentStatus.code(x: FulfillmentStatus) -> u64 {
+    match x {
+        .Unknown => 0,
+        .FulfillmentNotNeeded => 1,
+        .FulfillmentNeeded => 2,
+        .Fulfilled => 3,
+        .FulfillmentFailed => 4,
+        .UnfulfillmentNeeded => 5,
+        .Unfulfilled => 6,
+        .UnfulfillmentFailed => 7,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn FulfillmentStatus.from_code(x: u64) -> FulfillmentStatus {
+    match x {
+        0 => .Unknown,
+        1 => .FulfillmentNotNeeded,
+        2 => .FulfillmentNeeded,
+        3 => .Fulfilled,
+        4 => .FulfillmentFailed,
+        5 => .UnfulfillmentNeeded,
+        6 => .Unfulfilled,
+        7 => .UnfulfillmentFailed,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for FulfillmentStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FulfillmentStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { FulfillmentStatus.from_code(std.Json.absent()?) }
+}
+
+/// For whom an app is installed.
+@derive(Copy, Eq, Show)
+pub enum InstallType {
+    /// For Guild install.
+    GuildInstall,
+    /// For User install.
+    UserInstall,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn InstallType.code(x: InstallType) -> u64 {
+    match x {
+        .GuildInstall => 0,
+        .UserInstall => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn InstallType.from_code(x: u64) -> InstallType {
+    match x {
+        0 => .GuildInstall,
+        1 => .UserInstall,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for InstallType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InstallType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { InstallType.from_code(std.Json.absent()?) }
+}
+
+/// What an integration connects.
+@derive(Eq, Show)
+pub enum IntegrationType {
+    Discord,
+    Twitch,
+    Youtube,
+    GuildSubscription,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn IntegrationType.code(x: IntegrationType) -> str {
+    match x {
+        .Discord => "discord",
+        .Twitch => "twitch",
+        .Youtube => "youtube",
+        .GuildSubscription => "guild_subscription",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn IntegrationType.from_code(x: str) -> IntegrationType {
+    match x {
+        "discord" => .Discord,
+        "twitch" => .Twitch,
+        "youtube" => .Youtube,
+        "guild_subscription" => .GuildSubscription,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for IntegrationType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { IntegrationType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { IntegrationType.from_code(std.Json.absent()?) }
+}
+
+/// Where a command can be used.
+@derive(Copy, Eq, Show)
+pub enum InteractionContextType {
+    /// This command can be used within a Guild.
+    Guild,
+    /// This command can be used within a DM with this application's bot.
+    BotDm,
+    /// This command can be used within DMs and Group DMs with users.
+    PrivateChannel,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn InteractionContextType.code(x: InteractionContextType) -> u64 {
+    match x {
+        .Guild => 0,
+        .BotDm => 1,
+        .PrivateChannel => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn InteractionContextType.from_code(x: u64) -> InteractionContextType {
+    match x {
+        0 => .Guild,
+        1 => .BotDm,
+        2 => .PrivateChannel,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for InteractionContextType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InteractionContextType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { InteractionContextType.from_code(std.Json.absent()?) }
+}
+
+/// What someone did.
+@derive(Copy, Eq, Show)
+pub enum InteractionType {
+    /// Sent by Discord to validate your application's interaction handler.
+    Ping,
+    /// Sent when a user uses an application command.
+    ApplicationCommand,
+    /// Sent when a user interacts with a message component previously sent by your application.
+    MessageComponent,
+    /// Sent when a user is filling in an autocomplete option in a chat command.
+    ApplicationCommandAutocomplete,
+    /// Sent when a user submits a modal previously sent by your application.
+    ModalSubmit,
+    /// Sent when Discord is checking if a user can purchase a Social Layer SKU.
+    SocialLayerSkuPurchaseEligibility,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn InteractionType.code(x: InteractionType) -> u64 {
+    match x {
+        .Ping => 1,
+        .ApplicationCommand => 2,
+        .MessageComponent => 3,
+        .ApplicationCommandAutocomplete => 4,
+        .ModalSubmit => 5,
+        .SocialLayerSkuPurchaseEligibility => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn InteractionType.from_code(x: u64) -> InteractionType {
+    match x {
+        1 => .Ping,
+        2 => .ApplicationCommand,
+        3 => .MessageComponent,
+        4 => .ApplicationCommandAutocomplete,
+        5 => .ModalSubmit,
+        6 => .SocialLayerSkuPurchaseEligibility,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for InteractionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InteractionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { InteractionType.from_code(std.Json.absent()?) }
+}
+
+/// What an invite to a voice channel opens.
+@derive(Copy, Eq, Show)
+pub enum InviteTargetType {
+    Stream,
+    EmbeddedApplication,
+    RoleSubscriptionsPurchase,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn InviteTargetType.code(x: InviteTargetType) -> u64 {
+    match x {
+        .Stream => 1,
+        .EmbeddedApplication => 2,
+        .RoleSubscriptionsPurchase => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn InviteTargetType.from_code(x: u64) -> InviteTargetType {
+    match x {
+        1 => .Stream,
+        2 => .EmbeddedApplication,
+        3 => .RoleSubscriptionsPurchase,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for InviteTargetType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InviteTargetType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { InviteTargetType.from_code(std.Json.absent()?) }
+}
+
+/// What an invite is for.
+@derive(Copy, Eq, Show)
+pub enum InviteType {
+    Guild,
+    GroupDm,
+    Friend,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn InviteType.code(x: InviteType) -> u64 {
+    match x {
+        .Guild => 0,
+        .GroupDm => 1,
+        .Friend => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn InviteType.from_code(x: u64) -> InviteType {
+    match x {
+        0 => .Guild,
+        1 => .GroupDm,
+        2 => .Friend,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for InviteType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InviteType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { InviteType.from_code(std.Json.absent()?) }
+}
+
+/// How far a request to join is.
+@derive(Eq, Show)
+pub enum JoinRequestStatus {
+    /// Applicant started but not yet submitted join request.
+    Started,
+    /// Applicant submitted join request that is awaiting review.
+    Submitted,
+    /// Join request rejected.
+    Rejected,
+    /// Join request approved.
+    Approved,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn JoinRequestStatus.code(x: JoinRequestStatus) -> str {
+    match x {
+        .Started => "STARTED",
+        .Submitted => "SUBMITTED",
+        .Rejected => "REJECTED",
+        .Approved => "APPROVED",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn JoinRequestStatus.from_code(x: str) -> JoinRequestStatus {
+    match x {
+        "STARTED" => .Started,
+        "SUBMITTED" => .Submitted,
+        "REJECTED" => .Rejected,
+        "APPROVED" => .Approved,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for JoinRequestStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { JoinRequestStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { JoinRequestStatus.from_code(std.Json.absent()?) }
+}
+
+/// What an invitation to a game offers.
+@derive(Copy, Eq, Show)
+pub enum MessageActivityType {
+    Join,
+    Spectate,
+    Listen,
+    JoinRequest,
+    StreamRequest,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn MessageActivityType.code(x: MessageActivityType) -> u64 {
+    match x {
+        .Join => 1,
+        .Spectate => 2,
+        .Listen => 3,
+        .JoinRequest => 5,
+        .StreamRequest => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn MessageActivityType.from_code(x: u64) -> MessageActivityType {
+    match x {
+        1 => .Join,
+        2 => .Spectate,
+        3 => .Listen,
+        5 => .JoinRequest,
+        6 => .StreamRequest,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for MessageActivityType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MessageActivityType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { MessageActivityType.from_code(std.Json.absent()?) }
+}
+
+/// Whether a message replies to another one or forwards it.
+@derive(Copy, Eq, Show)
+pub enum MessageReferenceType {
+    /// Reference to a message.
+    Default,
+    Forward,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn MessageReferenceType.code(x: MessageReferenceType) -> u64 {
+    match x {
+        .Default => 0,
+        .Forward => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn MessageReferenceType.from_code(x: u64) -> MessageReferenceType {
+    match x {
+        0 => .Default,
+        1 => .Forward,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for MessageReferenceType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MessageReferenceType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { MessageReferenceType.from_code(std.Json.absent()?) }
+}
+
+/// Why a message is there. Most are `Default` or `Reply`.
+@derive(Copy, Eq, Show)
+pub enum MessageType {
+    Default,
+    RecipientAdd,
+    RecipientRemove,
+    Call,
+    ChannelNameChange,
+    ChannelIconChange,
+    ChannelPinnedMessage,
+    UserJoin,
+    GuildBoost,
+    GuildBoostTier1,
+    GuildBoostTier2,
+    GuildBoostTier3,
+    ChannelFollowAdd,
+    GuildDiscoveryDisqualified,
+    GuildDiscoveryRequalified,
+    GuildDiscoveryGracePeriodInitialWarning,
+    GuildDiscoveryGracePeriodFinalWarning,
+    ThreadCreated,
+    Reply,
+    ChatInputCommand,
+    ThreadStarterMessage,
+    GuildInviteReminder,
+    ContextMenuCommand,
+    AutoModerationAction,
+    RoleSubscriptionPurchase,
+    InteractionPremiumUpsell,
+    StageStart,
+    StageEnd,
+    StageSpeaker,
+    StageTopic,
+    GuildApplicationPremiumSubscription,
+    GuildIncidentAlertModeEnabled,
+    GuildIncidentAlertModeDisabled,
+    GuildIncidentReportRaid,
+    GuildIncidentReportFalseAlarm,
+    PollResult,
+    HdStreamingUpgraded,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn MessageType.code(x: MessageType) -> u64 {
+    match x {
+        .Default => 0,
+        .RecipientAdd => 1,
+        .RecipientRemove => 2,
+        .Call => 3,
+        .ChannelNameChange => 4,
+        .ChannelIconChange => 5,
+        .ChannelPinnedMessage => 6,
+        .UserJoin => 7,
+        .GuildBoost => 8,
+        .GuildBoostTier1 => 9,
+        .GuildBoostTier2 => 10,
+        .GuildBoostTier3 => 11,
+        .ChannelFollowAdd => 12,
+        .GuildDiscoveryDisqualified => 14,
+        .GuildDiscoveryRequalified => 15,
+        .GuildDiscoveryGracePeriodInitialWarning => 16,
+        .GuildDiscoveryGracePeriodFinalWarning => 17,
+        .ThreadCreated => 18,
+        .Reply => 19,
+        .ChatInputCommand => 20,
+        .ThreadStarterMessage => 21,
+        .GuildInviteReminder => 22,
+        .ContextMenuCommand => 23,
+        .AutoModerationAction => 24,
+        .RoleSubscriptionPurchase => 25,
+        .InteractionPremiumUpsell => 26,
+        .StageStart => 27,
+        .StageEnd => 28,
+        .StageSpeaker => 29,
+        .StageTopic => 31,
+        .GuildApplicationPremiumSubscription => 32,
+        .GuildIncidentAlertModeEnabled => 36,
+        .GuildIncidentAlertModeDisabled => 37,
+        .GuildIncidentReportRaid => 38,
+        .GuildIncidentReportFalseAlarm => 39,
+        .PollResult => 46,
+        .HdStreamingUpgraded => 55,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn MessageType.from_code(x: u64) -> MessageType {
+    match x {
+        0 => .Default,
+        1 => .RecipientAdd,
+        2 => .RecipientRemove,
+        3 => .Call,
+        4 => .ChannelNameChange,
+        5 => .ChannelIconChange,
+        6 => .ChannelPinnedMessage,
+        7 => .UserJoin,
+        8 => .GuildBoost,
+        9 => .GuildBoostTier1,
+        10 => .GuildBoostTier2,
+        11 => .GuildBoostTier3,
+        12 => .ChannelFollowAdd,
+        14 => .GuildDiscoveryDisqualified,
+        15 => .GuildDiscoveryRequalified,
+        16 => .GuildDiscoveryGracePeriodInitialWarning,
+        17 => .GuildDiscoveryGracePeriodFinalWarning,
+        18 => .ThreadCreated,
+        19 => .Reply,
+        20 => .ChatInputCommand,
+        21 => .ThreadStarterMessage,
+        22 => .GuildInviteReminder,
+        23 => .ContextMenuCommand,
+        24 => .AutoModerationAction,
+        25 => .RoleSubscriptionPurchase,
+        26 => .InteractionPremiumUpsell,
+        27 => .StageStart,
+        28 => .StageEnd,
+        29 => .StageSpeaker,
+        31 => .StageTopic,
+        32 => .GuildApplicationPremiumSubscription,
+        36 => .GuildIncidentAlertModeEnabled,
+        37 => .GuildIncidentAlertModeDisabled,
+        38 => .GuildIncidentReportRaid,
+        39 => .GuildIncidentReportFalseAlarm,
+        46 => .PollResult,
+        55 => .HdStreamingUpgraded,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for MessageType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MessageType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { MessageType.from_code(std.Json.absent()?) }
+}
+
+/// How a linked role compares a value.
+@derive(Copy, Eq, Show)
+pub enum MetadataItemType {
+    /// The metadata value (integer) is less than or equal to the guild's configured value
+    /// (integer).
+    IntegerLessThanEqual,
+    /// The metadata value (integer) is greater than or equal to the guild's configured value
+    /// (integer).
+    IntegerGreaterThanEqual,
+    /// The metadata value (integer) is equal to the guild's configured value (integer).
+    IntegerEqual,
+    /// The metadata value (integer) is not equal to the guild's configured value (integer).
+    IntegerNotEqual,
+    /// The metadata value (ISO8601 string) is less than or equal to the guild's configured value
+    /// (integer; days before current date).
+    DatetimeLessThanEqual,
+    /// The metadata value (ISO8601 string) is greater than or equal to the guild's configured value
+    /// (integer; days before current date).
+    DatetimeGreaterThanEqual,
+    /// The metadata value (integer) is equal to the guild's configured value (integer; 1).
+    BooleanEqual,
+    /// The metadata value (integer) is not equal to the guild's configured value (integer; 1).
+    BooleanNotEqual,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn MetadataItemType.code(x: MetadataItemType) -> u64 {
+    match x {
+        .IntegerLessThanEqual => 1,
+        .IntegerGreaterThanEqual => 2,
+        .IntegerEqual => 3,
+        .IntegerNotEqual => 4,
+        .DatetimeLessThanEqual => 5,
+        .DatetimeGreaterThanEqual => 6,
+        .BooleanEqual => 7,
+        .BooleanNotEqual => 8,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn MetadataItemType.from_code(x: u64) -> MetadataItemType {
+    match x {
+        1 => .IntegerLessThanEqual,
+        2 => .IntegerGreaterThanEqual,
+        3 => .IntegerEqual,
+        4 => .IntegerNotEqual,
+        5 => .DatetimeLessThanEqual,
+        6 => .DatetimeGreaterThanEqual,
+        7 => .BooleanEqual,
+        8 => .BooleanNotEqual,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for MetadataItemType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MetadataItemType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { MetadataItemType.from_code(std.Json.absent()?) }
+}
+
+/// Whether moderators need two-factor authentication.
+@derive(Copy, Eq, Show)
+pub enum MfaLevel {
+    /// Guild has no MFA/2FA requirement for moderation actions.
+    None,
+    /// Guild has a 2FA requirement for moderation actions.
+    Elevated,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn MfaLevel.code(x: MfaLevel) -> u64 {
+    match x {
+        .None => 0,
+        .Elevated => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn MfaLevel.from_code(x: u64) -> MfaLevel {
+    match x {
+        0 => .None,
+        1 => .Elevated,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for MfaLevel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MfaLevel.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { MfaLevel.from_code(std.Json.absent()?) }
+}
+
+/// A month of the year.
+@derive(Copy, Eq, Show)
+pub enum Month {
+    January,
+    February,
+    March,
+    April,
+    May,
+    June,
+    July,
+    August,
+    September,
+    October,
+    November,
+    December,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn Month.code(x: Month) -> u64 {
+    match x {
+        .January => 1,
+        .February => 2,
+        .March => 3,
+        .April => 4,
+        .May => 5,
+        .June => 6,
+        .July => 7,
+        .August => 8,
+        .September => 9,
+        .October => 10,
+        .November => 11,
+        .December => 12,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn Month.from_code(x: u64) -> Month {
+    match x {
+        1 => .January,
+        2 => .February,
+        3 => .March,
+        4 => .April,
+        5 => .May,
+        6 => .June,
+        7 => .July,
+        8 => .August,
+        9 => .September,
+        10 => .October,
+        11 => .November,
+        12 => .December,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for Month {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { Month.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { Month.from_code(std.Json.absent()?) }
+}
+
+/// The color behind a nameplate.
+@derive(Eq, Show)
+pub enum NameplatePalette {
+    /// Crimson color palette.
+    Crimson,
+    /// Berry color palette.
+    Berry,
+    /// Sky color palette.
+    Sky,
+    /// Teal color palette.
+    Teal,
+    /// Forest color palette.
+    Forest,
+    /// Bubble gum color palette.
+    BubbleGum,
+    /// Violet color palette.
+    Violet,
+    /// Cobalt color palette.
+    Cobalt,
+    /// Clover color palette.
+    Clover,
+    /// Lemon color palette.
+    Lemon,
+    /// White color palette.
+    White,
+    /// Black color palette.
+    Black,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn NameplatePalette.code(x: NameplatePalette) -> str {
+    match x {
+        .Crimson => "crimson",
+        .Berry => "berry",
+        .Sky => "sky",
+        .Teal => "teal",
+        .Forest => "forest",
+        .BubbleGum => "bubble_gum",
+        .Violet => "violet",
+        .Cobalt => "cobalt",
+        .Clover => "clover",
+        .Lemon => "lemon",
+        .White => "white",
+        .Black => "black",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn NameplatePalette.from_code(x: str) -> NameplatePalette {
+    match x {
+        "crimson" => .Crimson,
+        "berry" => .Berry,
+        "sky" => .Sky,
+        "teal" => .Teal,
+        "forest" => .Forest,
+        "bubble_gum" => .BubbleGum,
+        "violet" => .Violet,
+        "cobalt" => .Cobalt,
+        "clover" => .Clover,
+        "lemon" => .Lemon,
+        "white" => .White,
+        "black" => .Black,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for NameplatePalette {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NameplatePalette.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { NameplatePalette.from_code(std.Json.absent()?) }
+}
+
+/// What a new member should do.
+@derive(Copy, Eq, Show)
+pub enum NewMemberActionType {
+    View,
+    Talk,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn NewMemberActionType.code(x: NewMemberActionType) -> u64 {
+    match x {
+        .View => 0,
+        .Talk => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn NewMemberActionType.from_code(x: u64) -> NewMemberActionType {
+    match x {
+        0 => .View,
+        1 => .Talk,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for NewMemberActionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NewMemberActionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { NewMemberActionType.from_code(std.Json.absent()?) }
+}
+
+/// A user's Nitro subscription.
+@derive(Copy, Eq, Show)
+pub enum NitroType {
+    /// None.
+    None,
+    /// Nitro Classic.
+    Tier1,
+    /// Nitro Standard.
+    Tier2,
+    /// Nitro Basic.
+    Tier0,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn NitroType.code(x: NitroType) -> u64 {
+    match x {
+        .None => 0,
+        .Tier1 => 1,
+        .Tier2 => 2,
+        .Tier0 => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn NitroType.from_code(x: u64) -> NitroType {
+    match x {
+        0 => .None,
+        1 => .Tier1,
+        2 => .Tier2,
+        3 => .Tier0,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for NitroType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NitroType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { NitroType.from_code(std.Json.absent()?) }
+}
+
+/// What members are notified about, unless they change it.
+@derive(Copy, Eq, Show)
+pub enum NotificationLevel {
+    /// Members will receive notifications for all messages by default.
+    AllMessages,
+    /// Members will receive notifications only for messages that @mention them by default.
+    OnlyMentions,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn NotificationLevel.code(x: NotificationLevel) -> u64 {
+    match x {
+        .AllMessages => 0,
+        .OnlyMentions => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn NotificationLevel.from_code(x: u64) -> NotificationLevel {
+    match x {
+        0 => .AllMessages,
+        1 => .OnlyMentions,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for NotificationLevel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NotificationLevel.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { NotificationLevel.from_code(std.Json.absent()?) }
+}
+
+/// What Discord thinks of a server's content.
+@derive(Copy, Eq, Show)
+pub enum NsfwLevel {
+    Default,
+    Explicit,
+    Safe,
+    AgeRestricted,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn NsfwLevel.code(x: NsfwLevel) -> u64 {
+    match x {
+        .Default => 0,
+        .Explicit => 1,
+        .Safe => 2,
+        .AgeRestricted => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn NsfwLevel.from_code(x: u64) -> NsfwLevel {
+    match x {
+        0 => .Default,
+        1 => .Explicit,
+        2 => .Safe,
+        3 => .AgeRestricted,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for NsfwLevel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NsfwLevel.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { NsfwLevel.from_code(std.Json.absent()?) }
+}
+
+/// What an app may do for a user.
+@derive(Eq, Show)
+pub enum OAuth2Scope {
+    /// Allows /users/@me without email.
+    Identify,
+    /// Enables /users/@me to return an email.
+    Email,
+    /// Allows /users/@me/connections to return linked third-party accounts.
+    Connections,
+    /// Allows /users/@me/guilds to return basic information about all of a user's guilds.
+    Guilds,
+    /// Allows /guilds/{guild.id}/members/{user.id} to be used for joining users to a guild.
+    GuildsJoin,
+    /// Allows /users/@me/guilds/{guild.id}/member to return a user's member information in a guild.
+    GuildsMembersRead,
+    /// Allows your app to join users to a group dm.
+    GdmJoin,
+    /// For oauth2 bots, this puts the bot in the user's selected guild by default.
+    Bot,
+    /// For local rpc server access, this allows you to control a user's local Discord client -
+    /// requires Discord approval.
+    Rpc,
+    /// For local rpc server access, this allows you to receive notifications pushed out to the user
+    /// - requires Discord approval.
+    RpcNotificationsRead,
+    /// For local rpc server access, this allows you to read a user's voice settings and listen for
+    /// voice events - requires Discord approval.
+    RpcVoiceRead,
+    /// For local rpc server access, this allows you to update a user's voice settings - requires
+    /// Discord approval.
+    RpcVoiceWrite,
+    /// For local rpc server access, this allows you to read a user's video status - requires
+    /// Discord approval.
+    RpcVideoRead,
+    /// For local rpc server access, this allows you to update a user's video settings - requires
+    /// Discord approval.
+    RpcVideoWrite,
+    /// For local rpc server access, this allows you to read a user's screenshare status- requires
+    /// Discord approval.
+    RpcScreenshareRead,
+    /// For local rpc server access, this allows you to update a user's screenshare settings-
+    /// requires Discord approval.
+    RpcScreenshareWrite,
+    /// For local rpc server access, this allows you to update a user's activity - requires Discord
+    /// approval.
+    RpcActivitiesWrite,
+    /// This generates a webhook that is returned in the oauth token response for authorization code
+    /// grants.
+    WebhookIncoming,
+    /// For local rpc server api access, this allows you to read messages from all client channels
+    /// (otherwise restricted to channels/guilds your app creates).
+    MessagesRead,
+    /// Allows your app to upload/update builds for a user's applications - requires Discord
+    /// approval.
+    ApplicationsBuildsUpload,
+    /// Allows your app to read build data for a user's applications.
+    ApplicationsBuildsRead,
+    /// Allows your app to use commands in a guild.
+    ApplicationsCommands,
+    /// Allows your app to update permissions for its commands in a guild a user has permissions to.
+    ApplicationsCommandsPermissionsUpdate,
+    /// Allows your app to update its commands using a Bearer token - client credentials grant only.
+    ApplicationsCommandsUpdate,
+    /// Allows your app to read and update store data (SKUs, store listings, achievements, etc.) for
+    /// a user's applications.
+    ApplicationsStoreUpdate,
+    /// Allows your app to read entitlements for a user's applications.
+    ApplicationsEntitlements,
+    /// Allows your app to fetch data from a user's "Now Playing/Recently Played" list - requires
+    /// Discord approval.
+    ActivitiesRead,
+    /// Allows your app to update a user's activity - requires Discord approval (NOT REQUIRED FOR
+    /// GAMESDK ACTIVITY MANAGER).
+    ActivitiesWrite,
+    /// Allows your app to send activity invites - requires Discord approval (NOT REQUIRED FOR
+    /// GAMESDK ACTIVITY MANAGER).
+    ActivitiesInvitesWrite,
+    /// Allows your app to know a user's friends and implicit relationships - requires Discord
+    /// approval.
+    RelationshipsRead,
+    /// Allows your app to connect to voice on user's behalf and see all the voice members -
+    /// requires Discord approval.
+    Voice,
+    /// Allows your app to see information about the user's DMs and group DMs - requires Discord
+    /// approval.
+    DmChannelsRead,
+    /// Allows your app to update a user's connection and metadata for the app.
+    RoleConnectionsWrite,
+    /// For OpenID Connect, this allows your app to receive user id and basic profile information.
+    Openid,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn OAuth2Scope.code(x: OAuth2Scope) -> str {
+    match x {
+        .Identify => "identify",
+        .Email => "email",
+        .Connections => "connections",
+        .Guilds => "guilds",
+        .GuildsJoin => "guilds.join",
+        .GuildsMembersRead => "guilds.members.read",
+        .GdmJoin => "gdm.join",
+        .Bot => "bot",
+        .Rpc => "rpc",
+        .RpcNotificationsRead => "rpc.notifications.read",
+        .RpcVoiceRead => "rpc.voice.read",
+        .RpcVoiceWrite => "rpc.voice.write",
+        .RpcVideoRead => "rpc.video.read",
+        .RpcVideoWrite => "rpc.video.write",
+        .RpcScreenshareRead => "rpc.screenshare.read",
+        .RpcScreenshareWrite => "rpc.screenshare.write",
+        .RpcActivitiesWrite => "rpc.activities.write",
+        .WebhookIncoming => "webhook.incoming",
+        .MessagesRead => "messages.read",
+        .ApplicationsBuildsUpload => "applications.builds.upload",
+        .ApplicationsBuildsRead => "applications.builds.read",
+        .ApplicationsCommands => "applications.commands",
+        .ApplicationsCommandsPermissionsUpdate => "applications.commands.permissions.update",
+        .ApplicationsCommandsUpdate => "applications.commands.update",
+        .ApplicationsStoreUpdate => "applications.store.update",
+        .ApplicationsEntitlements => "applications.entitlements",
+        .ActivitiesRead => "activities.read",
+        .ActivitiesWrite => "activities.write",
+        .ActivitiesInvitesWrite => "activities.invites.write",
+        .RelationshipsRead => "relationships.read",
+        .Voice => "voice",
+        .DmChannelsRead => "dm_channels.read",
+        .RoleConnectionsWrite => "role_connections.write",
+        .Openid => "openid",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn OAuth2Scope.from_code(x: str) -> OAuth2Scope {
+    match x {
+        "identify" => .Identify,
+        "email" => .Email,
+        "connections" => .Connections,
+        "guilds" => .Guilds,
+        "guilds.join" => .GuildsJoin,
+        "guilds.members.read" => .GuildsMembersRead,
+        "gdm.join" => .GdmJoin,
+        "bot" => .Bot,
+        "rpc" => .Rpc,
+        "rpc.notifications.read" => .RpcNotificationsRead,
+        "rpc.voice.read" => .RpcVoiceRead,
+        "rpc.voice.write" => .RpcVoiceWrite,
+        "rpc.video.read" => .RpcVideoRead,
+        "rpc.video.write" => .RpcVideoWrite,
+        "rpc.screenshare.read" => .RpcScreenshareRead,
+        "rpc.screenshare.write" => .RpcScreenshareWrite,
+        "rpc.activities.write" => .RpcActivitiesWrite,
+        "webhook.incoming" => .WebhookIncoming,
+        "messages.read" => .MessagesRead,
+        "applications.builds.upload" => .ApplicationsBuildsUpload,
+        "applications.builds.read" => .ApplicationsBuildsRead,
+        "applications.commands" => .ApplicationsCommands,
+        "applications.commands.permissions.update" => .ApplicationsCommandsPermissionsUpdate,
+        "applications.commands.update" => .ApplicationsCommandsUpdate,
+        "applications.store.update" => .ApplicationsStoreUpdate,
+        "applications.entitlements" => .ApplicationsEntitlements,
+        "activities.read" => .ActivitiesRead,
+        "activities.write" => .ActivitiesWrite,
+        "activities.invites.write" => .ActivitiesInvitesWrite,
+        "relationships.read" => .RelationshipsRead,
+        "voice" => .Voice,
+        "dm_channels.read" => .DmChannelsRead,
+        "role_connections.write" => .RoleConnectionsWrite,
+        "openid" => .Openid,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for OAuth2Scope {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OAuth2Scope.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { OAuth2Scope.from_code(std.Json.absent()?) }
+}
+
+/// What counts towards Discord's minimum of channels.
+@derive(Copy, Eq, Show)
+pub enum OnboardingMode {
+    /// Only Default Channels considered in constraints.
+    OnboardingDefault,
+    /// Default Channels and Onboarding Prompts considered in constraints.
+    OnboardingAdvanced,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn OnboardingMode.code(x: OnboardingMode) -> u64 {
+    match x {
+        .OnboardingDefault => 0,
+        .OnboardingAdvanced => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn OnboardingMode.from_code(x: u64) -> OnboardingMode {
+    match x {
+        0 => .OnboardingDefault,
+        1 => .OnboardingAdvanced,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for OnboardingMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OnboardingMode.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { OnboardingMode.from_code(std.Json.absent()?) }
+}
+
+/// How the answers are shown.
+@derive(Copy, Eq, Show)
+pub enum OnboardingPromptType {
+    /// Multiple choice options.
+    MultipleChoice,
+    /// Many options shown as a dropdown.
+    Dropdown,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn OnboardingPromptType.code(x: OnboardingPromptType) -> u64 {
+    match x {
+        .MultipleChoice => 0,
+        .Dropdown => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn OnboardingPromptType.from_code(x: u64) -> OnboardingPromptType {
+    match x {
+        0 => .MultipleChoice,
+        1 => .Dropdown,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for OnboardingPromptType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OnboardingPromptType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { OnboardingPromptType.from_code(std.Json.absent()?) }
+}
+
+/// What an option takes.
+@derive(Copy, Eq, Show)
+pub enum OptionType {
+    SubCommand,
+    SubCommandGroup,
+    String,
+    Integer,
+    Boolean,
+    User,
+    Channel,
+    Role,
+    Mentionable,
+    Number,
+    Attachment,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn OptionType.code(x: OptionType) -> u64 {
+    match x {
+        .SubCommand => 1,
+        .SubCommandGroup => 2,
+        .String => 3,
+        .Integer => 4,
+        .Boolean => 5,
+        .User => 6,
+        .Channel => 7,
+        .Role => 8,
+        .Mentionable => 9,
+        .Number => 10,
+        .Attachment => 11,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn OptionType.from_code(x: u64) -> OptionType {
+    match x {
+        1 => .SubCommand,
+        2 => .SubCommandGroup,
+        3 => .String,
+        4 => .Integer,
+        5 => .Boolean,
+        6 => .User,
+        7 => .Channel,
+        8 => .Role,
+        9 => .Mentionable,
+        10 => .Number,
+        11 => .Attachment,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for OptionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OptionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { OptionType.from_code(std.Json.absent()?) }
+}
+
+/// Whom an [[Overwrite]] is for.
+@derive(Copy, Eq, Show)
+pub enum OverwriteType {
+    Role,
+    Member,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn OverwriteType.code(x: OverwriteType) -> u64 {
+    match x {
+        .Role => 0,
+        .Member => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn OverwriteType.from_code(x: u64) -> OverwriteType {
+    match x {
+        0 => .Role,
+        1 => .Member,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for OverwriteType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OverwriteType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { OverwriteType.from_code(std.Json.absent()?) }
+}
+
+/// How a poll looks.
+@derive(Copy, Eq, Show)
+pub enum PollLayout {
+    /// The, uhm, default layout type.
+    Default,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn PollLayout.code(x: PollLayout) -> u64 {
+    match x {
+        .Default => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn PollLayout.from_code(x: u64) -> PollLayout {
+    match x {
+        1 => .Default,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for PollLayout {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PollLayout.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { PollLayout.from_code(std.Json.absent()?) }
+}
+
+/// What was bought.
+@derive(Copy, Eq, Show)
+pub enum PurchaseType {
+    GuildProduct,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn PurchaseType.code(x: PurchaseType) -> u64 {
+    match x {
+        .GuildProduct => 0,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn PurchaseType.from_code(x: u64) -> PurchaseType {
+    match x {
+        0 => .GuildProduct,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for PurchaseType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PurchaseType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { PurchaseType.from_code(std.Json.absent()?) }
+}
+
+/// Whether it is a super reaction.
+@derive(Copy, Eq, Show)
+pub enum ReactionType {
+    /// Normal reaction type.
+    Normal,
+    /// Burst reaction type.
+    Burst,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ReactionType.code(x: ReactionType) -> u64 {
+    match x {
+        .Normal => 0,
+        .Burst => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ReactionType.from_code(x: u64) -> ReactionType {
+    match x {
+        0 => .Normal,
+        1 => .Burst,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ReactionType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ReactionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ReactionType.from_code(std.Json.absent()?) }
+}
+
+/// Who can see an event.
+@derive(Copy, Eq, Show)
+pub enum ScheduledEventPrivacy {
+    /// The scheduled event is only accessible to guild members.
+    GuildOnly,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ScheduledEventPrivacy.code(x: ScheduledEventPrivacy) -> u64 {
+    match x {
+        .GuildOnly => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ScheduledEventPrivacy.from_code(x: u64) -> ScheduledEventPrivacy {
+    match x {
+        2 => .GuildOnly,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ScheduledEventPrivacy {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScheduledEventPrivacy.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ScheduledEventPrivacy.from_code(std.Json.absent()?) }
+}
+
+/// Whether someone is interested.
+@derive(Copy, Eq, Show)
+pub enum ScheduledEventResponse {
+    /// User is not interested in the event.
+    Uninterested,
+    /// User is interested in the event.
+    Interested,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ScheduledEventResponse.code(x: ScheduledEventResponse) -> u64 {
+    match x {
+        .Uninterested => 0,
+        .Interested => 1,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ScheduledEventResponse.from_code(x: u64) -> ScheduledEventResponse {
+    match x {
+        0 => .Uninterested,
+        1 => .Interested,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ScheduledEventResponse {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScheduledEventResponse.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ScheduledEventResponse.from_code(std.Json.absent()?) }
+}
+
+/// How far an event is.
+@derive(Copy, Eq, Show)
+pub enum ScheduledEventStatus {
+    Scheduled,
+    Active,
+    Completed,
+    Canceled,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ScheduledEventStatus.code(x: ScheduledEventStatus) -> u64 {
+    match x {
+        .Scheduled => 1,
+        .Active => 2,
+        .Completed => 3,
+        .Canceled => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ScheduledEventStatus.from_code(x: u64) -> ScheduledEventStatus {
+    match x {
+        1 => .Scheduled,
+        2 => .Active,
+        3 => .Completed,
+        4 => .Canceled,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ScheduledEventStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScheduledEventStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ScheduledEventStatus.from_code(std.Json.absent()?) }
+}
+
+/// Where an event takes place.
+@derive(Copy, Eq, Show)
+pub enum ScheduledEventType {
+    None,
+    Stage,
+    Voice,
+    /// Outside of Discord, or in no particular channel.
+    External,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ScheduledEventType.code(x: ScheduledEventType) -> u64 {
+    match x {
+        .None => 0,
+        .Stage => 1,
+        .Voice => 2,
+        .External => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ScheduledEventType.from_code(x: u64) -> ScheduledEventType {
+    match x {
+        0 => .None,
+        1 => .Stage,
+        2 => .Voice,
+        3 => .External,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ScheduledEventType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScheduledEventType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ScheduledEventType.from_code(std.Json.absent()?) }
+}
+
+/// What sort of thing it is.
+@derive(Copy, Eq, Show)
+pub enum SkuType {
+    /// Bought once, and kept.
+    Durable,
+    /// Bought once, and used up.
+    Consumable,
+    Subscription,
+    /// Made by Discord for each subscription.
+    SubscriptionGroup,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn SkuType.code(x: SkuType) -> u64 {
+    match x {
+        .Durable => 2,
+        .Consumable => 3,
+        .Subscription => 5,
+        .SubscriptionGroup => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn SkuType.from_code(x: u64) -> SkuType {
+    match x {
+        2 => .Durable,
+        3 => .Consumable,
+        5 => .Subscription,
+        6 => .SubscriptionGroup,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for SkuType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SkuType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { SkuType.from_code(std.Json.absent()?) }
+}
+
+/// Who can see a stage.
+@derive(Copy, Eq, Show)
+pub enum StagePrivacy {
+    /// The Stage instance is visible publicly. (deprecated).
+    Public,
+    /// The Stage instance is visible to only guild members.
+    GuildOnly,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn StagePrivacy.code(x: StagePrivacy) -> u64 {
+    match x {
+        .Public => 1,
+        .GuildOnly => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn StagePrivacy.from_code(x: u64) -> StagePrivacy {
+    match x {
+        1 => .Public,
+        2 => .GuildOnly,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for StagePrivacy {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { StagePrivacy.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { StagePrivacy.from_code(std.Json.absent()?) }
+}
+
+/// The format of a sticker's picture.
+@derive(Copy, Eq, Show)
+pub enum StickerFormatType {
+    Png,
+    Apng,
+    Lottie,
+    Gif,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn StickerFormatType.code(x: StickerFormatType) -> u64 {
+    match x {
+        .Png => 1,
+        .Apng => 2,
+        .Lottie => 3,
+        .Gif => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn StickerFormatType.from_code(x: u64) -> StickerFormatType {
+    match x {
+        1 => .Png,
+        2 => .Apng,
+        3 => .Lottie,
+        4 => .Gif,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for StickerFormatType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { StickerFormatType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { StickerFormatType.from_code(std.Json.absent()?) }
+}
+
+/// Discord's own stickers, or a server's.
+@derive(Copy, Eq, Show)
+pub enum StickerType {
+    /// An official sticker in a pack, part of Nitro or in a removed purchasable pack.
+    Standard,
+    /// A sticker uploaded to a guild for the guild's members.
+    Guild,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn StickerType.code(x: StickerType) -> u64 {
+    match x {
+        .Standard => 1,
+        .Guild => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn StickerType.from_code(x: u64) -> StickerType {
+    match x {
+        1 => .Standard,
+        2 => .Guild,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for StickerType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { StickerType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { StickerType.from_code(std.Json.absent()?) }
+}
+
+/// Whether a subscription goes on.
+@derive(Copy, Eq, Show)
+pub enum SubscriptionStatus {
+    /// Subscription is active and scheduled to renew.
+    Active,
+    /// Subscription is inactive and not being charged.
+    Inactive,
+    /// Subscription is active but will not renew.
+    Ending,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn SubscriptionStatus.code(x: SubscriptionStatus) -> u64 {
+    match x {
+        .Active => 0,
+        .Inactive => 1,
+        .Ending => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn SubscriptionStatus.from_code(x: u64) -> SubscriptionStatus {
+    match x {
+        0 => .Active,
+        1 => .Inactive,
+        2 => .Ending,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for SubscriptionStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SubscriptionStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { SubscriptionStatus.from_code(std.Json.absent()?) }
+}
+
+/// How far Discord is with a list of users.
+@derive(Copy, Eq, Show)
+pub enum TargetJobStatus {
+    /// The default value.
+    Unspecified,
+    /// The job is still being processed.
+    Processing,
+    /// The job has been completed successfully.
+    Completed,
+    /// The job has failed, see error_message field for more details.
+    Failed,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn TargetJobStatus.code(x: TargetJobStatus) -> u64 {
+    match x {
+        .Unspecified => 0,
+        .Processing => 1,
+        .Completed => 2,
+        .Failed => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn TargetJobStatus.from_code(x: u64) -> TargetJobStatus {
+    match x {
+        0 => .Unspecified,
+        1 => .Processing,
+        2 => .Completed,
+        3 => .Failed,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for TargetJobStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TargetJobStatus.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { TargetJobStatus.from_code(std.Json.absent()?) }
+}
+
+/// Whether someone has accepted.
+@derive(Copy, Eq, Show)
+pub enum TeamMembership {
+    /// User has been invited to the team.
+    Invited,
+    /// User has accepted the team invitation.
+    Accepted,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn TeamMembership.code(x: TeamMembership) -> u64 {
+    match x {
+        .Invited => 1,
+        .Accepted => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn TeamMembership.from_code(x: u64) -> TeamMembership {
+    match x {
+        1 => .Invited,
+        2 => .Accepted,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for TeamMembership {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TeamMembership.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { TeamMembership.from_code(std.Json.absent()?) }
+}
+
+/// What someone may do with a team's apps.
+@derive(Eq, Show)
+pub enum TeamRole {
+    /// Admins have similar access as owners, except they cannot take destructive actions on the
+    /// team or team-owned apps.
+    Admin,
+    /// Developers can access information about team-owned apps, like the client secret or public
+    /// key.
+    Developer,
+    /// Read-only members can access information about a team and any team-owned apps.
+    ReadOnly,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn TeamRole.code(x: TeamRole) -> str {
+    match x {
+        .Admin => "admin",
+        .Developer => "developer",
+        .ReadOnly => "read_only",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn TeamRole.from_code(x: str) -> TeamRole {
+    match x {
+        "admin" => .Admin,
+        "developer" => .Developer,
+        "read_only" => .ReadOnly,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for TeamRole {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TeamRole.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { TeamRole.from_code(std.Json.absent()?) }
+}
+
+/// How much new members must have proved.
+@derive(Copy, Eq, Show)
+pub enum VerificationLevel {
+    /// Unrestricted.
+    None,
+    /// Must have verified email on account.
+    Low,
+    /// Must be registered on Discord for longer than 5 minutes.
+    Medium,
+    /// Must be a member of the server for longer than 10 minutes.
+    High,
+    /// Must have a verified phone number.
+    VeryHigh,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn VerificationLevel.code(x: VerificationLevel) -> u64 {
+    match x {
+        .None => 0,
+        .Low => 1,
+        .Medium => 2,
+        .High => 3,
+        .VeryHigh => 4,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn VerificationLevel.from_code(x: u64) -> VerificationLevel {
+    match x {
+        0 => .None,
+        1 => .Low,
+        2 => .Medium,
+        3 => .High,
+        4 => .VeryHigh,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for VerificationLevel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { VerificationLevel.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { VerificationLevel.from_code(std.Json.absent()?) }
+}
+
+/// How a voice channel shows cameras.
+@derive(Copy, Eq, Show)
+pub enum VideoQuality {
+    /// Discord chooses the quality for optimal performance.
+    Auto,
+    /// 720p.
+    Full,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn VideoQuality.code(x: VideoQuality) -> u64 {
+    match x {
+        .Auto => 1,
+        .Full => 2,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn VideoQuality.from_code(x: u64) -> VideoQuality {
+    match x {
+        1 => .Auto,
+        2 => .Full,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for VideoQuality {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { VideoQuality.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { VideoQuality.from_code(std.Json.absent()?) }
+}
+
+/// An event that Discord sends to an address of the app.
+@derive(Eq, Show)
+pub enum WebhookEventType {
+    /// User started typing in a channel.
+    TypingStart,
+    /// Invite to a channel was created.
+    InviteCreate,
+    /// Invite to a channel was deleted.
+    InviteDelete,
+    /// Guild channel webhook was created, updated, or deleted.
+    WebhooksUpdate,
+    /// New guild channel created.
+    ChannelCreate,
+    /// Voice channel status was updated.
+    VoiceChannelStatusUpdate,
+    /// Channel was updated.
+    ChannelUpdate,
+    /// Channel was deleted.
+    ChannelDelete,
+    /// Message was pinned or unpinned.
+    ChannelPinsUpdate,
+    /// Thread created, also sent when being added to a private thread.
+    ThreadCreate,
+    /// Thread was updated.
+    ThreadUpdate,
+    /// Thread was deleted.
+    ThreadDelete,
+    /// Sent when gaining access to a channel, contains all active threads in that channel.
+    ThreadListSync,
+    /// Thread member for the current user was updated.
+    ThreadMemberUpdate,
+    /// Some user(s) were added to or removed from a thread.
+    ThreadMembersUpdate,
+    /// Lazy-load for unavailable guild, guild became available, or user joined a new guild.
+    GuildCreate,
+    /// Guild was updated.
+    GuildUpdate,
+    /// Guild became unavailable, or user left/was removed from a guild.
+    GuildDelete,
+    /// Guild emojis were updated.
+    GuildEmojisUpdate,
+    /// Guild stickers were updated.
+    GuildStickersUpdate,
+    /// Guild integration was updated.
+    GuildIntegrationsUpdate,
+    /// New user joined a guild.
+    GuildMemberAdd,
+    /// Guild member was updated.
+    GuildMemberUpdate,
+    /// User was removed from a guild.
+    GuildMemberRemove,
+    /// User was banned from a guild.
+    GuildBanAdd,
+    /// User was unbanned from a guild.
+    GuildBanRemove,
+    /// Guild role was created.
+    GuildRoleCreate,
+    /// Guild role was updated.
+    GuildRoleUpdate,
+    /// Guild role was deleted.
+    GuildRoleDelete,
+    /// Response to Request Guild Members.
+    GuildMembersChunk,
+    /// Message was created.
+    MessageCreate,
+    /// Message was edited.
+    MessageUpdate,
+    /// Message was deleted.
+    MessageDelete,
+    /// Multiple messages were deleted at once.
+    MessageDeleteBulk,
+    /// User reacted to a message.
+    MessageReactionAdd,
+    /// User removed a reaction from a message.
+    MessageReactionRemove,
+    /// All reactions were explicitly removed from a message.
+    MessageReactionRemoveAll,
+    /// All reactions for a given emoji were explicitly removed from a message.
+    MessageReactionRemoveEmoji,
+    /// Properties about the user changed.
+    UserUpdate,
+    /// Entitlement was created.
+    EntitlementCreate,
+    /// Entitlement was updated.
+    EntitlementUpdate,
+    /// Entitlement was deleted.
+    EntitlementDelete,
+    /// Contains the initial state information.
+    Ready,
+    /// Response to Resume.
+    Resumed,
+    /// User was updated.
+    PresenceUpdate,
+    /// Someone joined, left, or moved a voice channel.
+    VoiceStateUpdate,
+    /// Guild's voice server was updated.
+    VoiceServerUpdate,
+    /// Sent when a message is created in a lobby.
+    LobbyMessageCreate,
+    /// Sent when a message is updated in a lobby.
+    LobbyMessageUpdate,
+    /// Sent when a message is deleted from a lobby.
+    LobbyMessageDelete,
+    /// Sent when a direct message is created during an active Social SDK session.
+    GameDirectMessageCreate,
+    /// Sent when a direct message is deleted during an active Social SDK session.
+    GameDirectMessageDelete,
+    /// Sent when a direct message is updated during an active Social SDK session.
+    GameDirectMessageUpdate,
+    /// User used an interaction, such as an Application Command.
+    InteractionCreate,
+    /// Guild integration was created.
+    IntegrationCreate,
+    /// Guild integration was updated.
+    IntegrationUpdate,
+    /// Guild integration was deleted.
+    IntegrationDelete,
+    /// Application command permission was updated.
+    ApplicationCommandPermissionsUpdate,
+    /// Sent when an app was authorized by a user to a server or their account.
+    ApplicationAuthorized,
+    /// Sent when an app was deauthorized by a user.
+    ApplicationDeauthorized,
+    /// Stage instance was created.
+    StageInstanceCreate,
+    /// Stage instance was updated.
+    StageInstanceUpdate,
+    /// Stage instance was deleted or closed.
+    StageInstanceDelete,
+    /// A guild audit log entry was created.
+    GuildAuditLogEntryCreate,
+    /// Guild scheduled event was created.
+    GuildScheduledEventCreate,
+    /// Guild scheduled event was updated.
+    GuildScheduledEventUpdate,
+    /// Guild scheduled event was deleted.
+    GuildScheduledEventDelete,
+    /// User subscribed to a guild scheduled event.
+    GuildScheduledEventUserAdd,
+    /// User unsubscribed from a guild scheduled event.
+    GuildScheduledEventUserRemove,
+    /// Auto Moderation rule was created.
+    AutoModerationRuleCreate,
+    /// Auto Moderation rule was updated.
+    AutoModerationRuleUpdate,
+    /// Auto Moderation rule was deleted.
+    AutoModerationRuleDelete,
+    /// Auto Moderation rule was triggered and an action was executed (.e.g. a message was blocked).
+    AutoModerationActionExecution,
+    GuildSoundboardSoundsUpdate,
+    GuildSoundboardSoundCreate,
+    GuildSoundboardSoundUpdate,
+    GuildSoundboardSoundDelete,
+    /// User was added to a Quest (currently unavailable).
+    QuestUserEnrollment,
+    RateLimited,
+    /// One this version doesn't know.
+    Other(str),
+}
+
+/// How Discord writes it.
+pub fn WebhookEventType.code(x: WebhookEventType) -> str {
+    match x {
+        .TypingStart => "TYPING_START",
+        .InviteCreate => "INVITE_CREATE",
+        .InviteDelete => "INVITE_DELETE",
+        .WebhooksUpdate => "WEBHOOKS_UPDATE",
+        .ChannelCreate => "CHANNEL_CREATE",
+        .VoiceChannelStatusUpdate => "VOICE_CHANNEL_STATUS_UPDATE",
+        .ChannelUpdate => "CHANNEL_UPDATE",
+        .ChannelDelete => "CHANNEL_DELETE",
+        .ChannelPinsUpdate => "CHANNEL_PINS_UPDATE",
+        .ThreadCreate => "THREAD_CREATE",
+        .ThreadUpdate => "THREAD_UPDATE",
+        .ThreadDelete => "THREAD_DELETE",
+        .ThreadListSync => "THREAD_LIST_SYNC",
+        .ThreadMemberUpdate => "THREAD_MEMBER_UPDATE",
+        .ThreadMembersUpdate => "THREAD_MEMBERS_UPDATE",
+        .GuildCreate => "GUILD_CREATE",
+        .GuildUpdate => "GUILD_UPDATE",
+        .GuildDelete => "GUILD_DELETE",
+        .GuildEmojisUpdate => "GUILD_EMOJIS_UPDATE",
+        .GuildStickersUpdate => "GUILD_STICKERS_UPDATE",
+        .GuildIntegrationsUpdate => "GUILD_INTEGRATIONS_UPDATE",
+        .GuildMemberAdd => "GUILD_MEMBER_ADD",
+        .GuildMemberUpdate => "GUILD_MEMBER_UPDATE",
+        .GuildMemberRemove => "GUILD_MEMBER_REMOVE",
+        .GuildBanAdd => "GUILD_BAN_ADD",
+        .GuildBanRemove => "GUILD_BAN_REMOVE",
+        .GuildRoleCreate => "GUILD_ROLE_CREATE",
+        .GuildRoleUpdate => "GUILD_ROLE_UPDATE",
+        .GuildRoleDelete => "GUILD_ROLE_DELETE",
+        .GuildMembersChunk => "GUILD_MEMBERS_CHUNK",
+        .MessageCreate => "MESSAGE_CREATE",
+        .MessageUpdate => "MESSAGE_UPDATE",
+        .MessageDelete => "MESSAGE_DELETE",
+        .MessageDeleteBulk => "MESSAGE_DELETE_BULK",
+        .MessageReactionAdd => "MESSAGE_REACTION_ADD",
+        .MessageReactionRemove => "MESSAGE_REACTION_REMOVE",
+        .MessageReactionRemoveAll => "MESSAGE_REACTION_REMOVE_ALL",
+        .MessageReactionRemoveEmoji => "MESSAGE_REACTION_REMOVE_EMOJI",
+        .UserUpdate => "USER_UPDATE",
+        .EntitlementCreate => "ENTITLEMENT_CREATE",
+        .EntitlementUpdate => "ENTITLEMENT_UPDATE",
+        .EntitlementDelete => "ENTITLEMENT_DELETE",
+        .Ready => "READY",
+        .Resumed => "RESUMED",
+        .PresenceUpdate => "PRESENCE_UPDATE",
+        .VoiceStateUpdate => "VOICE_STATE_UPDATE",
+        .VoiceServerUpdate => "VOICE_SERVER_UPDATE",
+        .LobbyMessageCreate => "LOBBY_MESSAGE_CREATE",
+        .LobbyMessageUpdate => "LOBBY_MESSAGE_UPDATE",
+        .LobbyMessageDelete => "LOBBY_MESSAGE_DELETE",
+        .GameDirectMessageCreate => "GAME_DIRECT_MESSAGE_CREATE",
+        .GameDirectMessageDelete => "GAME_DIRECT_MESSAGE_DELETE",
+        .GameDirectMessageUpdate => "GAME_DIRECT_MESSAGE_UPDATE",
+        .InteractionCreate => "INTERACTION_CREATE",
+        .IntegrationCreate => "INTEGRATION_CREATE",
+        .IntegrationUpdate => "INTEGRATION_UPDATE",
+        .IntegrationDelete => "INTEGRATION_DELETE",
+        .ApplicationCommandPermissionsUpdate => "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
+        .ApplicationAuthorized => "APPLICATION_AUTHORIZED",
+        .ApplicationDeauthorized => "APPLICATION_DEAUTHORIZED",
+        .StageInstanceCreate => "STAGE_INSTANCE_CREATE",
+        .StageInstanceUpdate => "STAGE_INSTANCE_UPDATE",
+        .StageInstanceDelete => "STAGE_INSTANCE_DELETE",
+        .GuildAuditLogEntryCreate => "GUILD_AUDIT_LOG_ENTRY_CREATE",
+        .GuildScheduledEventCreate => "GUILD_SCHEDULED_EVENT_CREATE",
+        .GuildScheduledEventUpdate => "GUILD_SCHEDULED_EVENT_UPDATE",
+        .GuildScheduledEventDelete => "GUILD_SCHEDULED_EVENT_DELETE",
+        .GuildScheduledEventUserAdd => "GUILD_SCHEDULED_EVENT_USER_ADD",
+        .GuildScheduledEventUserRemove => "GUILD_SCHEDULED_EVENT_USER_REMOVE",
+        .AutoModerationRuleCreate => "AUTO_MODERATION_RULE_CREATE",
+        .AutoModerationRuleUpdate => "AUTO_MODERATION_RULE_UPDATE",
+        .AutoModerationRuleDelete => "AUTO_MODERATION_RULE_DELETE",
+        .AutoModerationActionExecution => "AUTO_MODERATION_ACTION_EXECUTION",
+        .GuildSoundboardSoundsUpdate => "GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+        .GuildSoundboardSoundCreate => "GUILD_SOUNDBOARD_SOUND_CREATE",
+        .GuildSoundboardSoundUpdate => "GUILD_SOUNDBOARD_SOUND_UPDATE",
+        .GuildSoundboardSoundDelete => "GUILD_SOUNDBOARD_SOUND_DELETE",
+        .QuestUserEnrollment => "QUEST_USER_ENROLLMENT",
+        .RateLimited => "RATE_LIMITED",
+        .Other(other) => other.clone(),
+    }
+}
+
+/// Reads what Discord writes.
+pub fn WebhookEventType.from_code(x: str) -> WebhookEventType {
+    match x {
+        "TYPING_START" => .TypingStart,
+        "INVITE_CREATE" => .InviteCreate,
+        "INVITE_DELETE" => .InviteDelete,
+        "WEBHOOKS_UPDATE" => .WebhooksUpdate,
+        "CHANNEL_CREATE" => .ChannelCreate,
+        "VOICE_CHANNEL_STATUS_UPDATE" => .VoiceChannelStatusUpdate,
+        "CHANNEL_UPDATE" => .ChannelUpdate,
+        "CHANNEL_DELETE" => .ChannelDelete,
+        "CHANNEL_PINS_UPDATE" => .ChannelPinsUpdate,
+        "THREAD_CREATE" => .ThreadCreate,
+        "THREAD_UPDATE" => .ThreadUpdate,
+        "THREAD_DELETE" => .ThreadDelete,
+        "THREAD_LIST_SYNC" => .ThreadListSync,
+        "THREAD_MEMBER_UPDATE" => .ThreadMemberUpdate,
+        "THREAD_MEMBERS_UPDATE" => .ThreadMembersUpdate,
+        "GUILD_CREATE" => .GuildCreate,
+        "GUILD_UPDATE" => .GuildUpdate,
+        "GUILD_DELETE" => .GuildDelete,
+        "GUILD_EMOJIS_UPDATE" => .GuildEmojisUpdate,
+        "GUILD_STICKERS_UPDATE" => .GuildStickersUpdate,
+        "GUILD_INTEGRATIONS_UPDATE" => .GuildIntegrationsUpdate,
+        "GUILD_MEMBER_ADD" => .GuildMemberAdd,
+        "GUILD_MEMBER_UPDATE" => .GuildMemberUpdate,
+        "GUILD_MEMBER_REMOVE" => .GuildMemberRemove,
+        "GUILD_BAN_ADD" => .GuildBanAdd,
+        "GUILD_BAN_REMOVE" => .GuildBanRemove,
+        "GUILD_ROLE_CREATE" => .GuildRoleCreate,
+        "GUILD_ROLE_UPDATE" => .GuildRoleUpdate,
+        "GUILD_ROLE_DELETE" => .GuildRoleDelete,
+        "GUILD_MEMBERS_CHUNK" => .GuildMembersChunk,
+        "MESSAGE_CREATE" => .MessageCreate,
+        "MESSAGE_UPDATE" => .MessageUpdate,
+        "MESSAGE_DELETE" => .MessageDelete,
+        "MESSAGE_DELETE_BULK" => .MessageDeleteBulk,
+        "MESSAGE_REACTION_ADD" => .MessageReactionAdd,
+        "MESSAGE_REACTION_REMOVE" => .MessageReactionRemove,
+        "MESSAGE_REACTION_REMOVE_ALL" => .MessageReactionRemoveAll,
+        "MESSAGE_REACTION_REMOVE_EMOJI" => .MessageReactionRemoveEmoji,
+        "USER_UPDATE" => .UserUpdate,
+        "ENTITLEMENT_CREATE" => .EntitlementCreate,
+        "ENTITLEMENT_UPDATE" => .EntitlementUpdate,
+        "ENTITLEMENT_DELETE" => .EntitlementDelete,
+        "READY" => .Ready,
+        "RESUMED" => .Resumed,
+        "PRESENCE_UPDATE" => .PresenceUpdate,
+        "VOICE_STATE_UPDATE" => .VoiceStateUpdate,
+        "VOICE_SERVER_UPDATE" => .VoiceServerUpdate,
+        "LOBBY_MESSAGE_CREATE" => .LobbyMessageCreate,
+        "LOBBY_MESSAGE_UPDATE" => .LobbyMessageUpdate,
+        "LOBBY_MESSAGE_DELETE" => .LobbyMessageDelete,
+        "GAME_DIRECT_MESSAGE_CREATE" => .GameDirectMessageCreate,
+        "GAME_DIRECT_MESSAGE_DELETE" => .GameDirectMessageDelete,
+        "GAME_DIRECT_MESSAGE_UPDATE" => .GameDirectMessageUpdate,
+        "INTERACTION_CREATE" => .InteractionCreate,
+        "INTEGRATION_CREATE" => .IntegrationCreate,
+        "INTEGRATION_UPDATE" => .IntegrationUpdate,
+        "INTEGRATION_DELETE" => .IntegrationDelete,
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => .ApplicationCommandPermissionsUpdate,
+        "APPLICATION_AUTHORIZED" => .ApplicationAuthorized,
+        "APPLICATION_DEAUTHORIZED" => .ApplicationDeauthorized,
+        "STAGE_INSTANCE_CREATE" => .StageInstanceCreate,
+        "STAGE_INSTANCE_UPDATE" => .StageInstanceUpdate,
+        "STAGE_INSTANCE_DELETE" => .StageInstanceDelete,
+        "GUILD_AUDIT_LOG_ENTRY_CREATE" => .GuildAuditLogEntryCreate,
+        "GUILD_SCHEDULED_EVENT_CREATE" => .GuildScheduledEventCreate,
+        "GUILD_SCHEDULED_EVENT_UPDATE" => .GuildScheduledEventUpdate,
+        "GUILD_SCHEDULED_EVENT_DELETE" => .GuildScheduledEventDelete,
+        "GUILD_SCHEDULED_EVENT_USER_ADD" => .GuildScheduledEventUserAdd,
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE" => .GuildScheduledEventUserRemove,
+        "AUTO_MODERATION_RULE_CREATE" => .AutoModerationRuleCreate,
+        "AUTO_MODERATION_RULE_UPDATE" => .AutoModerationRuleUpdate,
+        "AUTO_MODERATION_RULE_DELETE" => .AutoModerationRuleDelete,
+        "AUTO_MODERATION_ACTION_EXECUTION" => .AutoModerationActionExecution,
+        "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => .GuildSoundboardSoundsUpdate,
+        "GUILD_SOUNDBOARD_SOUND_CREATE" => .GuildSoundboardSoundCreate,
+        "GUILD_SOUNDBOARD_SOUND_UPDATE" => .GuildSoundboardSoundUpdate,
+        "GUILD_SOUNDBOARD_SOUND_DELETE" => .GuildSoundboardSoundDelete,
+        "QUEST_USER_ENROLLMENT" => .QuestUserEnrollment,
+        "RATE_LIMITED" => .RateLimited,
+        _ => .Other(x.clone()),
+    }
+}
+
+impl std.Json for WebhookEventType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WebhookEventType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { WebhookEventType.from_code(std.Json.absent()?) }
+}
+
+/// What sort of webhook it is.
+@derive(Copy, Eq, Show)
+pub enum WebhookType {
+    /// Posts what is sent to it.
+    Incoming,
+    /// Copies the messages of an announcement channel.
+    ChannelFollower,
+    /// Belongs to interactions.
+    Application,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn WebhookType.code(x: WebhookType) -> u64 {
+    match x {
+        .Incoming => 1,
+        .ChannelFollower => 2,
+        .Application => 3,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn WebhookType.from_code(x: u64) -> WebhookType {
+    match x {
+        1 => .Incoming,
+        2 => .ChannelFollower,
+        3 => .Application,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for WebhookType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WebhookType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { WebhookType.from_code(std.Json.absent()?) }
+}
+
+/// A day of the week.
+@derive(Copy, Eq, Show)
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn Weekday.code(x: Weekday) -> u64 {
+    match x {
+        .Monday => 0,
+        .Tuesday => 1,
+        .Wednesday => 2,
+        .Thursday => 3,
+        .Friday => 4,
+        .Saturday => 5,
+        .Sunday => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn Weekday.from_code(x: u64) -> Weekday {
+    match x {
+        0 => .Monday,
+        1 => .Tuesday,
+        2 => .Wednesday,
+        3 => .Thursday,
+        4 => .Friday,
+        5 => .Saturday,
+        6 => .Sunday,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for Weekday {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { Weekday.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { Weekday.from_code(std.Json.absent()?) }
+}

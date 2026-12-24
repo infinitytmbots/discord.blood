@@ -1,0 +1,190 @@
+/// The pictures of the README and the website. All of it is Blood: `ui` draws, `motion` moves, `noise` roughens
+/// the red, and `image` writes.
+///
+///     blood run --release                  writes banner.png, preview.png and demo.gif to docs/assets
+///     blood run --release -- banner        writes only the first two
+///     blood run --release -- 3.5 at.png    writes one moment as a PNG
+namespace demo
+
+const ASSETS: str = "../../docs/assets"
+
+const W: f32 = 880.0
+const H: f32 = 440.0
+
+/// Seconds until it starts again.
+const LENGTH: f32 = 8.4
+
+/// Hundredths of a second for each picture.
+const STEP: u64 = 4
+
+const BACK: u32 = 0x090909
+const CARD: u32 = 0x131211
+const EDGE: u32 = 0x242424
+const RAISED: u32 = 0x232226
+const WHITE: u32 = 0xffffff
+const PLAIN: u32 = 0xc8c8c8
+const DIM: u32 = 0x8a8a8a
+const RED: u32 = 0xff4258
+const DEEP: u32 = 0xc4162f
+const WARM: u32 = 0xffb59e
+
+/// A bot with this code compiles, and answers `/hello who:ada` as the film shows.
+fn code() -> Vec<Vec<(str, u32)>> {
+    [
+        [("@derive(discord.Commands)", DIM)],
+        [("enum ", RED), ("Slash", WHITE), (" {", PLAIN)],
+        [("    /// Says hello to someone", WARM)],
+        [("    Hello", WHITE), (" {", PLAIN)],
+        [("        /// Who to greet", WARM)],
+        [("        who: ", PLAIN), ("discord.User", WHITE), (",", PLAIN)],
+        [("    },", PLAIN)],
+        [("}", PLAIN)],
+        [],
+        [("match ", RED), ("command {", PLAIN)],
+        [("    .Hello", WHITE), (" { who } => {", PLAIN)],
+        [("        ctx.reply(", PLAIN), ("\"Hello, ", WARM), ("$${who.display_name()}", WHITE), ("!\"", WARM), (")?", PLAIN)],
+        [("    },", PLAIN)],
+        [("}", PLAIN)],
+    ]
+}
+
+fn row(i: u64) -> f32 { 84.0 + i.to_f32() * 23.0 }
+
+/// From 0 to 1 between two moments.
+fn over(t: f32, from: f32, to: f32) -> f32 { motion.ease_at(.QuartOut, std.num.clamp((t - from) / (to - from), 0.0, 1.0)) }
+
+/// Comes at one moment and goes at another.
+fn between(t: f32, from: f32, to: f32) -> f32 { over(t, from, from + 0.35) * (1.0 - over(t, to, to + 0.25)) }
+
+/// The part of `words` that somebody has typed.
+fn typed(words: str, t: f32, from: f32) -> str {
+    let n = std.num.clamp((t - from) / 0.09, 0.0, words.len().to_f32()).to_u64()
+    words[0..n].clone()
+}
+
+/// Ties lines of code to what they are in Discord.
+fn tie(mut c: Canvas, first: u64, last: u64, to: f32, shown: f32) {
+    if shown <= 0.0 { return }
+    let top = row(first) - 11.5
+    let h = row(last) - row(first) + 23.0
+    c.quad(32.0, top, 466.0, h, Look { fill: RED, radius: 5.0, alpha: 0.07 * shown })
+    let y = top + h / 2.0
+    // Out of the code, along the gap between the cards, and into Discord.
+    let left = (22.0 + (if to > y { to - y } else { y - to }) + 26.0) * shown
+    c.quad(498.0, y - 1.0, std.num.min(left, 23.0), 2.0, Look { fill: RED, alpha: shown })
+    left -= 22.0
+    if left <= 0.0 { return }
+    let way = std.num.min(left, if to > y { to - y } else { y - to })
+    c.quad(519.0, if to > y { y } else { y - way }, 2.0, way, Look { fill: RED, alpha: shown })
+    left -= if to > y { to - y } else { y - to }
+    if left > 0.0 { c.quad(519.0, to - 1.0, left, 2.0, Look { fill: RED, alpha: shown }) }
+}
+
+fn face(mut c: Canvas, x: f32, y: f32, size: f32, letter: str, fill: u32, alpha: f32) needs { ui.WindowHost } {
+    c.quad(x, y, size, size, Look { fill, radius: size / 2.0, alpha })
+    let ink = Ink { rgb: WHITE, size: size * 0.45, face: SANS_BOLD, alpha }
+    let w = ui.WindowHost.measure_text(c.host, std.bytes.of_str(letter), ink.size, ink.face.to_u64(), [])
+    let _ = c.write(x + (size - w) / 2.0, y + size / 2.0, letter, ink)
+}
+
+fn scene(mut c: Canvas, t: f32) needs { ui.WindowHost } {
+    c.quad(0.0, 0.0, W, H, Look { fill: BACK })
+    c.quad(20.0, 20.0, 490.0, 400.0, Look { fill: CARD, line: .Some(EDGE), radius: 12.0 })
+    c.quad(530.0, 20.0, 330.0, 400.0, Look { fill: CARD, line: .Some(EDGE), radius: 12.0 })
+    let _ = c.write(40.0, 44.0, "main.blood", Ink { rgb: DIM, size: 12.5, face: MONO })
+    let _ = c.write(546.0, 44.0, "# playground", Ink { rgb: WHITE, face: SANS_BOLD })
+    c.quad(21.0, 64.0, 488.0, 1.0, Look { fill: EDGE })
+    c.quad(531.0, 64.0, 328.0, 1.0, Look { fill: EDGE })
+    let lines = code()
+    for i in 0..lines.len() {
+        let x: f32 = 42.0
+        for part in lines[i] { x = c.write(x, row(i), part.0, Ink { rgb: part.1, size: 13.5, face: MONO }) }
+    }
+    let command = between(t, 1.2, 2.9)
+    let option = between(t, 3.0, 5.1)
+    let answer = between(t, 5.5, 7.9)
+    tie(mut c, 2, 3, 322.0, command)
+    tie(mut c, 4, 5, 306.0, option)
+    tie(mut c, 11, 11, 177.0, answer)
+
+    face(mut c, 546.0, 82.0, 34.0, "a", 0x7a5c8e, 1.0)
+    let _ = c.write(592.0, 90.0, "ada", Ink { rgb: WHITE, face: SANS_BOLD })
+    let _ = c.write(592.0, 110.0, "hi, I'm new here", Ink { rgb: PLAIN })
+    if answer > 0.0 {
+        let down = (1.0 - over(t, 5.5, 5.85)) * 10.0
+        let small = Ink { rgb: DIM, size: 12.0, alpha: answer }
+        let x = c.write(592.0, 146.0 + down, "sam used ", small)
+        let _ = c.write(x, 146.0 + down, "/hello", Ink { rgb: RED, ..small })
+        face(mut c, 546.0, 160.0 + down, 34.0, "m", DEEP, answer)
+        let x = c.write(592.0, 169.0 + down, "mybot", Ink { rgb: WHITE, face: SANS_BOLD, alpha: answer })
+        c.quad(x + 7.0, 161.5 + down, 30.0, 15.0, Look { fill: DEEP, radius: 4.0, alpha: answer })
+        let _ = c.write(x + 11.0, 169.0 + down, "APP", Ink { rgb: WHITE, size: 10.0, face: SANS_BOLD, alpha: answer })
+        let _ = c.write(592.0, 190.0 + down, "Hello, ada!", Ink { rgb: WHITE, size: 15.0, alpha: answer })
+    }
+
+    if command > 0.0 {
+        let y = 290.0 + (1.0 - command) * 8.0
+        c.quad(546.0, y, 298.0, 64.0, Look { fill: RAISED, line: .Some(EDGE), radius: 8.0, alpha: command })
+        let x = c.write(562.0, y + 21.0, "/hello", Ink { rgb: WHITE, face: SANS_BOLD, alpha: command })
+        let _ = c.write(x + 8.0, y + 21.0, "who", Ink { rgb: DIM, alpha: command })
+        let _ = c.write(562.0, y + 43.0, "Says hello to someone", Ink { rgb: WARM, alpha: command })
+    }
+    if option > 0.0 {
+        let y = 290.0 + (1.0 - option) * 8.0
+        c.quad(546.0, y, 298.0, 64.0, Look { fill: RAISED, line: .Some(EDGE), radius: 8.0, alpha: option })
+        let x = c.write(562.0, y + 16.0, "who", Ink { rgb: WHITE, face: SANS_BOLD, alpha: option })
+        let _ = c.write(x + 8.0, y + 16.0, "Who to greet", Ink { rgb: WARM, alpha: option })
+        c.quad(552.0, y + 31.0, 286.0, 27.0, Look { fill: 0x333138, radius: 5.0, alpha: option })
+        face(mut c, 562.0, y + 34.0, 20.0, "a", 0x7a5c8e, option)
+        let _ = c.write(590.0, y + 44.0, "ada", Ink { rgb: WHITE, alpha: option })
+    }
+
+    c.quad(546.0, 366.0, 298.0, 38.0, Look { fill: RAISED, radius: 8.0 })
+    let sent = t >= 5.1
+    let words = if sent { "" } else { typed("/hello", t, 0.7) }
+    let at: f32 = 562.0
+    if words.is_empty() { let _ = c.write(at + 3.0, 385.0, "Message #playground", Ink { rgb: DIM }) }
+    else { at = c.write(at, 385.0, words, Ink { rgb: WHITE }) }
+    if t >= 3.0 && !sent {
+        let who = typed("ada", t, 3.7)
+        c.quad(at + 7.0, 373.0, 46.0 + (if who.is_empty() { 0.0 } else { 26.0 }), 24.0, Look { fill: 0x3a2228, radius: 5.0 })
+        at = c.write(at + 14.0, 385.0, "who:", Ink { rgb: RED, face: SANS_BOLD })
+        at = c.write(at + 4.0, 385.0, who, Ink { rgb: WHITE })
+    }
+    if (t * 1.6).to_u64() % 2 == 0 || (t > 0.6 && t < 1.4) { c.quad(at + 1.0, 376.0, 1.5, 18.0, Look { fill: WHITE }) }
+}
+
+fn film(mut c: Canvas) -> Vec<u8> needs { ui.WindowHost } fails { NoCanvas, image.Error } {
+    let frames = (LENGTH * 100.0).to_u64() / STEP
+    let counts: Map<u32, u64> = Map.new()
+    for i in 0..frames {
+        scene(mut c, (i * STEP).to_f32() / 100.0)
+        for color in c.finish()?.px { counts.insert(color, (counts.lookup(color) ?? 0) + 1) }
+    }
+    let palette = Palette.of(counts)
+    let movie = Movie.new(c.w, c.h)
+    for i in 0..frames {
+        scene(mut c, (i * STEP).to_f32() / 100.0)
+        movie.show([palette.pick(color) for color in c.finish()?.px], STEP)?
+    }
+    movie.finish()
+}
+
+fn still(mut c: Canvas, t: f32) -> Vec<u8> needs { ui.WindowHost } fails { NoCanvas, image.Error } {
+    scene(mut c, t)
+    c.finish()?.png()?
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Env } fails { NoCanvas, image.Error, std.sys.IoError, std.Malformed } {
+    provide { ui.WindowHost } {
+        std.sys.Fs.write("$ASSETS/preview.png", banner(card(), ASSETS)?)?
+        std.sys.Fs.write("$ASSETS/banner.png", banner(strip(), ASSETS)?)?
+        if std.os.args() == ["banner"] { return }
+        let c = Canvas.open(W, H)?
+        defer c.close()
+        c.font(MONO, "$ASSETS/fonts/openmono-kinky-400.woff2")?
+        let a = std.os.args()
+        if a.len() == 2 { std.sys.Fs.write(a[1], still(mut c, std.num.parse_f64(a[0])?.to_f32())?)? }
+        else { std.sys.Fs.write("$ASSETS/demo.gif", film(mut c)?)? }
+    }
+}

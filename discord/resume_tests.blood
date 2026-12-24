@@ -85,7 +85,7 @@ test "resuming an existing session works with zero identify quota" {
 
 test "a fresh READY reconciles only that shard and a temporary outage keeps membership" {
     provide { Live } {
-        let fake = Fake.new(Options { intents: [.Guilds], cache: [.Channels] })?
+        let fake = Fake.new(Options { intents: .Only([.Guilds]), cache: [.Channels] })?
         defer fake.close()
         let c = fake.client()
         c.state.with { mut s => s.total_shards = 2 }
@@ -116,7 +116,7 @@ test "client command queues reject nonlocal shards, invalid requests and overflo
 
 test "fetch_members inside a handler can finish with less than one chunk of queue space" {
     provide { Live } {
-        let fake = Fake.new(Options { intents: [.GuildMembers], cache: [] })?
+        let fake = Fake.new(Options { intents: .Only([.GuildMembers]), cache: [] })?
         defer fake.close()
         let c = fake.client()
         let received = std.sync.Atomic.new(0u64)

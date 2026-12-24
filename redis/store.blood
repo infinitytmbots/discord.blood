@@ -41,6 +41,7 @@ pub layer Live(url: str): discord.store.Store
         increment_count(line, key, ttl_ms, used)?
     }
     fn delete(key: str) fails { discord.store.Error } { let _ = ask(line, .Delete(key.clone()))? }
+    fn delete_many(keys: Vec<str>) fails { discord.store.Error } { if !keys.is_empty() { let _ = ask(batches, .DeleteMany(keys.clone()))? } }
 }
 
 priv fn increment_count(line: std.sync.Mutex<Line>, key: str, ttl_ms: u64, used: u64) -> u64 needs { Io } fails { discord.store.Error } {
@@ -58,6 +59,7 @@ priv enum Question {
     SetMany { entries: Vec<(str, str)>, ttl_ms: u64 },
     Increment { key: str, ttl_ms: u64, used: u64 },
     Delete(str),
+    DeleteMany(Vec<str>),
     /// Any command, for what the store doesn't need.
     Command(Vec<str>),
 }
@@ -147,6 +149,12 @@ priv fn put_question(mut c: redis.Client, q: Question) -> Reply needs { std.sys.
         },
         .Delete(key) => {
             let _ = c.del(key)?
+            .Nothing
+        },
+        .DeleteMany(keys) => {
+            let words: Vec<str> = ["DEL"]
+            words.append_cloned(keys)
+            let _ = c.cmd_strs(words)?
             .Nothing
         },
         .Command(words) => .Value(c.cmd_strs(words)?),

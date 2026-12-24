@@ -1,0 +1,157 @@
+/// Tests of the generator, on small made-up specs.
+namespace api
+
+test "names follow the library" {
+    assert pascal("GUILD_TEXT") == "GuildText"
+    assert pascal("guilds.members.read") == "GuildsMembersRead"
+    assert pascal("1080P") == "N1080p"
+    assert field_name("type") == "kind"
+    assert field_name("region") == "region_"
+    assert automatic("UpdateRoleRequestPartial") == "RoleEdit"
+    assert automatic("CreateRoleRequest") == "NewRole"
+}
+
+test "a comment is the first sentence of a description" {
+    assert sentence("the [name](https://a.b/c) of it. More about it") == "The name of it."
+    assert sentence("such as e.g. this") == "Such as e.g. this."
+    assert sentence("") == ""
+    let lines = wrapped("word ".repeat(30), "    ")
+    assert lines.len() == 2
+    assert lines[0] == "    /// ${"word ".repeat(17)}word"
+    assert wrapped("")[0] == "///"
+}
+
+test "what is received has defaults" {
+    let more = r#""name": {"type": "string"}, "count": {"type": "integer"}, "on": {"type": "boolean"}, "size": {"type": "integer"}, "topic": {"type": ["string", "null"]}, "tags": {"type": "array", "items": {"type": "string"}}"#
+    let schemas = "{\"ThingResponse\": ${thing(r#"["id", "name", "count", "on"]"#, more)}}"
+    let m = Model.build(given_of(source_of(schemas)?)?)?
+    let want: Vec<str> = [
+        "id: ThingId",
+        "name: str = \"\"",
+        "count: u64 = 0",
+        "on: bool = false",
+        "size: Option<i64> = .None",
+        "topic: Option<str> = .None",
+        "tags: Vec<str> = []",
+    ]
+    assert fields_of(m, "Thing") == std.text.join(want, "\n")
+}
+
+test "only changes can clear a part" {
+    let body = r#"{"requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": ["string", "null"]}}}}}}, "responses": {"204": {}}}"#
+    let given = given_of(source_of("{}", [operation("change", "patch", "/change", body)?, operation("make", "patch", "/make", body)?])?)?
+    given.rules.types.insert("ThingEdit", "body: change")
+    given.rules.types.insert("NewThing", "body: make")
+    let m = Model.build(given)?
+    assert fields_of(m, "ThingEdit") == "name: Option<Option<str>> = .None"
+    assert fields_of(m, "NewThing") == "name: Option<str> = .None"
+}
+
+test "several schemas become one type" {
+    let a = thing(r#"["id", "a"]"#, r#""a": {"type": "string"}"#)
+    let b = thing(r#"["id"]"#, r#""b": {"type": "string"}"#)
+    let given = given_of(source_of("{\"AResponse\": $a, \"BResponse\": $b}")?)?
+    given.rules.types.insert("Thing", "AResponse BResponse")
+    assert fields_of(Model.build(given)?, "Thing") == "id: ThingId\na: Option<str> = .None\nb: Option<str> = .None"
+}
+
+test "a disagreement is a question" {
+    let a = thing(r#"["id"]"#, r#""a": {"type": "string"}"#)
+    let b = thing(r#"["id"]"#, r#""a": {"type": "integer"}"#)
+    let given = given_of(source_of("{\"AResponse\": $a, \"BResponse\": $b}")?)?
+    given.rules.types.insert("Thing", "AResponse BResponse")
+    assert question(given).contains("Thing.a is str in one place and i64 in another")
+}
+
+test "a late field is never required" {
+    let schemas = "{\"ThingResponse\": ${thing(r#"["id", "user_id"]"#, "\"user_id\": ${refers_to("SnowflakeType")}")}}"
+    let given = given_of(source_of(schemas)?)?
+    assert fields_of(Model.build(given)?, "Thing") == "id: ThingId\nuser_id: UserId"
+    given.first.insert("Thing", ["id"])
+    assert fields_of(Model.build(given)?, "Thing") == "id: ThingId\nuser_id: Option<UserId> = .None"
+}
+
+test "secrets are not text" {
+    let schemas = "{\"ThingResponse\": ${thing(r#"["id", "token"]"#, r#""token": {"type": "string"}"#)}}"
+    assert fields_of(Model.build(given_of(source_of(schemas)?)?)?, "Thing") == "id: ThingId\ntoken: Token"
+}
+
+test "a name that is taken is a question" {
+    let given = given_of(source_of("{\"ThingResponse\": ${thing(r#"["id"]"#)}}")?)?
+    given.taken.insert("Thing", "discord/thing.blood")
+    assert question(given).contains("would be called Thing, but discord/thing.blood has that name")
+}
+
+test "an enum keeps what it does not know" {
+    let kinds = r#"{"type": "integer", "oneOf": [{"title": "ONE", "const": 0}, {"title": "TWO_WORDS", "const": 5}]}"#
+    let schemas = "{\"ThingKinds\": $kinds, \"ThingResponse\": ${thing(r#"["id", "kind"]"#, "\"kind\": ${refers_to("ThingKinds")}")}}"
+    let m = Model.build(given_of(source_of(schemas)?)?)?
+    let .Some(made) = m.enums.get_view("ThingKinds") else { fail Problem { text: "no enum" } }
+    let text = made.write()
+    assert text.contains("5 => .TwoWords")
+    assert text.contains("_ => .Other(x)")
+    assert fields_of(m, "Thing") == "id: ThingId\nkind: ThingKinds = .One"
+}
+
+test "every operation has a place" {
+    let given = given_of(source_of("{\"ThingResponse\": ${thing(r#"["id"]"#)}}")?)?
+    assert Model.build(given)?.requests.len() == 1
+    given.rules.requests.by_hand = "get_thing_response"
+    assert Model.build(given)?.requests.is_empty()
+    given.rules.requests.by_hand = "get_gone"
+    assert question(given).contains("Discord has no get_gone any more")
+}
+
+test "a request is only repeated if that is safe" {
+    let user = "[{\"in\": \"path\", \"name\": \"user_id\", \"schema\": ${refers_to("SnowflakeType")}}]"
+    let nothing = r#"{"responses": {"204": {}}}"#
+    let given = given_of(source_of("{}", [operation("make", "post", "/users/{user_id}/things", nothing, user)?, operation("place", "put", "/things", nothing)?])?)?
+    let m = Model.build(given)?
+    let made = m.requests[0].write(given.rules)?
+    assert made.contains("tell(c, route_of(.Post, \"/users/$$user/things\"), \"\", \"\", false)?")
+    assert made.contains("user: discord.UserId")
+    assert m.requests[1].write(given.rules)?.contains(", true)?")
+}
+
+test "text in an address is encoded" {
+    let about = r#"{"parameters": [{"in": "query", "name": "q", "schema": {"type": "string"}}], "responses": {"204": {}}}"#
+    let given = given_of(source_of("{}", [operation("look", "get", "/codes/{code}", about)?])?)?
+    let text = Model.build(given)?.requests[0].write(given.rules)?
+    assert text.contains("/codes/$${encoded(code)}")
+    assert text.contains("&q=$${encoded(x)}")
+}
+
+test "an answer can be missing" {
+    let about = "{\"responses\": {\"200\": ${answer("ThingResponse")}, \"204\": {}}}"
+    let given = given_of(source_of("{\"ThingResponse\": ${thing(r#"["id"]"#)}}", [operation("maybe", "get", "/maybe", about)?])?)?
+    assert Model.build(given)?.requests[1].write(given.rules)?.contains("-> Option<discord.Thing>")
+}
+
+priv const PAGE: str = r#"###### Thing Fields
+
+| Field | Type | Description |
+|---|---|---|
+| id | snowflake | x |
+| name? \* | ?string | a \| b |
+
+###### Thing Flags
+
+| Value | Name |
+|---|---|
+| `1 << 3` | FIRST |
+
+###### Other"#
+
+test "tables" {
+    let id = DocField { name: "id", optional: false, nullable: false, kind: "snowflake" }
+    let name = DocField { name: "name", optional: true, nullable: true, kind: "string" }
+    assert doc_fields(PAGE, "Thing Fields")? == [id, name]
+    assert doc_flags(PAGE, "Thing Flags")? == [Numbered { name: "FIRST", number: 3 }]
+}
+
+test "a missing table is a question" {
+    let gone = try { section(PAGE, "Gone")? } catch { Problem { text } => text }
+    assert gone.contains("no heading 'Gone'")
+    let none = try { "${doc_fields(PAGE, "Other")?.len()}" } catch { Problem { text } => text }
+    assert none.contains("'Other' has no table")
+}

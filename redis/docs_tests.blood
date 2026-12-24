@@ -29,7 +29,7 @@ test "a message goes from the gateway through Redis to a worker, which answers" 
         let stream = "discord:test:${std.sys.Clock.now()}"
         provide { discord.Host, discord.redis.Live(url) } {
             defer discord.store.Store.delete(stream) ?? ()
-            let front = discord.Fake.new(discord.Options { intents: [.GuildMessages, .MessageContent], raw: true })?
+            let front = discord.Fake.new(discord.Options { intents: .Only([.GuildMessages, .MessageContent]), raw: true })?
             defer front.close()
             let out = discord.redis.Publisher.new(url, stream)
             defer out.close()

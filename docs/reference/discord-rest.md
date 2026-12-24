@@ -5,7 +5,7 @@ parent: Reference
 nav_order: 3
 ---
 
-<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->
+<!-- Written by tools/api. Change the comments in the code instead. -->
 
 {% raw %}
 
@@ -20,7 +20,7 @@ Discord's REST API.
 
 Most bots use the `discord` package, whose client has one of these inside.
 
-**Contents:** [`Io`](#io), [`Live`](#live), [`Config`](#config), [`Client`](#client), [`Page`](#page), [`ProxyHost`](#proxyhost), [`proxy_config`](#proxy-config), [`FakeApi`](#fakeapi), [`FakeReply`](#fakereply), [`SentRequest`](#sentrequest), [`SessionStartLimit`](#sessionstartlimit), [`GatewayBot`](#gatewaybot), [`JoinDecision`](#joindecision), [`Response`](#response), [`InviteTargetJob`](#invitetargetjob), [`MessageQuery`](#messagequery), [`Pin`](#pin), [`Pins`](#pins), [`AuditLogQuery`](#auditlogquery), [`EntitlementQuery`](#entitlementquery), [`MessageSearch`](#messagesearch), [`MessageSearchResult`](#messagesearchresult), [`ThreadSearch`](#threadsearch), [`ThreadSearchResult`](#threadsearchresult)
+**Contents:** [`Io`](#io), [`Live`](#live), [`Config`](#config), [`Client`](#client), [`Page`](#page), [`ProxyHost`](#proxyhost), [`proxy_config`](#proxy-config), [`FakeApi`](#fakeapi), [`FakeReply`](#fakereply), [`SentRequest`](#sentrequest), [`JoinDecision`](#joindecision), [`Response`](#response), [`MessageQuery`](#messagequery), [`AuditLogQuery`](#auditlogquery), [`EntitlementQuery`](#entitlementquery), [`CountGuildScheduledEventUsersQuery`](#countguildscheduledeventusersquery), [`ListGuildScheduledEventExceptionUsersQuery`](#listguildscheduledeventexceptionusersquery), [`GetLobbyMessagesQuery`](#getlobbymessagesquery), [`GetCurrentUserApplicationEntitlementsQuery`](#getcurrentuserapplicationentitlementsquery), [`ExecuteGithubCompatibleWebhookQuery`](#executegithubcompatiblewebhookquery), [`ExecuteSlackCompatibleWebhookQuery`](#executeslackcompatiblewebhookquery), [`MessageSearch`](#messagesearch), [`MessageSearchResult`](#messagesearchresult), [`ThreadSearch`](#threadsearch)
 
 <h2 id="io">Io</h2>
 
@@ -731,7 +731,7 @@ The bot itself.
 <h3 id="client-get-gateway-bot">Client.get_gateway_bot</h3>
 
 ```rust
-pub fn Client.get_gateway_bot(c: Client) -> GatewayBot needs { Io } fails { discord.Error }
+pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fails { discord.Error }
 ```
 
 Where to connect, with how many shards, and how often.
@@ -912,7 +912,7 @@ Check [`Client.get_invite_target_users_job_status`](#client-get-invite-target-us
 <h3 id="client-get-invite-target-users-job-status">Client.get_invite_target_users_job_status</h3>
 
 ```rust
-pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> InviteTargetJob needs { Io } fails { discord.Error }
+pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> discord.InviteTargetJob needs { Io } fails { discord.Error }
 ```
 
 Returns the invite target users job status.
@@ -1027,7 +1027,7 @@ Publishes a message of an announcement channel to all channels that follow it.
 <h3 id="client-get-pins">Client.get_pins</h3>
 
 ```rust
-pub fn Client.get_pins(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> Pins needs { Io } fails { discord.Error }
+pub fn Client.get_pins(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.Pins needs { Io } fails { discord.Error }
 ```
 
 Up to 50 pinned messages, latest first. For the next ones pass the last `pinned_at` as `before`.
@@ -1303,6 +1303,262 @@ pub fn Client.get_sku_subscription(c: Client, sku: discord.SkuId, subscription: 
 
 Returns the SKU's subscription.
 
+<h3 id="client-get-application">Client.get_application</h3>
+
+```rust
+pub fn Client.get_application(c: Client, application: discord.ApplicationId) -> discord.Application needs { Io } fails { discord.Error }
+```
+
+Returns the app. A bot can only ask for its own.
+
+<h3 id="client-update-application">Client.update_application</h3>
+
+```rust
+pub fn Client.update_application(c: Client, application: discord.ApplicationId, options: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error }
+```
+
+Changes the app. A bot can only change its own.
+
+<h3 id="client-upload-application-attachment">Client.upload_application_attachment</h3>
+
+```rust
+pub fn Client.upload_application_attachment(c: Client, application: discord.ApplicationId, file: discord.File) -> discord.ActivitiesAttachment needs { Io } fails { discord.Error }
+```
+
+Uploads a picture for the invitation to an activity.
+
+<h3 id="client-get-guild-new-member-welcome">Client.get_guild_new_member_welcome</h3>
+
+```rust
+pub fn Client.get_guild_new_member_welcome(c: Client, guild: discord.GuildId) -> Option<discord.ServerGuide> needs { Io } fails { discord.Error }
+```
+
+What new members see in the server's guide.
+
+<h3 id="client-count-guild-scheduled-event-users">Client.count_guild_scheduled_event_users</h3>
+
+```rust
+pub fn Client.count_guild_scheduled_event_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, query: CountGuildScheduledEventUsersQuery = CountGuildScheduledEventUsersQuery {}) -> discord.ScheduledEventUserCount needs { Io } fails { discord.Error }
+```
+
+How many people are interested in a scheduled event, also for its single dates.
+
+<h3 id="client-list-guild-scheduled-event-exception-users">Client.list_guild_scheduled_event_exception_users</h3>
+
+```rust
+pub fn Client.list_guild_scheduled_event_exception_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, guild_scheduled_event_exception: discord.Snowflake, query: ListGuildScheduledEventExceptionUsersQuery = ListGuildScheduledEventExceptionUsersQuery {}) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error }
+```
+
+Who is interested in one date of a repeating event.
+
+<h3 id="client-create-lobby">Client.create_lobby</h3>
+
+```rust
+pub fn Client.create_lobby(c: Client, options: discord.NewLobby) -> discord.Lobby needs { Io } fails { discord.Error }
+```
+
+Makes a lobby for players.
+
+<h3 id="client-create-or-join-lobby">Client.create_or_join_lobby</h3>
+
+```rust
+pub fn Client.create_or_join_lobby(c: Client, options: discord.LobbyJoin) -> discord.Lobby needs { Io } fails { discord.Error }
+```
+
+Joins the lobby with this secret, and makes it first if there is none.
+
+<h3 id="client-get-lobby">Client.get_lobby</h3>
+
+```rust
+pub fn Client.get_lobby(c: Client, lobby: discord.LobbyId) -> discord.Lobby needs { Io } fails { discord.Error }
+```
+
+Returns the lobby.
+
+<h3 id="client-edit-lobby">Client.edit_lobby</h3>
+
+```rust
+pub fn Client.edit_lobby(c: Client, lobby: discord.LobbyId, options: discord.LobbyEdit) -> discord.Lobby needs { Io } fails { discord.Error }
+```
+
+Changes the lobby.
+
+<h3 id="client-delete-lobby">Client.delete_lobby</h3>
+
+```rust
+pub fn Client.delete_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error }
+```
+
+Deletes the lobby.
+
+<h3 id="client-edit-lobby-channel-link">Client.edit_lobby_channel_link</h3>
+
+```rust
+pub fn Client.edit_lobby_channel_link(c: Client, lobby: discord.LobbyId, options: discord.LobbyLink) -> discord.Lobby needs { Io } fails { discord.Error }
+```
+
+Links the lobby to a text channel, or takes the link away.
+
+<h3 id="client-leave-lobby">Client.leave_lobby</h3>
+
+```rust
+pub fn Client.leave_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error }
+```
+
+Takes the user out of the lobby.
+
+<h3 id="client-create-linked-lobby-guild-invite-for-self">Client.create_linked_lobby_guild_invite_for_self</h3>
+
+```rust
+pub fn Client.create_linked_lobby_guild_invite_for_self(c: Client, lobby: discord.LobbyId) -> discord.LobbyInvite needs { Io } fails { discord.Error }
+```
+
+Makes an invite to the server of the linked channel, for the user.
+
+<h3 id="client-bulk-update-lobby-members">Client.bulk_update_lobby_members</h3>
+
+```rust
+pub fn Client.bulk_update_lobby_members(c: Client, lobby: discord.LobbyId, options: Vec<discord.LobbyMemberUpdate>) -> Vec<discord.LobbyMember> needs { Io } fails { discord.Error }
+```
+
+Adds, changes and removes up to 25 members at once.
+
+<h3 id="client-add-lobby-member">Client.add_lobby_member</h3>
+
+```rust
+pub fn Client.add_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId, options: discord.AddLobbyMember) -> discord.LobbyMember needs { Io } fails { discord.Error }
+```
+
+Adds a user to the lobby, or changes their membership.
+
+<h3 id="client-delete-lobby-member">Client.delete_lobby_member</h3>
+
+```rust
+pub fn Client.delete_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId) needs { Io } fails { discord.Error }
+```
+
+Takes a user out of the lobby.
+
+<h3 id="client-create-linked-lobby-guild-invite-for-user">Client.create_linked_lobby_guild_invite_for_user</h3>
+
+```rust
+pub fn Client.create_linked_lobby_guild_invite_for_user(c: Client, lobby: discord.LobbyId, user: discord.UserId) -> discord.LobbyInvite needs { Io } fails { discord.Error }
+```
+
+Makes an invite to the server of the linked channel, for a member of the lobby.
+
+<h3 id="client-get-lobby-messages">Client.get_lobby_messages</h3>
+
+```rust
+pub fn Client.get_lobby_messages(c: Client, lobby: discord.LobbyId, query: GetLobbyMessagesQuery = GetLobbyMessagesQuery {}) -> Vec<discord.LobbyMessage> needs { Io } fails { discord.Error }
+```
+
+Returns the newest messages of the lobby.
+
+<h3 id="client-create-lobby-message">Client.create_lobby_message</h3>
+
+```rust
+pub fn Client.create_lobby_message(c: Client, lobby: discord.LobbyId, options: discord.NewLobbyMessage) -> discord.LobbyMessage needs { Io } fails { discord.Error }
+```
+
+Sends a message to the lobby.
+
+<h3 id="client-update-lobby-message-external-moderation-metadata">Client.update_lobby_message_external_moderation_metadata</h3>
+
+```rust
+pub fn Client.update_lobby_message_external_moderation_metadata(c: Client, lobby: discord.LobbyId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error }
+```
+
+Attaches the result of your own moderation to a message in a lobby.
+
+<h3 id="client-get-my-oauth2-application">Client.get_my_oauth2_application</h3>
+
+```rust
+pub fn Client.get_my_oauth2_application(c: Client) -> discord.Application needs { Io } fails { discord.Error }
+```
+
+The app that the token belongs to.
+
+<h3 id="client-get-public-keys">Client.get_public_keys</h3>
+
+```rust
+pub fn Client.get_public_keys(c: Client) -> discord.OAuth2Keys needs { Io } fails { discord.Error }
+```
+
+The keys that Discord signs OpenID Connect tokens with. Works without a bot.
+
+<h3 id="client-get-openid-connect-userinfo">Client.get_openid_connect_userinfo</h3>
+
+```rust
+pub fn Client.get_openid_connect_userinfo(c: Client) -> discord.OpenIdUser needs { Io } fails { discord.Error }
+```
+
+The user, as OpenID Connect describes people.
+
+<h3 id="client-update-user-message-external-moderation-metadata">Client.update_user_message_external_moderation_metadata</h3>
+
+```rust
+pub fn Client.update_user_message_external_moderation_metadata(c: Client, user_1: discord.UserId, user_2: discord.UserId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error }
+```
+
+Attaches the result of your own moderation to a direct message between two players.
+
+<h3 id="client-partner-sdk-unmerge-provisional-account">Client.partner_sdk_unmerge_provisional_account</h3>
+
+```rust
+pub fn Client.partner_sdk_unmerge_provisional_account(c: Client, options: discord.AuthUnmerge) needs { Io } fails { discord.Error }
+```
+
+Separates a provisional account from a Discord account again. Works without a bot.
+
+<h3 id="client-bot-partner-sdk-unmerge-provisional-account">Client.bot_partner_sdk_unmerge_provisional_account</h3>
+
+```rust
+pub fn Client.bot_partner_sdk_unmerge_provisional_account(c: Client, options: discord.PlayerUnmerge) needs { Io } fails { discord.Error }
+```
+
+Separates one of your players' provisional accounts from their Discord account again.
+
+<h3 id="client-partner-sdk-token">Client.partner_sdk_token</h3>
+
+```rust
+pub fn Client.partner_sdk_token(c: Client, options: discord.AuthToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error }
+```
+
+Trades a login of another service for a provisional account. Works without a bot.
+
+<h3 id="client-bot-partner-sdk-token">Client.bot_partner_sdk_token</h3>
+
+```rust
+pub fn Client.bot_partner_sdk_token(c: Client, options: discord.PlayerToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error }
+```
+
+Makes a provisional account for one of your players.
+
+<h3 id="client-get-current-user-application-entitlements">Client.get_current_user_application_entitlements</h3>
+
+```rust
+pub fn Client.get_current_user_application_entitlements(c: Client, application: discord.ApplicationId, query: GetCurrentUserApplicationEntitlementsQuery = GetCurrentUserApplicationEntitlementsQuery {}) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error }
+```
+
+What the user has bought from an app. Needs a client made with [`Client.bearer`](#client-bearer).
+
+<h3 id="client-execute-github-compatible-webhook">Client.execute_github_compatible_webhook</h3>
+
+```rust
+pub fn Client.execute_github_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteGithubCompatibleWebhookQuery = ExecuteGithubCompatibleWebhookQuery {}) needs { Io } fails { discord.Error }
+```
+
+Posts one of GitHub's webhook events, as GitHub sends it. Works without a bot.
+
+<h3 id="client-execute-slack-compatible-webhook">Client.execute_slack_compatible_webhook</h3>
+
+```rust
+pub fn Client.execute_slack_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteSlackCompatibleWebhookQuery = ExecuteSlackCompatibleWebhookQuery {}) needs { Io } fails { discord.Error }
+```
+
+Posts a message in the format of Slack's webhooks. Works without a bot.
+
 <h3 id="client-get-role">Client.get_role</h3>
 
 ```rust
@@ -1518,7 +1774,7 @@ again after a few seconds.
 <h3 id="client-search-threads">Client.search_threads</h3>
 
 ```rust
-pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> ThreadSearchResult needs { Io } fails { discord.Error }
+pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> discord.ThreadSearchResult needs { Io } fails { discord.Error }
 ```
 
 A 202 while Discord builds its search index is reported as an API error.
@@ -2030,7 +2286,7 @@ assert client.get_user(discord.UserId.new(5))?.username == "ada"
 ```
 
 Without a reply, sending or editing a message returns that message, and requests that change
-something succeed. Reading something fails with a hint.
+something succeed. Reading something fails with a hint, and so does a body that isn't JSON.
 
 <h3 id="fakeapi-new">FakeApi.new</h3>
 
@@ -2113,35 +2369,6 @@ pub struct SentRequest {
 
 A request that a [`FakeApi`](#fakeapi) received.
 
-<h2 id="sessionstartlimit">SessionStartLimit</h2>
-
-```rust
-pub struct SessionStartLimit {
-    /// Connections allowed per day.
-    pub total: u64,
-    pub remaining: u64,
-    /// Milliseconds until `remaining` is `total` again.
-    pub reset_after: u64,
-    /// How many shards may connect every five seconds.
-    pub max_concurrency: u64 = 1,
-}
-```
-
-How to connect to the gateway.
-
-<h2 id="gatewaybot">GatewayBot</h2>
-
-```rust
-pub struct GatewayBot {
-    pub url: str,
-    /// How many shards Discord recommends.
-    pub shards: u64,
-    pub session_start_limit: SessionStartLimit,
-}
-```
-
-How Discord wants the bot to connect.
-
 <h2 id="joindecision">JoinDecision</h2>
 
 ```rust
@@ -2192,21 +2419,6 @@ pub fn Response.files(r: Response) -> Vec<discord.File>
 
 The files that go with the answer.
 
-<h2 id="invitetargetjob">InviteTargetJob</h2>
-
-```rust
-pub struct InviteTargetJob {
-    pub status: u64,
-    pub total_users: u64,
-    pub processed_users: u64,
-    pub created_at: Option<str> = .None,
-    pub completed_at: Option<str> = .None,
-    pub error_message: Option<str> = .None,
-}
-```
-
-Progress of a target user upload. Status 1 is processing, 2 completed, 3 failed.
-
 <h2 id="messagequery">MessageQuery</h2>
 
 ```rust
@@ -2221,29 +2433,6 @@ pub struct MessageQuery {
 ```
 
 Which messages [`Client.get_messages`](#client-get-messages) returns.
-
-<h2 id="pin">Pin</h2>
-
-```rust
-pub struct Pin {
-    /// ISO 8601.
-    pub pinned_at: str,
-    pub message: discord.Message,
-}
-```
-
-A message that is pinned.
-
-<h2 id="pins">Pins</h2>
-
-```rust
-pub struct Pins {
-    pub items: Vec<Pin> = [],
-    pub has_more: bool = false,
-}
-```
-
-One part of a channel's pinned messages.
 
 <h2 id="auditlogquery">AuditLogQuery</h2>
 
@@ -2273,6 +2462,77 @@ pub struct EntitlementQuery {
 ```
 
 Which entitlements [`Client.get_entitlements`](#client-get-entitlements) returns.
+
+<h2 id="countguildscheduledeventusersquery">CountGuildScheduledEventUsersQuery</h2>
+
+```rust
+pub struct CountGuildScheduledEventUsersQuery {
+    /// List of scheduled event exception ids to get user counts for.
+    pub guild_scheduled_event_exception_ids: Vec<discord.Snowflake> = [],
+}
+```
+
+What [`Client.count_guild_scheduled_event_users`](#client-count-guild-scheduled-event-users) can be asked for.
+
+<h2 id="listguildscheduledeventexceptionusersquery">ListGuildScheduledEventExceptionUsersQuery</h2>
+
+```rust
+pub struct ListGuildScheduledEventExceptionUsersQuery {
+    /// Include guild member data if it exists.
+    pub with_member: Option<bool> = .None,
+    /// Number of users to return (up to maximum 100).
+    pub limit: Option<u64> = .None,
+    /// Consider only users before given user id.
+    pub before: Option<discord.Snowflake> = .None,
+    /// Consider only users after given user id.
+    pub after: Option<discord.Snowflake> = .None,
+}
+```
+
+What [`Client.list_guild_scheduled_event_exception_users`](#client-list-guild-scheduled-event-exception-users) can be asked for.
+
+<h2 id="getlobbymessagesquery">GetLobbyMessagesQuery</h2>
+
+```rust
+pub struct GetLobbyMessagesQuery {
+    pub limit: Option<u64> = .None,
+}
+```
+
+What [`Client.get_lobby_messages`](#client-get-lobby-messages) can be asked for.
+
+<h2 id="getcurrentuserapplicationentitlementsquery">GetCurrentUserApplicationEntitlementsQuery</h2>
+
+```rust
+pub struct GetCurrentUserApplicationEntitlementsQuery {
+    pub sku_ids: Vec<discord.SkuId> = [],
+    pub exclude_consumed: Option<bool> = .None,
+}
+```
+
+What [`Client.get_current_user_application_entitlements`](#client-get-current-user-application-entitlements) can be asked for.
+
+<h2 id="executegithubcompatiblewebhookquery">ExecuteGithubCompatibleWebhookQuery</h2>
+
+```rust
+pub struct ExecuteGithubCompatibleWebhookQuery {
+    pub wait: Option<bool> = .None,
+    pub thread_id: Option<discord.ChannelId> = .None,
+}
+```
+
+What [`Client.execute_github_compatible_webhook`](#client-execute-github-compatible-webhook) can be asked for.
+
+<h2 id="executeslackcompatiblewebhookquery">ExecuteSlackCompatibleWebhookQuery</h2>
+
+```rust
+pub struct ExecuteSlackCompatibleWebhookQuery {
+    pub wait: Option<bool> = .None,
+    pub thread_id: Option<discord.ChannelId> = .None,
+}
+```
+
+What [`Client.execute_slack_compatible_webhook`](#client-execute-slack-compatible-webhook) can be asked for.
 
 <h2 id="messagesearch">MessageSearch</h2>
 
@@ -2357,19 +2617,5 @@ pub struct ThreadSearch {
 ```
 
 Search threads in a channel, including forum posts.
-
-<h2 id="threadsearchresult">ThreadSearchResult</h2>
-
-```rust
-pub struct ThreadSearchResult {
-    pub threads: Vec<discord.Channel>,
-    pub members: Vec<discord.ThreadMember>,
-    pub first_messages: Vec<discord.Message> = [],
-    pub has_more: bool,
-    pub total_results: u64,
-}
-```
-
-Threads that fit a search.
 
 {% endraw %}

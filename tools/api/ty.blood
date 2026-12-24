@@ -1,0 +1,87 @@
+/// The types that Discord's schemas and tables become.
+namespace api
+
+@derive(Eq)
+enum Ty {
+    Str,
+    Bool,
+    F64,
+    U64,
+    I64,
+    /// Anything, kept as Discord's text.
+    Json,
+    Id { name: str },
+    Struct { name: str },
+    Enum { name: str },
+    Flags { name: str },
+    /// Written by a person.
+    Hand { name: str },
+    List { of: Box<Ty> },
+    Dict { of: Box<Ty> },
+}
+
+impl std.Show for Ty { fn show(x: Self, mut out: str) { out.push(x.text("")) } }
+
+/// The type as another namespace writes it.
+fn Ty.qualified(ty: Ty) -> str { ty.text("discord.") }
+
+/// The type, with `prefix` before the names of this library.
+priv fn Ty.text(ty: Ty, prefix: str) -> str {
+    match ty {
+        .Str | .Json => "str",
+        .Bool => "bool",
+        .F64 => "f64",
+        .U64 => "u64",
+        .I64 => "i64",
+        .Id(name) | .Struct(name) | .Enum(name) | .Flags(name) | .Hand(name) => "$prefix$name",
+        .List(of) => "Vec<${of.view().text(prefix)}>",
+        .Dict(of) => "Map<str, ${of.view().text(prefix)}>",
+    }
+}
+
+fn Ty.list(move of: Ty) -> Ty { .List(Box.new(of)) }
+
+/// A property of a schema, or a row of a table.
+@derive(Eq)
+struct Prop { ty: Ty, required: bool, nullable: bool, text: str = "" }
+
+/// A field as the library declares it.
+@derive(Eq)
+struct Field {
+    name: str = ""
+    key: str = ""
+    /// Such as `Option<str> = .None`.
+    decl: str
+    omit: bool = false
+    raw: bool = false
+    text: str = ""
+}
+
+/// Which way a type travels.
+@derive(Copy, Eq)
+enum Style { Request, Response, Both }
+
+struct Struct {
+    name: str
+    sources: Vec<str>
+    style: Style
+    fields: Vec<Field> = []
+    text: str = ""
+    props: Map<str, Prop> = Map.new()
+}
+
+@derive(Eq)
+struct Choice { variant: str, value: str, text: str }
+
+/// An enum. `flags` is the name of the set if the values are bits.
+struct Choices {
+    name: str
+    /// Discord writes words, and not numbers.
+    is_text: bool
+    values: Vec<Choice>
+    text: str = ""
+    flags: str = ""
+}
+
+/// True if a field can be left out.
+fn Field.has_default(field: Field) -> bool { field.decl.contains(" = ") }

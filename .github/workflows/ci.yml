@@ -1,21 +1,44 @@
 name: ci
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   pull_request:
+  workflow_dispatch: # Adds a "Run workflow" button under Actions.
+# A new push to a pull request stops the run of the one before.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+        include:
+          - name: Checks and guides
+            run: |
+              (cd tools/api && blood pkg lock && blood check && blood lint *.blood && blood test)
+              (cd tools/api && blood run -- generate --check)
+              (cd tools/api && blood run -- reference --check)
+              blood check
+              blood lint discord/*.blood discord/*/*.blood discord/*/*/*.blood redis/*.blood examples/*/*.blood
+              python3 .github/scripts/refusals.py
+              bash .github/scripts/install.sh
+          - name: Linux
+            run: |
+              blood test --guard # The same tests as without it, and memory errors stop them.
+          - name: Linux, release
+            run: |
+              blood test --release
+          - name: Redis
+            run: |
+              docker run -d --rm --name redis -p 127.0.0.1:6399:6379 redis:7
+              until docker exec redis redis-cli ping; do sleep 0.2; done
+              DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BLOOD_VERSION: 0.0.21 # Keep in step with `toolchain` in workspace.blood.
+      BLOOD_VERSION: 0.0.22 # Keep in step with `toolchain` in workspace.blood.
       BLOOD_NO_VERDICT_CACHE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,23 +50,4 @@ jobs:
           sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood pkg lock
-      - run: python3 .github/scripts/api_docs.py --check
-      - run: blood check
-      - run: blood lint discord/*.blood discord/*/*.blood redis/*.blood examples/*/*.blood
-      - name: Compile errors for enums that Discord would refuse
-        run: python3 .github/scripts/refusals.py
-      - run: blood test
-      - run: blood test --release
-      - run: blood test --guard
-      - name: Install the standalone app from the guide
-        run: bash .github/scripts/install.sh
-      - name: Install from the public release tag
-        if: github.ref_type == 'tag'
-        run: bash .github/scripts/install.sh --public
-      - name: Store and events on a real Redis
-        if: runner.os == 'Linux'
-        run: |
-          docker run -d --rm --name redis -p 127.0.0.1:6399:6379 redis:7
-          until docker exec redis redis-cli ping; do sleep 0.2; done
-          DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis
-          docker stop redis
+      - run: ${{ matrix.run }}

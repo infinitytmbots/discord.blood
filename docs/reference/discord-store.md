@@ -5,7 +5,7 @@ parent: Reference
 nav_order: 5
 ---
 
-<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->
+<!-- Written by tools/api. Change the comments in the code instead. -->
 
 {% raw %}
 
@@ -32,6 +32,8 @@ pub shareable service Store {
     /// Like `increment`, counting from at least `used`, without extending the window.
     fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error }
     fn delete(key: str) fails { Error }
+    /// Like `delete` for each. They may be pipelined.
+    fn delete_many(keys: Vec<str>) fails { Error }
 }
 ```
 

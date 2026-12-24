@@ -5,7 +5,7 @@ parent: Reference
 nav_order: 6
 ---
 
-<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->
+<!-- Written by tools/api. Change the comments in the code instead. -->
 
 {% raw %}
 

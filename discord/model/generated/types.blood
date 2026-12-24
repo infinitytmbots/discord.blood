@@ -1,0 +1,3028 @@
+/// What Discord sends and takes.
+///
+/// Written by `tools/api`. Change its rules instead of this file.
+namespace discord
+
+/// The picture that [[discord.rest.Client.upload_application_attachment]] has uploaded.
+@derive(Eq, Show, std.Json)
+pub struct ActivitiesAttachment {
+    pub attachment: Attachment,
+}
+
+/// Something a user is doing.
+@derive(Eq, Show, std.Json)
+pub struct Activity {
+    pub name: str = "",
+    @std.Json(rename: "type")
+    pub kind: ActivityType = .Playing,
+    pub url: Option<str> = .None,
+    pub details: Option<str> = .None,
+    /// The text of a custom status.
+    pub state: Option<str> = .None,
+    pub emoji: Option<Emoji> = .None,
+    pub application_id: Option<ApplicationId> = .None,
+    /// Milliseconds since 1970.
+    pub created_at: u64 = 0,
+    pub timestamps: ActivityTimestamps = ActivityTimestamps {},
+    pub party: ActivityParty = ActivityParty {},
+    pub assets: ActivityAssets = ActivityAssets {},
+    pub secrets: ActivitySecrets = ActivitySecrets {},
+    pub instance: bool = false,
+    pub flags: ActivityFlags = ActivityFlags {},
+    /// The labels.
+    pub buttons: Vec<str> = [],
+    /// What the member list shows.
+    pub status_display_type: Option<ActivityDisplay> = .None,
+    pub details_url: Option<str> = .None,
+    pub state_url: Option<str> = .None,
+}
+
+/// Pictures, and the text over them.
+@derive(Eq, Show, std.Json)
+pub struct ActivityAssets {
+    pub large_image: Option<str> = .None,
+    pub large_text: Option<str> = .None,
+    pub large_url: Option<str> = .None,
+    pub small_image: Option<str> = .None,
+    pub small_text: Option<str> = .None,
+    pub small_url: Option<str> = .None,
+    pub invite_cover_image: Option<str> = .None,
+}
+
+/// A running activity of the app.
+@derive(Eq, Show, std.Json)
+pub struct ActivityInstance {
+    pub application_id: ApplicationId,
+    pub instance_id: str = "",
+    pub launch_id: Snowflake,
+    pub location: ActivityLocation,
+    pub users: Vec<UserId> = [],
+}
+
+/// Where an activity runs.
+@derive(Eq, Show, std.Json)
+pub struct ActivityLocation {
+    pub id: str = "",
+    /// `gc` in a server, `pc` in a direct message.
+    pub kind: ActivityLocationKind = .Other(""),
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+}
+
+/// How many are in someone's group.
+@derive(Eq, Show, std.Json)
+pub struct ActivityParty {
+    pub id: Option<str> = .None,
+    /// How many there are, and how many there can be.
+    pub size: Vec<u64> = [],
+}
+
+/// What others need to join or watch.
+@derive(Eq, Show, std.Json)
+pub struct ActivitySecrets {
+    pub join: Option<str> = .None,
+    pub spectate: Option<str> = .None,
+    @std.Json(rename: "match")
+    pub instance: Option<str> = .None,
+}
+
+/// Milliseconds since 1970.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ActivityTimestamps {
+    pub start: Option<u64> = .None,
+    pub end: Option<u64> = .None,
+}
+
+/// What to remember about a member of a lobby.
+@derive(Eq, Show, std.Json)
+pub struct AddLobbyMember {
+    @std.Json(omit_empty)
+    pub metadata: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<LobbyMemberFlags> = .None,
+    @std.Json(omit_empty)
+    pub additional_name: Option<str> = .None,
+}
+
+/// Who a message may ping. Everyone else it names is shown, but not notified.
+///
+/// The default allows users and the author of the message you reply to, and never roles or
+/// `@everyone`, because the text may come from someone else.
+@derive(Eq, Show, std.Json)
+pub struct AllowedMentions {
+    /// Kinds of mention to look for in the text: `users`, `roles` and `everyone`.
+    pub parse: Vec<AllowedMentionType> = [.Users],
+    @std.Json(omit_empty)
+    pub users: Vec<UserId> = [],
+    @std.Json(omit_empty)
+    pub roles: Vec<RoleId> = [],
+    pub replied_user: bool = true,
+}
+
+/// An app.
+@derive(Eq, Show, std.Json)
+pub struct Application {
+    pub id: ApplicationId,
+    pub name: str = "",
+    pub icon: Option<str> = .None,
+    pub description: str = "",
+    /// False if only the owner can add the bot.
+    pub bot_public: bool = true,
+    pub bot: Option<User> = .None,
+    pub owner: Option<User> = .None,
+    pub team: Option<Team> = .None,
+    /// Checks interactions that arrive over HTTP: see [[Verifier]].
+    pub verify_key: str = "",
+    pub flags: ApplicationFlags = ApplicationFlags {},
+    pub approximate_guild_count: Option<u64> = .None,
+    pub approximate_user_install_count: Option<u64> = .None,
+    pub interactions_endpoint_url: Option<str> = .None,
+    pub tags: Vec<str> = [],
+    /// The app's support server.
+    pub guild_id: Option<GuildId> = .None,
+    /// What it sells, if it is a game.
+    pub primary_sku_id: Option<SkuId> = .None,
+    pub slug: Option<str> = .None,
+    pub cover_image: Option<str> = .None,
+    pub terms_of_service_url: Option<str> = .None,
+    pub privacy_policy_url: Option<str> = .None,
+    pub rpc_origins: Vec<str> = [],
+    pub bot_require_code_grant: bool = false,
+    pub redirect_uris: Vec<str> = [],
+    pub approximate_user_authorization_count: Option<u64> = .None,
+    pub role_connections_verification_url: Option<str> = .None,
+    pub event_webhooks_url: Option<str> = .None,
+    pub event_webhooks_status: Option<EventWebhooksStatus> = .None,
+    pub event_webhooks_types: Vec<WebhookEventType> = [],
+    pub install_params: Option<InstallParams> = .None,
+    /// By where the app is installed: `0` in servers, `1` for users.
+    pub integration_types_config: Map<str, IntegrationTypeConfig> = Map.new(),
+    pub custom_install_url: Option<str> = .None,
+    @std.Json(rename: "type")
+    pub kind: Option<ApplicationType> = .None,
+    pub flags_new: ApplicationFlags = ApplicationFlags {},
+    pub conjure_project_id: Option<Snowflake> = .None,
+    pub max_participants: Option<u64> = .None,
+    pub explicit_content_filter: Option<ApplicationContentFilter> = .None,
+    pub eligible_oauth2_scopes: Vec<OAuth2Scope> = [],
+}
+
+/// Changes to the app. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct ApplicationEdit {
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    /// From [[data_uri]]. `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+    /// Where Discord sends interactions, instead of to the gateway.
+    @std.Json(omit_empty)
+    pub interactions_endpoint_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub tags: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub cover_image: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub custom_install_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub role_connections_verification_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub install_params: Option<InstallParams> = .None,
+    @std.Json(omit_empty)
+    pub integration_types_config: Option<Map<str, IntegrationTypeConfig>> = .None,
+    /// Only the limited versions of the privileged intents can be set.
+    @std.Json(omit_empty)
+    pub flags: Option<ApplicationFlags> = .None,
+    @std.Json(omit_empty)
+    pub event_webhooks_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub event_webhooks_status: Option<EventWebhooksStatus> = .None,
+    @std.Json(omit_empty)
+    pub event_webhooks_types: Option<Vec<WebhookEventType>> = .None,
+    @std.Json(omit_empty)
+    pub team_id: Option<Option<Snowflake>> = .None,
+    @std.Json(omit_empty)
+    pub explicit_content_filter: Option<Option<ApplicationContentFilter>> = .None,
+    @std.Json(omit_empty)
+    pub max_participants: Option<Option<u64>> = .None,
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<Option<ApplicationType>> = .None,
+}
+
+/// A file in a message.
+@derive(Eq, Show, std.Json)
+pub struct Attachment {
+    pub id: AttachmentId,
+    pub filename: str = "",
+    pub description: Option<str> = .None,
+    /// What the sender's app called it. It can be wrong.
+    pub content_type: Option<str> = .None,
+    /// In bytes.
+    pub size: u64 = 0,
+    /// Stops working after a while.
+    pub url: str = "",
+    /// Of a voice message.
+    pub duration_secs: Option<f64> = .None,
+    pub flags: AttachmentFlags = AttachmentFlags {},
+    /// Of an image or a video.
+    pub width: Option<u64> = .None,
+    pub height: Option<u64> = .None,
+    pub placeholder: Option<str> = .None,
+    pub placeholder_version: Option<u64> = .None,
+    pub title: Option<str> = .None,
+    /// Discord's copy, which can be a little smaller.
+    pub proxy_url: str = "",
+    /// True if Discord deletes it after a while.
+    pub ephemeral: bool = false,
+    /// Of a voice message, in Base64.
+    pub waveform: Option<str> = .None,
+    pub application: Option<Application> = .None,
+    pub clip_created_at: Option<str> = .None,
+    pub clip_participants: Vec<User> = [],
+}
+
+/// Part of a server's audit log, newest first, with the people and things it names.
+@derive(Eq, Show, std.Json)
+pub struct AuditLog {
+    pub audit_log_entries: Vec<AuditLogEntry> = [],
+    pub users: Vec<User> = [],
+    pub webhooks: Vec<Webhook> = [],
+    pub threads: Vec<Channel> = [],
+    pub guild_scheduled_events: Vec<ScheduledEvent> = [],
+    pub auto_moderation_rules: Vec<AutoModerationRule> = [],
+    pub application_commands: Vec<Command> = [],
+    pub integrations: Vec<Integration> = [],
+}
+
+/// One thing that was changed, before and after.
+@derive(Eq, Show, std.Json)
+pub struct AuditLogChange {
+    /// The field, such as `name`.
+    pub key: str,
+    /// As JSON. `null` if there was none.
+    @std.Json(raw: true)
+    pub old_value: str = "null",
+    @std.Json(raw: true)
+    pub new_value: str = "null",
+}
+
+/// One change.
+@derive(Eq, Show, std.Json)
+pub struct AuditLogEntry {
+    pub id: AuditLogEntryId,
+    /// Only in [[Event.GuildAuditLogEntryCreate]].
+    pub guild_id: Option<GuildId> = .None,
+    /// What was changed. What the id belongs to depends on `action_type`.
+    pub target_id: Option<str> = .None,
+    /// Who changed it.
+    pub user_id: Option<UserId> = .None,
+    pub action_type: AuditLogAction = .Other(0),
+    pub changes: Vec<AuditLogChange> = [],
+    /// More about some actions, as JSON.
+    @std.Json(raw: true)
+    pub options: str = "null",
+    pub reason: Option<str> = .None,
+}
+
+/// A login of another service, to trade for a provisional account.
+@derive(Eq, Show, std.Json)
+pub struct AuthToken {
+    pub client_id: ApplicationId,
+    @std.Json(omit_empty)
+    pub client_secret: Option<Token> = .None,
+    pub external_auth_token: Token,
+    pub external_auth_type: AuthType,
+}
+
+/// A login of another service whose provisional account is separated again.
+@derive(Eq, Show, std.Json)
+pub struct AuthUnmerge {
+    pub client_id: ApplicationId,
+    @std.Json(omit_empty)
+    pub client_secret: Option<Token> = .None,
+    pub external_auth_token: Token,
+    pub external_auth_type: AuthType,
+}
+
+/// What an access token belongs to.
+@derive(Eq, Show, std.Json)
+pub struct Authorization {
+    pub application: Application,
+    pub scopes: Vec<OAuth2Scope> = [],
+    /// ISO 8601.
+    pub expires: str = "",
+    pub user: Option<User> = .None,
+}
+
+/// What happens when a rule finds something.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationAction {
+    @std.Json(rename: "type")
+    pub kind: AutoModerationActionType,
+    pub metadata: AutoModerationActionOptions = AutoModerationActionOptions {},
+}
+
+/// The details of an [[AutoModerationAction]].
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationActionOptions {
+    /// Where to send alerts.
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+    /// Of a timeout, at most four weeks.
+    @std.Json(omit_empty)
+    pub duration_seconds: Option<u64> = .None,
+    /// Shown to someone whose message was blocked.
+    @std.Json(omit_empty)
+    pub custom_message: Option<str> = .None,
+}
+
+/// A rule did something.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationExecution {
+    pub guild_id: GuildId,
+    pub action: AutoModerationAction,
+    pub rule_id: AutoModerationRuleId,
+    pub rule_trigger_type: AutoModerationTrigger = .Other(0),
+    pub user_id: UserId,
+    pub channel_id: Option<ChannelId> = .None,
+    /// Missing if the message was blocked.
+    pub message_id: Option<MessageId> = .None,
+    pub alert_system_message_id: Option<MessageId> = .None,
+    /// Empty without the [[Intent.MessageContent]] intent.
+    pub content: str = "",
+    pub matched_keyword: Option<str> = .None,
+    pub matched_content: Option<str> = .None,
+}
+
+/// What a rule looks for. Which fields count depends on the trigger.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationFilter {
+    /// Words, with `*` for any other letters: `cat*`, `*cat`, `*cat*`.
+    @std.Json(omit_empty)
+    pub keyword_filter: Vec<str> = [],
+    /// Regular expressions, as in Rust.
+    @std.Json(omit_empty)
+    pub regex_patterns: Vec<str> = [],
+    /// Discord's own lists of words.
+    @std.Json(omit_empty)
+    pub presets: Vec<AutoModerationPreset> = [],
+    /// Words that are fine after all.
+    @std.Json(omit_empty)
+    pub allow_list: Vec<str> = [],
+    /// Different users and roles that one message may mention.
+    @std.Json(omit_empty)
+    pub mention_total_limit: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub mention_raid_protection_enabled: Option<bool> = .None,
+}
+
+/// A rule.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationRule {
+    pub id: AutoModerationRuleId,
+    pub guild_id: GuildId,
+    pub name: str = "",
+    pub creator_id: UserId,
+    /// When the rule is checked.
+    pub event_type: AutoModerationEvent = .MessageSend,
+    pub trigger_type: AutoModerationTrigger = .Other(0),
+    pub trigger_metadata: AutoModerationFilter = AutoModerationFilter {},
+    pub actions: Vec<AutoModerationAction> = [],
+    pub enabled: bool = false,
+    pub exempt_roles: Vec<RoleId> = [],
+    pub exempt_channels: Vec<ChannelId> = [],
+}
+
+/// A rule to make, or changes to one. `.None` leaves a part as it is.
+///
+/// A new one needs `name`, `event_type`, `trigger_type` and `actions`. The trigger can't be changed
+/// later.
+@derive(Eq, Show, std.Json)
+pub struct AutoModerationRuleOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub event_type: Option<AutoModerationEvent> = .None,
+    @std.Json(omit_empty)
+    pub trigger_type: Option<AutoModerationTrigger> = .None,
+    @std.Json(omit_empty)
+    pub trigger_metadata: Option<AutoModerationFilter> = .None,
+    @std.Json(omit_empty)
+    pub actions: Option<Vec<AutoModerationAction>> = .None,
+    @std.Json(omit_empty)
+    pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub exempt_roles: Option<Vec<RoleId>> = .None,
+    @std.Json(omit_empty)
+    pub exempt_channels: Option<Vec<ChannelId>> = .None,
+}
+
+/// The frame around an avatar.
+@derive(Eq, Show, std.Json)
+pub struct AvatarDecoration {
+    pub asset: str = "",
+    pub sku_id: Option<SkuId> = .None,
+}
+
+/// A banned user, and why.
+@derive(Eq, Show, std.Json)
+pub struct Ban {
+    pub reason: Option<str> = .None,
+    pub user: User,
+}
+
+/// Which users of a list were banned.
+@derive(Eq, Show, std.Json)
+pub struct BulkBan {
+    pub banned_users: Vec<UserId> = [],
+    pub failed_users: Vec<UserId> = [],
+}
+
+/// A channel in a server, a thread, or a direct message.
+@derive(Eq, Show, std.Json)
+pub struct Channel {
+    pub id: ChannelId,
+    @std.Json(rename: "type")
+    pub kind: ChannelType = .GuildText,
+    /// Missing in direct messages.
+    pub guild_id: Option<GuildId> = .None,
+    pub name: Option<str> = .None,
+    pub topic: Option<str> = .None,
+    /// The category, or the channel a thread is in.
+    pub parent_id: Option<ChannelId> = .None,
+    pub position: Option<i64> = .None,
+    pub nsfw: bool = false,
+    pub permission_overwrites: Vec<Overwrite> = [],
+    /// Seconds between messages of one user.
+    pub rate_limit_per_user: Option<u64> = .None,
+    pub last_message_id: Option<MessageId> = .None,
+    /// Who started a thread.
+    pub owner_id: Option<UserId> = .None,
+    /// The other people in a direct message.
+    pub recipients: Vec<User> = [],
+    /// See [[Channel.is_obfuscated]].
+    pub flags: ChannelFlags = ChannelFlags {},
+    /// Of voice channels, in bits per second.
+    pub bitrate: Option<u64> = .None,
+    pub user_limit: Option<u64> = .None,
+    /// `.None` picks one automatically.
+    pub rtc_region: Option<str> = .None,
+    /// Only for threads.
+    pub thread_metadata: Option<ThreadMetadata> = .None,
+    pub message_count: Option<u64> = .None,
+    pub member_count: Option<u64> = .None,
+    /// The tags of a forum post.
+    pub applied_tags: Vec<ForumTagId> = [],
+    /// The tags a forum has.
+    pub available_tags: Vec<ForumTag> = [],
+    pub default_reaction_emoji: Option<DefaultReaction> = .None,
+    pub default_auto_archive_duration: Option<ArchiveAfter> = .None,
+    /// What the user and the bot may do there. Only in interactions.
+    pub permissions: Option<Permissions> = .None,
+    pub app_permissions: Option<Permissions> = .None,
+    /// Of a group direct message.
+    pub icon: Option<str> = .None,
+    /// The bot that made a group direct message.
+    pub application_id: Option<ApplicationId> = .None,
+    pub managed: bool = false,
+    /// ISO 8601.
+    pub last_pin_timestamp: Option<str> = .None,
+    pub video_quality_mode: Option<VideoQuality> = .None,
+    /// The bot's own membership, if it is in the thread.
+    pub member: Option<ThreadMember> = .None,
+    /// Like `message_count`, but counts deleted ones too.
+    pub total_message_sent: Option<u64> = .None,
+    /// What new threads start with, in seconds.
+    pub default_thread_rate_limit_per_user: Option<u64> = .None,
+    /// Of forum posts.
+    pub default_sort_order: Option<ForumSort> = .None,
+    pub default_forum_layout: Option<ForumLayout> = .None,
+    pub default_tag_setting: Option<str> = .None,
+}
+
+/// The answer to `request_channel_info`.
+@derive(Eq, Show, std.Json)
+pub struct ChannelInfo {
+    pub guild_id: GuildId,
+    pub channels: Vec<VoiceChannelInfo> = [],
+}
+
+/// A channel of another server that a message names.
+@derive(Eq, Show, std.Json)
+pub struct ChannelMention {
+    pub id: ChannelId,
+    pub guild_id: GuildId,
+    @std.Json(rename: "type")
+    pub kind: ChannelType = .GuildText,
+    pub name: str = "",
+}
+
+/// A channel to make, or changes to one or to a thread. `.None` leaves a part as it is, and
+/// `.Some(.None)` removes it.
+///
+/// A new channel needs a `name`.
+@derive(Eq, Show, std.Json)
+pub struct ChannelOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<ChannelType> = .None,
+    @std.Json(omit_empty)
+    pub topic: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub nsfw: Option<bool> = .None,
+    /// The category.
+    @std.Json(omit_empty)
+    pub parent_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub position: Option<u64> = .None,
+    /// All that should apply.
+    @std.Json(omit_empty)
+    pub permission_overwrites: Option<Vec<Overwrite>> = .None,
+    /// Seconds between messages of one user, at most six hours.
+    @std.Json(omit_empty)
+    pub rate_limit_per_user: Option<u64> = .None,
+    /// For voice channels.
+    @std.Json(omit_empty)
+    pub bitrate: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub user_limit: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub rtc_region: Option<Option<str>> = .None,
+    /// For forums.
+    @std.Json(omit_empty)
+    pub available_tags: Option<Vec<ForumTag>> = .None,
+    @std.Json(omit_empty)
+    pub default_reaction_emoji: Option<Option<DefaultReaction>> = .None,
+    @std.Json(omit_empty)
+    pub default_auto_archive_duration: Option<ArchiveAfter> = .None,
+    /// Of forum posts.
+    @std.Json(omit_empty)
+    pub default_sort_order: Option<ForumSort> = .None,
+    @std.Json(omit_empty)
+    pub default_forum_layout: Option<ForumLayout> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<ChannelFlags> = .None,
+    /// For threads, like the rest.
+    @std.Json(omit_empty)
+    pub archived: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub auto_archive_duration: Option<ArchiveAfter> = .None,
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub invitable: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub applied_tags: Option<Vec<ForumTagId>> = .None,
+    /// For voice channels.
+    @std.Json(omit_empty)
+    pub video_quality_mode: Option<VideoQuality> = .None,
+    /// What new threads start with, in seconds.
+    @std.Json(omit_empty)
+    pub default_thread_rate_limit_per_user: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub default_tag_setting: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+}
+
+/// When something was last pinned in a channel.
+@derive(Eq, Show, std.Json)
+pub struct ChannelPins {
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+    /// ISO 8601. `.None` if nothing is pinned.
+    pub last_pin_timestamp: Option<str> = .None,
+}
+
+/// A new place in the list, for a channel or a role.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ChannelPosition {
+    pub id: ChannelId,
+    pub position: u64,
+    /// Takes over the permissions of a new category.
+    @std.Json(omit_empty)
+    pub lock_permissions: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub parent_id: Option<ChannelId> = .None,
+}
+
+/// A value to pick from, or a suggestion.
+@derive(Eq, Show, std.Json)
+pub struct Choice {
+    pub name: str,
+    pub value: ChoiceValue,
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub name_localized: Option<str> = .None,
+}
+
+/// The status in each kind of app. `.None` where the user isn't online.
+@derive(Eq, Show, std.Json)
+pub struct ClientStatus {
+    pub desktop: Option<str> = .None,
+    pub mobile: Option<str> = .None,
+    pub web: Option<str> = .None,
+    pub vr: Option<str> = .None,
+}
+
+/// Colors for Discord's app that a message shares.
+@derive(Eq, Show, std.Json)
+pub struct ClientTheme {
+    /// Up to five, such as `5865F2`.
+    pub colors: Vec<str> = [],
+    /// 0 to 360.
+    pub gradient_angle: u64 = 0,
+    /// How strong the colors are, 0 to 100.
+    pub base_mix: u64 = 0,
+    @std.Json(omit_empty)
+    pub base_theme: Option<BaseTheme> = .None,
+}
+
+/// What someone has bought to decorate their name.
+@derive(Eq, Show, std.Json)
+pub struct Collectibles {
+    pub nameplate: Option<Nameplate> = .None,
+}
+
+/// A command to register, or one that Discord has.
+///
+/// ```blood
+/// discord.Command.new("echo", "Repeats what you say")
+/// .with_option(discord.CommandOption.new(.String, "text", "What to repeat").required())
+/// ```
+@derive(Eq, Show, std.Json)
+pub struct Command {
+    /// Set by Discord.
+    @std.Json(omit_empty)
+    pub id: Option<CommandId> = .None,
+    @std.Json(rename: "type")
+    pub kind: CommandType = .ChatInput,
+    /// 1 to 32 characters. Slash commands are lowercase, without spaces.
+    pub name: str,
+    /// 1 to 100 characters. Empty for user and message commands.
+    @std.Json(omit_empty)
+    pub description: str = "",
+    @std.Json(omit_empty)
+    pub options: Vec<CommandOption> = [],
+    /// Who sees the command, unless the server's admins change it. `.None` is everyone.
+    @std.Json(omit_empty)
+    pub default_member_permissions: Option<Permissions> = .None,
+    /// Where it can be used. `.None` is everywhere the app is installed.
+    @std.Json(omit_empty)
+    pub contexts: Option<Vec<InteractionContextType>> = .None,
+    /// Where the app must be installed. `.None` is as the app is set up.
+    @std.Json(omit_empty)
+    pub integration_types: Option<Vec<InstallType>> = .None,
+    /// The name and description in other languages, such as `de`.
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub description_localizations: Option<Map<str, str>> = .None,
+    pub nsfw: bool = false,
+    /// Who answers a [[CommandType.PrimaryEntryPoint]].
+    @std.Json(omit_empty)
+    pub handler: Option<CommandHandler> = .None,
+    /// Set by Discord, like the rest.
+    @std.Json(omit_empty)
+    pub application_id: Option<ApplicationId> = .None,
+    /// Set if it is only for one server.
+    @std.Json(omit_empty)
+    pub guild_id: Option<GuildId> = .None,
+    /// Changes with the command.
+    @std.Json(omit_empty)
+    pub version: Option<Snowflake> = .None,
+    @std.Json(omit_empty)
+    pub name_localized: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description_localized: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub dm_permission: Option<bool> = .None,
+}
+
+/// An option of a command, or a subcommand.
+@derive(Eq, Show, std.Json)
+pub struct CommandOption {
+    @std.Json(rename: "type")
+    pub kind: OptionType = .Other(0),
+    pub name: str,
+    pub description: str = "",
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub description_localizations: Option<Map<str, str>> = .None,
+    pub required: bool = false,
+    /// If there are any, only these values are allowed.
+    @std.Json(omit_empty)
+    pub choices: Vec<Choice> = [],
+    /// The options of a subcommand, or the subcommands of a group.
+    @std.Json(omit_empty)
+    pub options: Vec<CommandOption> = [],
+    /// Kinds of channel to offer.
+    @std.Json(omit_empty)
+    pub channel_types: Vec<ChannelType> = [],
+    @std.Json(omit_empty)
+    pub min_value: Option<ChoiceValue> = .None,
+    @std.Json(omit_empty)
+    pub max_value: Option<ChoiceValue> = .None,
+    @std.Json(omit_empty)
+    pub min_length: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub max_length: Option<u64> = .None,
+    /// For attachments: `image`, `video`, `audio` or endings such as `.pdf`.
+    @std.Json(omit_empty)
+    pub file_types: Vec<str> = [],
+    /// Asks the bot for suggestions while the user types.
+    pub autocomplete: bool = false,
+    @std.Json(omit_empty)
+    pub name_localized: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description_localized: Option<str> = .None,
+}
+
+/// Whether a role, user or channel may use a command.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CommandPermission {
+    /// The role, user or channel.
+    pub id: Snowflake,
+    @std.Json(rename: "type")
+    pub kind: CommandPermissionType,
+    pub permission: bool,
+}
+
+/// Who may use a command in a server.
+@derive(Eq, Show, std.Json)
+pub struct CommandPermissions {
+    /// The command's id, or the application's for all commands without settings of their own.
+    pub id: Snowflake,
+    pub application_id: ApplicationId,
+    pub guild_id: GuildId,
+    pub permissions: Vec<CommandPermission> = [],
+}
+
+/// The server of an integration.
+@derive(Eq, Show, std.Json)
+pub struct ConnectedAccountGuild {
+    pub id: Snowflake,
+    pub name: str = "",
+    pub icon: Option<str> = .None,
+}
+
+/// An account that a user has linked.
+@derive(Eq, Show, std.Json)
+pub struct Connection {
+    pub id: str = "",
+    pub name: str = "",
+    /// Such as `github`.
+    @std.Json(rename: "type")
+    pub kind: ConnectionType = .Other(""),
+    pub verified: bool = false,
+    pub revoked: bool = false,
+    pub friend_sync: bool = false,
+    pub show_activity: bool = false,
+    pub two_way_link: bool = false,
+    pub visibility: ConnectionVisibility = .None,
+    pub integrations: Vec<Integration> = [],
+}
+
+/// What Discord found when it looked at a file.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ContentScanMetadata {
+    pub flags: ContentScanFlags = ContentScanFlags {},
+}
+
+/// Changes to the bot's own profile in a server.
+@derive(Eq, Show, std.Json)
+pub struct CurrentMemberEdit {
+    /// `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub nick: Option<Option<str>> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub bio: Option<Option<str>> = .None,
+}
+
+/// Changes to the bot itself.
+@derive(Eq, Show, std.Json)
+pub struct CurrentUserEdit {
+    @std.Json(omit_empty)
+    pub username: Option<str> = .None,
+    /// From [[data_uri]]. `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+}
+
+/// The emoji that a forum suggests for posts.
+@derive(Eq, Show, std.Json)
+pub struct DefaultReaction {
+    pub emoji_id: Option<EmojiId> = .None,
+    pub emoji_name: Option<str> = .None,
+}
+
+/// Something that is picked from the start in an [[EntitySelect]].
+@derive(Eq, Show, std.Json)
+pub struct DefaultValue {
+    pub id: Snowflake,
+    /// `user`, `role` or `channel`.
+    @std.Json(rename: "type")
+    pub kind: DefaultValueType,
+}
+
+/// A framed block under a message, with a title, text, fields and images.
+///
+/// ```blood
+/// let embed = discord.Embed.new()
+/// .with_title("Weather")
+/// .with_description("Sunny, 21 °C")
+/// .with_color(0xF5C400)
+/// .with_field("Wind", "8 km/h", true)
+/// ```
+///
+/// Discord allows 10 embeds in a message and 25 fields in an embed.
+@derive(Eq, Show, std.Json)
+pub struct Embed {
+    @std.Json(omit_empty)
+    pub title: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    /// Where the title links to.
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    /// ISO 8601. Shown next to the footer.
+    @std.Json(omit_empty)
+    pub timestamp: Option<str> = .None,
+    /// The stripe's color, such as `0x5865F2`.
+    @std.Json(omit_empty)
+    pub color: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub footer: Option<EmbedFooter> = .None,
+    @std.Json(omit_empty)
+    pub image: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub thumbnail: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub author: Option<EmbedAuthor> = .None,
+    @std.Json(omit_empty)
+    pub fields: Vec<EmbedField> = [],
+    /// The type of preview Discord created, such as `rich`, `video` or `components`.
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub video: Option<EmbedImage> = .None,
+    @std.Json(omit_empty)
+    pub provider: Option<EmbedProvider> = .None,
+    /// Layout of a `components` link preview. Only Discord can generate these.
+    @std.Json(omit_empty)
+    pub components: Vec<Component> = [],
+    @std.Json(omit_empty)
+    pub audio: Option<EmbedAudio> = .None,
+    /// Content scanning can add flags in a later message update.
+    @std.Json(omit_empty)
+    pub flags: Option<EmbedFlags> = .None,
+}
+
+/// A received audio link preview.
+@derive(Eq, Show, std.Json)
+pub struct EmbedAudio {
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub content_type: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+}
+
+/// The line above the title of an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedAuthor {
+    pub name: str = "",
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub icon_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_icon_url: Option<str> = .None,
+}
+
+/// A name with a value in an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedField {
+    pub name: str = "",
+    pub value: str = "",
+    pub inline: bool = false,
+}
+
+/// The small text at the bottom of an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedFooter {
+    pub text: str = "",
+    @std.Json(omit_empty)
+    pub icon_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub proxy_icon_url: Option<str> = .None,
+}
+
+/// A picture in an embed.
+@derive(Eq, Show, std.Json)
+pub struct EmbedImage {
+    /// `https://..`, or `attachment://name.png` for a file sent with the message.
+    pub url: str = "",
+    /// Discord's copy. Set by Discord, like the size.
+    @std.Json(omit_empty)
+    pub proxy_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub width: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub height: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub content_type: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub placeholder: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub placeholder_version: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<EmbedMediaFlags> = .None,
+    @std.Json(omit_empty)
+    pub is_animated: Option<bool> = .None,
+}
+
+/// The website that a link's preview is from.
+@derive(Eq, Show, std.Json)
+pub struct EmbedProvider {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+}
+
+/// An emoji: a Unicode one, or a server's own.
+@derive(Eq, Show, std.Json)
+pub struct Emoji {
+    /// Missing for Unicode emojis.
+    pub id: Option<EmojiId> = .None,
+    /// The character itself for Unicode emojis. Missing if a custom one was deleted.
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub animated: Option<bool> = .None,
+    /// Who may use it. Empty for everyone.
+    @std.Json(omit_empty)
+    pub roles: Vec<RoleId> = [],
+    /// Who uploaded it.
+    @std.Json(omit_empty)
+    pub user: Option<User> = .None,
+    @std.Json(omit_empty)
+    pub managed: Option<bool> = .None,
+    /// False if the server has lost the boosts it needs.
+    @std.Json(omit_empty)
+    pub available: Option<bool> = .None,
+    pub require_colons: bool = false,
+}
+
+/// Someone's right to something an app sells.
+@derive(Eq, Show, std.Json)
+pub struct Entitlement {
+    pub id: EntitlementId,
+    pub sku_id: SkuId,
+    pub application_id: ApplicationId,
+    pub user_id: Option<UserId> = .None,
+    pub guild_id: Option<GuildId> = .None,
+    @std.Json(rename: "type")
+    pub kind: EntitlementType = .ApplicationSubscription,
+    pub deleted: bool = false,
+    /// ISO 8601.
+    pub starts_at: Option<str> = .None,
+    pub ends_at: Option<str> = .None,
+    /// For things that can be used up.
+    pub consumed: bool = false,
+    pub fulfilled_at: Option<str> = .None,
+    pub fulfillment_status: Option<FulfillmentStatus> = .None,
+    pub gifter_user_id: Option<UserId> = .None,
+    pub parent_id: Option<EntitlementId> = .None,
+}
+
+/// The messages of an announcement channel now also go to another channel, through this webhook.
+@derive(Copy, Eq, Show, std.Json)
+pub struct FollowedChannel {
+    pub channel_id: ChannelId,
+    pub webhook_id: WebhookId,
+}
+
+/// A question in a server's form for new members, with the answer.
+@derive(Eq, Show, std.Json)
+pub struct FormField {
+    /// Type of form field.
+    pub field_type: FormFieldType = .Other(""),
+    /// Label shown above field.
+    pub label: Option<str> = .None,
+    /// Optional helper text shown below label.
+    pub description: Option<str> = .None,
+    /// Whether applicant must fill in field.
+    pub required: bool = false,
+    /// Terms applicant must acknowledge.
+    pub values: Vec<str> = [],
+    /// Whether applicant accepted terms.
+    @std.Json(raw: true)
+    pub response: str = "null",
+    /// Placeholder text shown in empty input.
+    pub placeholder: Option<str> = .None,
+    /// Choices applicant can select from.
+    pub choices: Vec<str> = [],
+}
+
+/// A label for the posts of a forum.
+@derive(Eq, Show, std.Json)
+pub struct ForumTag {
+    /// Leave it out for a new tag.
+    @std.Json(omit_empty)
+    pub id: Option<ForumTagId> = .None,
+    pub name: str,
+    /// True if only moderators can use it.
+    pub moderated: bool = false,
+    pub emoji_id: Option<EmojiId> = .None,
+    pub emoji_name: Option<str> = .None,
+}
+
+/// Discord doesn't say who wrote it.
+@derive(Eq, Show, std.Json)
+pub struct ForwardedMessage {
+    pub content: str = "",
+    /// ISO 8601.
+    pub timestamp: str = "",
+    pub attachments: Vec<Attachment> = [],
+    pub embeds: Vec<Embed> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+    @std.Json(rename: "type")
+    pub kind: MessageType = .Default,
+    pub mentions: Vec<User> = [],
+    pub mention_roles: Vec<RoleId> = [],
+    pub edited_timestamp: Option<str> = .None,
+    pub flags: MessageFlags = MessageFlags {},
+    pub components: Vec<Component> = [],
+    pub stickers: Vec<Sticker> = [],
+}
+
+/// How Discord wants the bot to connect.
+@derive(Eq, Show, std.Json)
+pub struct GatewayBot {
+    pub url: str = "",
+    /// How many shards Discord recommends.
+    pub shards: u64 = 0,
+    pub session_start_limit: SessionStartLimit = SessionStartLimit {},
+}
+
+/// The bot asked for something too often.
+@derive(Eq, Show, std.Json)
+pub struct GatewayRateLimit {
+    /// 8 for member requests.
+    pub opcode: u64 = 0,
+    /// Seconds.
+    pub retry_after: f64 = 0.0,
+    pub meta: GatewayRateLimitMeta = GatewayRateLimitMeta {},
+}
+
+/// Which request was refused.
+@derive(Eq, Show, std.Json)
+pub struct GatewayRateLimitMeta {
+    pub guild_id: Option<GuildId> = .None,
+    pub nonce: str = "",
+}
+
+/// A server.
+@derive(Eq, Show, std.Json)
+pub struct Guild {
+    pub id: GuildId,
+    /// Empty while the server is unavailable.
+    pub name: str = "",
+    pub owner_id: UserId = UserId.new(0),
+    pub icon: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub roles: Vec<Role> = [],
+    pub emojis: Vec<Emoji> = [],
+    pub features: Vec<str> = [],
+    pub preferred_locale: str = "en-US",
+    pub stickers: Vec<Sticker> = [],
+    pub banner: Option<str> = .None,
+    /// How much new members must have proved.
+    pub verification_level: VerificationLevel = .None,
+    pub nsfw_level: NsfwLevel = .Default,
+    pub premium_tier: BoostLevel = .None,
+    pub premium_subscription_count: Option<u64> = .None,
+    pub afk_channel_id: Option<ChannelId> = .None,
+    /// Where welcome messages go.
+    pub system_channel_id: Option<ChannelId> = .None,
+    pub rules_channel_id: Option<ChannelId> = .None,
+    pub public_updates_channel_id: Option<ChannelId> = .None,
+    pub vanity_url_code: Option<str> = .None,
+    /// Only from `get_guild`.
+    pub approximate_member_count: Option<u64> = .None,
+    pub approximate_presence_count: Option<u64> = .None,
+    pub member_count: Option<u64> = .None,
+    /// True while Discord has an outage that affects this server.
+    pub unavailable: bool = false,
+    /// The picture behind an invite.
+    pub splash: Option<str> = .None,
+    pub discovery_splash: Option<str> = .None,
+    /// Seconds until quiet members move to the AFK channel.
+    pub afk_timeout: AfkTimeout = .Other(0),
+    pub default_message_notifications: NotificationLevel = .AllMessages,
+    /// Whose pictures Discord scans.
+    pub explicit_content_filter: ContentFilter = .Disabled,
+    /// Whether moderators need two-factor authentication.
+    pub mfa_level: MfaLevel = .None,
+    /// Set if a bot made the server.
+    pub application_id: Option<ApplicationId> = .None,
+    /// Which system messages are off, as bits.
+    pub system_channel_flags: SystemChannelFlags = SystemChannelFlags {},
+    pub safety_alerts_channel_id: Option<ChannelId> = .None,
+    pub widget_enabled: bool = false,
+    pub widget_channel_id: Option<ChannelId> = .None,
+    pub max_members: Option<u64> = .None,
+    pub max_presences: Option<u64> = .None,
+    pub max_video_channel_users: Option<u64> = .None,
+    pub max_stage_video_channel_users: Option<u64> = .None,
+    pub premium_progress_bar_enabled: bool = false,
+    /// Only in invites.
+    pub welcome_screen: Option<WelcomeScreen> = .None,
+    /// What was stopped against a raid.
+    pub incidents_data: Option<IncidentActions> = .None,
+    /// Whether it is the user's own server. Only from `get_current_user_guilds`.
+    pub owner: Option<bool> = .None,
+    /// What the user may do there. Only from `get_current_user_guilds`.
+    pub permissions: Option<Permissions> = .None,
+    pub home_header: Option<str> = .None,
+    @std.Json(rename: "region")
+    pub region_: Option<str> = .None,
+    pub premium_progress_bar_enabled_user_updated_at: Option<str> = .None,
+    pub nsfw: Option<bool> = .None,
+}
+
+/// Changes to a server. `.None` leaves a part as it is, and `.Some(.None)` removes it.
+@derive(Eq, Show, std.Json)
+pub struct GuildEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<Option<str>> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub banner: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub splash: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub verification_level: Option<VerificationLevel> = .None,
+    @std.Json(omit_empty)
+    pub default_message_notifications: Option<NotificationLevel> = .None,
+    /// Whose pictures Discord scans.
+    @std.Json(omit_empty)
+    pub explicit_content_filter: Option<ContentFilter> = .None,
+    @std.Json(omit_empty)
+    pub afk_channel_id: Option<Option<ChannelId>> = .None,
+    /// Seconds.
+    @std.Json(omit_empty)
+    pub afk_timeout: Option<AfkTimeout> = .None,
+    @std.Json(omit_empty)
+    pub system_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub system_channel_flags: Option<SystemChannelFlags> = .None,
+    @std.Json(omit_empty)
+    pub rules_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub public_updates_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub safety_alerts_channel_id: Option<Option<ChannelId>> = .None,
+    @std.Json(omit_empty)
+    pub preferred_locale: Option<str> = .None,
+    /// All that should be on.
+    @std.Json(omit_empty)
+    pub features: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub premium_progress_bar_enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub discovery_splash: Option<Option<str>> = .None,
+    @std.Json(rename: "region", omit_empty)
+    pub region_: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub home_header: Option<Option<str>> = .None,
+}
+
+/// All emojis of a server.
+@derive(Eq, Show, std.Json)
+pub struct GuildEmojis {
+    pub guild_id: GuildId,
+    pub emojis: Vec<Emoji> = [],
+}
+
+/// An application to join a guild.
+@derive(Eq, Show, std.Json)
+pub struct GuildJoinRequest {
+    pub id: Snowflake,
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub user: Option<User> = .None,
+    pub created_at: str = "",
+    pub application_status: JoinRequestStatus,
+    pub reviewed_at: Option<str> = .None,
+    pub rejection_reason: Option<str> = .None,
+    pub actioned_by_user: Option<User> = .None,
+    pub form_responses: Option<Vec<FormField>> = .None,
+}
+
+/// One part of the list of requests to join.
+@derive(Eq, Show, std.Json)
+pub struct GuildJoinRequests {
+    pub total: u64 = 0,
+    pub guild_join_requests: Vec<GuildJoinRequest> = [],
+}
+
+/// Some of the members that were asked for with `request_guild_members`.
+@derive(Eq, Show, std.Json)
+pub struct GuildMembersChunk {
+    pub guild_id: GuildId,
+    pub members: Vec<Member> = [],
+    pub chunk_index: u64 = 0,
+    pub chunk_count: u64 = 1,
+    pub nonce: str = "",
+    /// Ids that were asked for and aren't members.
+    pub not_found: Vec<Snowflake> = [],
+    pub presences: Vec<PresenceUpdate> = [],
+}
+
+/// A server as everyone can see it, if it can be discovered.
+@derive(Eq, Show, std.Json)
+pub struct GuildPreview {
+    pub id: GuildId,
+    pub name: str = "",
+    pub icon: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub emojis: Vec<Emoji> = [],
+    pub stickers: Vec<Sticker> = [],
+    pub features: Vec<str> = [],
+    pub approximate_member_count: u64 = 0,
+    pub approximate_presence_count: u64 = 0,
+    pub splash: Option<str> = .None,
+    pub discovery_splash: Option<str> = .None,
+    pub home_header: Option<str> = .None,
+}
+
+/// Something bought in a server's shop.
+@derive(Eq, Show, std.Json)
+pub struct GuildProductPurchase {
+    pub listing_id: Snowflake,
+    pub product_name: str = "",
+}
+
+/// A role and its server.
+@derive(Eq, Show, std.Json)
+pub struct GuildRole {
+    pub guild_id: GuildId,
+    pub role: Role,
+}
+
+/// Which role was deleted.
+@derive(Copy, Eq, Show, std.Json)
+pub struct GuildRoleDelete {
+    pub guild_id: GuildId,
+    pub role_id: RoleId,
+}
+
+/// All sounds of a server.
+@derive(Eq, Show, std.Json)
+pub struct GuildSounds {
+    pub guild_id: GuildId,
+    pub soundboard_sounds: Vec<Sound> = [],
+}
+
+/// All stickers of a server.
+@derive(Eq, Show, std.Json)
+pub struct GuildStickers {
+    pub guild_id: GuildId,
+    pub stickers: Vec<Sticker> = [],
+}
+
+/// A copy of a server's channels, roles and settings.
+@derive(Eq, Show, std.Json)
+pub struct GuildTemplate {
+    pub code: str = "",
+    pub name: str = "",
+    pub description: Option<str> = .None,
+    pub usage_count: u64 = 0,
+    pub creator: Option<User> = .None,
+    /// ISO 8601.
+    pub created_at: str = "",
+    pub updated_at: str = "",
+    pub source_guild_id: GuildId,
+    /// True if the server has changed since.
+    pub is_dirty: Option<bool> = .None,
+    pub creator_id: Option<UserId> = .None,
+    /// The server as it was, as JSON.
+    @std.Json(raw: true)
+    pub serialized_source_guild: str = "null",
+}
+
+/// A user and a server.
+@derive(Eq, Show, std.Json)
+pub struct GuildUser {
+    pub guild_id: GuildId,
+    pub user: User,
+}
+
+/// Stops invites or direct messages during a raid.
+@derive(Eq, Show, std.Json)
+pub struct IncidentActions {
+    /// ISO 8601, at most 24 hours ahead. `.None` allows them again.
+    pub invites_disabled_until: Option<str> = .None,
+    pub dms_disabled_until: Option<str> = .None,
+    /// Set by Discord, like the next one.
+    @std.Json(omit_empty)
+    pub dm_spam_detected_at: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub raid_detected_at: Option<str> = .None,
+}
+
+/// What the link that adds the app asks for.
+@derive(Eq, Show, std.Json)
+pub struct InstallParams {
+    pub scopes: Vec<OAuth2Scope> = [],
+    pub permissions: Permissions = Permissions {},
+}
+
+/// An app, or a Twitch or YouTube account, that is connected to a server.
+@derive(Eq, Show, std.Json)
+pub struct Integration {
+    pub id: IntegrationId,
+    /// Only in events.
+    pub guild_id: Option<GuildId> = .None,
+    pub name: str = "",
+    /// `twitch`, `youtube`, `discord` or `guild_subscription`.
+    @std.Json(rename: "type")
+    pub kind: IntegrationType = .Other(""),
+    pub enabled: bool = false,
+    pub role_id: Option<RoleId> = .None,
+    pub user: Option<User> = .None,
+    pub account: IntegrationAccount = IntegrationAccount {},
+    pub scopes: Vec<OAuth2Scope> = [],
+    /// The app, if `kind` is `discord`.
+    pub application: Option<Application> = .None,
+    /// Only for Twitch and YouTube, like the rest.
+    pub syncing: bool = false,
+    pub enable_emoticons: bool = false,
+    /// What happens to those who stop subscribing.
+    pub expire_behavior: Option<ExpireBehavior> = .None,
+    /// Days until then.
+    pub expire_grace_period: Option<ExpireGracePeriod> = .None,
+    /// ISO 8601.
+    pub synced_at: Option<str> = .None,
+    pub subscriber_count: Option<u64> = .None,
+    pub revoked: bool = false,
+    pub application_id: Option<ApplicationId> = .None,
+    pub guild: Option<ConnectedAccountGuild> = .None,
+}
+
+/// The account behind an integration.
+@derive(Eq, Show, std.Json)
+pub struct IntegrationAccount {
+    pub id: str = "",
+    pub name: str = "",
+}
+
+/// Which integration was removed.
+@derive(Copy, Eq, Show, std.Json)
+pub struct IntegrationDelete {
+    pub id: IntegrationId,
+    pub guild_id: GuildId,
+    pub application_id: Option<ApplicationId> = .None,
+}
+
+/// What the app asks for in one kind of installation.
+@derive(Eq, Show, std.Json)
+pub struct IntegrationTypeConfig {
+    @std.Json(omit_empty)
+    pub oauth2_install_params: Option<InstallParams> = .None,
+}
+
+/// Who used which interaction to make the bot send a message.
+@derive(Eq, Show, std.Json)
+pub struct InteractionMetadata {
+    pub id: InteractionId,
+    pub user: Option<User> = .None,
+    @std.Json(rename: "type")
+    pub kind: InteractionType = .Other(0),
+    /// See [[Interaction]].
+    pub authorizing_integration_owners: Map<str, str> = Map.new(),
+    /// The first answer. Only in later ones.
+    pub original_response_message_id: Option<MessageId> = .None,
+    /// What a menu command was used on.
+    pub target_user: Option<User> = .None,
+    pub target_message_id: Option<MessageId> = .None,
+    /// The message with the component.
+    pub interacted_message_id: Option<MessageId> = .None,
+    /// What opened the modal, as JSON.
+    pub triggering_interaction_metadata: Option<InteractionMetadata> = .None,
+}
+
+/// An invite to a server.
+@derive(Eq, Show, std.Json)
+pub struct Invite {
+    pub code: str = "",
+    pub guild: Option<Guild> = .None,
+    pub channel: Option<Channel> = .None,
+    pub inviter: Option<User> = .None,
+    pub target_user: Option<User> = .None,
+    /// Only if asked for.
+    pub approximate_member_count: Option<u64> = .None,
+    pub approximate_presence_count: Option<u64> = .None,
+    /// ISO 8601. `.None` if it never ends.
+    pub expires_at: Option<str> = .None,
+    pub guild_scheduled_event: Option<ScheduledEvent> = .None,
+    /// Given to whoever accepts.
+    pub roles: Vec<Role> = [],
+    /// How often it was used. Only in lists of a server's or channel's invites, like the rest.
+    pub uses: Option<u64> = .None,
+    /// 0 for no limit.
+    pub max_uses: Option<u64> = .None,
+    /// Seconds. 0 for no end.
+    pub max_age: Option<u64> = .None,
+    pub temporary: Option<bool> = .None,
+    pub created_at: Option<str> = .None,
+    @std.Json(rename: "type")
+    pub kind: InviteType = .Guild,
+    /// What the invite opens in a voice channel.
+    pub target_type: Option<InviteTargetType> = .None,
+    pub target_application: Option<Application> = .None,
+    pub flags: InviteFlags = InviteFlags {},
+    pub is_contact: bool = false,
+    pub guild_id: Option<GuildId> = .None,
+    pub target_channel_id: Option<ChannelId> = .None,
+    pub target_message_id: Option<MessageId> = .None,
+    pub is_nickname_changeable: bool = false,
+    pub friends_count: Option<i64> = .None,
+}
+
+/// Someone made an invite.
+@derive(Eq, Show, std.Json)
+pub struct InviteCreate {
+    pub code: str = "",
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+    pub inviter: Option<User> = .None,
+    pub max_age: u64 = 0,
+    pub max_uses: u64 = 0,
+    pub temporary: bool = false,
+    pub created_at: str = "",
+    pub expires_at: Option<str> = .None,
+    pub target_user: Option<User> = .None,
+    pub role_ids: Vec<RoleId> = [],
+    /// What the invite opens in a voice channel.
+    pub target_type: Option<InviteTargetType> = .None,
+    pub target_application: Option<Application> = .None,
+    pub uses: u64 = 0,
+}
+
+/// Which invite was deleted.
+@derive(Eq, Show, std.Json)
+pub struct InviteDelete {
+    pub code: str = "",
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+}
+
+/// Progress of a target user upload. Status 1 is processing, 2 completed, 3 failed.
+@derive(Eq, Show, std.Json)
+pub struct InviteTargetJob {
+    pub status: TargetJobStatus,
+    pub total_users: u64 = 0,
+    pub processed_users: u64 = 0,
+    pub created_at: Option<str> = .None,
+    pub completed_at: Option<str> = .None,
+    pub error_message: Option<str> = .None,
+}
+
+/// A group of players in a game, who can talk to each other.
+@derive(Eq, Show, std.Json)
+pub struct Lobby {
+    pub id: LobbyId,
+    pub application_id: ApplicationId,
+    pub metadata: Option<Map<str, str>> = .None,
+    pub members: Vec<LobbyMember> = [],
+    pub linked_channel: Option<Channel> = .None,
+    pub flags: u64 = 0,
+    pub override_event_webhooks_url: Option<str> = .None,
+}
+
+/// Changes to a lobby.
+@derive(Eq, Show, std.Json)
+pub struct LobbyEdit {
+    @std.Json(omit_empty)
+    pub idle_timeout_seconds: Option<Option<u64>> = .None,
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str, str>>> = .None,
+    @std.Json(omit_empty)
+    pub members: Option<Option<Vec<LobbyMemberOptions>>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<Option<u64>> = .None,
+    @std.Json(omit_empty)
+    pub override_event_webhooks_url: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub name: Option<Option<str>> = .None,
+}
+
+/// An invite to the server of a lobby's channel.
+@derive(Eq, Show, std.Json)
+pub struct LobbyInvite {
+    pub code: str = "",
+}
+
+/// The lobby to join, or to make.
+@derive(Eq, Show, std.Json)
+pub struct LobbyJoin {
+    @std.Json(omit_empty)
+    pub idle_timeout_seconds: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub lobby_metadata: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub member_metadata: Option<Map<str, str>> = .None,
+    pub secret: str,
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+}
+
+/// The channel to link to a lobby. `.None` takes the link away.
+@derive(Copy, Eq, Show, std.Json)
+pub struct LobbyLink {
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+}
+
+/// A player in a lobby.
+@derive(Eq, Show, std.Json)
+pub struct LobbyMember {
+    pub id: UserId,
+    pub metadata: Option<Map<str, str>> = .None,
+    pub flags: LobbyMemberFlags = LobbyMemberFlags {},
+    pub additional_name: Option<str> = .None,
+}
+
+/// A player to put into a new lobby.
+@derive(Eq, Show, std.Json)
+pub struct LobbyMemberOptions {
+    pub id: UserId,
+    @std.Json(omit_empty)
+    pub metadata: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<LobbyMemberFlags> = .None,
+    @std.Json(omit_empty)
+    pub additional_name: Option<str> = .None,
+}
+
+/// Adds, changes or removes a player.
+@derive(Eq, Show, std.Json)
+pub struct LobbyMemberUpdate {
+    pub id: UserId,
+    @std.Json(omit_empty)
+    pub metadata: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<LobbyMemberFlags> = .None,
+    @std.Json(omit_empty)
+    pub additional_name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub remove_member: Option<bool> = .None,
+}
+
+/// A message in a lobby.
+@derive(Eq, Show, std.Json)
+pub struct LobbyMessage {
+    pub id: MessageId,
+    @std.Json(rename: "type")
+    pub kind: MessageType = .Default,
+    pub content: str = "",
+    pub lobby_id: LobbyId,
+    pub channel_id: ChannelId,
+    pub author: User,
+    pub lobby_member: Option<MessageLobbyMember> = .None,
+    pub metadata: Map<str, str> = Map.new(),
+    pub moderation_metadata: Map<str, str> = Map.new(),
+    pub flags: MessageFlags = MessageFlags {},
+    pub application_id: Option<ApplicationId> = .None,
+}
+
+/// A user in a server.
+@derive(Eq, Show, std.Json)
+pub struct Member {
+    /// Missing in messages, where the author is next to it.
+    pub user: Option<User> = .None,
+    pub nick: Option<str> = .None,
+    /// The avatar's hash for this server only.
+    pub avatar: Option<str> = .None,
+    pub roles: Vec<RoleId> = [],
+    /// ISO 8601.
+    pub joined_at: Option<str> = .None,
+    /// When they started boosting the server, in ISO 8601.
+    pub premium_since: Option<str> = .None,
+    /// In voice channels, by the server's moderators.
+    pub deaf: Option<bool> = .None,
+    pub mute: Option<bool> = .None,
+    pub flags: MemberFlags = MemberFlags {},
+    /// When a timeout ends, in ISO 8601.
+    pub communication_disabled_until: Option<str> = .None,
+    /// True until the member has accepted the server's rules.
+    pub pending: Option<bool> = .None,
+    /// What the member may do in the channel. Only in interactions.
+    pub permissions: Option<Permissions> = .None,
+    pub banner: Option<str> = .None,
+    pub avatar_decoration_data: Option<AvatarDecoration> = .None,
+    pub collectibles: Option<Collectibles> = .None,
+}
+
+/// Changes to a member. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct MemberEdit {
+    /// Empty to remove it.
+    @std.Json(omit_empty)
+    pub nick: Option<str> = .None,
+    /// All of the roles the member should have.
+    @std.Json(omit_empty)
+    pub roles: Option<Vec<RoleId>> = .None,
+    /// Only while the member is in a voice channel.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub deaf: Option<bool> = .None,
+    /// Moves the member to another voice channel. `.Some(.None)` disconnects them.
+    @std.Json(omit_empty)
+    pub channel_id: Option<Option<ChannelId>> = .None,
+    /// When a timeout ends, at most 28 days ahead, in ISO 8601. `.Some(.None)` ends it.
+    @std.Json(omit_empty)
+    pub communication_disabled_until: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<MemberFlags> = .None,
+}
+
+/// A message in a channel.
+@derive(Eq, Show, std.Json)
+pub struct Message {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    /// Missing in direct messages, and in messages read over REST.
+    pub guild_id: Option<GuildId> = .None,
+    pub author: User,
+    /// The author's membership. Only in [[Event.MessageCreate]] and [[Event.MessageUpdate]].
+    pub member: Option<Member> = .None,
+    /// Empty without the [[Intent.MessageContent]] intent, except in direct messages, in messages
+    /// that mention the bot, and in its own.
+    pub content: str = "",
+    /// ISO 8601.
+    pub timestamp: str = "",
+    pub edited_timestamp: Option<str> = .None,
+    @std.Json(rename: "type")
+    pub kind: MessageType = .Default,
+    pub mentions: Vec<User> = [],
+    pub mention_roles: Vec<RoleId> = [],
+    pub mention_everyone: bool = false,
+    pub attachments: Vec<Attachment> = [],
+    pub embeds: Vec<Embed> = [],
+    pub components: Vec<Component> = [],
+    pub reactions: Vec<Reaction> = [],
+    pub pinned: bool = false,
+    /// Set if a webhook wrote the message.
+    pub webhook_id: Option<WebhookId> = .None,
+    pub flags: MessageFlags = MessageFlags {},
+    pub message_reference: Option<MessageReference> = .None,
+    /// What a reply answers. Missing if it was deleted.
+    pub referenced_message: Option<Message> = .None,
+    /// What a forwarded message says.
+    pub message_snapshots: Vec<MessageSnapshot> = [],
+    pub sticker_items: Vec<StickerItem> = [],
+    pub poll: Option<Poll> = .None,
+    /// The thread that was started from this message.
+    pub thread: Option<Channel> = .None,
+    /// Set if the message answers an interaction, or an app's webhook sent it.
+    pub application_id: Option<ApplicationId> = .None,
+    /// The interaction this message answers.
+    pub interaction_metadata: Option<InteractionMetadata> = .None,
+    pub tts: bool = false,
+    /// About where it is in its thread.
+    pub position: Option<u64> = .None,
+    /// Only in [[Event.MessageCreate]].
+    pub channel_type: Option<ChannelType> = .None,
+    /// Only in messages from an announcement channel of another server.
+    pub mention_channels: Vec<ChannelMention> = [],
+    /// Details on what the message's menus have picked before.
+    pub resolved: Option<Resolved> = .None,
+    /// An invitation to join a game.
+    pub activity: Option<MessageActivity> = .None,
+    /// The game.
+    pub application: Option<Application> = .None,
+    pub call: Option<MessageCall> = .None,
+    pub role_subscription_data: Option<RoleSubscriptionData> = .None,
+    pub shared_client_theme: Option<ClientTheme> = .None,
+    /// Who caused a system message, if it wasn't its author.
+    pub actor: Option<User> = .None,
+    pub stickers: Vec<Sticker> = [],
+    pub interaction: Option<MessageInteraction> = .None,
+    @std.Json(raw: true)
+    pub nonce: str = "null",
+    pub purchase_notification: Option<PurchaseNotification> = .None,
+    pub lobby_member: Option<MessageLobbyMember> = .None,
+    pub hit: bool = false,
+    pub restriction_count: Option<i64> = .None,
+    pub author_restriction_count: Option<i64> = .None,
+    pub source_author_restriction_count: Option<i64> = .None,
+    pub forward_source_author_id: Option<UserId> = .None,
+}
+
+/// An invitation to join a game or a call.
+@derive(Eq, Show, std.Json)
+pub struct MessageActivity {
+    @std.Json(rename: "type")
+    pub kind: MessageActivityType = .Other(0),
+    pub party_id: Option<str> = .None,
+}
+
+/// A call in a direct message.
+@derive(Eq, Show, std.Json)
+pub struct MessageCall {
+    pub participants: Vec<UserId> = [],
+    /// ISO 8601. `.None` while it goes on.
+    pub ended_timestamp: Option<str> = .None,
+}
+
+/// Which message was deleted.
+@derive(Copy, Eq, Show, std.Json)
+pub struct MessageDelete {
+    pub id: MessageId,
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+}
+
+/// Which messages were deleted at once.
+@derive(Eq, Show, std.Json)
+pub struct MessageDeleteBulk {
+    pub ids: Vec<MessageId> = [],
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+}
+
+/// The interaction that a message answers, in the old form. Use [[InteractionMetadata]].
+@derive(Eq, Show, std.Json)
+pub struct MessageInteraction {
+    pub id: Snowflake,
+    @std.Json(rename: "type")
+    pub kind: InteractionType = .Other(0),
+    pub name: str = "",
+    pub user: Option<User> = .None,
+    pub name_localized: Option<str> = .None,
+}
+
+/// The author's membership of the lobby.
+@derive(Eq, Show, std.Json)
+pub struct MessageLobbyMember {
+    pub additional_name: str = "",
+}
+
+/// Someone's reaction to a message.
+@derive(Eq, Show, std.Json)
+pub struct MessageReaction {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub message_id: MessageId,
+    pub guild_id: Option<GuildId> = .None,
+    pub emoji: Emoji = Emoji {},
+    /// Only when a reaction is added in a server.
+    pub member: Option<Member> = .None,
+    /// Only when a reaction is added, like `burst_colors`.
+    pub message_author_id: Option<UserId> = .None,
+    /// True for a super reaction.
+    pub burst: bool = false,
+    pub burst_colors: Vec<str> = [],
+    @std.Json(rename: "type")
+    pub kind: ReactionType = .Normal,
+}
+
+/// All reactions to a message were removed.
+@derive(Copy, Eq, Show, std.Json)
+pub struct MessageReactionRemoveAll {
+    pub message_id: MessageId,
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+}
+
+/// All reactions with one emoji were removed.
+@derive(Eq, Show, std.Json)
+pub struct MessageReactionRemoveEmoji {
+    pub message_id: MessageId,
+    pub channel_id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+    pub emoji: Emoji = Emoji {},
+}
+
+/// The message that another one replies to or forwards.
+@derive(Eq, Show, std.Json)
+pub struct MessageReference {
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<MessageReferenceType> = .None,
+    @std.Json(omit_empty)
+    pub message_id: Option<MessageId> = .None,
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+    @std.Json(omit_empty)
+    pub guild_id: Option<GuildId> = .None,
+    /// Set this to false to send the message even if the other one is gone.
+    @std.Json(omit_empty)
+    pub fail_if_not_exists: Option<bool> = .None,
+}
+
+/// A message as it was when someone forwarded it.
+@derive(Eq, Show, std.Json)
+pub struct MessageSnapshot {
+    pub message: ForwardedMessage = ForwardedMessage {},
+}
+
+/// The background of a user's name in the list of members.
+@derive(Eq, Show, std.Json)
+pub struct Nameplate {
+    pub sku_id: Option<SkuId> = .None,
+    pub asset: str = "",
+    pub label: str = "",
+    pub palette: NameplatePalette = .Other(""),
+}
+
+/// A file to describe in a message.
+@derive(Eq, Show, std.Json)
+pub struct NewAttachment {
+    pub id: AttachmentId,
+    @std.Json(omit_empty)
+    pub filename: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub duration_secs: Option<f64> = .None,
+    @std.Json(omit_empty)
+    pub waveform: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub title: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub is_spoiler: Option<bool> = .None,
+}
+
+/// An invite to make.
+@derive(Eq, Show, std.Json)
+pub struct NewInvite {
+    /// Seconds, at most a week. 0 for no end.
+    pub max_age: u64 = 86_400,
+    /// At most 100. 0 for no limit.
+    pub max_uses: u64 = 0,
+    /// Kicks members when they go offline, unless they got a role.
+    pub temporary: bool = false,
+    /// Makes a new invite even if there is one like it.
+    pub unique: bool = false,
+    /// Given to whoever accepts.
+    @std.Json(omit_empty)
+    pub role_ids: Vec<RoleId> = [],
+    /// If there are any, only these users can accept.
+    @std.Json(omit_empty)
+    pub target_user_ids: Vec<UserId> = [],
+    /// What to open in a voice channel: the stream of `target_user_id`, or the activity
+    /// `target_application_id`.
+    @std.Json(omit_empty)
+    pub target_type: Option<InviteTargetType> = .None,
+    @std.Json(omit_empty)
+    pub target_user_id: Option<UserId> = .None,
+    @std.Json(omit_empty)
+    pub target_application_id: Option<ApplicationId> = .None,
+}
+
+/// A lobby to make.
+@derive(Eq, Show, std.Json)
+pub struct NewLobby {
+    @std.Json(omit_empty)
+    pub idle_timeout_seconds: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub members: Option<Vec<LobbyMemberOptions>> = .None,
+    @std.Json(omit_empty)
+    pub metadata: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub override_event_webhooks_url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+}
+
+/// A message for a lobby.
+@derive(Eq, Show, std.Json)
+pub struct NewLobbyMessage {
+    @std.Json(omit_empty)
+    pub content: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub embeds: Option<Vec<Embed>> = .None,
+    @std.Json(omit_empty)
+    pub allowed_mentions: Option<AllowedMentions> = .None,
+    @std.Json(omit_empty)
+    pub sticker_ids: Option<Vec<StickerId>> = .None,
+    @std.Json(omit_empty)
+    pub components: Option<Vec<Component>> = .None,
+    @std.Json(omit_empty)
+    pub flags: Option<MessageFlags> = .None,
+    @std.Json(omit_empty)
+    pub attachments: Option<Vec<NewAttachment>> = .None,
+    @std.Json(omit_empty)
+    pub poll: Option<NewPoll> = .None,
+    @std.Json(omit_empty)
+    pub shared_client_theme: Option<ClientTheme> = .None,
+    @std.Json(omit_empty)
+    pub message_reference: Option<MessageReference> = .None,
+    @std.Json(raw: true, omit_empty)
+    pub nonce: str = "",
+    @std.Json(omit_empty)
+    pub enforce_nonce: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub tts: Option<bool> = .None,
+}
+
+/// Something that new members should do.
+@derive(Eq, Show, std.Json)
+pub struct NewMemberAction {
+    pub channel_id: ChannelId,
+    pub action_type: NewMemberActionType = .View,
+    pub title: str = "",
+    pub description: str = "",
+    pub emoji: Option<Emoji> = .None,
+    pub icon: Option<str> = .None,
+}
+
+/// A poll to send.
+///
+/// ```blood
+/// discord.NewPoll.new("Pizza?").with_answer("Yes").with_answer("No")
+/// ```
+@derive(Eq, Show, std.Json)
+pub struct NewPoll {
+    pub question: PollMedia,
+    pub answers: Vec<NewPollAnswer> = [],
+    /// Hours, at most 32 days.
+    pub duration: u64 = 24,
+    pub allow_multiselect: bool = false,
+    /// The layout type of the poll.
+    @std.Json(omit_empty)
+    pub layout_type: Option<PollLayout> = .None,
+}
+
+/// An answer for a poll that you make.
+@derive(Eq, Show, std.Json)
+pub struct NewPollAnswer {
+    pub poll_media: PollMedia,
+}
+
+/// A sound to upload.
+@derive(Eq, Show, std.Json)
+pub struct NewSound {
+    pub name: str,
+    /// MP3 or Ogg, from [[data_uri]].
+    pub sound: str,
+    @std.Json(omit_empty)
+    pub volume: Option<f64> = .None,
+    @std.Json(omit_empty)
+    pub emoji_id: Option<EmojiId> = .None,
+    @std.Json(omit_empty)
+    pub emoji_name: Option<str> = .None,
+}
+
+/// A thread to start.
+@derive(Eq, Show, std.Json)
+pub struct NewThread {
+    pub name: str,
+    /// Only for a thread without a message. [[ChannelType.PrivateThread]] unless you say otherwise.
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<ChannelType> = .None,
+    @std.Json(omit_empty)
+    pub auto_archive_duration: Option<ArchiveAfter> = .None,
+    @std.Json(omit_empty)
+    pub rate_limit_per_user: Option<u64> = .None,
+    /// Whether members can add others to a private thread.
+    @std.Json(omit_empty)
+    pub invitable: Option<bool> = .None,
+}
+
+/// Such as the second Tuesday of a month: `n` 2, `day` 1.
+@derive(Copy, Eq, Show, std.Json)
+pub struct NthWeekday {
+    pub n: u64,
+    pub day: Weekday,
+}
+
+/// A key that checks a signature.
+@derive(Eq, Show, std.Json)
+pub struct OAuth2Key {
+    pub kty: str = "",
+    @std.Json(rename: "use")
+    pub use_: str = "",
+    pub kid: str = "",
+    pub n: str = "",
+    pub e: str = "",
+    pub alg: str = "",
+}
+
+/// Discord's public keys.
+@derive(Eq, Show, std.Json)
+pub struct OAuth2Keys {
+    pub keys: Vec<OAuth2Key> = [],
+}
+
+/// The questions that new members answer to get roles and channels.
+@derive(Eq, Show, std.Json)
+pub struct Onboarding {
+    pub guild_id: Option<GuildId> = .None,
+    pub prompts: Vec<OnboardingPrompt> = [],
+    pub default_channel_ids: Vec<ChannelId> = [],
+    pub enabled: bool = false,
+    /// What counts towards Discord's minimum of channels.
+    pub mode: OnboardingMode = .OnboardingDefault,
+}
+
+/// An answer to an [[OnboardingPrompt]].
+@derive(Eq, Show, std.Json)
+pub struct OnboardingOption {
+    pub id: Snowflake,
+    pub title: str = "",
+    pub description: Option<str> = .None,
+    pub channel_ids: Vec<ChannelId> = [],
+    pub role_ids: Vec<RoleId> = [],
+    @std.Json(omit_empty)
+    pub emoji: Option<Emoji> = .None,
+}
+
+/// A question for new members.
+@derive(Eq, Show, std.Json)
+pub struct OnboardingPrompt {
+    pub id: Snowflake,
+    @std.Json(rename: "type")
+    pub kind: OnboardingPromptType = .MultipleChoice,
+    pub title: str = "",
+    pub options: Vec<OnboardingOption> = [],
+    pub single_select: bool = false,
+    pub required: bool = false,
+    pub in_onboarding: bool = true,
+}
+
+/// A server's id.
+@derive(Copy, Eq, Show, std.Json)
+pub struct OnlyGuild {
+    pub guild_id: GuildId,
+}
+
+/// A user as OpenID Connect describes people.
+@derive(Eq, Show, std.Json)
+pub struct OpenIdUser {
+    pub sub: str = "",
+    pub email: Option<str> = .None,
+    pub email_verified: bool = false,
+    pub preferred_username: Option<str> = .None,
+    pub nickname: Option<str> = .None,
+    pub picture: Option<str> = .None,
+    pub locale: Option<str> = .None,
+}
+
+/// Changes to what a role or member may do in one channel.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Overwrite {
+    /// The role's or member's id.
+    pub id: Snowflake,
+    @std.Json(rename: "type")
+    pub kind: OverwriteType = .Role,
+    pub allow: Permissions = Permissions {},
+    pub deny: Permissions = Permissions {},
+}
+
+/// A message that is pinned.
+@derive(Eq, Show, std.Json)
+pub struct Pin {
+    /// ISO 8601.
+    pub pinned_at: str = "",
+    pub message: Message,
+}
+
+/// One part of a channel's pinned messages.
+@derive(Eq, Show, std.Json)
+pub struct Pins {
+    pub items: Vec<Pin> = [],
+    pub has_more: bool = false,
+}
+
+/// One of your players, for a provisional account.
+@derive(Eq, Show, std.Json)
+pub struct PlayerToken {
+    @std.Json(omit_empty)
+    pub provisional_user_id: Option<UserId> = .None,
+    pub external_user_id: str,
+    @std.Json(omit_empty)
+    pub preferred_global_name: Option<str> = .None,
+}
+
+/// One of your players whose provisional account is separated again.
+@derive(Eq, Show, std.Json)
+pub struct PlayerUnmerge {
+    pub external_user_id: str,
+}
+
+/// A poll in a message.
+@derive(Eq, Show, std.Json)
+pub struct Poll {
+    pub question: PollMedia = PollMedia {},
+    pub answers: Vec<PollAnswer> = [],
+    /// ISO 8601.
+    pub expiry: Option<str> = .None,
+    pub allow_multiselect: bool = false,
+    /// Missing if Discord hasn't counted, which doesn't mean that nobody voted.
+    pub results: Option<PollResults> = .None,
+    /// The layout type of the poll.
+    pub layout_type: PollLayout = .Other(0),
+}
+
+/// One answer of a poll.
+@derive(Eq, Show, std.Json)
+pub struct PollAnswer {
+    pub answer_id: u64 = 0,
+    pub poll_media: PollMedia = PollMedia {},
+}
+
+/// How many chose one answer.
+@derive(Copy, Eq, Show, std.Json)
+pub struct PollAnswerCount {
+    pub id: u64 = 0,
+    pub count: u64 = 0,
+    pub me_voted: bool = false,
+}
+
+/// A question or an answer. Questions only have text.
+@derive(Eq, Show, std.Json)
+pub struct PollMedia {
+    @std.Json(omit_empty)
+    pub text: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub emoji: Option<Emoji> = .None,
+}
+
+/// How people have voted.
+@derive(Eq, Show, std.Json)
+pub struct PollResults {
+    /// True once the votes are counted exactly.
+    pub is_finalized: bool = false,
+    pub answer_counts: Vec<PollAnswerCount> = [],
+}
+
+/// Someone's vote, given or taken back.
+@derive(Copy, Eq, Show, std.Json)
+pub struct PollVote {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub message_id: MessageId,
+    pub guild_id: Option<GuildId> = .None,
+    pub answer_id: u64 = 0,
+}
+
+/// Someone's status changed, or what they are doing.
+@derive(Eq, Show, std.Json)
+pub struct PresenceUpdate {
+    pub user: OnlyUserId,
+    pub guild_id: Option<GuildId> = .None,
+    /// `online`, `idle`, `dnd` or `offline`.
+    pub status: str = "offline",
+    pub activities: Vec<Activity> = [],
+    pub client_status: ClientStatus = ClientStatus {},
+}
+
+/// The server whose tag a user shows next to their name.
+@derive(Eq, Show, std.Json)
+pub struct PrimaryGuild {
+    pub identity_guild_id: Option<GuildId> = .None,
+    /// False if the user hides the tag. `.None` if Discord removed it.
+    pub identity_enabled: Option<bool> = .None,
+    pub tag: Option<str> = .None,
+    pub badge: Option<str> = .None,
+}
+
+/// Access to a provisional account.
+@derive(Eq, Show, std.Json)
+pub struct ProvisionalToken {
+    pub token_type: str = "",
+    pub access_token: Token,
+    pub expires_in: u64 = 0,
+    @std.Json(rename: "scope")
+    pub scope_: str = "",
+    pub id_token: Token,
+    pub refresh_token: Option<Token> = .None,
+    pub scopes: Option<Vec<str>> = .None,
+    pub expires_at_s: Option<u64> = .None,
+}
+
+/// Someone bought something.
+@derive(Eq, Show, std.Json)
+pub struct PurchaseNotification {
+    @std.Json(rename: "type")
+    pub kind: PurchaseType = .GuildProduct,
+    pub guild_product_purchase: Option<GuildProductPurchase> = .None,
+}
+
+/// How often an emoji was used on a message.
+@derive(Eq, Show, std.Json)
+pub struct Reaction {
+    pub count: u64 = 0,
+    /// True if the bot reacted like this too.
+    pub me: bool = false,
+    pub emoji: Emoji = Emoji {},
+    pub count_details: ReactionCounts = ReactionCounts {},
+    /// True if the bot used a super reaction.
+    pub me_burst: bool = false,
+    pub burst_colors: Vec<str> = [],
+}
+
+/// How many reactions are super reactions, and how many aren't.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ReactionCounts {
+    pub burst: u64 = 0,
+    pub normal: u64 = 0,
+}
+
+/// The bot has logged in.
+@derive(Eq, Show, std.Json)
+pub struct Ready {
+    /// The bot itself.
+    pub user: User,
+    /// The servers on this shard. Only the ids are set.
+    pub guilds: Vec<Guild> = [],
+    /// `[shard, number of shards]`.
+    pub shard: Vec<u64> = [0, 1],
+    pub application: ReadyApplication,
+}
+
+/// How often an event repeats. Discord accepts only some combinations, which its documentation
+/// lists.
+@derive(Eq, Show, std.Json)
+pub struct RecurrenceRule {
+    /// ISO 8601.
+    pub start: str,
+    pub frequency: Frequency,
+    pub interval: u64 = 1,
+    @std.Json(omit_empty)
+    pub by_weekday: Option<Vec<Weekday>> = .None,
+    @std.Json(omit_empty)
+    pub by_n_weekday: Option<Vec<NthWeekday>> = .None,
+    @std.Json(omit_empty)
+    pub by_month: Option<Vec<Month>> = .None,
+    @std.Json(omit_empty)
+    pub by_month_day: Option<Vec<u64>> = .None,
+    /// ISO 8601. Discord doesn't let bots set it, or `count`.
+    @std.Json(omit_empty)
+    pub end: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub count: Option<u64> = .None,
+    /// Set of days within a year to recur on (1-364).
+    @std.Json(omit_empty)
+    pub by_year_day: Option<Vec<i64>> = .None,
+}
+
+/// Discord's details on the things that an interaction names, by id.
+@derive(Eq, Show, std.Json)
+pub struct Resolved {
+    pub users: Map<str, User> = Map.new(),
+    pub members: Map<str, Member> = Map.new(),
+    pub roles: Map<str, Role> = Map.new(),
+    pub channels: Map<str, Channel> = Map.new(),
+    pub messages: Map<str, Message> = Map.new(),
+    pub attachments: Map<str, Attachment> = Map.new(),
+}
+
+/// A channel with something to read, in a server's guide.
+@derive(Eq, Show, std.Json)
+pub struct ResourceChannel {
+    pub channel_id: ChannelId,
+    pub title: str = "",
+    pub emoji: Option<Emoji> = .None,
+    pub icon: Option<str> = .None,
+    pub description: str = "",
+}
+
+/// A role in a server.
+@derive(Eq, Show, std.Json)
+pub struct Role {
+    pub id: RoleId,
+    pub name: str = "",
+    pub permissions: Permissions = Permissions {},
+    pub position: i64 = 0,
+    pub color: u64 = 0,
+    pub colors: Option<RoleColors> = .None,
+    pub icon: Option<str> = .None,
+    pub unicode_emoji: Option<str> = .None,
+    pub flags: RoleFlags = RoleFlags {},
+    /// True if its members are listed separately.
+    pub hoist: bool = false,
+    /// True if it belongs to a bot or another integration.
+    pub managed: bool = false,
+    pub mentionable: bool = false,
+    /// What a managed role belongs to.
+    pub tags: RoleTags = RoleTags {},
+}
+
+/// One color, or two for a gradient.
+@derive(Copy, Eq, Show, std.Json)
+pub struct RoleColors {
+    pub primary_color: u64 = 0,
+    @std.Json(omit_empty)
+    pub secondary_color: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub tertiary_color: Option<u64> = .None,
+}
+
+/// What an app knows about a user, for linked roles.
+@derive(Eq, Show, std.Json)
+pub struct RoleConnection {
+    pub platform_name: Option<str> = .None,
+    pub platform_username: Option<str> = .None,
+    pub metadata: Map<str, str> = Map.new(),
+}
+
+/// One of the facts that a server can ask of members for a linked role.
+@derive(Eq, Show, std.Json)
+pub struct RoleConnectionMetadata {
+    /// How the value is compared.
+    @std.Json(rename: "type")
+    pub kind: MetadataItemType,
+    pub key: str,
+    pub name: str,
+    pub description: str,
+    @std.Json(omit_empty)
+    pub name_localizations: Option<Map<str, str>> = .None,
+    @std.Json(omit_empty)
+    pub description_localizations: Option<Map<str, str>> = .None,
+}
+
+/// A role to make, or changes to one. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct RoleOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub permissions: Option<Permissions> = .None,
+    @std.Json(omit_empty)
+    pub colors: Option<RoleColors> = .None,
+    /// Lists the members separately.
+    @std.Json(omit_empty)
+    pub hoist: Option<bool> = .None,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub icon: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub unicode_emoji: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub mentionable: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub color: Option<Option<u64>> = .None,
+}
+
+/// A new place for a role.
+@derive(Copy, Eq, Show, std.Json)
+pub struct RolePosition {
+    pub id: RoleId,
+    pub position: u64,
+}
+
+/// Someone subscribed to a role.
+@derive(Eq, Show, std.Json)
+pub struct RoleSubscriptionData {
+    pub role_subscription_listing_id: SkuId,
+    pub tier_name: str = "",
+    pub total_months_subscribed: u64 = 0,
+    pub is_renewal: bool = false,
+}
+
+/// Something planned in a server.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEvent {
+    pub id: ScheduledEventId,
+    pub guild_id: GuildId,
+    /// `.None` if it takes place elsewhere.
+    pub channel_id: Option<ChannelId> = .None,
+    pub creator_id: Option<UserId> = .None,
+    pub name: str = "",
+    pub description: Option<str> = .None,
+    /// ISO 8601.
+    pub scheduled_start_time: str = "",
+    pub scheduled_end_time: Option<str> = .None,
+    pub status: ScheduledEventStatus = .Other(0),
+    pub entity_type: ScheduledEventType = .None,
+    pub entity_metadata: Option<ScheduledEventPlace> = .None,
+    pub creator: Option<User> = .None,
+    pub user_count: Option<u64> = .None,
+    pub image: Option<str> = .None,
+    pub recurrence_rule: Option<RecurrenceRule> = .None,
+    /// The stage, once it has started.
+    pub entity_id: Option<Snowflake> = .None,
+    /// Privacy level of the scheduled event.
+    pub privacy_level: ScheduledEventPrivacy = .Other(0),
+    pub user_rsvp: Option<ScheduledEventUser> = .None,
+    pub guild_scheduled_event_exceptions: Vec<ScheduledEventException> = [],
+}
+
+/// One occurrence of a recurring event that differs from its schedule.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventException {
+    pub event_id: ScheduledEventId,
+    pub event_exception_id: Snowflake,
+    pub scheduled_start_time: Option<str> = .None,
+    pub scheduled_end_time: Option<str> = .None,
+    pub is_canceled: bool = false,
+}
+
+/// Changes to one date of an event that repeats.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventExceptionOptions {
+    @std.Json(omit_empty)
+    pub scheduled_start_time: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub scheduled_end_time: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub is_canceled: Option<bool> = .None,
+}
+
+/// Someone became interested in an event, or no longer is.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ScheduledEventInterest {
+    pub guild_scheduled_event_id: ScheduledEventId,
+    pub user_id: UserId,
+    pub guild_id: GuildId,
+}
+
+/// An event to plan, or changes to one. `.None` leaves a part out, or as it is.
+///
+/// A new one needs `name`, `scheduled_start_time` and `entity_type`. In a channel it needs
+/// `channel_id`, and elsewhere `entity_metadata` and `scheduled_end_time`.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventOptions {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    /// `.Some(.None)` when an event moves from a channel to elsewhere.
+    @std.Json(omit_empty)
+    pub channel_id: Option<Option<ChannelId>> = .None,
+    /// ISO 8601.
+    @std.Json(omit_empty)
+    pub scheduled_start_time: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub scheduled_end_time: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub entity_type: Option<ScheduledEventType> = .None,
+    @std.Json(omit_empty)
+    pub entity_metadata: Option<ScheduledEventPlace> = .None,
+    /// Starts, ends or cancels an event.
+    @std.Json(omit_empty)
+    pub status: Option<ScheduledEventStatus> = .None,
+    /// The cover, from [[data_uri]].
+    @std.Json(omit_empty)
+    pub image: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub recurrence_rule: Option<Option<RecurrenceRule>> = .None,
+    pub privacy_level: ScheduledEventPrivacy = .GuildOnly,
+}
+
+/// Where an event takes place, if that isn't on Discord.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventPlace {
+    @std.Json(omit_empty)
+    pub location: Option<str> = .None,
+}
+
+/// Someone who is interested in an event.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventUser {
+    pub guild_scheduled_event_id: ScheduledEventId,
+    pub user: Option<User> = .None,
+    pub member: Option<Member> = .None,
+    /// ID of the scheduled event exception.
+    pub guild_scheduled_event_exception_id: Option<Snowflake> = .None,
+    /// ID of the user.
+    pub user_id: Option<UserId> = .None,
+    /// User's RSVP status for the event.
+    pub response: ScheduledEventResponse = .Uninterested,
+}
+
+/// How many people are interested in a scheduled event.
+@derive(Eq, Show, std.Json)
+pub struct ScheduledEventUserCount {
+    /// The number of users subscribed to the scheduled event.
+    pub guild_scheduled_event_count: i64 = 0,
+    /// Map of exception IDs to user counts for each exception.
+    pub guild_scheduled_event_exception_counts: Map<str, i64> = Map.new(),
+}
+
+/// What new members see first.
+@derive(Eq, Show, std.Json)
+pub struct ServerGuide {
+    pub guild_id: GuildId,
+    pub enabled: bool = false,
+    pub welcome_message: Option<WelcomeMessage> = .None,
+    pub new_member_actions: Vec<NewMemberAction> = [],
+    pub resource_channels: Vec<ResourceChannel> = [],
+}
+
+/// How to connect to the gateway.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SessionStartLimit {
+    /// Connections allowed per day.
+    pub total: u64 = 0,
+    pub remaining: u64 = 0,
+    /// Milliseconds until `remaining` is `total` again.
+    pub reset_after: u64 = 0,
+    /// How many shards may connect every five seconds.
+    pub max_concurrency: u64 = 1,
+}
+
+/// Something an app sells.
+@derive(Eq, Show, std.Json)
+pub struct Sku {
+    pub id: SkuId,
+    @std.Json(rename: "type")
+    pub kind: SkuType,
+    pub application_id: ApplicationId,
+    pub name: str = "",
+    pub slug: str = "",
+    pub flags: SkuFlags = SkuFlags {},
+}
+
+/// A sound that can be played in voice channels.
+@derive(Eq, Show, std.Json)
+pub struct Sound {
+    pub sound_id: SoundId,
+    pub name: str = "",
+    /// From 0 to 1.
+    pub volume: f64 = 1.0,
+    pub emoji_id: Option<EmojiId> = .None,
+    pub emoji_name: Option<str> = .None,
+    pub guild_id: Option<GuildId> = .None,
+    pub available: bool = true,
+    pub user: Option<User> = .None,
+}
+
+/// Which sound was deleted.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SoundDelete {
+    pub sound_id: SoundId,
+    pub guild_id: GuildId,
+}
+
+/// Changes to a sound. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct SoundEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub volume: Option<f64> = .None,
+    @std.Json(omit_empty)
+    pub emoji_id: Option<EmojiId> = .None,
+    @std.Json(omit_empty)
+    pub emoji_name: Option<str> = .None,
+}
+
+/// The channel that is followed.
+@derive(Eq, Show, std.Json)
+pub struct SourceChannel {
+    pub id: ChannelId,
+    pub name: str = "",
+}
+
+/// The server that a followed channel is in.
+@derive(Eq, Show, std.Json)
+pub struct SourceGuild {
+    pub id: GuildId,
+    pub name: str = "",
+    pub icon: Option<str> = .None,
+}
+
+/// A stage that is live.
+@derive(Eq, Show, std.Json)
+pub struct StageInstance {
+    pub id: StageInstanceId,
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub topic: str = "",
+    pub guild_scheduled_event_id: Option<ScheduledEventId> = .None,
+    pub privacy_level: StagePrivacy = .Other(0),
+    pub discoverable_disabled: bool = false,
+}
+
+/// A sticker: one of Discord's own, or a server's.
+@derive(Eq, Show, std.Json)
+pub struct Sticker {
+    pub id: StickerId,
+    /// Only for Discord's own.
+    pub pack_id: Option<StickerPackId> = .None,
+    pub name: str = "",
+    pub description: Option<str> = .None,
+    /// Words that suggest the sticker.
+    pub tags: str = "",
+    @std.Json(rename: "type")
+    pub kind: StickerType = .Guild,
+    pub format_type: StickerFormatType = .Png,
+    /// False if the server has lost the boosts it needs.
+    pub available: bool = true,
+    pub guild_id: Option<GuildId> = .None,
+    pub user: Option<User> = .None,
+    /// Its place in the pack.
+    pub sort_value: Option<u64> = .None,
+}
+
+/// Changes to a sticker. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct StickerEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub tags: Option<str> = .None,
+}
+
+/// A sticker in a message.
+@derive(Eq, Show, std.Json)
+pub struct StickerItem {
+    pub id: StickerId,
+    pub name: str = "",
+    pub format_type: StickerFormatType = .Png,
+}
+
+/// Stickers that belong together.
+@derive(Eq, Show, std.Json)
+pub struct StickerPack {
+    pub id: StickerPackId,
+    pub name: str = "",
+    pub description: str = "",
+    pub stickers: Vec<Sticker> = [],
+    pub sku_id: Option<SkuId> = .None,
+    pub cover_sticker_id: Option<StickerId> = .None,
+    pub banner_asset_id: Option<Snowflake> = .None,
+}
+
+/// What someone pays for regularly.
+@derive(Eq, Show, std.Json)
+pub struct Subscription {
+    pub id: SubscriptionId,
+    pub user_id: UserId,
+    pub sku_ids: Vec<SkuId> = [],
+    pub entitlement_ids: Vec<EntitlementId> = [],
+    pub renewal_sku_ids: Option<Vec<SkuId>> = .None,
+    /// ISO 8601.
+    pub current_period_start: str = "",
+    pub current_period_end: str = "",
+    pub status: SubscriptionStatus = .Active,
+    pub canceled_at: Option<str> = .None,
+    pub country: Option<str> = .None,
+}
+
+/// The team that owns an app.
+@derive(Eq, Show, std.Json)
+pub struct Team {
+    pub id: Snowflake,
+    pub name: str = "",
+    pub owner_user_id: Option<UserId> = .None,
+    pub members: Vec<TeamMember> = [],
+    pub icon: Option<str> = .None,
+}
+
+/// Someone in a [[Team]].
+@derive(Eq, Show, std.Json)
+pub struct TeamMember {
+    pub user: User,
+    pub role: TeamRole = .Other(""),
+    pub membership_state: TeamMembership = .Accepted,
+    pub team_id: Option<Snowflake> = .None,
+    pub permissions: Vec<str> = [],
+}
+
+/// Threads, with the bot's own membership in those it has joined.
+@derive(Eq, Show, std.Json)
+pub struct ThreadList {
+    pub threads: Vec<Channel> = [],
+    pub members: Vec<ThreadMember> = [],
+    /// True if there are more to ask for.
+    pub has_more: bool = false,
+    pub first_messages: Vec<Message> = [],
+}
+
+/// The bot can see a channel it couldn't before, and these are its threads.
+@derive(Eq, Show, std.Json)
+pub struct ThreadListSync {
+    pub guild_id: GuildId,
+    /// Empty for the whole server.
+    pub channel_ids: Vec<ChannelId> = [],
+    pub threads: Vec<Channel> = [],
+    pub members: Vec<ThreadMember> = [],
+}
+
+/// Someone who is in a thread.
+@derive(Eq, Show, std.Json)
+pub struct ThreadMember {
+    /// The thread.
+    pub id: Option<ChannelId> = .None,
+    pub user_id: Option<UserId> = .None,
+    /// Only in [[Event.ThreadMemberUpdate]].
+    pub guild_id: Option<GuildId> = .None,
+    /// ISO 8601.
+    pub join_timestamp: str = "",
+    /// Only if asked for.
+    pub member: Option<Member> = .None,
+    pub flags: u64 = 0,
+}
+
+/// People were added to a thread or removed from it.
+@derive(Eq, Show, std.Json)
+pub struct ThreadMembersUpdate {
+    pub id: ChannelId,
+    pub guild_id: GuildId,
+    /// Stops at 50.
+    pub member_count: u64 = 0,
+    pub added_members: Vec<ThreadMember> = [],
+    pub removed_member_ids: Vec<UserId> = [],
+}
+
+/// The state of a thread.
+@derive(Eq, Show, std.Json)
+pub struct ThreadMetadata {
+    pub archived: bool = false,
+    /// Minutes without a message until the thread is hidden.
+    pub auto_archive_duration: ArchiveAfter = .OneDay,
+    /// ISO 8601.
+    pub archive_timestamp: str = "",
+    /// True if only moderators can open it again.
+    pub locked: bool = false,
+    pub invitable: Option<bool> = .None,
+    pub create_timestamp: Option<str> = .None,
+}
+
+/// Threads that fit a search.
+@derive(Eq, Show, std.Json)
+pub struct ThreadSearchResult {
+    pub threads: Vec<Channel> = [],
+    pub members: Vec<ThreadMember> = [],
+    pub first_messages: Vec<Message> = [],
+    pub has_more: bool = false,
+    pub total_results: u64 = 0,
+}
+
+/// Someone started typing.
+@derive(Eq, Show, std.Json)
+pub struct TypingStart {
+    pub channel_id: ChannelId,
+    pub user_id: UserId,
+    pub guild_id: Option<GuildId> = .None,
+    /// In seconds since 1970.
+    pub timestamp: u64 = 0,
+    /// Only in servers.
+    pub member: Option<Member> = .None,
+}
+
+/// A person, a bot or a webhook.
+@derive(Eq, Show, std.Json)
+pub struct User {
+    pub id: UserId,
+    /// The unique name. Webhooks can use any text here.
+    pub username: str = "",
+    /// The display name, if one is set.
+    pub global_name: Option<str> = .None,
+    pub bot: bool = false,
+    /// The avatar's hash. See [[User.avatar_url]].
+    pub avatar: Option<str> = .None,
+    /// Only when the user was asked for by id.
+    pub banner: Option<str> = .None,
+    pub accent_color: Option<u64> = .None,
+    /// True for Discord's own messages.
+    pub system: bool = false,
+    /// Badges, as bits.
+    pub public_flags: UserFlags = UserFlags {},
+    /// `0`, except for bots.
+    pub discriminator: str = "0",
+    /// The frame around the avatar.
+    pub avatar_decoration_data: Option<AvatarDecoration> = .None,
+    pub collectibles: Option<Collectibles> = .None,
+    /// The server whose tag the user shows.
+    pub primary_guild: Option<PrimaryGuild> = .None,
+    /// All badges, as bits. Only for the bot itself, and with an access token, like the rest.
+    pub flags: UserFlags = UserFlags {},
+    /// The user's language.
+    pub locale: str = "",
+    pub mfa_enabled: bool = false,
+    pub premium_type: NitroType = .None,
+    /// Needs the `email` scope.
+    pub email: Option<str> = .None,
+    /// True if the user has confirmed the email address.
+    pub verified: bool = false,
+}
+
+/// An emoji or a sound that someone sent into a voice channel the bot is in.
+@derive(Eq, Show, std.Json)
+pub struct VoiceChannelEffect {
+    pub channel_id: ChannelId,
+    pub guild_id: GuildId,
+    pub user_id: UserId,
+    pub emoji: Option<Emoji> = .None,
+    pub sound_id: Option<SoundId> = .None,
+    pub sound_volume: Option<f64> = .None,
+    /// 0 for Nitro's, 1 for the basic one.
+    pub animation_type: Option<u64> = .None,
+    pub animation_id: Option<u64> = .None,
+}
+
+/// A voice channel's status or start time. Which of them changed is in the event's name.
+@derive(Eq, Show, std.Json)
+pub struct VoiceChannelInfo {
+    pub id: ChannelId,
+    pub guild_id: Option<GuildId> = .None,
+    pub status: Option<str> = .None,
+    /// In seconds since 1970.
+    pub voice_start_time: Option<u64> = .None,
+}
+
+/// Where Discord runs voice servers.
+@derive(Eq, Show, std.Json)
+pub struct VoiceRegion {
+    pub id: str = "",
+    pub name: str = "",
+    /// The closest one to the bot.
+    pub optimal: bool = false,
+    pub deprecated: bool = false,
+    pub custom: bool = false,
+}
+
+/// Where to connect for voice, after asking to join a channel.
+@derive(Eq, Show, std.Json)
+pub struct VoiceServerUpdate {
+    pub token: Token,
+    pub guild_id: GuildId,
+    /// Missing while the server is being replaced.
+    pub endpoint: Option<str> = .None,
+}
+
+/// Someone's connection to a voice channel.
+@derive(Eq, Show, std.Json)
+pub struct VoiceState {
+    pub guild_id: Option<GuildId> = .None,
+    /// `.None` when they have left.
+    pub channel_id: Option<ChannelId> = .None,
+    pub user_id: UserId,
+    pub member: Option<Member> = .None,
+    pub session_id: str = "",
+    /// Set by the server's moderators.
+    pub deaf: bool = false,
+    pub mute: bool = false,
+    pub self_deaf: bool = false,
+    pub self_mute: bool = false,
+    /// Sharing the screen.
+    pub self_stream: bool = false,
+    pub self_video: bool = false,
+    /// In the audience of a stage.
+    pub suppress: bool = false,
+    /// When they asked to speak on a stage, in ISO 8601.
+    pub request_to_speak_timestamp: Option<str> = .None,
+}
+
+/// An address that posts messages to a channel.
+@derive(Eq, Show, std.Json)
+pub struct Webhook {
+    pub id: WebhookId,
+    @std.Json(rename: "type")
+    pub kind: WebhookType = .Other(0),
+    pub guild_id: Option<GuildId> = .None,
+    pub channel_id: Option<ChannelId> = .None,
+    pub user: Option<User> = .None,
+    pub name: Option<str> = .None,
+    pub avatar: Option<str> = .None,
+    /// Whoever has it can post. Only for [[WebhookType.Incoming]].
+    pub token: Option<Token> = .None,
+    pub application_id: Option<ApplicationId> = .None,
+    /// Where a [[WebhookType.ChannelFollower]] copies from.
+    pub source_guild: Option<SourceGuild> = .None,
+    pub source_channel: Option<SourceChannel> = .None,
+    /// For posting. As secret as `token`.
+    pub url: Option<Token> = .None,
+}
+
+/// Changes to a webhook. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct WebhookEdit {
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+    /// From [[data_uri]]. `.Some(.None)` removes it.
+    @std.Json(omit_empty)
+    pub avatar: Option<Option<str>> = .None,
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+}
+
+/// The channel whose webhooks changed.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WebhooksUpdate {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+}
+
+/// A channel on the welcome screen.
+@derive(Eq, Show, std.Json)
+pub struct WelcomeChannel {
+    pub channel_id: ChannelId,
+    pub description: str = "",
+    pub emoji_id: Option<EmojiId> = .None,
+    pub emoji_name: Option<str> = .None,
+}
+
+/// A greeting in a server's guide.
+@derive(Eq, Show, std.Json)
+pub struct WelcomeMessage {
+    pub author_ids: Vec<Snowflake> = [],
+    pub message: str = "",
+}
+
+/// What new members see first.
+@derive(Eq, Show, std.Json)
+pub struct WelcomeScreen {
+    pub description: Option<str> = .None,
+    /// Up to five.
+    pub welcome_channels: Vec<WelcomeChannel> = [],
+}
+
+/// Changes to the welcome screen. `.None` leaves a part as it is.
+@derive(Eq, Show, std.Json)
+pub struct WelcomeScreenEdit {
+    @std.Json(omit_empty)
+    pub enabled: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub welcome_channels: Option<Vec<WelcomeChannel>> = .None,
+}
+
+/// What a server shows on other sites.
+@derive(Eq, Show, std.Json)
+pub struct Widget {
+    pub id: GuildId,
+    pub name: str = "",
+    pub instant_invite: Option<str> = .None,
+    pub presence_count: u64 = 0,
+    /// Voice channels that everyone can see.
+    pub channels: Vec<WidgetChannel> = [],
+    /// Up to 100 who are online.
+    pub members: Vec<WidgetMember> = [],
+}
+
+/// What someone in a widget is doing.
+@derive(Eq, Show, std.Json)
+pub struct WidgetActivity {
+    pub name: str = "",
+}
+
+/// A voice channel in a widget.
+@derive(Eq, Show, std.Json)
+pub struct WidgetChannel {
+    pub id: ChannelId,
+    pub name: str = "",
+    pub position: i64 = 0,
+}
+
+/// Discord doesn't say who it is: the `id` is only a number in this list.
+@derive(Eq, Show, std.Json)
+pub struct WidgetMember {
+    pub id: str = "",
+    pub username: str = "",
+    pub status: str = "",
+    pub avatar_url: str = "",
+    pub discriminator: str = "",
+    @std.Json(raw: true)
+    pub avatar: str = "null",
+    pub activity: Option<WidgetActivity> = .None,
+    pub deaf: bool = false,
+    pub mute: bool = false,
+    pub self_deaf: bool = false,
+    pub self_mute: bool = false,
+    pub suppress: bool = false,
+    pub channel_id: Option<ChannelId> = .None,
+}
+
+/// Whether the server has a widget, and for which channel.
+@derive(Copy, Eq, Show, std.Json)
+pub struct WidgetSettings {
+    pub enabled: bool = false,
+    pub channel_id: Option<ChannelId> = .None,
+}

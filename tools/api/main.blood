@@ -1,0 +1,64 @@
+/// The tools that keep discord.blood up to date.
+///
+///     blood run -- generate                  writes the files for the commits in pins.json
+///     blood run -- generate --check          changes nothing, and fails if the files are out of date
+///     blood run -- update [--report FILE]    goes to Discord's newest commits, with a new version and changelog
+///     blood run -- reference [--check]       writes docs/reference, docs/llms.txt and docs/llms-full.txt
+namespace api
+
+@derive(cli.Command)
+enum Tool {
+    /// Writes the types and requests for the commits in pins.json
+    Generate {
+        @cli.Command(help: "Change nothing, and fail if the files are out of date")
+        check: bool,
+    },
+    /// Goes to Discord's newest commits, with a new version and changelog if something changed
+    Update {
+        @cli.Command(help: "Write the text of the pull request to this file")
+        report: Option<str>,
+    },
+    /// Writes the reference and the files for AI tools from the comments in the code
+    Reference {
+        @cli.Command(help: "Change nothing, and fail if something is out of date, has no comment or isn't tested")
+        check: bool,
+    },
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        try {
+            let tool = cli.parse<Tool>(std.os.args())?
+            let root = find_root()?
+            match tool {
+                .Generate(check) => generate(root, check)?,
+                .Reference(check) => reference(root, check)?,
+                .Update(report) => {
+                    update(root, report) catch {
+                        Problem { text } => fail Problem { text: "$text\nChange tools/api/rules.toml, and then run `blood run -- update` in tools/api yourself." },
+                        _ => ?,
+                    }
+                    0
+                },
+            }
+        } catch {
+            Problem { text } | Trouble { text } => {
+                std.sys.Stdio.eprintln("tools/api: $text")
+                1
+            },
+            std.sys.IoError { .. } => 1,
+            u => cli.report(u),
+        }
+    }
+}
+
+/// The folder of the repository that this runs in.
+priv fn find_root() -> str needs { std.sys.Fs } fails { Trouble } {
+    let folder = std.path.resolve(".") catch { e => fail Trouble { text: "$e" } }
+    loop {
+        if std.sys.Fs.exists(std.path.join(folder, PINS)) ?? false { return folder }
+        let above = std.path.parent(folder) ?? folder
+        if above == folder { fail Trouble { text: "run this inside the repository of discord.blood" } }
+        folder = above
+    }
+}

@@ -1,0 +1,83 @@
+/// What a person has decided: `rules.toml`, `comments.json` and `first_fields.json`.
+namespace api
+
+/// A file or an address that can't be read.
+@derive(Eq, Show)
+struct Trouble { text: str }
+
+/// `rules.toml`, which explains each part.
+@derive(std.Json)
+struct Rules {
+    plain: Vec<str>
+    unsigned: Vec<str>
+    permission_fields: Vec<str>
+    secret_fields: Vec<str>
+    not_events: Vec<str>
+    clears: Vec<str>
+    copy: Vec<str>
+    ids: Map<str, str>
+    types: Map<str, str>
+    hand: Map<str, str>
+    enums: Map<str, str>
+    more_values: Map<str, Map<str, std.json.Value>>
+    variants: Map<str, Map<str, str>>
+    numbered: Map<str, str>
+    flags: Map<str, FlagRule>
+    flag_fields: Map<str, str>
+    id_of: Map<str, str>
+    id_fields: Map<str, str>
+    doc_types: Map<str, str>
+    events: Map<str, str>
+    requests: RequestRules
+    left_out: Map<str, str>
+    request_texts: Map<str, str>
+    cached: Map<str, str>
+    style: Map<str, str>
+    renames: Map<str, str>
+    skip: Map<str, Vec<str>>
+    fields: Map<str, Map<str, str>>
+}
+
+@derive(std.Json)
+struct FlagRule { table: str, set: str }
+
+/// Operations, separated by spaces.
+@derive(std.Json)
+struct RequestRules { by_hand: str, raw: str }
+
+/// Our words for a type and its fields. An empty one leaves the comment out.
+struct Comment { text: Option<str> = .None, fields: Map<str, str> = Map.new() }
+
+/// The rules in a TOML file.
+fn Rules.parse(text: str) -> Rules fails { Trouble } {
+    try {
+        let json = std.bytes.Bytes.new()
+        toml.json_into(text, mut json)?
+        std.json.decode_bytes(json)?
+    } catch {
+        toml.Error { line, msg, .. } => fail Trouble { text: "rules.toml:$line: $msg" },
+        std.json.Bad { .. } => fail Trouble { text: "rules.toml has something missing or of the wrong type" },
+    }
+}
+
+/// The comments in a JSON file. The words for a type itself have no name there.
+fn comments_of(text: str) -> Map<str, Comment> fails { Trouble } {
+    let out: Map<str, Comment> = Map.new()
+    let given: Map<str, std.json.Value> = std.json.decode(text) catch { _ => fail Trouble { text: "comments.json isn't an object" } }
+    for name in given.keys_view() {
+        let one = Comment {}
+        if given.get_view(name) is .Some(about) {
+            if about.get_view("") is .Some(own) { one.text = own.as_str() }
+            if about.get_view("fields") is .Some(fields) { one.fields = texts(fields) }
+        }
+        out.insert(name.clone(), one)
+    }
+    out
+}
+
+/// The texts in an object, in their order.
+priv fn texts(node: std.json.Value) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for key in keys(node) { if text_of(node, key) is .Some(text) { out.insert(key.clone(), text) } }
+    out
+}

@@ -1,0 +1,118 @@
+/// How Discord's names become Blood's.
+namespace api
+
+/// Can't be the name of a field.
+const RESERVED: [str; 41] = [
+    "as", "break", "catch", "const", "continue", "defer", "else", "enum", "fail", "fails", "false", "fn", "for", "from",
+    "if", "impl", "in", "is", "let", "loop", "match", "move", "mut", "namespace", "needs", "priv", "provide", "pub",
+    "recur", "region", "return", "scope", "service", "struct", "test", "trait", "true", "try", "use", "view", "while",
+]
+
+/// Longer lines of a comment are broken.
+const WIDTH: u64 = 100
+
+/// `GUILD_TEXT` and `guilds.join` as `GuildText` and `GuildsJoin`.
+fn pascal(name: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < name.len() {
+        let end = name.skip_bytes(at, { b => std.text.is_ascii_alnum(b) })
+        if end > at { out.push(pascal_word(name[at..end])) }
+        at = end + 1
+    }
+    if digits_end(out, 0) > 0 { "N$out" } else { out }
+}
+
+/// One word. A word with small and large letters keeps them.
+priv fn pascal_word(word: str) -> str {
+    let mixed = word.lower() != word && word.upper() != word
+    let rest = word[1..]
+    "${word[0..1].upper()}${if mixed { rest.clone() } else { rest.lower() }}"
+}
+
+/// `GuildText` as `guild_text`.
+fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let before = i > 0 && (std.text.is_ascii_lower(name.byte(i - 1)) || std.text.is_ascii_digit(name.byte(i - 1)))
+        if before && std.text.is_ascii_upper(name.byte(i)) { out.push("_") }
+        out.push(name[i..i + 1])
+    }
+    out.lower()
+}
+
+/// `GuildText` as `guild text`.
+fn words(name: str) -> str { snake(name).replace("_", " ") }
+
+/// The field for a JSON key. `type` is `kind` everywhere in this library.
+fn field_name(name: str) -> str {
+    if name == "type" { return "kind" }
+    let clean = ""
+    for i in 0..name.len() { clean.push(if is_word(name.byte(i)) { name[i..i + 1] } else { "_" }) }
+    for word in RESERVED { if word == clean { return "${clean}_" } }
+    clean
+}
+
+/// The first sentence of one of the spec's descriptions, written like our comments.
+fn sentence(text: str) -> str {
+    let line = without_links(std.text.join(text.split_whitespace(), " "))
+    let end = sentence_end(line)
+    let first = line[0..line.rskip_bytes(end, { b => b == '.' })].clone()
+    if first.is_empty() { "" } else { "${capitalized(first)}." }
+}
+
+/// Before the first space that follows `.`, `!` or `?` and comes before a capital letter.
+priv fn sentence_end(line: str) -> u64 {
+    let at: u64 = 1
+    while next(line, " ", at) is .Some(space) {
+        let ends = line.byte(space - 1) == '.' || line.byte(space - 1) == '!' || line.byte(space - 1) == '?'
+        if ends && space + 1 < line.len() && std.text.is_ascii_upper(line.byte(space + 1)) { return space }
+        at = space + 1
+    }
+    line.len()
+}
+
+/// `[text](address)` as `text`.
+priv fn without_links(line: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while next(line, "[", at) is .Some(open) {
+        out.push(line[at..open])
+        if link_at(line, open) is .Some(link) {
+            out.push(line[open + 1..link.0])
+            at = link.1
+        } else {
+            out.push("[")
+            at = open + 1
+        }
+    }
+    out.push(line[at..])
+    out
+}
+
+/// Where the text of the link at `open` ends, and where the link does.
+priv fn link_at(line: str, open: u64) -> Option<(u64, u64)> {
+    let .Some(close) = next(line, "]", open + 2) else { return .None }
+    if line.byte(open + 1) == ']' || !line.matches_at(close, "](") { return .None }
+    let .Some(end) = next(line, ")", close) else { return .None }
+    .Some((close, end + 1))
+}
+
+/// `text` as lines of a `///` comment.
+fn wrapped(text: str, indent: str = "") -> Vec<str> {
+    let out: Vec<str> = []
+    for paragraph in text.split("\n") {
+        let line = "$indent///"
+        let filled = false
+        for word in paragraph.split_whitespace() {
+            if filled && line.char_count() + 1 + word.char_count() > WIDTH {
+                out.push(line.clone())
+                line = "$indent///"
+            }
+            line.push(" $word")
+            filled = true
+        }
+        out.push(line)
+    }
+    out
+}

@@ -1,11 +1,21 @@
-# discord
+[![discord.blood: the agent-first library for modern Discord bots](docs/assets/banner.png)](https://discord.bloodpkgs.org/)
 
-**discord** is a library for writing Discord bots in [Blood](https://blood-lang.org/). You describe your commands with an enum and answer them in one function. The library does the rest.
+[![Current version](https://img.shields.io/github/v/tag/infinitytmbots/discord.blood?label=current&color=dc1f3a&labelColor=131211)](https://github.com/infinitytmbots/discord.blood/releases)
 
-[Guide](https://infinitytmbots.github.io/discord.blood/) · [Cheat sheet](https://infinitytmbots.github.io/discord.blood/cheat-sheet.html) · [Something doesn't work](https://infinitytmbots.github.io/discord.blood/troubleshooting.html) · [API reference](https://infinitytmbots.github.io/discord.blood/reference/) · [Coming from discord.js, discord.py or poise](https://infinitytmbots.github.io/discord.blood/coming-from.html)
+**discord.blood** is a library for writing Discord bots in [Blood](https://blood-lang.org/). Commands, buttons and forms are enums, and one function answers them. The compiler refuses what Discord would refuse, and every command runs without a token, so an agent can check its own work.
+
+Tell your agent:
+
+```text
+Build a Discord bot with https://github.com/infinitytmbots/discord.blood and read its skill.
+```
+
+[Guide](https://discord.bloodpkgs.org/) · [Cheat sheet](https://discord.bloodpkgs.org/cheat-sheet.html) · [Something doesn't work](https://discord.bloodpkgs.org/troubleshooting.html) · [API reference](https://discord.bloodpkgs.org/reference/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/coming-from.html)
 
 > [!WARNING]
-> **Not for production yet.** Blood 0.0.21 uses unaudited TLS and cryptography. Use a test bot. See [what has been tested](https://infinitytmbots.github.io/discord.blood/security-and-limits.html#limits).
+> **Not for production yet.** Blood 0.0.22 uses unaudited TLS and cryptography. Use a test bot. See [what has been tested](https://discord.bloodpkgs.org/security-and-limits.html#limits).
+
+![Code on the left, Discord on the right. A doc comment, a variant and a field of an enum become the command /hello with its description and its option, and the bot answers "Hello, ada!"](docs/assets/demo.gif)
 
 ## Your first bot
 
@@ -43,7 +53,7 @@ pub fn main() -> u8 {
 
 ## Run it
 
-You need Blood 0.0.21. The [setup guide](https://infinitytmbots.github.io/discord.blood/setup.html) shows how to install it.
+You need Blood 0.0.22. The [setup guide](https://discord.bloodpkgs.org/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Replace `mybot/package.blood` with this. It says where the library is, and what it may use, such as the network.
 
@@ -54,7 +64,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.3.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -97,28 +107,28 @@ Each step is a small addition. What you have written stays.
 
 | | |
 |---|---|
-| [Options](https://infinitytmbots.github.io/discord.blood/commands.html) | Numbers, choices, limits, subcommands, suggestions while typing |
-| [Replies](https://infinitytmbots.github.io/discord.blood/messages.html) | Embeds, private answers, slow commands, files |
-| [Buttons and menus](https://infinitytmbots.github.io/discord.blood/components.html), [forms](https://infinitytmbots.github.io/discord.blood/forms.html) | Ask people something |
-| [Checks and errors](https://infinitytmbots.github.io/discord.blood/errors.html) | Permissions, cooldowns, saying no |
-| [Messages and other events](https://infinitytmbots.github.io/discord.blood/events.html) | React to more than commands |
-| [A database](https://infinitytmbots.github.io/discord.blood/database.html), [tests](https://infinitytmbots.github.io/discord.blood/testing.html), [a server](https://infinitytmbots.github.io/discord.blood/hosting.html) | Remember things, and stay online |
+| [Options](https://discord.bloodpkgs.org/commands.html) | Numbers, choices, limits, subcommands, suggestions while typing |
+| [Replies](https://discord.bloodpkgs.org/messages.html) | Embeds, private answers, slow commands, files |
+| [Buttons and menus](https://discord.bloodpkgs.org/components.html), [forms](https://discord.bloodpkgs.org/forms.html) | Ask people something |
+| [Checks and errors](https://discord.bloodpkgs.org/errors.html) | Permissions, cooldowns, saying no |
+| [Messages and other events](https://discord.bloodpkgs.org/events.html) | React to more than commands |
+| [A database](https://discord.bloodpkgs.org/database.html), [tests](https://discord.bloodpkgs.org/testing.html), [a server](https://discord.bloodpkgs.org/hosting.html) | Remember things, and stay online |
 
-The [examples](examples) folder has whole bots, such as one for [moderation](https://infinitytmbots.github.io/discord.blood/examples.html).
+The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/examples.html).
 
 ## When the bot grows
 
 You don't need any of this at first, and your commands stay the same:
 
-- [Split the commands over several files](https://infinitytmbots.github.io/discord.blood/modules.html)
-- [Run in several processes, or behind Redis](https://infinitytmbots.github.io/discord.blood/scaling.html)
-- [Receive commands over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html)
-- [Use only the HTTP API or the gateway](https://infinitytmbots.github.io/discord.blood/parts.html)
+- [Split the commands over several files](https://discord.bloodpkgs.org/modules.html)
+- [Run in several processes, or behind Redis](https://discord.bloodpkgs.org/scaling.html)
+- [Receive commands over HTTP](https://discord.bloodpkgs.org/http-interactions.html)
+- [Use only the HTTP API or the gateway](https://discord.bloodpkgs.org/parts.html)
 
 ## About
 
-Voice isn't supported. [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html) says what the library checks for you and what has been tested. [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+Voice isn't supported. [Security and limits](https://discord.bloodpkgs.org/security-and-limits.html) says what the library checks for you and what has been tested. [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
-[Changelog](CHANGELOG.md) · [Moving from 0.1.0](https://infinitytmbots.github.io/discord.blood/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
+[Changelog](CHANGELOG.md) · [Moving from older versions](https://discord.bloodpkgs.org/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 
 Independent of Discord and the Blood team.

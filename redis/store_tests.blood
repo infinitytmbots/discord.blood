@@ -14,6 +14,10 @@ test "Redis: entries, locks and counts, with time limits" {
             assert discord.store.Store.get("$p:a")? == .Some("ä\r\n\"1\"")
             discord.store.Store.delete("$p:a")?
             assert discord.store.Store.get("$p:a")? is .None
+            discord.store.Store.set_many([("$p:x", "1"), ("$p:y", "2")], 60_000)?
+            assert discord.store.Store.get("$p:y")? == .Some("2")
+            discord.store.Store.delete_many(["$p:x", "$p:y", "$p:none"])?
+            assert discord.store.Store.get("$p:x")? is .None && discord.store.Store.get("$p:y")? is .None
             assert discord.store.Store.set_if_absent("$p:l", "x", 300)? && !discord.store.Store.set_if_absent("$p:l", "y", 300)?
             assert discord.store.Store.increment("$p:n", 300)? == 1 && discord.store.Store.increment("$p:n", 300)? == 2
             pause(std.time.nanos(400_000_000))

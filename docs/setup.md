@@ -17,13 +17,13 @@ At the end of this page, your bot answers `/since` in your own server.
 ```sh
 xcode-select --install       # only on macOS
 sudo apt install clang curl  # only on Debian and Ubuntu
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh
-sh install.sh --version 0.0.21
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh
+sh install.sh --version 0.0.22
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line should print `blood 0.0.21`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too.
+The last line should print `blood 0.0.22`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too.
 
 **Windows**: Blood has an experimental version for Windows. See [its instructions](https://github.com/anomalyco/blood#install).
 
@@ -74,7 +74,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.3.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

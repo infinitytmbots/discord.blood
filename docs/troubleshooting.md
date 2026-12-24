@@ -21,7 +21,7 @@ Start with `blood run -- check`. It tests the token, the intents and the connect
 
 **"This command isn't available any more."** Discord still shows a command that you have removed. `remove_other_commands: true` in the options deletes it at the next start.
 
-**The bot is online, but doesn't see messages.** Add the [intents](events.html) `.GuildMessages` and `.MessageContent`. If the bot sees messages, but they are empty, `.MessageContent` is missing.
+**The bot is online, but doesn't see messages.** Its enum needs `MessageCreate(discord.Message)`: see [Messages and other events](events.html). If you choose the `intents` yourself, add `.GuildMessages`. If messages come without their text, turn on the Message Content Intent in the Developer Portal, on the **Bot** page.
 
 ## When the bot starts
 
@@ -34,6 +34,8 @@ Start with `blood run -- check`. It tests the token, the intents and the connect
 **"Discord closed the connection: .. (code 4014)"**: the options ask for an intent that isn't turned on. Turn it on in the Developer Portal, on the **Bot** page under **Privileged Gateway Intents**, or take it out of `intents`.
 
 **"the bot has connected too often"**: it was restarted again and again. Discord allows about 1,000 logins a day. Wait as long as the message says, and find out why it stops.
+
+**"`GuildMemberAdd` needs the Server Members Intent"**, or another one: the bot handles something that Discord only sends after a switch is turned on. The message says where.
 
 ## While it runs
 
@@ -55,7 +57,7 @@ Start with `blood run -- check`. It tests the token, the intents and the connect
 
 **"Git revision 'refs/tags/..' not found"**: the version in `package.blood` doesn't exist. See the [releases](https://github.com/infinitytmbots/discord.blood/releases).
 
-**"dependency pins, capabilities or FFI rejected"**: `blood --version` must be 0.0.21. Then run `blood pkg lock` again.
+**"dependency pins, capabilities or FFI rejected"**: `blood --version` must be 0.0.22. Then run `blood pkg lock` again.
 
 **"Discord shows a description here"**: a command or option has no `///` comment above it. The message names it, as in `Since.who`.
 

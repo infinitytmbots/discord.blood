@@ -1,0 +1,247 @@
+/// Adding shards while the bot runs.
+namespace discord
+
+/// What Discord answers when it is asked how to connect.
+priv fn shard_advice(shards: u64, remaining: u64 = 1000) -> discord.rest.FakeReply {
+    .Json("{\"url\":\"wss://gateway.discord.gg\",\"shards\":$shards,\"session_start_limit\":{\"total\":1000,\"remaining\":$remaining,\"reset_after\":60000,\"max_concurrency\":64}}")
+}
+
+priv fn bot_info(shards: u64, remaining: u64 = 1000) -> GatewayBot fails { std.json.Bad } {
+    std.json.decode("{\"url\":\"\",\"shards\":$shards,\"session_start_limit\":{\"total\":1000,\"remaining\":$remaining,\"reset_after\":0,\"max_concurrency\":1}}")?
+}
+
+priv const QUICK: Reshard = Reshard { check_every_ms: 40, settle_ms: 60 }
+
+priv fn pause_ms(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// The frames with which shards logged in, as `[shard, shards]`.
+priv fn logins(f: Fake) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in f.gateway().sent() {
+        if s.starts_with("{\"op\":2") { out.push(s.split("\"shard\":")[1].split("]")[0].concat("]")) }
+    }
+    out.sort()
+    out
+}
+
+test "when a bot grows, and how" {
+    let auto = Options {}
+    // Discord recommends one shard for 1000 servers, and allows 2500.
+    assert growth(auto, 1, bot_info(1)?, false) is .Stay && growth(auto, 10, bot_info(19)?, false) is .Stay
+    assert growth(auto, 1, bot_info(2)?, false) is .BesideTheOld(2) && growth(auto, 10, bot_info(20)?, false) is .BesideTheOld(20)
+    assert growth(Options { reshard: Reshard { at_percent: 60 } }, 10, bot_info(15)?, false) is .BesideTheOld(15)
+    // Too many threads for both sets at once.
+    assert growth(auto, 80, bot_info(160)?, false) is .InsteadOfTheOld(160)
+    assert growth(auto, 120, bot_info(240)?, false) is .Report(why) && why.contains("Shards.Range")
+    assert growth(auto, 1, bot_info(2, 1)?, false) is .Report(why) && why.contains("logins")
+    // Discord has refused a shard: more are needed whatever it recommends.
+    assert growth(auto, 4, bot_info(4)?, true) is .InsteadOfTheOld(5) && growth(auto, 4, bot_info(9)?, true) is .InsteadOfTheOld(9)
+    assert growth(auto, 120, bot_info(240)?, true) is .GiveUp(.Config(why)) && why.contains("Shards.Range")
+    let part = Options { shards: .Range { first: 0, count: 4, total: 8 } }
+    assert growth(part, 8, bot_info(16)?, false) is .Report(why) && why.contains("`total`")
+    assert growth(part, 8, bot_info(9)?, false) is .Stay && growth(Options { shards: .Count(1) }, 1, bot_info(50)?, false) is .Stay
+}
+
+priv fn note_id(seen: std.sync.Mutex<Vec<u64>>, event: Event) { if event is .MessageCreate(m) { seen.with { mut s => s.push(m.id.get()) } } }
+
+test "a bot that grows gets each event once, except around the switch" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([.GuildMessages]), cache: [], reshard: QUICK })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(3))
+        let c = f.client()
+        let seen = std.sync.Mutex.new<Vec<u64>>([])
+        let sent = std.sync.Atomic.new(0u64)
+        let switched = std.sync.Atomic.new(0u64)
+        scope {
+            // Discord tells both sets, the old one and the new one, about each message.
+            let discord_side = fork {
+                let after: u64 = 0
+                while after < 100 && !c.is_stopping() {
+                    let id = sent.fetch_add(1, .SeqCst) + 1
+                    let json = "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}"
+                    f.gateway().emit("MESSAGE_CREATE", json)
+                    f.gateway().emit("MESSAGE_CREATE", json, 1000 + id % 3)
+                    if c.shard_count() == 3 {
+                        if after == 0 { switched.store(id, .SeqCst) }
+                        after += 1
+                    }
+                    pause_ms(3)
+                }
+                pause_ms(150)
+                c.stop()
+            }
+            let ended = try c.for_each_event { event => note_id(seen, event) }
+            discord_side.join_ok()
+            assert ended is .Ok(_)
+        }
+        let got = std.sync.Mutex.into_inner(move seen)
+        assert c.shard_count() == 3 && logins(f) == ["[0,1]", "[0,3]", "[1,3]", "[2,3]"]
+        let at = switched.load(.SeqCst)
+        for i in 0..sent.load(.SeqCst) {
+            let id = i + 1
+            // The connections aren't exactly in step.
+            if id + 40 > at && id < at + 40 { continue }
+            assert [x for x in got if x == id].len() == 1
+        }
+    }
+}
+
+test "new shards don't report servers as joined, and take over the status and requests" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([.Guilds]), reshard: QUICK })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(2))
+        let home = GuildId.new(5 << 22)
+        f.gateway().emit("GUILD_CREATE", "{\"id\":\"$home\",\"name\":\"Home\"}")
+        f.gateway().emit("GUILD_CREATE", "{\"id\":\"$home\",\"name\":\"Home\"}", 1001)
+        let c = f.client()
+        let joined = std.sync.Atomic.new(0u64)
+        scope {
+            let user = fork {
+                while c.guild_ids().is_empty() { pause_ms(2) }
+                assert c.set_presence(Presence.new(.Idle))
+                while c.shard_count() == 1 { pause_ms(2) }
+                assert c.request_guild_members(home)
+                pause_ms(600)
+                c.stop()
+            }
+            let ended = try c.for_each_event { event => if event is .GuildCreate(_) { let _ = joined.fetch_add(1, .SeqCst) } }
+            user.join_ok()
+            assert ended is .Ok(_)
+        }
+        assert joined.load(.SeqCst) == 1 && c.guild_ids().len() == 1
+        // Once by the first shard, and once by each new one.
+        assert [s.clone() for s in f.gateway().sent() if s.starts_with("{\"op\":3")].len() == 3
+        assert f.gateway().said(1001).contains("{\"op\":8,\"d\":{\"guild_id\":\"$home\",\"query\":\"\",\"limit\":0}}")
+    }
+}
+
+test "if the new shards can't log in, the old ones go on" {
+    provide { Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: QUICK })?
+            defer f.close()
+            f.api().reply("GET /gateway/bot", shard_advice(1))
+            f.api().reply("GET /gateway/bot", shard_advice(2))
+            f.gateway().fail_with(.RefuseLogin(4013), 1001)
+            let c = f.client()
+            scope {
+                let later = fork {
+                    pause_ms(500)
+                    f.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+                }
+                let ended = try c.for_each_event { event => if event is .TypingStart(_) { c.stop() } }
+                later.join_ok()
+                assert ended is .Ok(_)
+            }
+            assert c.shard_count() == 1 && std.sys.Stdio.Capture.stderr_text()?.contains("couldn't grow to 2 shards")
+        }
+    }
+}
+
+test "a bot that Discord refuses for having too few shards starts again with more" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([]), cache: [] })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(2))
+        f.gateway().fail_with(.RefuseLogin(4011))
+        let ready = std.sync.Atomic.new(0u64)
+        let c = f.client()
+        c.for_each_event { event => if event is .Ready(_) && ready.fetch_add(1, .SeqCst) == 1 { c.stop() } }?
+        assert c.shard_count() == 2 && logins(f) == ["[0,1]", "[0,2]", "[1,2]"]
+        // Somebody who has chosen the number is told instead.
+        let chosen = Fake.new(Options { shards: .Count(1) })?
+        defer chosen.close()
+        chosen.gateway().fail_with(.RefuseLogin(4011))
+        assert (try chosen.client().for_each_event { _ => () }) is .Err(.Closed { code: 4011, .. })
+    }
+}
+
+test "a bot that needs more shards but has no logins left says when it can connect again" {
+    provide { Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = Fake.new(Options { intents: .Only([]), cache: [] })?
+            defer f.close()
+            f.api().reply("GET /gateway/bot", shard_advice(1))
+            f.api().reply("GET /gateway/bot", shard_advice(2, 1))
+            f.gateway().fail_with(.RefuseLogin(4011))
+            assert (try f.client().for_each_event { _ => () }) is .Err(.SessionLimit { reset_after_ms: 60_000 })
+            // It has stopped, so it must not promise to try again.
+            assert !std.sys.Stdio.Capture.stderr_text()?.contains("tries again")
+        }
+    }
+}
+
+test "a bot that joins servers all the time can still grow" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([.Guilds]), cache: [], reshard: Reshard { check_every_ms: 40, settle_ms: 200 } })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(2))
+        let c = f.client()
+        scope {
+            // Each new shard is quiet for long enough, but never both at once.
+            let discord_side = fork {
+                for i in 0..60u64 {
+                    if c.shard_count() == 2 || c.is_stopping() { break }
+                    f.gateway().emit("GUILD_CREATE", "{\"id\":\"${(100 + i) << 22}\"}", 1000 + i % 2)
+                    pause_ms(140)
+                }
+                c.stop()
+            }
+            let ended = try c.for_each_event { _ => () }
+            discord_side.join_ok()
+            assert ended is .Ok(_)
+        }
+        assert c.shard_count() == 2
+    }
+}
+
+test "stopping in the middle of growing doesn't wait" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 1, settle_ms: 60_000 } })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(2))
+        let c = f.client()
+        let start = std.sys.Clock.now()
+        scope {
+            let user = fork {
+                while logins(f).len() < 3 { pause_ms(2) }
+                c.stop()
+            }
+            let ended = try c.for_each_event { _ => () }
+            user.join_ok()
+            assert ended is .Ok(_)
+        }
+        assert std.sys.Clock.now() - start < 10_000_000_000 && c.shard_count() == 1
+    }
+}
+
+priv fn is_settled(c: Client, id: u64) -> bool { c.state.with { mut s => if s.next is .Some(next) { next.settled.contains(id) } else { false } } }
+
+test "a new shard that fails before the others are ready leaves the old ones in charge" {
+    provide { Live } {
+        let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 100, settle_ms: 100 } })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(2))
+        let c = f.client()
+        scope {
+            let actor = fork {
+                // The first new shard has to wait for its login, five seconds after the old one.
+                while !is_settled(c, 1) && !c.is_stopping() { pause_ms(5) }
+                f.gateway().fail_with(.Close(4013), 1001)
+                while c.state.with({ mut s => s.next.is_some() }) && !c.is_stopping() { pause_ms(5) }
+                f.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
+            }
+            let ended = try c.for_each_event { event => if event is .TypingStart(_) { c.stop() } }
+            actor.join_ok()
+            assert ended is .Ok(_) && c.shard_count() == 1
+        }
+    }
+}

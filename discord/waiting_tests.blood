@@ -65,7 +65,7 @@ priv fn chunk(nonce: str, index: u64, ids: Vec<u64>) -> str {
 
 test "fetch_members collects the parts of the answer" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.Guilds, .GuildMembers], cache: [.Members] })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildMembers]), cache: [.Members] })?
         defer fake.close()
         let client = fake.client()
         let guild = discord.GuildId.new(200)
@@ -101,7 +101,7 @@ test "fetch_members collects the parts of the answer" {
 test "the cache keeps what was chosen, if the bot has the intents for it" {
     provide { discord.Live } {
         let fake = discord.Fake.new(discord.Options {
-            intents: [.Guilds, .GuildMembers, .GuildMessages, .GuildVoiceStates],
+            intents: .Only([.Guilds, .GuildMembers, .GuildMessages, .GuildVoiceStates]),
             cache: [.Members, .Messages, .VoiceStates, .Presences],
         })?
         defer fake.close()
@@ -134,7 +134,7 @@ test "the cache keeps what was chosen, if the bot has the intents for it" {
 
 test "someone who leaves is forgotten" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.GuildMembers, .GuildVoiceStates, .GuildPresences], cache: [.Members, .VoiceStates, .Presences] })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.GuildMembers, .GuildVoiceStates, .GuildPresences]), cache: [.Members, .VoiceStates, .Presences] })?
         defer fake.close()
         let g = fake.gateway()
         g.emit("GUILD_MEMBER_ADD", r#"{"guild_id":"200","user":{"id":"5"}}"#)
@@ -155,7 +155,7 @@ test "someone who leaves is forgotten" {
 
 test "a client that only hands events on still knows who it is and fills the cache" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.Guilds], raw: true })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), raw: true })?
         defer fake.close()
         fake.gateway().emit("GUILD_CREATE", r#"{"id":"200","name":"Home"}"#)
         fake.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)

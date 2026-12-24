@@ -124,8 +124,8 @@ pub fn token_from_env() -> std.Redacted<str> needs { std.sys.Env } fails { Error
 /// [[run]] with a client of your own.
 pub fn Client.run<A: Events, E: Failure + std.Show>(c: Client, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error } {
     c.prepare<A>()?
-    if c.options.intents.is_empty() && takes_events<A>() {
-        std.sys.Stdio.eprintln("The options have no `intents`, so Discord only sends commands, clicks and forms. For messages, add: intents: [.GuildMessages, .MessageContent]")
+    if c.options.intents is .Only(list) && list.is_empty() && !A.wants().is_empty() {
+        std.sys.Stdio.eprintln("The options choose no `intents`, so Discord only sends commands, clicks and forms. Leave `intents` out to get what the bot handles.")
     }
     let ended: Result<(), Error> = scope {
         let shards = fork { c.connect()? }
@@ -137,9 +137,6 @@ pub fn Client.run<A: Events, E: Failure + std.Show>(c: Client, on: (Context, A) 
         .Err(e) => fail e,
     }
 }
-
-/// True if `A` has a place for events that aren't about commands.
-priv fn takes_events<A: Events>() -> bool { (try Events.read<A>(Event.Resumed { shard: 0 })) is .Ok(.Some(_)) }
 
 /// Handles waiting events until the client stops, as many at once as [[Options.concurrency]] says.
 /// [[Client.run]] does this next to the connection.
@@ -162,6 +159,7 @@ priv fn work_alone<A: Events, E: Failure + std.Show>(c: Client, turn: std.sync.M
 /// [[Client.serve]] do this first.
 pub fn Client.prepare<A: Events>(c: Client) needs { Io } fails { Error } {
     let commands = check_events<A>()?
+    c.state.with { mut s => s.wants = .Some(A.wants()) }
     if c.options.register is .No { return }
     for t in c.options.translations { translate(mut commands, t)? }
     let done = c.register(commands, c.options.register, c.options.remove_other_commands)?
@@ -286,7 +284,7 @@ pub fn Client.owners(c: Client) -> Vec<UserId> needs { Io } fails { Error } {
     let list = c.options.owners.clone()
     if app.team is .Some(team) {
         if team.owner_user_id is .Some(id) { list.push(id) }
-        for m in team.members { if m.membership_state == 2 && (m.role == "admin" || m.role == "developer") { list.push(m.user.id) } }
+        for m in team.members { if m.membership_state is .Accepted && m.role is .Admin | .Developer { list.push(m.user.id) } }
     } else if app.owner is .Some(owner) { list.push(owner.id) }
     c.state.with { mut s =>
         s.owners = .Some(list.clone())

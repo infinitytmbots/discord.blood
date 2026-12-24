@@ -1,0 +1,1244 @@
+# How Discord's API becomes this library. Read tools/api/README.md first.
+
+# Enums that stay plain text or numbers.
+plain = [
+    "AvailableLocalesEnum", # People compare languages with text, and Discord adds some every year.
+    "GuildFeatures", # New ones come and go every month.
+    "SearchableEmbedType", "SortingMode", "SortingOrder", "HasOption", "AuthorType", "ThreadSearchTagSetting", "ThreadSortingMode",
+    "WidgetUserDiscriminator",
+]
+
+# Whole numbers that are never negative. Others are `i64`, because one negative number in a `u64`
+# would cost the bot the whole event.
+unsigned = [
+    "accent_color", "afk_timeout", "animation_id", "animation_type", "answer_id", "approximate_guild_count",
+    "approximate_member_count", "approximate_presence_count", "approximate_user_authorization_count", "approximate_user_install_count", "auto_archive_duration", "base_mix",
+    "base_theme", "bitrate", "burst", "by_month", "by_month_day", "by_weekday",
+    "chunk_count", "chunk_index", "code", "color", "contexts", "count",
+    "created_at", "day", "default_auto_archive_duration", "default_forum_layout", "default_message_notifications", "default_sort_order",
+    "default_thread_rate_limit_per_user", "documents_indexed", "duration", "duration_seconds", "end", "event_type",
+    "event_webhooks_status", "expire_behavior", "expire_grace_period", "expires_at_s", "expires_in", "explicit_content_filter",
+    "flags", "format_type", "frequency", "gradient_angle", "handler", "height",
+    "id", "integration_types", "interval", "max_age", "max_concurrency", "max_length",
+    "max_members", "max_participants", "max_presences", "max_stage_video_channel_users", "max_uses", "max_video_channel_users",
+    "member_count", "membership_state", "mention_total_limit", "message_count", "mfa_level", "min_length",
+    "mode", "n", "normal", "nsfw_level", "offset", "opcode",
+    "placeholder_version", "premium_subscription_count", "premium_tier", "premium_type", "presence_count", "presets",
+    "primary_color", "privacy_level", "processed_users", "public_flags", "rate_limit_per_user", "remaining",
+    "reset_after", "retry_after", "secondary_color", "shard", "shards", "size",
+    "sort_value", "start", "status", "status_display_type", "subscriber_count", "system_channel_flags",
+    "target_type", "tertiary_color", "timestamp", "total", "total_message_sent", "total_months_subscribed",
+    "total_results", "total_users", "type", "usage_count", "user_count", "user_limit",
+    "uses", "verification_level", "video_quality_mode", "visibility", "voice_start_time", "width",
+]
+
+# Keys that hold a set of permissions.
+permission_fields = ["permissions", "allow", "deny", "default_member_permissions", "app_permissions"]
+
+# Keys that hold secrets. A `Token` isn't printed.
+secret_fields = ["token", "access_token", "refresh_token", "id_token", "client_secret", "external_auth_token", "parent_id_token"]
+
+# Events that the gateway client handles itself.
+not_events = ["HELLO", "RESUMED", "RECONNECT", "INVALID_SESSION"]
+
+# Besides types called `..Edit`, these can remove a part again, with `.Some(.None)`.
+clears = ["ChannelOptions", "RoleOptions", "AutoModerationRuleOptions", "ScheduledEventOptions", "ScheduledEventExceptionOptions"]
+
+# Small types that can be copied. Taking one out breaks code that relies on it.
+copy = [
+    "LobbyLink",
+    "ActivityTimestamps", "ChannelPosition", "CommandPermission", "ContentScanMetadata", "FollowedChannel", "GuildRoleDelete",
+    "IntegrationDelete", "MessageDelete", "MessageReactionRemoveAll", "NthWeekday", "OnlyGuild", "Overwrite",
+    "PollAnswerCount", "PollVote", "ReactionCounts", "RoleColors", "RolePosition", "ScheduledEventInterest",
+    "SessionStartLimit", "SoundDelete", "WebhooksUpdate", "WidgetSettings",
+]
+
+# The types of ids, with their comments.
+[ids]
+ApplicationId = "The id of an app, and of its bot in most cases."
+AttachmentId = "The id of a file in a message."
+AuditLogEntryId = "The id of an entry in an audit log."
+AutoModerationRuleId = "The id of an auto moderation rule."
+ChannelId = "The id of a channel, thread or direct message."
+CommandId = "The id of a registered command."
+EmojiId = "The id of a server's own emoji."
+EntitlementId = "The id of an entitlement."
+ForumTagId = "The id of a tag of a forum."
+GuildId = "The id of a server."
+IntegrationId = "The id of an integration."
+InteractionId = "The id of an interaction."
+MessageId = "The id of a message."
+RoleId = "The id of a role."
+ScheduledEventId = "The id of a scheduled event."
+SkuId = "The id of something an app sells."
+SoundId = "The id of a soundboard sound."
+StageInstanceId = "The id of a live stage."
+StickerId = "The id of a sticker."
+StickerPackId = "The id of a pack of stickers."
+SubscriptionId = "The id of a subscription."
+UserId = "The id of a user, bots included."
+WebhookId = "The id of a webhook."
+LobbyId = "The id of a lobby."
+
+# Our type = Discord's schemas, tables as `page: Title`, or what a request takes as `body: operation`.
+# Several become one type.
+[types]
+AuthToken = "body: partner_sdk_token"
+AuthUnmerge = "body: partner_sdk_unmerge_provisional_account"
+PlayerToken = "body: bot_partner_sdk_token"
+PlayerUnmerge = "body: bot_partner_sdk_unmerge_provisional_account"
+OAuth2Keys = "OAuth2GetKeys"
+OpenIdUser = "OAuth2GetOpenIDConnectUserInfoResponse"
+NewAttachment = "MessageAttachmentRequest"
+AddLobbyMember = "body: add_lobby_member"
+LobbyEdit = "body: edit_lobby"
+LobbyMember = "LobbyMemberResponse"
+LobbyMemberOptions = "LobbyMemberRequest"
+LobbyMemberUpdate = "BulkLobbyMemberRequest"
+LobbyMessage = "LobbyMessageResponse"
+LobbyInvite = "LobbyGuildInviteResponse"
+LobbyJoin = "body: create_or_join_lobby"
+LobbyLink = "body: edit_lobby_channel_link"
+NewLobby = "body: create_lobby"
+NewLobbyMessage = "SDKMessageRequest"
+ProvisionalToken = "ProvisionalTokenResponse"
+ServerGuide = "GuildHomeSettingsResponse"
+ScheduledEventUserCount = "ScheduledEventUserCountResponse"
+Activity = "events: Activity Structure"
+ActivityAssets = "events: Activity Assets"
+ActivityInstance = "EmbeddedActivityInstance"
+ActivityLocation = "GuildChannelLocation PrivateChannelLocation"
+ActivityParty = "events: Activity Party"
+ActivitySecrets = "events: Activity Secrets"
+ActivityTimestamps = "events: Activity Timestamps"
+AllowedMentions = "MessageAllowedMentionsRequest"
+Application = "ApplicationResponse PrivateApplicationResponse BasicApplicationResponseWithBot IntegrationApplicationResponse InviteApplicationResponse"
+ApplicationEdit = "ApplicationUpdateFormPartial"
+Attachment = "MessageAttachmentResponse AttachmentResponse"
+AuditLog = "GuildAuditLogResponse"
+AuditLogChange = "AuditLogObjectChangeResponse"
+AuditLogEntry = "AuditLogEntryResponse"
+Authorization = "OAuth2GetAuthorizationResponse"
+AutoModerationAction = "BlockMessageAction FlagToChannelAction QuarantineUserAction UserCommunicationDisabledAction BlockMessageActionResponse FlagToChannelActionResponse QuarantineUserActionResponse UserCommunicationDisabledActionResponse"
+AutoModerationActionOptions = "BlockMessageActionMetadata FlagToChannelActionMetadata QuarantineUserActionMetadata UserCommunicationDisabledActionMetadata BlockMessageActionMetadataResponse FlagToChannelActionMetadataResponse QuarantineUserActionMetadataResponse UserCommunicationDisabledActionMetadataResponse"
+AutoModerationExecution = "events: Auto Moderation Action Execution Event Fields"
+AutoModerationFilter = "DefaultKeywordListTriggerMetadata KeywordTriggerMetadata MLSpamTriggerMetadata MentionSpamTriggerMetadata UserProfileMetadata DefaultKeywordListTriggerMetadataResponse KeywordTriggerMetadataResponse MLSpamTriggerMetadataResponse MentionSpamTriggerMetadataResponse UserProfileMetadataResponse"
+AutoModerationRule = "DefaultKeywordRuleResponse KeywordRuleResponse MLSpamRuleResponse MentionSpamRuleResponse UserProfileRuleResponse"
+AutoModerationRuleOptions = "DefaultKeywordListUpsertRequest KeywordUpsertRequest MLSpamUpsertRequest MentionSpamUpsertRequest UserProfileUpsertRequest DefaultKeywordListUpsertRequestPartial KeywordUpsertRequestPartial MLSpamUpsertRequestPartial MentionSpamUpsertRequestPartial UserProfileUpsertRequestPartial"
+AvatarDecoration = "UserAvatarDecorationResponse"
+Ban = "GuildBanResponse"
+BulkBan = "BulkBanUsersResponse"
+Channel = "GuildChannelResponse PrivateChannelResponse PrivateGroupChannelResponse ThreadResponse CreatedThreadResponse InviteChannelResponse"
+ChannelInfo = "events: Channel Info Structure"
+ChannelMention = "MessageMentionChannelResponse"
+ChannelOptions = "CreateGuildChannelRequest UpdateGuildChannelRequestPartial UpdateThreadRequestPartial UpdateDMRequestPartial UpdateGroupDMRequestPartial"
+ChannelPosition = "body: bulk_update_guild_channels"
+ChannelPins = "events: Channel Pins Update Event Fields"
+Choice = "ApplicationCommandOptionIntegerChoice ApplicationCommandOptionNumberChoice ApplicationCommandOptionStringChoice ApplicationCommandOptionIntegerChoiceResponse ApplicationCommandOptionNumberChoiceResponse ApplicationCommandOptionStringChoiceResponse"
+ClientStatus = "events: Client Status Object"
+ClientTheme = "CustomClientThemeResponse CustomClientThemeShareRequest"
+Collectibles = "UserCollectiblesResponse"
+Command = "ApplicationCommandResponse ApplicationCommandCreateRequest ApplicationCommandUpdateRequest ApplicationCommandPatchRequestPartial"
+CommandOption = "ApplicationCommandAttachmentOption ApplicationCommandBooleanOption ApplicationCommandChannelOption ApplicationCommandIntegerOption ApplicationCommandMentionableOption ApplicationCommandNumberOption ApplicationCommandRoleOption ApplicationCommandStringOption ApplicationCommandSubcommandGroupOption ApplicationCommandSubcommandOption ApplicationCommandUserOption ApplicationCommandAttachmentOptionResponse ApplicationCommandBooleanOptionResponse ApplicationCommandChannelOptionResponse ApplicationCommandIntegerOptionResponse ApplicationCommandMentionableOptionResponse ApplicationCommandNumberOptionResponse ApplicationCommandRoleOptionResponse ApplicationCommandStringOptionResponse ApplicationCommandSubcommandGroupOptionResponse ApplicationCommandSubcommandOptionResponse ApplicationCommandUserOptionResponse"
+CommandPermission = "CommandPermissionResponse ApplicationCommandPermission"
+CommandPermissions = "CommandPermissionsResponse"
+Connection = "ConnectedAccountResponse"
+ContentScanMetadata = "ContentScanMetadataResponse"
+CurrentMemberEdit = "body: update_my_guild_member"
+CurrentUserEdit = "BotAccountPatchRequest"
+DefaultReaction = "DefaultReactionEmojiResponse UpdateDefaultReactionEmojiRequest"
+DefaultValue = "ChannelSelectDefaultValue RoleSelectDefaultValue UserSelectDefaultValue ChannelSelectDefaultValueResponse RoleSelectDefaultValueResponse UserSelectDefaultValueResponse"
+Embed = "MessageEmbedResponse RichEmbed"
+EmbedAudio = "MessageEmbedAudioResponse RichEmbedAudio"
+EmbedAuthor = "MessageEmbedAuthorResponse RichEmbedAuthor"
+EmbedField = "MessageEmbedFieldResponse RichEmbedField"
+EmbedFooter = "MessageEmbedFooterResponse RichEmbedFooter"
+EmbedImage = "MessageEmbedImageResponse MessageEmbedVideoResponse RichEmbedImage RichEmbedThumbnail RichEmbedVideo"
+EmbedProvider = "MessageEmbedProviderResponse RichEmbedProvider"
+Emoji = "EmojiResponse MessageReactionEmojiResponse ComponentEmojiResponse ComponentEmojiForRequest PollEmoji PollEmojiCreateRequest SettingsEmojiResponse"
+Entitlement = "EntitlementResponse"
+FollowedChannel = "ChannelFollowerResponse"
+FormField = "TermsFormFieldResponse TextInputFormFieldResponse ParagraphFormFieldResponse MultipleChoiceFormFieldResponse"
+ForumTag = "ForumTagResponse CreateOrUpdateThreadTagRequest UpdateThreadTagRequest"
+ForwardedMessage = "MinimalContentMessageResponse"
+GatewayBot = "GatewayBotResponse"
+GatewayRateLimit = "events: Rate Limited Fields"
+GatewayRateLimitMeta = "events: Request Guild Member Rate Limit Metadata Structure"
+Guild = "GuildResponse GuildWithCountsResponse InviteGuildResponse"
+GuildEdit = "GuildPatchRequestPartial"
+GuildEmojis = "events: Guild Emojis Update Event Fields"
+GuildJoinRequest = "GuildJoinRequestResponse"
+GuildJoinRequests = "GuildJoinRequestsListResponse"
+GuildMembersChunk = "events: Guild Members Chunk Event Fields"
+GuildPreview = "GuildPreviewResponse"
+GuildRole = "events: Guild Role Create Event Fields, events: Guild Role Update Event Fields"
+GuildRoleDelete = "events: Guild Role Delete Event Fields"
+GuildSounds = "events: Guild Soundboard Sounds Update Event Fields, events: Soundboard Sounds Event Fields"
+GuildStickers = "events: Guild Stickers Update Event Fields"
+GuildTemplate = "GuildTemplateResponse"
+GuildUser = "events: Guild Ban Add Event Fields, events: Guild Ban Remove Event Fields, events: Guild Member Remove Event Fields"
+IncidentActions = "GuildIncidentsDataResponse GuildIncidentActionsRequest"
+InstallParams = "ApplicationOAuth2InstallParams ApplicationOAuth2InstallParamsResponse"
+Integration = "DiscordIntegrationResponse ExternalConnectionIntegrationResponse GuildSubscriptionIntegrationResponse PartialDiscordIntegrationResponse PartialExternalConnectionIntegrationResponse PartialGuildSubscriptionIntegrationResponse ConnectedAccountIntegrationResponse"
+IntegrationAccount = "AccountResponse"
+IntegrationDelete = "events: Integration Delete Event Fields"
+IntegrationTypeConfig = "ApplicationIntegrationTypeConfiguration ApplicationIntegrationTypeConfigurationResponse"
+InteractionMetadata = "ApplicationCommandInteractionMetadataResponse MessageComponentInteractionMetadataResponse ModalSubmitInteractionMetadataResponse"
+Invite = "GuildInviteResponse GroupDMInviteResponse FriendInviteResponse"
+InviteCreate = "events: Invite Create Event Fields"
+InviteDelete = "events: Invite Delete Event Fields"
+InviteTargetJob = "TargetUsersJobStatusResponse"
+Member = "GuildMemberResponse PrivateGuildMemberResponse BasicGuildMemberResponse"
+MemberEdit = "body: update_guild_member"
+Message = "MessageResponse BasicMessageResponse SearchMessageResponse"
+MessageActivity = "MessageActivityResponse"
+MessageCall = "MessageCallResponse"
+MessageDelete = "events: Message Delete Event Fields"
+MessageDeleteBulk = "events: Message Delete Bulk Event Fields"
+MessageReaction = "events: Message Reaction Add Event Fields, events: Message Reaction Remove Event Fields"
+MessageReactionRemoveAll = "events: Message Reaction Remove All Event Fields"
+MessageReactionRemoveEmoji = "events: Message Reaction Remove Emoji Event Fields"
+MessageReference = "MessageReferenceResponse MessageReferenceRequest"
+MessageSnapshot = "MessageSnapshotResponse"
+Nameplate = "UserNameplateResponse"
+NewInvite = "CreateGuildInviteRequest CreateGroupDMInviteRequest"
+NewPoll = "PollCreateRequest"
+NewPollAnswer = "PollAnswerCreateRequest"
+NewSound = "SoundboardCreateRequest"
+NewThread = "CreateTextThreadWithoutMessageRequest CreateTextThreadWithMessageRequest"
+NthWeekday = "ByNWeekday ByNWeekdayResponse"
+Onboarding = "GuildOnboardingResponse UserGuildOnboardingResponse"
+OnboardingOption = "OnboardingPromptOptionResponse"
+OnboardingPrompt = "OnboardingPromptResponse"
+OnlyGuild = "events: Guild Integrations Update Event Fields"
+Overwrite = "ChannelPermissionOverwriteResponse ChannelPermissionOverwriteRequest"
+Pin = "PinnedMessageResponse"
+Pins = "PinnedMessagesResponse"
+Poll = "PollResponse"
+PollAnswer = "PollAnswerResponse"
+PollAnswerCount = "PollResultsEntryResponse"
+PollMedia = "PollMedia PollMediaResponse PollMediaCreateRequest"
+PollResults = "PollResultsResponse"
+PollVote = "events: Message Poll Vote Add Fields, events: Message Poll Vote Remove Fields"
+PresenceUpdate = "events: Presence Update Event Fields"
+PrimaryGuild = "UserPrimaryGuildResponse"
+PurchaseNotification = "PurchaseNotificationResponse"
+Reaction = "MessageReactionResponse"
+ReactionCounts = "MessageReactionCountDetailsResponse"
+Ready = "events: Ready Event Fields"
+RecurrenceRule = "RecurrenceRule RecurrenceRuleResponse"
+Resolved = "ResolvedObjectsResponse"
+Role = "GuildRoleResponse InviteGuildRoleResponse"
+RoleColors = "GuildRoleColorsResponse RoleColors"
+RoleConnection = "ApplicationUserRoleConnectionResponse UpdateApplicationUserRoleConnectionRequest"
+RoleConnectionMetadata = "ApplicationRoleConnectionsMetadataItemResponse ApplicationRoleConnectionsMetadataItemRequest"
+RoleOptions = "CreateRoleRequest UpdateRoleRequestPartial"
+RolePosition = "UpdateRolePositionsRequest"
+RoleSubscriptionData = "MessageRoleSubscriptionDataResponse"
+ScheduledEvent = "ExternalScheduledEventResponse StageScheduledEventResponse VoiceScheduledEventResponse ScheduledEventResponse"
+ScheduledEventException = "GuildScheduledEventExceptionResponse"
+ScheduledEventExceptionOptions = "GuildScheduledEventExceptionPatchRequestPartial"
+ScheduledEventInterest = "events: Guild Scheduled Event User Add Event Fields, events: Guild Scheduled Event User Remove Event Fields"
+ScheduledEventOptions = "ExternalScheduledEventCreateRequest StageScheduledEventCreateRequest VoiceScheduledEventCreateRequest ExternalScheduledEventPatchRequestPartial StageScheduledEventPatchRequestPartial VoiceScheduledEventPatchRequestPartial"
+ScheduledEventPlace = "EntityMetadataExternal EntityMetadataStageInstance EntityMetadataVoice EntityMetadataExternalResponse EntityMetadataStageInstanceResponse EntityMetadataVoiceResponse"
+ScheduledEventUser = "ScheduledEventUserResponse"
+SessionStartLimit = "GatewayBotSessionStartLimitResponse"
+Sku = "sku: SKU Structure"
+Sound = "SoundboardSoundResponse"
+SoundDelete = "events: Guild Soundboard Sound Delete Event Fields"
+SoundEdit = "SoundboardPatchRequestPartial"
+SourceChannel = "WebhookSourceChannelResponse"
+SourceGuild = "WebhookSourceGuildResponse"
+StageInstance = "StageInstanceResponse"
+Sticker = "GuildStickerResponse StandardStickerResponse"
+StickerEdit = "body: update_guild_sticker"
+StickerItem = "MessageStickerItemResponse"
+StickerPack = "StickerPackResponse"
+Subscription = "SubscriptionResponse"
+Team = "TeamResponse"
+TeamMember = "TeamMemberResponse"
+ThreadList = "ThreadsResponse"
+ThreadListSync = "events: Thread List Sync Event Fields"
+ThreadMember = "ThreadMemberResponse"
+ThreadMembersUpdate = "events: Thread Members Update Event Fields"
+ThreadMetadata = "ThreadMetadataResponse"
+ThreadSearchResult = "ThreadSearchResponse"
+TypingStart = "events: Typing Start Event Fields"
+User = "UserResponse UserPIIResponse InviteChannelRecipientResponse"
+VoiceChannelEffect = "events: Voice Channel Effect Send Event Fields"
+VoiceChannelInfo = "events: Channel Info Channel Structure"
+VoiceRegion = "VoiceRegionResponse"
+VoiceServerUpdate = "events: Voice Server Update Event Fields"
+VoiceState = "VoiceStateResponse"
+Webhook = "ApplicationIncomingWebhookResponse ChannelFollowerWebhookResponse GuildIncomingWebhookResponse"
+WebhookEdit = "body: update_webhook"
+WebhooksUpdate = "events: Webhooks Update Event Fields"
+WelcomeChannel = "GuildWelcomeScreenChannelResponse GuildWelcomeChannel"
+WelcomeScreen = "GuildWelcomeScreenResponse"
+WelcomeScreenEdit = "WelcomeScreenPatchRequestPartial"
+Widget = "WidgetResponse"
+WidgetChannel = "WidgetChannel"
+WidgetMember = "WidgetMember"
+WidgetSettings = "WidgetSettingsResponse"
+
+# Types that are written by hand, and what they stand for.
+[hand]
+RoleTags = "GuildRoleTagsResponse"
+MediaMetadata = "UnfurledMediaResponse"
+SelectOption = "StringSelectOptionResponse StringSelectOptionForRequest"
+MessageOptions = "MessageCreateRequest BaseCreateMessageCreateRequest IncomingWebhookRequestPartial"
+MessageEdit = "MessageEditRequestPartial IncomingWebhookUpdateRequestPartial"
+ModalData = "ModalInteractionCallbackRequestData"
+
+[enums]
+ApplicationIdentityProviderAuthType = "AuthType"
+GuildMemberVerificationFormFieldType = "FormFieldType"
+ActionTypes = "WebhookEventType"
+ActivityActionTypes = "MessageActivityType"
+AfkTimeouts = "AfkTimeout"
+ApplicationCommandHandler = "CommandHandler"
+ApplicationCommandOptionType = "OptionType"
+ApplicationCommandPermissionType = "CommandPermissionType"
+ApplicationCommandType = "CommandType"
+ApplicationEventWebhooksStatus = "EventWebhooksStatus"
+ApplicationExplicitContentFilterTypes = "ApplicationContentFilter"
+ApplicationIntegrationType = "InstallType"
+AuditLogActionTypes = "AuditLogAction"
+AutomodActionType = "AutoModerationActionType"
+AutomodEventType = "AutoModerationEvent"
+AutomodKeywordPresetType = "AutoModerationPreset"
+AutomodTriggerType = "AutoModerationTrigger"
+ButtonStyleTypes = "ButtonStyle"
+ChannelPermissionOverwrites = "OverwriteType"
+ConnectedAccountProviders = "ConnectionType"
+ConnectedAccountVisibility = "ConnectionVisibility"
+EmbeddedActivityLocationKind = "ActivityLocationKind"
+EntitlementTenantFulfillmentStatusResponse = "FulfillmentStatus"
+ForumLayout = "ForumLayout"
+GuildExplicitContentFilterTypes = "ContentFilter"
+GuildJoinRequestApplicationStatus = "JoinRequestStatus"
+GuildMFALevel = "MfaLevel"
+GuildNSFWContentLevel = "NsfwLevel"
+GuildOnboardingMode = "OnboardingMode"
+GuildScheduledEventEntityTypes = "ScheduledEventType"
+GuildScheduledEventPrivacyLevels = "ScheduledEventPrivacy"
+GuildScheduledEventStatuses = "ScheduledEventStatus"
+GuildScheduledEventUserResponses = "ScheduledEventResponse"
+IntegrationExpireBehaviorTypes = "ExpireBehavior"
+IntegrationExpireGracePeriodTypes = "ExpireGracePeriod"
+MessageComponentTypes = "ComponentType"
+MessageShareCustomUserThemeBaseTheme = "BaseTheme"
+OAuth2Scopes = "OAuth2Scope"
+PollLayoutTypes = "PollLayout"
+PremiumGuildTiers = "BoostLevel"
+PremiumTypes = "NitroType"
+RecurrenceRuleFrequencies = "Frequency"
+RecurrenceRuleMonths = "Month"
+RecurrenceRuleWeekdays = "Weekday"
+SnowflakeSelectDefaultValueTypes = "DefaultValueType"
+StageInstancesPrivacyLevels = "StagePrivacy"
+SubscriptionResponseStatusType = "SubscriptionStatus"
+TargetUsersJobStatusTypes = "TargetJobStatus"
+TeamMemberRoles = "TeamRole"
+TeamMembershipStates = "TeamMembership"
+ThreadAutoArchiveDuration = "ArchiveAfter"
+ThreadSortOrder = "ForumSort"
+UserNotificationSettings = "NotificationLevel"
+VerificationLevels = "VerificationLevel"
+VideoQualityModes = "VideoQuality"
+
+# Values that Discord documents but leaves out of its spec.
+[more_values.ChannelType]
+GUILD_MEDIA = 16
+
+[more_values.MessageReferenceType]
+FORWARD = 1
+
+[more_values.EntitlementType]
+PURCHASE = 1
+PREMIUM_SUBSCRIPTION = 2
+DEVELOPER_GIFT = 3
+TEST_MODE_PURCHASE = 4
+FREE_PURCHASE = 5
+USER_GIFT = 6
+PREMIUM_PURCHASE = 7
+
+# Enum = { NAME = "Ours" }
+[variants.ScheduledEventType]
+STAGE_INSTANCE = "Stage"
+
+[variants.CommandType]
+CHAT = "ChatInput"
+
+[variants.WebhookType]
+GUILD_INCOMING = "Incoming"
+APPLICATION_INCOMING = "Application"
+
+[variants.AutoModerationTrigger]
+ML_SPAM = "Spam"
+DEFAULT_KEYWORD_LIST = "KeywordPreset"
+USER_PROFILE = "MemberProfile"
+
+[variants.AutoModerationActionType]
+FLAG_TO_CHANNEL = "SendAlertMessage"
+USER_COMMUNICATION_DISABLED = "Timeout"
+QUARANTINE_USER = "BlockMemberInteraction"
+
+[variants.AuditLogAction]
+GUILD_SCHEDULED_EVENT_CREATE = "ScheduledEventCreate"
+GUILD_SCHEDULED_EVENT_UPDATE = "ScheduledEventUpdate"
+GUILD_SCHEDULED_EVENT_DELETE = "ScheduledEventDelete"
+GUILD_SCHEDULED_EVENT_EXCEPTION_CREATE = "ScheduledEventExceptionCreate"
+GUILD_SCHEDULED_EVENT_EXCEPTION_UPDATE = "ScheduledEventExceptionUpdate"
+GUILD_SCHEDULED_EVENT_EXCEPTION_DELETE = "ScheduledEventExceptionDelete"
+APPLICATION_COMMAND_PERMISSION_UPDATE = "CommandPermissionUpdate"
+SOUNDBOARD_SOUND_CREATE = "SoundCreate"
+SOUNDBOARD_SOUND_UPDATE = "SoundUpdate"
+SOUNDBOARD_SOUND_DELETE = "SoundDelete"
+AUTO_MODERATION_USER_COMM_DISABLED = "AutoModerationTimeout"
+AUTO_MODERATION_QUARANTINE_USER = "AutoModerationQuarantine"
+
+# Enums that only the documentation has.
+[numbered]
+ActivityType = "events: Activity Types"
+ActivityDisplay = "events: Status Display Types"
+SkuType = "sku: SKU Types"
+
+# Bits. `-` makes no set, because there is one by hand.
+[flags]
+ActivityFlag = { table = "events: Activity Flags", set = "ActivityFlags" }
+ApplicationFlag = { table = "application: Application Flags", set = "ApplicationFlags" }
+AttachmentFlag = { table = "message: Attachment Flags", set = "AttachmentFlags" }
+ChannelFlag = { table = "channel: Channel Flags", set = "ChannelFlags" }
+ContentScanFlag = { table = "components: Content Scan Metadata Flags", set = "ContentScanFlags" }
+EmbedFlag = { table = "message: Embed Flags", set = "EmbedFlags" }
+EmbedMediaFlag = { table = "message: Embed Media Flags", set = "EmbedMediaFlags" }
+InviteFlag = { table = "invite: Guild Invite Flags", set = "InviteFlags" }
+LobbyMemberFlag = { table = "lobby: Lobby Member Flags", set = "LobbyMemberFlags" }
+MediaFlag = { table = "components: Unfurled Media Item Flags", set = "MediaFlags" }
+MemberFlag = { table = "guild: Guild Member Flags", set = "MemberFlags" }
+MessageFlag = { table = "message: Message Flags", set = "MessageFlags" }
+Permission = { table = "permissions: Bitwise Permission Flags", set = "Permissions" }
+RoleFlag = { table = "permissions: Role Flags", set = "RoleFlags" }
+SkuFlag = { table = "sku: SKU Flags", set = "SkuFlags" }
+SystemChannelFlag = { table = "guild: System Channel Flags", set = "SystemChannelFlags" }
+UserFlag = { table = "user: User Flags", set = "UserFlags" }
+
+# `key` or `Type.key` = set
+[flag_fields]
+system_channel_flags = "SystemChannelFlags"
+public_flags = "UserFlags"
+flags_new = "ApplicationFlags"
+"Activity.flags" = "ActivityFlags"
+"Application.flags" = "ApplicationFlags"
+"ApplicationEdit.flags" = "ApplicationFlags"
+"Attachment.flags" = "AttachmentFlags"
+"Channel.flags" = "ChannelFlags"
+"ChannelOptions.flags" = "ChannelFlags"
+"ContentScanMetadata.flags" = "ContentScanFlags"
+"Embed.flags" = "EmbedFlags"
+"EmbedImage.flags" = "EmbedMediaFlags"
+"Invite.flags" = "InviteFlags"
+"AddLobbyMember.flags" = "LobbyMemberFlags"
+"NewAttachment.flags" = "AttachmentFlags"
+"LobbyMember.flags" = "LobbyMemberFlags"
+"LobbyMemberOptions.flags" = "LobbyMemberFlags"
+"LobbyMemberUpdate.flags" = "LobbyMemberFlags"
+"LobbyMessage.flags" = "MessageFlags"
+"Member.flags" = "MemberFlags"
+"MemberEdit.flags" = "MemberFlags"
+"Message.flags" = "MessageFlags"
+"ForwardedMessage.flags" = "MessageFlags"
+"NewLobbyMessage.flags" = "MessageFlags"
+"Role.flags" = "RoleFlags"
+"Sku.flags" = "SkuFlags"
+"User.flags" = "UserFlags"
+
+# Type = the id's type. Without an entry it is `TypeId`, or `Snowflake` if there is no such id.
+[id_of]
+LobbyMember = "UserId"
+LobbyMemberOptions = "UserId"
+LobbyMemberUpdate = "UserId"
+LobbyMessage = "MessageId"
+ChannelMention = "ChannelId"
+ChannelPosition = "ChannelId"
+CommandPermission = "Snowflake"
+CommandPermissions = "Snowflake"
+DefaultValue = "Snowflake"
+GuildJoinRequest = "Snowflake"
+GuildPreview = "GuildId"
+IntegrationDelete = "IntegrationId"
+InteractionMetadata = "InteractionId"
+MessageDelete = "MessageId"
+OnboardingOption = "Snowflake"
+OnboardingPrompt = "Snowflake"
+Overwrite = "Snowflake"
+RolePosition = "RoleId"
+SourceChannel = "ChannelId"
+SourceGuild = "GuildId"
+StickerItem = "StickerId"
+Team = "Snowflake"
+ThreadMember = "ChannelId"
+ThreadMembersUpdate = "ChannelId"
+VoiceChannelInfo = "ChannelId"
+Widget = "GuildId"
+WidgetChannel = "ChannelId"
+
+# Key = the id's type. Without an entry `sku_id` is a `SkuId`.
+[id_fields]
+afk_channel_id = "ChannelId"
+alert_system_message_id = "MessageId"
+applied_tags = "ForumTagId"
+banned_users = "UserId"
+channel_ids = "ChannelId"
+client_id = "ApplicationId"
+cover_sticker_id = "StickerId"
+creator_id = "UserId"
+creator_user_id = "UserId"
+default_channel_ids = "ChannelId"
+entitlement_ids = "EntitlementId"
+event_id = "ScheduledEventId"
+exempt_channels = "ChannelId"
+exempt_roles = "RoleId"
+failed_users = "UserId"
+forward_source_author_id = "UserId"
+gifter_user_id = "UserId"
+guild_scheduled_event_id = "ScheduledEventId"
+identity_guild_id = "GuildId"
+ids = "MessageId"
+interacted_message_id = "MessageId"
+last_message_id = "MessageId"
+mention_roles = "RoleId"
+message_author_id = "UserId"
+original_response_message_id = "MessageId"
+owner_id = "UserId"
+owner_user_id = "UserId"
+pack_id = "StickerPackId"
+parent_id = "ChannelId"
+participants = "UserId"
+primary_sku_id = "SkuId"
+provisional_user_id = "UserId"
+public_updates_channel_id = "ChannelId"
+removed_member_ids = "UserId"
+renewal_sku_ids = "SkuId"
+role_ids = "RoleId"
+role_subscription_listing_id = "SkuId"
+roles = "RoleId"
+rule_id = "AutoModerationRuleId"
+rules_channel_id = "ChannelId"
+safety_alerts_channel_id = "ChannelId"
+sku_ids = "SkuId"
+source_guild_id = "GuildId"
+system_channel_id = "ChannelId"
+target_application_id = "ApplicationId"
+target_channel_id = "ChannelId"
+target_message_id = "MessageId"
+target_user_id = "UserId"
+target_user_ids = "UserId"
+thread_id = "ChannelId"
+user = "OnlyUserId"
+user_id_1 = "UserId"
+user_id_2 = "UserId"
+users = "UserId"
+widget_channel_id = "ChannelId"
+"Entitlement.parent_id" = "EntitlementId"
+
+# What the documentation's links stand for.
+[doc_types]
+activity-object = "Activity"
+activity-object-activity-assets = "ActivityAssets"
+activity-object-activity-emoji = "Emoji"
+activity-object-activity-party = "ActivityParty"
+activity-object-activity-secrets = "ActivitySecrets"
+activity-object-activity-timestamps = "ActivityTimestamps"
+application-command-permissions-object-guild-application-command-permissions-structure = "CommandPermissions"
+application-object = "Application"
+audit-log-entry-object = "AuditLogEntry"
+auto-moderation-action-object = "AutoModerationAction"
+auto-moderation-rule-object = "AutoModerationRule"
+auto-moderation-rule-object-trigger-types = "AutoModerationTrigger"
+avatar-decoration-data-object = "AvatarDecoration"
+channel-info-channel-info-channel-structure = "VoiceChannelInfo"
+channel-object = "Channel"
+client-status-object = "ClientStatus"
+collectibles = "Collectibles"
+emoji-object = "Emoji"
+entitlement-object = "Entitlement"
+guild-member-object = "Member"
+guild-object = "Guild"
+guild-scheduled-event-object = "ScheduledEvent"
+integration-object = "Integration"
+message-object = "Message"
+presence = "PresenceUpdate"
+presence-update = "PresenceUpdate"
+rate-limited-rate-limit-metadata-for-opcode-structure = "GatewayRateLimitMeta"
+role-object = "Role"
+soundboard-sound-object = "Sound"
+stage-instance-object = "StageInstance"
+sku-object-sku-types = "SkuType"
+subscription-object = "Subscription"
+thread-member-object = "ThreadMember"
+unavailable-guild-object = "Guild"
+user-object = "User"
+voice-state-object = "VoiceState"
+
+# What an event holds, if the documentation has a table for it, or more than the type it links to.
+[events]
+READY = "Ready"
+MESSAGE_DELETE = "MessageDelete"
+MESSAGE_DELETE_BULK = "MessageDeleteBulk"
+MESSAGE_REACTION_ADD = "MessageReaction"
+MESSAGE_REACTION_REMOVE = "MessageReaction"
+MESSAGE_REACTION_REMOVE_ALL = "MessageReactionRemoveAll"
+INTERACTION_CREATE = "Interaction"
+GUILD_CREATE = "GuildCreate"
+GUILD_MEMBER_ADD = "GuildMember"
+GUILD_MEMBER_UPDATE = "GuildMember"
+GUILD_MEMBER_REMOVE = "GuildUser"
+GUILD_BAN_ADD = "GuildUser"
+GUILD_BAN_REMOVE = "GuildUser"
+GUILD_ROLE_CREATE = "GuildRole"
+GUILD_ROLE_UPDATE = "GuildRole"
+GUILD_ROLE_DELETE = "GuildRoleDelete"
+GUILD_MEMBERS_CHUNK = "GuildMembersChunk"
+TYPING_START = "TypingStart"
+MESSAGE_REACTION_REMOVE_EMOJI = "MessageReactionRemoveEmoji"
+MESSAGE_POLL_VOTE_ADD = "PollVote"
+MESSAGE_POLL_VOTE_REMOVE = "PollVote"
+GUILD_EMOJIS_UPDATE = "GuildEmojis"
+GUILD_STICKERS_UPDATE = "GuildStickers"
+GUILD_INTEGRATIONS_UPDATE = "OnlyGuild"
+INTEGRATION_DELETE = "IntegrationDelete"
+CHANNEL_PINS_UPDATE = "ChannelPins"
+CHANNEL_INFO = "ChannelInfo"
+THREAD_LIST_SYNC = "ThreadListSync"
+THREAD_MEMBERS_UPDATE = "ThreadMembersUpdate"
+INVITE_CREATE = "InviteCreate"
+INVITE_DELETE = "InviteDelete"
+PRESENCE_UPDATE = "PresenceUpdate"
+USER_UPDATE = "User"
+VOICE_STATE_UPDATE = "VoiceState"
+VOICE_SERVER_UPDATE = "VoiceServerUpdate"
+VOICE_CHANNEL_EFFECT_SEND = "VoiceChannelEffect"
+VOICE_CHANNEL_STATUS_UPDATE = "VoiceChannelInfo"
+VOICE_CHANNEL_START_TIME_UPDATE = "VoiceChannelInfo"
+STAGE_INSTANCE_CREATE = "StageInstance"
+STAGE_INSTANCE_UPDATE = "StageInstance"
+STAGE_INSTANCE_DELETE = "StageInstance"
+GUILD_SCHEDULED_EVENT_USER_ADD = "ScheduledEventInterest"
+GUILD_SCHEDULED_EVENT_USER_REMOVE = "ScheduledEventInterest"
+GUILD_SOUNDBOARD_SOUND_DELETE = "SoundDelete"
+GUILD_SOUNDBOARD_SOUNDS_UPDATE = "GuildSounds"
+SOUNDBOARD_SOUNDS = "GuildSounds"
+AUTO_MODERATION_ACTION_EXECUTION = "AutoModerationExecution"
+SUBSCRIPTION_CREATE = "Subscription"
+SUBSCRIPTION_UPDATE = "Subscription"
+SUBSCRIPTION_DELETE = "Subscription"
+WEBHOOKS_UPDATE = "WebhooksUpdate"
+RATE_LIMITED = "GatewayRateLimit"
+
+# Every operation in Discord's spec is one of these three, or gets a method written for it.
+[requests]
+# Has a method in discord/rest that does more, such as sending files or a reason for the audit log.
+by_hand = """
+get_my_application update_my_application applications_get_activity_instance
+list_application_commands bulk_set_application_commands create_application_command
+get_application_command delete_application_command update_application_command
+list_application_emojis create_application_emoji get_application_emoji delete_application_emoji
+update_application_emoji get_entitlements create_entitlement get_entitlement delete_entitlement
+consume_entitlement list_guild_application_commands bulk_set_guild_application_commands
+create_guild_application_command list_guild_application_command_permissions
+get_guild_application_command delete_guild_application_command update_guild_application_command
+get_guild_application_command_permissions set_guild_application_command_permissions
+get_application_role_connections_metadata update_application_role_connections_metadata get_channel
+delete_channel update_channel follow_channel list_channel_invites create_channel_invite
+list_messages create_message bulk_delete_messages list_pins create_pin delete_pin get_message
+delete_message update_message crosspost_message delete_all_message_reactions
+list_message_reactions_by_emoji delete_all_message_reactions_by_emoji add_my_message_reaction
+delete_my_message_reaction delete_user_message_reaction create_thread_from_message
+get_channel_member_permissions get_channel_role_permissions set_channel_permission_overwrite
+delete_channel_permission_overwrite get_answer_voters poll_expire add_group_dm_user
+delete_group_dm_user send_soundboard_sound list_thread_members join_thread leave_thread
+get_thread_member add_thread_member delete_thread_member create_thread list_private_archived_threads
+list_public_archived_threads thread_search trigger_typing_indicator list_my_private_archived_threads
+update_voice_channel_status list_channel_webhooks create_webhook get_gateway get_bot_gateway
+get_guild_template get_guild update_guild list_guild_audit_log_entries list_auto_moderation_rules
+create_auto_moderation_rule get_auto_moderation_rule delete_auto_moderation_rule
+update_auto_moderation_rule list_guild_bans get_guild_ban ban_user_from_guild unban_user_from_guild
+bulk_ban_users_from_guild list_guild_channels create_guild_channel bulk_update_guild_channels
+list_guild_emojis create_guild_emoji get_guild_emoji delete_guild_emoji update_guild_emoji
+update_guild_incident_actions list_guild_integrations delete_guild_integration list_guild_invites
+list_guild_members update_my_guild_member search_guild_members get_guild_member add_guild_member
+delete_guild_member update_guild_member add_guild_member_role delete_guild_member_role guild_search
+get_guilds_onboarding put_guilds_onboarding get_guild_member_permissions get_guild_role_permissions
+get_guild_preview preview_prune_guild prune_guild list_guild_voice_regions get_guild_join_requests
+action_guild_join_request list_guild_roles create_guild_role bulk_update_guild_roles
+guild_role_member_counts get_guild_role delete_guild_role update_guild_role
+list_guild_scheduled_events create_guild_scheduled_event get_guild_scheduled_event
+delete_guild_scheduled_event update_guild_scheduled_event create_guild_scheduled_event_exception
+delete_guild_scheduled_event_exception update_guild_scheduled_event_exception
+list_guild_scheduled_event_users list_guild_soundboard_sounds create_guild_soundboard_sound
+get_guild_soundboard_sound delete_guild_soundboard_sound update_guild_soundboard_sound
+list_guild_stickers create_guild_sticker get_guild_sticker delete_guild_sticker update_guild_sticker
+list_guild_templates create_guild_template sync_guild_template delete_guild_template
+update_guild_template get_active_guild_threads get_guild_vanity_url get_self_voice_state
+update_self_voice_state get_voice_state update_voice_state get_guild_webhooks
+get_guild_welcome_screen update_guild_welcome_screen get_guild_widget_settings
+update_guild_widget_settings get_guild_widget create_interaction_response invite_resolve
+invite_revoke get_invite_target_users update_invite_target_users bulk_add_invite_target_users
+bulk_remove_invite_target_users get_invite_target_users_job_status add_invite_target_user
+remove_invite_target_user get_my_oauth2_authorization get_sku_subscriptions get_sku_subscription
+get_soundboard_default_sounds create_stage_instance get_stage_instance delete_stage_instance
+update_stage_instance list_sticker_packs get_sticker_pack get_sticker get_my_user update_my_user
+get_application_user_role_connection update_application_user_role_connection
+delete_application_user_role_connection create_dm list_my_connections list_my_guilds leave_guild
+get_my_guild_member get_user list_voice_regions get_webhook delete_webhook update_webhook
+get_webhook_by_token execute_webhook delete_webhook_by_token update_webhook_by_token
+get_original_webhook_message delete_original_webhook_message update_original_webhook_message
+get_webhook_message delete_webhook_message update_webhook_message
+"""
+# The body is somebody else's format, so it is passed on as JSON.
+raw = "execute_github_compatible_webhook execute_slack_compatible_webhook"
+
+[left_out]
+deprecated_list_pins = "`get_pins` replaces it."
+deprecated_create_pin = "`pin_message` replaces it."
+deprecated_delete_pin = "`unpin_message` replaces it."
+get_guild_widget_png = "A picture. `discord.widget_image_url` has its address."
+
+# What a generated method does, if its name doesn't say enough.
+[request_texts]
+get_application = "Returns the app. A bot can only ask for its own."
+update_application = "Changes the app. A bot can only change its own."
+upload_application_attachment = "Uploads a picture for the invitation to an activity."
+get_guild_new_member_welcome = "What new members see in the server's guide."
+count_guild_scheduled_event_users = "How many people are interested in a scheduled event, also for its single dates."
+list_guild_scheduled_event_exception_users = "Who is interested in one date of a repeating event."
+get_my_oauth2_application = "The app that the token belongs to."
+get_public_keys = "The keys that Discord signs OpenID Connect tokens with."
+get_openid_connect_userinfo = "The user, as OpenID Connect describes people."
+get_current_user_application_entitlements = "What the user has bought from an app."
+execute_github_compatible_webhook = "Posts one of GitHub's webhook events, as GitHub sends it."
+execute_slack_compatible_webhook = "Posts a message in the format of Slack's webhooks."
+create_or_join_lobby = "Joins the lobby with this secret, and makes it first if there is none."
+create_lobby = "Makes a lobby for players."
+get_lobby = "Returns the lobby."
+delete_lobby = "Deletes the lobby."
+edit_lobby = "Changes the lobby."
+edit_lobby_channel_link = "Links the lobby to a text channel, or takes the link away."
+leave_lobby = "Takes the user out of the lobby."
+add_lobby_member = "Adds a user to the lobby, or changes their membership."
+delete_lobby_member = "Takes a user out of the lobby."
+bulk_update_lobby_members = "Adds, changes and removes up to 25 members at once."
+create_linked_lobby_guild_invite_for_self = "Makes an invite to the server of the linked channel, for the user."
+create_linked_lobby_guild_invite_for_user = "Makes an invite to the server of the linked channel, for a member of the lobby."
+get_lobby_messages = "Returns the newest messages of the lobby."
+create_lobby_message = "Sends a message to the lobby."
+update_lobby_message_external_moderation_metadata = "Attaches the result of your own moderation to a message in a lobby."
+update_user_message_external_moderation_metadata = "Attaches the result of your own moderation to a direct message between two players."
+partner_sdk_token = "Trades a login of another service for a provisional account."
+bot_partner_sdk_token = "Makes a provisional account for one of your players."
+partner_sdk_unmerge_provisional_account = "Separates a provisional account from a Discord account again."
+bot_partner_sdk_unmerge_provisional_account = "Separates one of your players' provisional accounts from their Discord account again."
+
+# Types that the client caches, with the name of the enum of their fields.
+[cached]
+GuildField = "Guild"
+ChannelField = "Channel"
+MemberField = "Member"
+MessageField = "Message"
+VoiceStateField = "VoiceState"
+PresenceField = "PresenceUpdate"
+
+# Overrides the way a type travels: `request`, `response` or `both`.
+[style]
+
+# Our name for a key, as `"Type.key" = "name"`.
+[renames]
+"ActivitySecrets.match" = "instance"
+
+# Keys that are left out: `Type = ["key"]`.
+[skip]
+Ready = ["v", "session_id", "resume_gateway_url"] # Only the shard needs them.
+
+# Fields that aren't as the generator would make them, or that Discord's sources leave out.
+# `@omit` leaves an empty value out when sending, and `@raw` keeps JSON as text.
+
+[fields.Activity]
+type = "ActivityType = .Playing"
+timestamps = "ActivityTimestamps = ActivityTimestamps {}"
+party = "ActivityParty = ActivityParty {}"
+assets = "ActivityAssets = ActivityAssets {}"
+secrets = "ActivitySecrets = ActivitySecrets {}"
+flags = "ActivityFlags = ActivityFlags {}"
+buttons = "Vec<str> = []"
+status_display_type = "Option<ActivityDisplay> = .None"
+
+[fields.ActivityInstance]
+launch_id = "Snowflake"
+
+[fields.AllowedMentions]
+parse = "Vec<AllowedMentionType> = [.Users]"
+users = "@omit Vec<UserId> = []"
+roles = "@omit Vec<RoleId> = []"
+replied_user = "bool = true"
+
+[fields.Application]
+bot_public = "bool = true"
+verify_key = 'str = ""'
+
+[fields.ApplicationEdit]
+description = "@omit Option<str> = .None"
+interactions_endpoint_url = "@omit Option<str> = .None"
+tags = "@omit Option<Vec<str>> = .None"
+custom_install_url = "@omit Option<str> = .None"
+role_connections_verification_url = "@omit Option<str> = .None"
+install_params = "@omit Option<InstallParams> = .None"
+integration_types_config = "@omit Option<Map<str, IntegrationTypeConfig>> = .None"
+flags = "@omit Option<ApplicationFlags> = .None"
+event_webhooks_url = "@omit Option<str> = .None"
+event_webhooks_status = "@omit Option<EventWebhooksStatus> = .None"
+event_webhooks_types = "@omit Option<Vec<WebhookEventType>> = .None"
+
+[fields.Attachment]
+flags = "AttachmentFlags = AttachmentFlags {}"
+
+[fields.AuditLogChange]
+key = "str"
+
+[fields.AuditLogEntry]
+guild_id = "Option<GuildId> = .None"
+target_id = "Option<str> = .None"
+options = '@raw str = "null"'
+
+[fields.AutoModerationAction]
+type = "AutoModerationActionType"
+metadata = "AutoModerationActionOptions = AutoModerationActionOptions {}"
+
+[fields.AutoModerationFilter]
+keyword_filter = "@omit Vec<str> = []"
+regex_patterns = "@omit Vec<str> = []"
+presets = "@omit Vec<AutoModerationPreset> = []"
+allow_list = "@omit Vec<str> = []"
+
+[fields.AutoModerationRule]
+event_type = "AutoModerationEvent = .MessageSend"
+
+[fields.AutoModerationRuleOptions]
+trigger_metadata = "@omit Option<AutoModerationFilter> = .None"
+actions = "@omit Option<Vec<AutoModerationAction>> = .None"
+enabled = "@omit Option<bool> = .None"
+exempt_roles = "@omit Option<Vec<RoleId>> = .None"
+exempt_channels = "@omit Option<Vec<ChannelId>> = .None"
+
+[fields.Channel]
+flags = "ChannelFlags = ChannelFlags {}"
+app_permissions = "Option<Permissions> = .None"
+
+[fields.ChannelOptions]
+name = "@omit Option<str> = .None"
+type = "@omit Option<ChannelType> = .None"
+nsfw = "@omit Option<bool> = .None"
+position = "@omit Option<u64> = .None"
+permission_overwrites = "@omit Option<Vec<Overwrite>> = .None"
+rate_limit_per_user = "@omit Option<u64> = .None"
+bitrate = "@omit Option<u64> = .None"
+user_limit = "@omit Option<u64> = .None"
+available_tags = "@omit Option<Vec<ForumTag>> = .None"
+default_auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
+default_sort_order = "@omit Option<ForumSort> = .None"
+default_forum_layout = "@omit Option<ForumLayout> = .None"
+flags = "@omit Option<ChannelFlags> = .None"
+archived = "@omit Option<bool> = .None"
+auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
+locked = "@omit Option<bool> = .None"
+invitable = "@omit Option<bool> = .None"
+applied_tags = "@omit Option<Vec<ForumTagId>> = .None"
+video_quality_mode = "@omit Option<VideoQuality> = .None"
+default_thread_rate_limit_per_user = "@omit Option<u64> = .None"
+
+[fields.ChannelPosition]
+id = "ChannelId"
+position = "u64"
+lock_permissions = "@omit Option<bool> = .None"
+parent_id = "@omit Option<ChannelId> = .None"
+
+[fields.Choice]
+name = "str"
+value = "ChoiceValue"
+
+[fields.Command]
+type = "CommandType = .ChatInput"
+name = "str"
+description = '@omit str = ""'
+options = "@omit Vec<CommandOption> = []"
+
+[fields.CommandOption]
+name = "str"
+required = "bool = false"
+choices = "@omit Vec<Choice> = []"
+options = "@omit Vec<CommandOption> = []"
+channel_types = "@omit Vec<ChannelType> = []"
+min_value = "@omit Option<ChoiceValue> = .None"
+max_value = "@omit Option<ChoiceValue> = .None"
+file_types = "@omit Vec<str> = []"
+autocomplete = "bool = false"
+
+[fields.CommandPermission]
+type = "CommandPermissionType"
+permission = "bool"
+
+[fields.Connection]
+name = 'str = ""'
+
+[fields.CurrentUserEdit]
+username = "@omit Option<str> = .None"
+
+[fields.DefaultReaction]
+emoji_id = "Option<EmojiId> = .None"
+emoji_name = "Option<str> = .None"
+
+[fields.DefaultValue]
+type = "DefaultValueType"
+
+[fields.Embed]
+fields = "@omit Vec<EmbedField> = []"
+
+[fields.EmbedAuthor]
+name = 'str = ""'
+
+[fields.EmbedField]
+inline = "bool = false"
+
+[fields.EmbedFooter]
+text = 'str = ""'
+
+[fields.EmbedImage]
+url = 'str = ""'
+
+[fields.Emoji]
+id = "Option<EmojiId> = .None"
+name = "Option<str> = .None"
+managed = "@omit Option<bool> = .None"
+available = "@omit Option<bool> = .None"
+
+[fields.Entitlement]
+user_id = "Option<UserId> = .None"
+type = "EntitlementType = .ApplicationSubscription"
+
+[fields.FormField]
+response = '@raw str = "null"'
+
+[fields.ForumTag]
+name = "str"
+moderated = "bool = false"
+emoji_id = "Option<EmojiId> = .None"
+emoji_name = "Option<str> = .None"
+
+[fields.GatewayRateLimit]
+meta = "GatewayRateLimitMeta = GatewayRateLimitMeta {}"
+
+[fields.GatewayRateLimitMeta]
+guild_id = "Option<GuildId> = .None"
+nonce = 'str = ""'
+
+[fields.Guild]
+owner_id = "UserId = UserId.new(0)"
+preferred_locale = 'str = "en-US"'
+verification_level = "VerificationLevel = .None"
+nsfw_level = "NsfwLevel = .Default"
+premium_tier = "BoostLevel = .None"
+premium_subscription_count = "Option<u64> = .None"
+member_count = "Option<u64> = .None"
+unavailable = "bool = false"
+afk_timeout = "AfkTimeout = .Other(0)"
+default_message_notifications = "NotificationLevel = .AllMessages"
+explicit_content_filter = "ContentFilter = .Disabled"
+mfa_level = "MfaLevel = .None"
+system_channel_flags = "SystemChannelFlags = SystemChannelFlags {}"
+welcome_screen = "Option<WelcomeScreen> = .None"
+owner = "Option<bool> = .None"
+permissions = "Option<Permissions> = .None"
+
+[fields.GuildEdit]
+verification_level = "@omit Option<VerificationLevel> = .None"
+default_message_notifications = "@omit Option<NotificationLevel> = .None"
+explicit_content_filter = "@omit Option<ContentFilter> = .None"
+afk_timeout = "@omit Option<AfkTimeout> = .None"
+system_channel_flags = "@omit Option<SystemChannelFlags> = .None"
+preferred_locale = "@omit Option<str> = .None"
+features = "@omit Option<Vec<str>> = .None"
+premium_progress_bar_enabled = "@omit Option<bool> = .None"
+
+[fields.GuildEmojis]
+emojis = "Vec<Emoji> = []"
+
+[fields.GuildJoinRequest]
+application_status = "JoinRequestStatus"
+
+[fields.GuildJoinRequests]
+total = "u64 = 0"
+
+[fields.GuildMembersChunk]
+chunk_count = "u64 = 1"
+nonce = 'str = ""'
+not_found = "Vec<Snowflake> = []"
+
+[fields.GuildStickers]
+stickers = "Vec<Sticker> = []"
+
+[fields.GuildTemplate]
+creator_id = "Option<UserId> = .None"
+serialized_source_guild = '@raw str = "null"'
+
+[fields.IncidentActions]
+invites_disabled_until = "Option<str> = .None"
+dms_disabled_until = "Option<str> = .None"
+dm_spam_detected_at = "@omit Option<str> = .None"
+raid_detected_at = "@omit Option<str> = .None"
+
+[fields.InstallParams]
+scopes = "Vec<OAuth2Scope> = []"
+permissions = "Permissions = Permissions {}"
+
+[fields.Integration]
+id = "IntegrationId"
+guild_id = "Option<GuildId> = .None"
+name = 'str = ""'
+
+[fields.IntegrationAccount]
+name = 'str = ""'
+
+[fields.InteractionMetadata]
+authorizing_integration_owners = "Map<str, str> = Map.new()"
+
+[fields.Invite]
+roles = "Vec<Role> = []"
+temporary = "Option<bool> = .None"
+flags = "InviteFlags = InviteFlags {}"
+
+[fields.InviteCreate]
+target_type = "Option<InviteTargetType> = .None"
+
+[fields.InviteTargetJob]
+status = "TargetJobStatus"
+
+[fields.Member]
+joined_at = "Option<str> = .None"
+deaf = "Option<bool> = .None"
+mute = "Option<bool> = .None"
+pending = "Option<bool> = .None"
+
+[fields.MemberEdit]
+nick = "@omit Option<str> = .None"
+roles = "@omit Option<Vec<RoleId>> = .None"
+mute = "@omit Option<bool> = .None"
+deaf = "@omit Option<bool> = .None"
+flags = "@omit Option<MemberFlags> = .None"
+
+[fields.Message]
+guild_id = "Option<GuildId> = .None"
+member = "Option<Member> = .None"
+position = "Option<u64> = .None"
+channel_type = "Option<ChannelType> = .None"
+nonce = '@raw str = "null"'
+
+[fields.MessageReaction]
+type = "ReactionType = .Normal"
+
+[fields.NewInvite]
+max_age = "u64 = 86_400"
+max_uses = "u64 = 0"
+temporary = "bool = false"
+unique = "bool = false"
+role_ids = "@omit Vec<RoleId> = []"
+target_user_ids = "@omit Vec<UserId> = []"
+target_type = "@omit Option<InviteTargetType> = .None"
+target_user_id = "@omit Option<UserId> = .None"
+target_application_id = "@omit Option<ApplicationId> = .None"
+
+[fields.NewPoll]
+answers = "Vec<NewPollAnswer> = []"
+duration = "u64 = 24"
+allow_multiselect = "bool = false"
+
+[fields.NewSound]
+volume = "@omit Option<f64> = .None"
+emoji_id = "@omit Option<EmojiId> = .None"
+emoji_name = "@omit Option<str> = .None"
+
+[fields.NewThread]
+type = "@omit Option<ChannelType> = .None"
+auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
+rate_limit_per_user = "@omit Option<u64> = .None"
+invitable = "@omit Option<bool> = .None"
+
+[fields.NthWeekday]
+n = "u64"
+day = "Weekday"
+
+[fields.Onboarding]
+guild_id = "Option<GuildId> = .None"
+
+[fields.OnboardingOption]
+description = "Option<str> = .None"
+emoji = "@omit Option<Emoji> = .None"
+
+[fields.OnboardingPrompt]
+in_onboarding = "bool = true"
+
+[fields.Overwrite]
+type = "OverwriteType = .Role"
+allow = "Permissions = Permissions {}"
+deny = "Permissions = Permissions {}"
+
+[fields.Poll]
+expiry = "Option<str> = .None"
+results = "Option<PollResults> = .None"
+
+[fields.PresenceUpdate]
+user = "OnlyUserId"
+guild_id = "Option<GuildId> = .None"
+status = 'str = "offline"'
+
+[fields.Ready]
+shard = "Vec<u64> = [0, 1]"
+application = "ReadyApplication"
+
+[fields.RecurrenceRule]
+start = "str"
+frequency = "Frequency"
+interval = "u64 = 1"
+
+[fields.Resolved]
+users = "Map<str, User> = Map.new()"
+members = "Map<str, Member> = Map.new()"
+roles = "Map<str, Role> = Map.new()"
+channels = "Map<str, Channel> = Map.new()"
+messages = "Map<str, Message> = Map.new()"
+attachments = "Map<str, Attachment> = Map.new()"
+
+[fields.Role]
+permissions = "Permissions = Permissions {}"
+colors = "Option<RoleColors> = .None"
+flags = "RoleFlags = RoleFlags {}"
+tags = "RoleTags = RoleTags {}"
+
+[fields.RoleColors]
+primary_color = "u64 = 0"
+
+[fields.RoleConnection]
+platform_name = "Option<str> = .None"
+platform_username = "Option<str> = .None"
+metadata = "Map<str, str> = Map.new()"
+
+[fields.RoleConnectionMetadata]
+type = "MetadataItemType"
+key = "str"
+name = "str"
+description = "str"
+
+[fields.RoleOptions]
+name = "@omit Option<str> = .None"
+permissions = "@omit Option<Permissions> = .None"
+colors = "@omit Option<RoleColors> = .None"
+hoist = "@omit Option<bool> = .None"
+mentionable = "@omit Option<bool> = .None"
+
+[fields.RolePosition]
+id = "RoleId"
+position = "u64"
+
+[fields.ScheduledEventExceptionOptions]
+scheduled_start_time = "@omit Option<str> = .None"
+scheduled_end_time = "@omit Option<str> = .None"
+is_canceled = "@omit Option<bool> = .None"
+
+[fields.ScheduledEventOptions]
+description = "@omit Option<str> = .None"
+scheduled_end_time = "@omit Option<str> = .None"
+entity_type = "@omit Option<ScheduledEventType> = .None"
+entity_metadata = "@omit Option<ScheduledEventPlace> = .None"
+status = "@omit Option<ScheduledEventStatus> = .None"
+image = "@omit Option<str> = .None"
+privacy_level = "ScheduledEventPrivacy = .GuildOnly"
+
+[fields.SessionStartLimit]
+max_concurrency = "u64 = 1"
+
+[fields.Sku]
+type = "SkuType"
+
+[fields.Sound]
+volume = "f64 = 1.0"
+available = "bool = true"
+
+[fields.SoundEdit]
+volume = "@omit Option<f64> = .None"
+emoji_id = "@omit Option<EmojiId> = .None"
+emoji_name = "@omit Option<str> = .None"
+
+[fields.Sticker]
+type = "StickerType = .Guild"
+format_type = "StickerFormatType = .Png"
+available = "bool = true"
+
+[fields.StickerEdit]
+description = "@omit Option<str> = .None"
+
+[fields.StickerItem]
+format_type = "StickerFormatType = .Png"
+
+[fields.StickerPack]
+description = 'str = ""'
+sku_id = "Option<SkuId> = .None"
+
+[fields.Team]
+owner_user_id = "Option<UserId> = .None"
+
+[fields.TeamMember]
+# Team membership carries scope strings such as "*", not guild permission bits.
+permissions = "Vec<str> = []"
+membership_state = "TeamMembership = .Accepted"
+
+[fields.ThreadMember]
+id = "Option<ChannelId> = .None"
+user_id = "Option<UserId> = .None"
+guild_id = "Option<GuildId> = .None"
+
+[fields.ThreadMetadata]
+auto_archive_duration = "ArchiveAfter = .OneDay"
+archive_timestamp = 'str = ""'
+invitable = "Option<bool> = .None"
+
+[fields.User]
+public_flags = "UserFlags = UserFlags {}"
+discriminator = 'str = "0"'
+flags = "UserFlags = UserFlags {}"
+locale = 'str = ""'
+premium_type = "NitroType = .None"
+
+[fields.VoiceChannelInfo]
+guild_id = "Option<GuildId> = .None"
+
+[fields.VoiceServerUpdate]
+token = "Token"
+
+[fields.VoiceState]
+self_stream = "bool = false"
+
+[fields.Webhook]
+name = "Option<str> = .None"
+url = "Option<Token> = .None"
+
+[fields.WebhookEdit]
+channel_id = "@omit Option<ChannelId> = .None"
+
+[fields.WelcomeChannel]
+emoji_id = "Option<EmojiId> = .None"
+emoji_name = "Option<str> = .None"
+
+[fields.WelcomeScreenEdit]
+enabled = "@omit Option<bool> = .None"
+description = "@omit Option<str> = .None"
+welcome_channels = "@omit Option<Vec<WelcomeChannel>> = .None"

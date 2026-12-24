@@ -5,7 +5,7 @@ parent: Reference
 nav_order: 1
 ---
 
-<!-- Written by .github/scripts/api_docs.py. Change the comments in the code instead. -->
+<!-- Written by tools/api. Change the comments in the code instead. -->
 
 {% raw %}
 
@@ -25,12 +25,12 @@ Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't fo
 The parts can be used alone: `discord.rest` is the HTTP API, and `discord.gateway` one event
 connection.
 
-**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#shard-of), [`Repliable`](#repliable), [`ReplyTarget`](#replytarget), [`IntoEmoji`](#intoemoji), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#options), [`Collector`](#collector), [`CommandsAttrs`](#commandsattrs), [`Menu`](#menu), [`Commands`](#commands), [`Events`](#events), [`commands`](#commands), [`Rules`](#rules), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`CustomId`](#customid), [`custom_id`](#custom-id), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Autocomplete`](#autocomplete), [`command_path`](#command-path), [`Context`](#context), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`IntoModal`](#intomodal), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#translate), [`Refusal`](#refusal), [`Words`](#words), [`Failure`](#failure), [`run`](#run), [`exit_code`](#exit-code), [`token_from_env`](#token-from-env), [`Endpoint`](#endpoint), [`serve`](#serve), [`Web`](#web), [`try_out`](#try-out)
+**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Intents`](#intents), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#shard-of), [`Repliable`](#repliable), [`ReplyTarget`](#replytarget), [`IntoEmoji`](#intoemoji), [`CacheRule`](#cacherule), [`CacheItem`](#cacheitem), [`CacheFilter`](#cachefilter), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#options), [`Collector`](#collector), [`CommandsAttrs`](#commandsattrs), [`Menu`](#menu), [`Commands`](#commands), [`Events`](#events), [`commands`](#commands), [`Rules`](#rules), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`CustomId`](#customid), [`custom_id`](#custom-id), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Autocomplete`](#autocomplete), [`command_path`](#command-path), [`Context`](#context), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`IntoModal`](#intomodal), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#translate), [`Reshard`](#reshard), [`Refusal`](#refusal), [`Words`](#words), [`Failure`](#failure), [`run`](#run), [`exit_code`](#exit-code), [`token_from_env`](#token-from-env), [`Endpoint`](#endpoint), [`serve`](#serve), [`Web`](#web), [`try_out`](#try-out)
 
 <h2 id="io">Io</h2>
 
 ```rust
-pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio }
+pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter }
 ```
 
 Everything a bot may use: Discord, the clock, random numbers and standard error. Write
@@ -39,7 +39,7 @@ Everything a bot may use: Discord, the clock, random numbers and standard error.
 <h2 id="live">Live</h2>
 
 ```rust
-pub bundle Live = { http.Client.Host, discord.store.Memory }
+pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll }
 ```
 
 The real thing, for `provide` in `main`. What the bot remembers is kept in memory.
@@ -47,7 +47,7 @@ The real thing, for `provide` in `main`. What the bot remembers is kept in memor
 <h2 id="host">Host</h2>
 
 ```rust
-pub bundle Host = { http.Client.Host }
+pub bundle Host = { http.Client.Host, CacheFilter.KeepAll }
 ```
 
 [`Live`](#live) without a store, for use with another one, such as `discord.redis.Live(url)`.
@@ -56,8 +56,8 @@ pub bundle Host = { http.Client.Host }
 
 ```rust
 pub struct Options {
-    /// Which events to get. Nothing arrives without them, except interactions.
-    pub intents: Vec<Intent> = [],
+    /// Which events to get.
+    pub intents: Intents = .Auto,
     /// How many events are handled at once. They start in the order in which they arrive, and may
     /// end in any. With 1, each waits for the one before it.
     ///
@@ -76,11 +76,16 @@ pub struct Options {
     /// team that owns it.
     pub owners: Vec<UserId> = [],
     pub shards: Shards = .Auto,
+    /// How the bot adds shards while it runs.
+    pub reshard: Reshard = Reshard {},
     /// What to show next to the bot's name from the start.
     pub presence: Option<discord.Presence> = .None,
     /// What to keep in the store, so that `guild`, `channel` and the like rarely ask Discord. Each kind
-    /// needs an intent: see Cached.
+    /// needs an intent, which Intents.Auto adds: see Cached.
     pub cache: Vec<Cached> = [.Guilds, .Channels],
+    /// How to keep a kind, if it shouldn't be whole or for a day. To decide about each item, provide a
+    /// CacheFilter.
+    pub cache_rules: Vec<CacheRule> = [],
     /// Continues where the bot left off after a restart. Needs a store that outlives the process,
     /// and a bot that can bear to see an event twice.
     pub resume_after_restart: bool = false,
@@ -100,11 +105,30 @@ pub struct Options {
 
 How a bot behaves.
 
+<h2 id="intents">Intents</h2>
+
+```rust
+pub enum Intents {
+    /// What the bot's events and its cache need.
+    ///
+    /// The client looks at the variants of your enum: see Events. With `Event(discord.Event)` it can't
+    /// tell which events you use, and asks for all that nobody has to turn on.
+    ///
+    /// The text of messages is included if it is turned on in the Developer Portal. If another intent
+    /// that the bot needs is off there, the client stops and says which.
+    Auto,
+    /// These and no others.
+    Only(Vec<Intent>),
+}
+```
+
+Which events Discord sends. Interactions always arrive.
+
 <h2 id="cached">Cached</h2>
 
 ```rust
 pub enum Cached {
-    /// Servers with their roles and emojis. Needs the `Guilds` intent.
+    /// Servers and roles need `Guilds`. Emoji and sticker changes also need `GuildExpressions`.
     Guilds,
     /// Channels and threads. Needs the `Guilds` intent.
     Channels,
@@ -125,8 +149,8 @@ What a client can keep in the store.
 
 ```rust
 pub enum Shards {
-    /// As many as Discord recommends, all in this process. Right for almost every bot. One process
-    /// can run 200.
+    /// As many as Discord recommends, all in this process, and more when the bot has grown: see
+    /// Reshard. Right for almost every bot. One process can run 200.
     Auto,
     /// This many, all in this process.
     Count(u64),
@@ -543,6 +567,14 @@ pub fn Client.context(c: Client, event: Event) -> Context from { c, event }
 
 The context of an event, for tests and for handling events yourself. See [`Client.handle`](#client-handle).
 
+<h3 id="client-intents">Client.intents</h3>
+
+```rust
+pub fn Client.intents(c: Client) -> Vec<Intent>
+```
+
+What the client asks Discord for, or has asked for if it is connected.
+
 <h3 id="client-register">Client.register</h3>
 
 ```rust
@@ -557,6 +589,14 @@ let _ = client.register(discord.commands<Slash>(), .Global)?
 
 Commands that aren't in the list stay, unless `remove_others` is true. People see a change at once,
 though their app may have to be restarted.
+
+<h3 id="client-shard-count">Client.shard_count</h3>
+
+```rust
+pub fn Client.shard_count(c: Client) -> u64
+```
+
+How many shards the bot has, over all of its processes.
 
 <h3 id="client-run">Client.run</h3>
 
@@ -678,6 +718,83 @@ pub trait IntoEmoji { fn into_emoji(x: Self) -> discord.Emoji; }
 ```
 
 An emoji: a character such as `"👍"`, or a `discord.Emoji`.
+
+<h2 id="cacherule">CacheRule</h2>
+
+```rust
+pub enum CacheRule {
+    Guilds { without: Vec<GuildField> = [], only: Vec<GuildField> = [], keep_ms: Option<u64> = .None },
+    Channels { without: Vec<ChannelField> = [], only: Vec<ChannelField> = [], keep_ms: Option<u64> = .None },
+    Members { without: Vec<MemberField> = [], only: Vec<MemberField> = [], keep_ms: Option<u64> = .None },
+    Messages { without: Vec<MessageField> = [], only: Vec<MessageField> = [], keep_ms: Option<u64> = .None },
+    VoiceStates { without: Vec<VoiceStateField> = [], only: Vec<VoiceStateField> = [], keep_ms: Option<u64> = .None },
+    Presences { without: Vec<PresenceField> = [], only: Vec<PresenceField> = [], keep_ms: Option<u64> = .None },
+}
+```
+
+How to keep one kind of thing in the cache.
+
+```rust
+discord.Options {
+    cache: [.Guilds, .Channels, .Messages],
+    cache_rules: [
+        .Guilds { without: [.Emojis, .Stickers] },
+        .Channels { only: [.Name, .ParentId] },
+        .Messages { keep_ms: .Some(600_000) },
+    ],
+}
+```
+
+- `without` leaves these fields out, and `only` leaves out all others. What is left out reads as if
+  Discord hadn't sent it: `client.guild(id)?.emojis` is empty. What a thing is and where it belongs is always kept.
+- `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages
+  and a day for the rest.
+
+<h2 id="cacheitem">CacheItem</h2>
+
+```rust
+pub enum CacheItem {
+    Guild(Guild),
+    Channel(Channel),
+    Member { guild: GuildId, member: Member },
+    Message(Message),
+    VoiceState { guild: GuildId, state: VoiceState },
+    Presence { guild: GuildId, presence: PresenceUpdate },
+}
+```
+
+Something that could go into the cache.
+
+<h2 id="cachefilter">CacheFilter</h2>
+
+```rust
+pub shareable service CacheFilter { fn keeps(item: CacheItem) -> bool }
+```
+
+Decides about each thing whether the cache keeps it. Write your own as a layer:
+
+```rust
+layer OnlyVoice: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool {
+        match item {
+            .Channel(channel) => channel.kind is .GuildVoice,
+            _ => true,
+        }
+    }
+}
+```
+
+Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.run { .. } } }`.
+Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
+The client asks Discord for what the cache doesn't have.
+
+<h3 id="cachefilter-keepall">CacheFilter.KeepAll</h3>
+
+```rust
+pub layer CacheFilter.KeepAll: CacheFilter
+```
+
+Keeps everything. [`Live`](#live) and [`Host`](#host) have it.
 
 <h2 id="choicesattrs">ChoicesAttrs</h2>
 
@@ -867,6 +984,8 @@ pub trait Events {
     fn ids() -> Vec<str>;
     /// Whether it takes Autocomplete.
     fn completes() -> bool;
+    /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
+    fn wants() -> Vec<str> { [] }
     /// Access checks while typing, before all required options are present.
     fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
@@ -885,10 +1004,13 @@ enum Action {
     Click(Click),
     Form(Form),
     Autocomplete(discord.Autocomplete),
-    /// Everything else, such as messages.
-    Event(discord.Event),
+    MessageCreate(discord.Message),
+    GuildMemberAdd(discord.GuildMember),
 }
 ```
+
+A variant with the name of an `Event` takes that event. The client asks Discord for what they need:
+see [`Intents`](#intents). `Event(discord.Event)` at the end takes everything else.
 
 [`run`](#run) reads each event as this type and hands it to your function. The variants are tried from the
 top, and what fits none of them is left out.
@@ -1423,6 +1545,8 @@ pub struct Said {
     pub content: str = "",
     pub embeds: Vec<Embed> = [],
     pub components: Vec<Component> = [],
+    /// The names of the files that came with it.
+    pub files: Vec<str> = [],
     /// Whether only the person sees it.
     pub ephemeral: bool = false,
 }
@@ -1604,6 +1728,28 @@ The keys are what people type: `ban` is the name of a command, `ban reason` of i
 `tag show name` of an option of a subcommand. Add `.description` for the description, and
 `=value` for a choice, as in `mute unit=minutes`. A file with such a JSON object for each language
 can be read with `std.json.decode`.
+
+<h2 id="reshard">Reshard</h2>
+
+```rust
+pub struct Reshard {
+    /// How often to ask Discord whether it is time. The default is 8 hours, and 0 never grows.
+    pub check_every_ms: u64 = 28_800_000,
+    /// How full the shards may get, in percent.
+    pub at_percent: u64 = 80,
+    /// How long new shards must go without news of another server before they count as ready.
+    pub settle_ms: u64 = 5_000,
+}
+```
+
+How a bot with `Shards.Auto` grows.
+
+Discord allows 2500 servers on a shard. When the shards are nearly full, the client connects more of
+them next to the old ones. The old ones go on until all new ones are ready. Then the new ones take over
+at once. An event that arrives in that moment can be missed, or come twice.
+
+If the process has too few threads for both, which is the case from about 70 shards, the old ones stop
+first, and the bot misses what happens until the new ones are connected.
 
 <h2 id="refusal">Refusal</h2>
 

@@ -46,7 +46,7 @@ priv fn note(names: std.sync.Mutex<Vec<str>>, name: str) { names.with { mut n =>
 
 test "a bot runs until it is stopped, through broken connections" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.GuildMessages, .MessageContent] })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.GuildMessages, .MessageContent]) })?
         defer fake.close()
         let say = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada"},"content":"!ping"}"#
         fake.gateway().emit("MESSAGE_CREATE", say)
@@ -155,7 +155,7 @@ test "a process can run a part of the shards" {
 
 test "the cache follows events, and asks Discord only once" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.Guilds] })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]) })?
         defer fake.close()
         let g = fake.gateway()
         g.emit("GUILD_CREATE", r#"{"id":"200","name":"Home","owner_id":"1","member_count":3,"roles":[{"id":"200","name":"@everyone"}],"channels":[{"id":"100","type":0,"name":"general"}],"threads":[]}"#)
@@ -178,7 +178,7 @@ test "the cache follows events, and asks Discord only once" {
 
 test "without the Guilds intent nothing is cached, because it would go stale" {
     provide { discord.Live } {
-        let fake = discord.Fake.new()?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([]) })?
         defer fake.close()
         for name in ["one", "two"] { fake.api().reply("GET /channels/100", .Json("{\"id\":\"100\",\"type\":0,\"guild_id\":\"200\",\"name\":\"$name\"}")) }
         assert fake.client().channel(discord.ChannelId.new(100))?.name == .Some("one")
@@ -232,7 +232,7 @@ test "commands reach the shard they are for" {
 
 test "guild removal invalidates child cache entries" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: [.Guilds, .GuildMembers], cache: [.Guilds, .Channels, .Members] })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildMembers]), cache: [.Guilds, .Channels, .Members] })?
         defer fake.close()
         let g = fake.gateway()
         g.emit("GUILD_CREATE", r#"{"id":"200","channels":[{"id":"100","type":0,"name":"general"}],"members":[{"user":{"id":"8"},"roles":["77"]}]}"#)

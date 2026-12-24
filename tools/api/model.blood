@@ -1,0 +1,628 @@
+/// Discord's schemas and tables as the types of this library.
+namespace api
+
+/// What the model is made from. Nothing changes it.
+struct Given {
+    source: Source
+    rules: Rules
+    comments: Map<str, Comment> = Map.new()
+    /// The fields that each type had at first.
+    first: Map<str, Vec<str>> = Map.new()
+    /// Names that the library uses for something else, and the file that does.
+    taken: Map<str, str> = Map.new()
+}
+
+/// A type to make, and its schemas.
+struct Wanted { name: str, sources: Vec<str> }
+
+struct Model {
+    structs: Map<str, Struct> = Map.new()
+    enums: Map<str, Choices> = Map.new()
+    wanted: Vec<Wanted> = []
+    /// The type of a schema or table.
+    owner_of: Map<str, str> = Map.new()
+    /// The type that a person has written for a schema.
+    hand: Map<str, str> = Map.new()
+    /// The schemas in what a bot sends, and in what it receives.
+    sent: Set<str> = Set.new()
+    received: Set<str> = Set.new()
+    intents: Vec<IntentRow> = []
+    requests: Vec<Request> = []
+    /// Structs that can be a default themselves.
+    complete: Set<str> = Set.new()
+}
+
+/// A type, and whether the property can also be `null`.
+struct Found { ty: Ty, nullable: bool }
+
+/// Makes every type in the rules, and whatever they and the requests need.
+fn Model.build(given: Given) -> Model fails { Problem } {
+    let m = Model {}
+    m.claim_sources(given)?
+    m.directions(given)?
+    m.doc_enums(given)?
+    given.rules.types.for_each { name, sources => m.wanted.push(Wanted { name: name.clone(), sources: split_sources(sources) }) }
+    m.requests = m.generated_requests(given)?
+    let i: u64 = 0
+    while i < m.wanted.len() {
+        let one = std.mem.replace(mut m.wanted[i], Wanted { name: "", sources: [] })
+        given.claim(one.name)?
+        let made = m.make_struct(given, one.name, one.sources)?
+        m.structs.insert(one.name.clone(), made)
+        i += 1
+    }
+    m.enums_in_overrides(given)?
+    m.settle_defaults(given)
+    m
+}
+
+/// Notes which type each schema in the rules belongs to.
+priv fn Model.claim_sources(mut m: Model, given: Given) fails { Problem } {
+    given.rules.types.for_each({ name, sources =>
+        for one in split_sources(sources) {
+            if m.owner_of.get_view(one) is .Some(other) { fail Problem { text: "$one is in two types: $other and $name" } }
+            m.owner_of.insert(one.clone(), name.clone())
+        }
+    })
+    given.rules.hand.for_each { name, sources =>
+        for one in split_sources(sources) { m.hand.insert(one.clone(), name.clone()) }
+    }
+}
+
+// Which way a schema travels.
+
+priv fn Model.directions(mut m: Model, given: Given) fails { Problem } {
+    for one in given.source.operations {
+        if one.about.get_view("requestBody") is .Some(body) { reach_content(given.source, body, mut m.sent)? }
+        let .Some(answers) = one.about.get_view("responses") else { continue }
+        for code in keys(answers) {
+            if code.starts_with("2") && answers.get_view(code) is .Some(answer) { reach_content(given.source, answer, mut m.received)? }
+        }
+    }
+}
+
+priv fn reach_content(source: Source, node: std.json.Value, mut seen: Set<str>) fails { Problem } {
+    let .Some(content) = node.get_view("content") else { return }
+    reach(source, content, mut seen)?
+}
+
+/// Adds every schema that `node` leads to.
+priv fn reach(source: Source, node: std.json.Value, mut seen: Set<str>) fails { Problem } {
+    for one in items(node) { reach(source, one, mut seen)? }
+    if ref_of(node) is .Some(name) && seen.insert(name.clone()) { reach(source, source.schema(name)?, mut seen)? }
+    for key in keys(node) { if node.get_view(key) is .Some(one) { reach(source, one, mut seen)? } }
+}
+
+priv fn Model.style(m: Model, source: Source, sources: Vec<str>) -> Style {
+    let request = false
+    let response = false
+    for one in sources {
+        if source.schemas.contains(one) {
+            request = request || m.sent.contains(one)
+            response = response || m.received.contains(one)
+        } else if one.starts_with("body: ") {
+            request = true
+        } else {
+            response = true
+        }
+    }
+    if request && response { .Both } else if response { .Response } else { .Request }
+}
+
+/// Our own words, also if they are empty on purpose, or else the spec's. Without a key it's about the type itself.
+fn Given.comment(given: Given, owner: str, key: str, fallback: str = "") -> str {
+    if given.comments.get_view(owner) is .Some(ours) {
+        let own = if key.is_empty() { ours.text.clone() } else { ours.fields.get_cloned(key) }
+        if own is .Some(text) { return text }
+    }
+    sentence(fallback)
+}
+
+priv fn Given.claim(given: Given, name: str) fails { Problem } {
+    let .Some(path) = given.taken.get_view(name) else { return }
+    fail Problem { text: "Discord has something new that would be called $name, but $path has that name: pick another in rules.toml" }
+}
+
+// Enums and flags.
+
+/// The type for an enum's schema.
+priv fn Model.enum_of(mut m: Model, given: Given, schema: str) -> Ty fails { Problem } {
+    let node = given.source.schema(schema)?
+    let is_text = text_of(node, "type") is .Some("string")
+    if given.rules.plain.contains(schema) { return if is_text { .Str } else { .U64 } }
+    let name = given.rules.enum_name(schema)
+    if !m.enums.contains(name) {
+        let values: Vec<Choice> = []
+        if node.get_view("oneOf") is .Some(options) {
+            for one in items(options) {
+                let value = if one.get_view("const") is .Some(code) { code_text(code) } else { "" }
+                values.push(Choice { variant: text_of(one, "title") ?? value, value, text: text_of(one, "description") ?? "" })
+            }
+        }
+        m.add_enum(given, Choices { name: name.clone(), is_text, values, text: text_of(node, "description") ?? "" })?
+    }
+    .Enum(name)
+}
+
+/// A constant without quotes.
+priv fn code_text(code: std.json.Value) -> str { code.as_str() ?? code.encode() }
+
+priv fn Rules.enum_name(rules: Rules, schema: str) -> str {
+    if rules.enums.get_cloned(schema) is .Some(name) { return name }
+    if schema.ends_with("Types") { drop_end(schema, "s") } else { schema.clone() }
+}
+
+/// Makes the enums that only `[fields]` mentions.
+priv fn Model.enums_in_overrides(mut m: Model, given: Given) fails { Problem } {
+    let mentioned: Set<str> = Set.new()
+    for ours in given.rules.fields.values_view() {
+        for decl in ours.values_view() {
+            let at: u64 = 0
+            while at < decl.len() {
+                let end = word_end(decl, at)
+                if end > at { let _ = mentioned.insert(decl[at..end].clone()) }
+                at = end + 1
+            }
+        }
+    }
+    for schema in given.source.schemas.keys_view() {
+        if is_choice(given.source.schema(schema)?) && mentioned.contains(given.rules.enum_name(schema)) { let _ = m.enum_of(given, schema)? }
+    }
+}
+
+/// Adds an enum whose values still have Discord's names and descriptions.
+priv fn Model.add_enum(mut m: Model, given: Given, move raw: Choices) fails { Problem } {
+    given.claim(raw.name)?
+    if given.rules.more_values.get_view(raw.name) is .Some(more) {
+        let known = raw.values.map { one => one.value.clone() }
+        more.for_each { title, code =>
+            let value = code_text(code)
+            if !known.contains(value) { raw.values.push(Choice { variant: title.clone(), value, text: "" }) }
+        }
+    }
+    let values: Vec<Choice> = []
+    let seen: Set<str> = Set.new()
+    for one in raw.values {
+        let variant = given.rules.variant(raw.name, one.variant)
+        if variant == "Other" || !seen.insert(variant.clone()) {
+            fail Problem { text: "${raw.name} has two values called $variant: rename one in [variants]" }
+        }
+        let text = given.comment(raw.name, variant, one.text)
+        values.push(Choice { variant, value: one.value.clone(), text })
+    }
+    let text = given.comment(raw.name, "", raw.text)
+    m.enums.insert(raw.name.clone(), Choices { name: raw.name.clone(), is_text: raw.is_text, values, text, flags: raw.flags.clone() })
+}
+
+/// Our name for one of an enum's values.
+priv fn Rules.variant(rules: Rules, name: str, title: str) -> str {
+    if rules.variants.get_view(name) is .Some(renamed) && renamed.get_cloned(title) is .Some(ours) { return ours }
+    pascal(title)
+}
+
+/// The enums that only the documentation has: flags, numbers in tables, and intents.
+priv fn Model.doc_enums(mut m: Model, given: Given) fails { Problem } {
+    given.rules.flags.for_each({ name, rule =>
+        let place = Place.of(rule.table)
+        let rows = doc_flags(given.source.page(place.page)?, place.title)?
+        if rows.is_empty() { fail Problem { text: "'${place.title}' lists no flags any more" } }
+        m.add_enum(given, Choices { name: name.clone(), is_text: false, values: choices_of(rows), flags: rule.set.clone() })?
+    })
+    given.rules.numbered.for_each({ name, table =>
+        let place = Place.of(table)
+        let rows = doc_numbered(given.source.page(place.page)?, place.title)?
+        m.add_enum(given, Choices { name: name.clone(), is_text: false, values: choices_of(rows) })?
+    })
+    // Only tests have no page.
+    let .Some(page) = given.source.pages.get_view("gateway") else { return }
+    m.intents = doc_intents(page)?
+    let rows = m.intents.map { one => Numbered { name: one.name.clone(), number: one.bit } }
+    m.add_enum(given, Choices { name: "Intent", is_text: false, values: choices_of(rows), flags: "-" })?
+}
+
+priv fn choices_of(rows: Vec<Numbered>) -> Vec<Choice> {
+    rows.map { row => Choice { variant: row.name.clone(), value: "${row.number}", text: "" } }
+}
+
+/// A table of the documentation, written as `page: Title`.
+struct Place { page: str, title: str }
+
+fn Place.of(text: str) -> Place {
+    let .Some(colon) = next(text, ": ", 0) else { return Place { page: text.clone(), title: "" } }
+    Place { page: text[0..colon].clone(), title: text[colon + 2..].clone() }
+}
+
+// Types of properties.
+
+/// The type for an object's schema, which is generated if nothing has asked for it before.
+fn Model.named(mut m: Model, given: Given, schema: str) -> Ty fails { Problem } {
+    if m.hand.get_cloned(schema) is .Some(name) { return .Hand(name) }
+    if is_component(schema) { return .Hand("Component") }
+    if m.owner_of.get_cloned(schema) is .Some(name) { return .Struct(name) }
+    let name = automatic(schema)
+    if given.rules.types.contains(name) || m.structs.contains(name) {
+        fail Problem { text: "$schema would be called $name, like another type: add it to [types]" }
+    }
+    given.claim(name)?
+    m.owner_of.insert(schema.clone(), name.clone())
+    m.wanted.push(Wanted { name: name.clone(), sources: [schema.clone()] })
+    .Struct(name)
+}
+
+/// The type for a body that has no name in the spec: the one in the rules, or `..Options`.
+fn Model.unnamed(mut m: Model, operation: str) -> Ty {
+    let source = "body: $operation"
+    if m.owner_of.get_cloned(source) is .Some(name) { return .Struct(name) }
+    let name = "${pascal(operation)}Options"
+    m.owner_of.insert(source.clone(), name.clone())
+    m.wanted.push(Wanted { name: name.clone(), sources: [source] })
+    .Struct(name)
+}
+
+/// The type of an id, by the name of its field.
+fn Rules.id_type(rules: Rules, owner: str, key: str) -> Ty {
+    if key == "id" {
+        if rules.id_of.get_cloned(owner) is .Some(special) { return .Id(special) }
+        let base = if owner.starts_with("New") { drop_start(owner, "New") } else { drop_start(owner, "Unavailable") }
+        base = if base.ends_with("Edit") { drop_end(base, "Edit") } else { drop_end(base, "Options") }
+        return rules.known_id("${base}Id")
+    }
+    if by_owner(rules.id_fields, owner, key) is .Some(special) { return .Id(special) }
+    rules.known_id(pascal(if key.ends_with("_ids") { drop_end(key, "s") } else { key.clone() }))
+}
+
+priv fn Rules.known_id(rules: Rules, name: str) -> Ty { .Id(if rules.ids.contains(name) { name.clone() } else { "Snowflake" }) }
+
+/// The rule for `Owner.key`, or else the one for `key`.
+priv fn by_owner(rules: Map<str, str>, owner: str, key: str) -> Option<str> {
+    if rules.get_cloned("$owner.$key") is .Some(own) { return .Some(own) }
+    rules.get_cloned(key)
+}
+
+/// The type of a whole number, which is at least `least` if Discord says so.
+priv fn Rules.number(rules: Rules, owner: str, key: str, least: i64 = -1) -> Ty {
+    if rules.permission_fields.contains(key) { return .Hand("Permissions") }
+    if by_owner(rules.flag_fields, owner, key) is .Some(flags) { return .Flags(flags) }
+    if least >= 0 || rules.unsigned.contains(key) { .U64 } else { .I64 }
+}
+
+/// The type of a text. Discord writes a few large sets of flags as text.
+priv fn Rules.text(rules: Rules, owner: str, key: str) -> Ty {
+    if rules.permission_fields.contains(key) { return .Hand("Permissions") }
+    if rules.secret_fields.contains(key) { return .Hand("Token") }
+    if by_owner(rules.flag_fields, owner, key) is .Some(flags) { .Flags(flags) } else { .Str }
+}
+
+/// The type of a property, and whether it can be null.
+fn Model.resolve(mut m: Model, given: Given, owner: str, key: str, node: std.json.Value) -> Found fails { Problem } {
+    if ref_of(node) is .Some(name) { return Found { ty: m.referred(given, owner, key, name)?, nullable: false } }
+    if node.get_view("allOf") is .Some(all) && all.len() == 1 && all.at_view(0) is .Some(only) { return m.resolve(given, owner, key, only)? }
+    if node.get_view("oneOf") is .Some(options) && options.len() > 0 { return m.one_of(given, owner, key, options)? }
+    if node.get_view("anyOf") is .Some(options) { return m.one_of(given, owner, key, options)? }
+    let kinds = kinds_of(node)
+    if kinds.0.is_empty() { return Found { ty: .Json, nullable: kinds.1 } }
+    if kinds.0.len() > 1 { fail Problem { text: "$owner.$key can be ${std.text.join(kinds.0, " or ")}: say which in [fields.$owner]" } }
+    Found { ty: m.simple(given, owner, key, kinds.0[0], node)?, nullable: kinds.1 }
+}
+
+/// The type of a property that names its schema.
+priv fn Model.referred(mut m: Model, given: Given, owner: str, key: str, name: str) -> Ty fails { Problem } {
+    if name == "SnowflakeType" { return given.rules.id_type(owner, key) }
+    if name == "Int53Type" || name == "UInt32Type" { return given.rules.number(owner, key) }
+    if is_choice(given.source.schema(name)?) { m.enum_of(given, name)? } else { m.named(given, name)? }
+}
+
+priv fn Model.simple(mut m: Model, given: Given, owner: str, key: str, kind: str, node: std.json.Value) -> Ty fails { Problem } {
+    match kind {
+        "string" => given.rules.text(owner, key),
+        "boolean" => .Bool,
+        "number" => .F64,
+        "integer" => given.rules.number(owner, key, minimum(node) ?? -1),
+        "array" => {
+            let .Some(of) = node.get_view("items") else { return .Json }
+            let inner = m.resolve(given, owner, key, of)?.ty
+            if inner == Ty.Json { .Json } else { Ty.list(inner) }
+        },
+        "object" => {
+            let .Some(more) = node.get_view("additionalProperties") else { return .Json }
+            if !more.is_object() || !properties(node).is_empty() { return .Json }
+            let inner = m.resolve(given, owner, key, more)?.ty
+            if inner == Ty.Json { .Json } else { .Dict(Box.new(inner)) }
+        },
+        _ => fail Problem { text: "$owner.$key has the unknown type $kind" },
+    }
+}
+
+/// The least that a number can be.
+fn minimum(node: std.json.Value) -> Option<i64> {
+    let .Some(least) = node.get_view("minimum") else { return .None }
+    least.as_i64()
+}
+
+priv fn Model.one_of(mut m: Model, given: Given, owner: str, key: str, options: std.json.Value) -> Found fails { Problem } {
+    let found: Vec<Ty> = []
+    let nullable = false
+    for one in items(options) {
+        if text_of(one, "type") is .Some("null") {
+            nullable = true
+            continue
+        }
+        let got = m.resolve(given, owner, key, one)?
+        nullable = nullable || got.nullable
+        if !found.contains(got.ty) { found.push(got.ty.clone()) }
+    }
+    // A list that can also be written as text, such as `1,2`.
+    if found.len() == 2 && found.any({ ty => ty is .List(_) }) { found.retain { ty => ty != Ty.Str } }
+    Found { ty: if found.len() == 1 { found[0].clone() } else { .Json }, nullable }
+}
+
+// Structs.
+
+/// The properties of one source of the type `name`.
+priv fn Model.props(mut m: Model, given: Given, name: str, one: str) -> Map<str, Prop> fails { Problem } {
+    let out: Map<str, Prop> = Map.new()
+    if one.starts_with("body: ") {
+        let operation = drop_start(one, "body: ")
+        let .Some(node) = given.source.operation(operation)?.body() else { fail Problem { text: "$operation takes nothing any more" } }
+        // Of a list, what is in it.
+        if node.get_view("items") is .Some(inner) { m.collect(given, name, inner, mut out)? } else { m.collect(given, name, node, mut out)? }
+    } else if one.contains(": ") {
+        return m.doc_props(given, name, one)?
+    } else {
+        let .Some(schema) = given.source.schemas.get_view(one) else {
+            fail Problem { text: "Discord's spec has no $one any more, which $name is made from" }
+        }
+        m.collect(given, name, schema, mut out)?
+    }
+    out
+}
+
+/// Adds the properties of a schema, and of those that it consists of.
+priv fn Model.collect(mut m: Model, given: Given, name: str, node: std.json.Value, mut out: Map<str, Prop>) fails { Problem } {
+    for several in ["allOf", "anyOf"] {
+        let .Some(parts) = node.get_view(several) else { continue }
+        for part in items(parts) {
+            if ref_of(part) is .Some(schema) { m.collect(given, name, given.source.schema(schema)?, mut out)? } else { m.collect(given, name, part, mut out)? }
+        }
+    }
+    for key in properties(node) {
+        let .Some(prop) = property(node, key) else { continue }
+        if given.rules.is_skipped(name, key) { continue }
+        let found = if given.rules.is_overridden(name, key) { Found { ty: .Json, nullable: false } } else { m.resolve(given, name, key, prop)? }
+        let text = text_of(prop, "description") ?? ""
+        out.insert(key.clone(), Prop { ty: found.ty.clone(), required: is_required(node, key), nullable: found.nullable, text })
+    }
+}
+
+/// The properties in a table of the documentation.
+priv fn Model.doc_props(mut m: Model, given: Given, name: str, table: str) -> Map<str, Prop> fails { Problem } {
+    let place = Place.of(table)
+    let out: Map<str, Prop> = Map.new()
+    for row in doc_fields(given.source.page(place.page)?, place.title)? {
+        if given.rules.is_skipped(name, row.name) { continue }
+        let ty: Ty = if given.rules.is_overridden(name, row.name) { .Json } else { m.doc_type(given, name, row.name, row.kind)? }
+        out.insert(row.name.clone(), Prop { ty, required: !row.optional, nullable: row.nullable })
+    }
+    out
+}
+
+/// The type of a field, from the words in its table.
+priv fn Model.doc_type(mut m: Model, given: Given, owner: str, key: str, words: str) -> Ty fails { Problem } {
+    let kind = without_article(without_article(words))
+    if kind.starts_with("array of ") {
+        let of = drop_start(kind, "array of ")
+        while of.starts_with("two ") || of.starts_with("partial ") { of = drop_start(drop_start(of, "two "), "partial ") }
+        return Ty.list(m.doc_type(given, owner, key, of)?)
+    }
+    if anchor(kind) is .Some(link) {
+        let .Some(known) = given.rules.doc_types.get_cloned(link) else {
+            fail Problem { text: "$owner.$key links to #$link: say what that is in [doc_types]" }
+        }
+        return m.by_name(given, known)?
+    }
+    if kind.starts_with("snowflake") { return given.rules.id_type(owner, key) }
+    if kind.starts_with("ISO8601") || kind.starts_with("string") { return .Str }
+    if kind.starts_with("bool") { return .Bool }
+    if kind.starts_with("float") || kind.starts_with("double") { return .F64 }
+    if kind.starts_with("integer") { return given.rules.number(owner, key) }
+    fail Problem { text: "$owner.$key is documented as '$kind': say what that is in [fields.$owner]" }
+}
+
+priv fn without_article(words: str) -> str {
+    for article in ["a ", "an ", "partial "] { if words.starts_with(article) { return drop_start(words, article) } }
+    words.clone()
+}
+
+/// The type with one of our names.
+priv fn Model.by_name(mut m: Model, given: Given, name: str) -> Ty fails { Problem } {
+    if m.enums.get_view(name) is .Some(known) { return if known.flags.is_empty() { .Enum(name.clone()) } else { .Flags(name.clone()) } }
+    for schema in given.rules.enums.keys_view() { if given.rules.enums.get_view(schema) is .Some(ours) && ours == name { return m.enum_of(given, schema)? } }
+    if given.rules.types.contains(name) { .Struct(name.clone()) } else { .Hand(name.clone()) }
+}
+
+priv fn Rules.is_skipped(rules: Rules, name: str, key: str) -> bool {
+    let .Some(skipped) = rules.skip.get_view(name) else { return false }
+    skipped.contains(key)
+}
+
+fn Rules.is_overridden(rules: Rules, name: str, key: str) -> bool {
+    let .Some(ours) = rules.fields.get_view(name) else { return false }
+    ours.contains(key)
+}
+
+priv fn Model.make_struct(mut m: Model, given: Given, name: str, sources: Vec<str>) -> Struct fails { Problem } {
+    let every: Vec<Map<str, Prop>> = []
+    for one in sources { every.push(m.props(given, name, one)?) }
+    let props: Map<str, Prop> = Map.new()
+    for one in every {
+        one.for_each({ key, prop => merge(mut props, name, key, prop)? })
+    }
+    // What one of the sources doesn't have can be missing.
+    for key in props.keys() {
+        if every.all({ one => one.contains(key) }) { continue }
+        let _ = props.modify(key) { mut prop => prop.required = false }
+    }
+    let described = ""
+    for one in sources {
+        if given.source.schemas.get_view(one) is .Some(schema) {
+            described = text_of(schema, "description") ?? ""
+            break
+        }
+    }
+    let text = given.comment(name, "", described)
+    if text.is_empty() { text = "Discord's ${words(name)}." }
+    let style = given.rules.style_of(name) ?? m.style(given.source, sources)
+    Struct { name: name.clone(), sources: sources.clone(), style, text, props }
+}
+
+priv fn Rules.style_of(rules: Rules, name: str) -> Option<Style> {
+    let .Some(style) = rules.style.get_view(name) else { return .None }
+    .Some(if style == "request" { .Request } else if style == "response" { .Response } else { .Both })
+}
+
+/// Adds a property that another source of the type may have, too.
+priv fn merge(mut into: Map<str, Prop>, name: str, key: str, prop: Prop) fails { Problem } {
+    let .Some(old) = into.get_cloned(key) else {
+        into.insert(key.clone(), prop.clone())
+        return
+    }
+    if old.ty != prop.ty {
+        fail Problem { text: "$name.$key is ${old.ty} in one place and ${prop.ty} in another: say which in [fields.$name]" }
+    }
+    old.required = old.required && prop.required
+    old.nullable = old.nullable || prop.nullable
+    if old.text.is_empty() { old.text = prop.text.clone() }
+    into.insert(key.clone(), old)
+}
+
+/// Structs without a required field can be a default themselves, so this repeats until nothing changes.
+priv fn Model.settle_defaults(mut m: Model, given: Given) {
+    loop {
+        let before = m.complete.len()
+        for name in m.structs.keys() {
+            let .Some(one) = m.structs.get_view(name) else { continue }
+            let fields = m.fields(given, one)
+            if fields.all({ field => field.has_default() }) { let _ = m.complete.insert(name.clone()) }
+            let _ = m.structs.modify(name) { mut one => one.fields = fields.clone() }
+        }
+        if m.complete.len() == before { return }
+    }
+}
+
+priv fn Model.fields(m: Model, given: Given, one: Struct) -> Vec<Field> {
+    let ours = given.rules.fields.get_cloned(one.name) ?? Map.new()
+    let out: Vec<Field> = []
+    for key in field_order(given, one, ours) {
+        let text = given.comment(one.name, key, if one.props.get_view(key) is .Some(prop) { prop.text.clone() } else { "" })
+        let name = given.rules.renames.get_cloned("${one.name}.$key") ?? field_name(key)
+        if ours.get_cloned(key) is .Some(decl) {
+            let plain = decl.replace("@omit ", "").replace("@raw ", "")
+            out.push(Field { name, key: key.clone(), decl: plain, omit: decl.contains("@omit "), raw: decl.contains("@raw "), text })
+        } else if one.props.get_view(key) is .Some(prop) {
+            let field = if one.style is .Request { given.rules.sent_field(one.name, prop) } else { m.read_field(prop, one.style is .Both, given.is_late(one.name, key)) }
+            out.push(Field { name, key: key.clone(), text, ..field })
+        }
+    }
+    out
+}
+
+/// The fields as `comments.json` lists them, then the others of Discord's, then those that only we have.
+priv fn field_order(given: Given, one: Struct, ours: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if given.comments.get_view(one.name) is .Some(comment) {
+        for key in comment.fields.keys_view() { if one.props.contains(key) || ours.contains(key) { out.push(key.clone()) } }
+    }
+    for key in one.props.keys_view() { if !out.contains(key) { out.push(key.clone()) } }
+    for key in ours.keys_view() { if !out.contains(key) { out.push(key.clone()) } }
+    out
+}
+
+/// True for a field that a type didn't have when it was first written. Such a field is never
+/// required, because Discord may still send the old form somewhere, and stores keep old copies.
+priv fn Given.is_late(given: Given, name: str, key: str) -> bool {
+    let .Some(first) = given.first.get_view(name) else { return false }
+    !first.contains(key)
+}
+
+/// What stands in for a missing value, or `.None` if there is no sensible one.
+priv fn Model.default_of(m: Model, ty: Ty) -> Option<str> {
+    match ty {
+        .Str => .Some("\"\""),
+        .Bool => .Some("false"),
+        .F64 => .Some("0.0"),
+        .U64 | .I64 => .Some("0"),
+        .List(_) => .Some("[]"),
+        .Dict(_) => .Some("Map.new()"),
+        .Flags(name) => .Some("$name {}"),
+        .Hand(name) => if name == "Permissions" { .Some("$name {}") } else { .None },
+        .Struct(name) => if m.complete.contains(name) { .Some("$name {}") } else { .None },
+        .Enum(name) => if m.enums.get_view(name) is .Some(one) { .Some(one.default_choice()) } else { .None },
+        .Json | .Id(_) => .None,
+    }
+}
+
+/// The value that Discord writes as nothing or `0`.
+priv fn Choices.default_choice(one: Choices) -> str {
+    let zero = if one.is_text { "" } else { "0" }
+    for choice in one.values { if choice.value == zero { return ".${choice.variant}" } }
+    if one.is_text { ".Other(\"\")" } else { ".Other(0)" }
+}
+
+/// Lenient: what Discord leaves out must not cost the bot the whole event.
+priv fn Model.read_field(m: Model, prop: Prop, both: bool, late: bool) -> Field {
+    if prop.ty is .Json { return Field { decl: "str = \"null\"", raw: true } }
+    let many = prop.ty is .List(_) | .Dict(_)
+    if prop.nullable || !(prop.required || many || prop.ty is .Bool) { return Field { decl: "Option<${prop.ty}> = .None", omit: both } }
+    if m.default_of(prop.ty) is .Some(value) { return Field { decl: "${prop.ty} = $value", omit: both && many && !prop.required } }
+    if late { Field { decl: "Option<${prop.ty}> = .None", omit: both } } else { Field { decl: "${prop.ty}", omit: both && many && !prop.required } }
+}
+
+/// Exact: what is left out stays as it is, and in a change `.Some(.None)` removes it.
+priv fn Rules.sent_field(rules: Rules, owner: str, prop: Prop) -> Field {
+    if prop.ty is .Json { return Field { decl: "str = \"\"", omit: true, raw: true } }
+    if prop.required { return Field { decl: if prop.nullable { "Option<${prop.ty}>" } else { "${prop.ty}" } } }
+    let clears = prop.nullable && (owner.ends_with("Edit") || rules.clears.contains(owner))
+    Field { decl: if clears { "Option<Option<${prop.ty}>> = .None" } else { "Option<${prop.ty}> = .None" }, omit: true }
+}
+
+/// Schemas are separated by spaces. A table is `page: Title`, and the unnamed body of a request
+/// `body: operation`, separated by commas.
+priv fn split_sources(text: str) -> Vec<str> {
+    if text.contains(": ") { text.split(",").map { one => one.trim() } } else { text.split_whitespace() }
+}
+
+/// True for the schemas of components, which `Component` reads and writes.
+priv fn is_component(schema: str) -> bool {
+    if schema.starts_with("Message") { return false }
+    for way in ["Request", "Response"] {
+        if !schema.ends_with(way) { continue }
+        let kind = drop_end(schema, way)
+        for place in ["", "ForMessage", "ForModal"] {
+            let end = "Component$place"
+            if kind.ends_with(end) && kind.len() > end.len() { return true }
+        }
+    }
+    false
+}
+
+/// The name for a schema that the rules don't mention.
+fn automatic(schema: str) -> str {
+    let name = without_update(schema)
+    if name.starts_with("Create") {
+        let inner = drop_end(name, "Data")
+        if inner.ends_with("Request") && inner.len() > 13 { name = "New${inner[6..inner.len() - 7].clone()}" }
+    }
+    if name.ends_with("RequestPartial") {
+        let base = drop_end(name, "RequestPartial")
+        return if base.ends_with("Update") { "${drop_end(base, "Update")}Edit" } else { "${drop_end(base, "Patch")}Edit" }
+    }
+    if name.ends_with("Response") { drop_end(name, "Response") } else { drop_end(name, "Request") }
+}
+
+/// `UpdateRoleRequestPartial` as `RoleEdit`.
+priv fn without_update(schema: str) -> str {
+    if !schema.starts_with("Update") || schema.len() == 6 { return schema.clone() }
+    let rest = schema[6..].clone()
+    for end in ["Partial", "Request"] { if rest.len() > end.len() { rest = drop_end(rest, end) } }
+    "${rest}Edit"
+}

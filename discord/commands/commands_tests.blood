@@ -119,11 +119,11 @@ test "limits, choices and the like reach Discord" {
 }
 
 test "who sees a command, and where" {
-    assert find("ping").default_member_permissions is .None && find("ping").contexts == .Some([0, 1]) && find("ping").integration_types == .Some([0])
+    assert find("ping").default_member_permissions is .None && find("ping").contexts == .Some([.Guild, .BotDm]) && find("ping").integration_types == .Some([.GuildInstall])
     // Needing a permission only makes sense in a server.
-    assert find("ban").default_member_permissions == .Some(discord.Permissions.of([.BanMembers])) && find("ban").contexts == .Some([0])
+    assert find("ban").default_member_permissions == .Some(discord.Permissions.of([.BanMembers])) && find("ban").contexts == .Some([.Guild])
     assert find("all").nsfw && find("all").default_member_permissions == .Some(discord.Permissions.of([.KickMembers, .ManageRoles]))
-    assert find("private").contexts == .Some([1]) && find("private").integration_types == .Some([0, 1])
+    assert find("private").contexts == .Some([.BotDm]) && find("private").integration_types == .Some([.GuildInstall, .UserInstall])
 }
 
 test "nested enums are subcommands and groups" {

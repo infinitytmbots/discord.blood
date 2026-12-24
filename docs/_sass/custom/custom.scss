@@ -1,0 +1,442 @@
+// The look of https://bloodpkgs.org, on top of Just the Docs. GitHub Pages compiles this with an old
+// Sass, which has no clamp() or mixed units in min().
+
+$red: #dc1f3a;
+$muted: #8a8a8a;
+
+@font-face {
+  font-family: OpenMono;
+  src: url("../fonts/openmono-kinky-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: OpenMono;
+  src: url("../fonts/openmono-brand-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Anton;
+  src: url("../fonts/anton.woff2") format("woff2");
+  font-display: swap;
+}
+
+::selection {
+  background: $red;
+  color: #fff;
+}
+
+code,
+pre,
+.hero h1 {
+  font-feature-settings: "calt" 0;
+}
+
+// Sidebar and header
+
+.side-bar,
+.site-header,
+.main-header {
+  border-color: transparent;
+}
+
+// Room for the 100 characters of a line of Blood.
+.main {
+  @include mq(xl) {
+    max-width: 56rem;
+  }
+}
+
+.site-title {
+  gap: 0.4rem;
+  color: $red;
+  font: 400 1.75rem / 1 Anton, Impact, sans-serif;
+  text-transform: uppercase;
+
+  svg {
+    width: auto;
+    height: 1.5rem;
+  }
+
+  .site-version {
+    margin-top: 0.5rem;
+    color: $muted;
+    font: 400 0.75rem / 1 $mono-font-family;
+    text-transform: none;
+  }
+
+  &:hover {
+    background-image: none;
+    color: $link-color;
+  }
+}
+
+.site-nav {
+  @include mq(md) {
+    padding-top: $sp-5;
+  }
+}
+
+.nav-list .nav-list-item {
+  font-size: 0.875rem;
+
+  .nav-list-link,
+  > .nav-list .nav-list-item .nav-list-link {
+    color: $muted;
+
+    // Also hides the background that the page sets on the current link until its script runs.
+    &,
+    &:hover,
+    &.active {
+      background-image: none !important;
+    }
+
+    &:hover,
+    &.active {
+      color: #fff;
+    }
+
+    &.active {
+      font-weight: 400;
+      box-shadow: inset 2px 0 $red;
+    }
+  }
+
+  .nav-list-expander {
+    color: $muted;
+
+    &:hover {
+      background-image: none;
+      color: #fff;
+    }
+  }
+}
+
+.site-footer,
+.aux-nav .site-button {
+  color: $muted;
+  font-size: 0.8125rem;
+}
+
+.site-button:hover {
+  background-image: none;
+  color: #fff;
+}
+
+// Search
+
+.search-input,
+.search-active .search-input {
+  color: #fff;
+  font-family: inherit;
+
+  &::placeholder {
+    color: $muted;
+  }
+
+  &:focus {
+    outline: 1px solid $red;
+  }
+}
+
+.search-label .search-icon {
+  color: $muted;
+}
+
+// Text
+
+.main-content {
+  line-height: 1.75;
+
+  // About 80 characters, so that the eye finds the next line. Code and tables can be wider.
+  > p,
+  > ul,
+  > ol,
+  > blockquote {
+    max-width: 44rem;
+  }
+
+  li + li {
+    margin-top: 0.35em;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: $mono-font-family;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  h1 {
+    margin-bottom: 0.6em;
+    font-size: 2rem !important;
+  }
+
+  h2 {
+    margin-top: 3rem;
+    margin-bottom: 0.6em;
+    font-size: 1.25rem !important;
+  }
+
+  h3 {
+    margin-top: 2rem;
+    font-size: 1rem !important;
+  }
+
+  strong {
+    color: #fff;
+  }
+
+  ul > li::before,
+  ol > li::before {
+    color: $red;
+  }
+
+  ol {
+    padding-left: 2em;
+  }
+
+  ol > li::before {
+    left: -2.6em;
+  }
+}
+
+.breadcrumb-nav-list-item {
+  font-size: 0.8125rem;
+}
+
+// Code
+
+code {
+  font-size: 0.875em;
+}
+
+:not(pre, figure) > code {
+  padding: 0.1em 0.35em;
+  background-color: #1a1918;
+  border: 0;
+  border-radius: 2px;
+  color: #f0f0f0;
+}
+
+a > code {
+  color: inherit;
+}
+
+div.highlighter-rouge {
+  margin: 1.25rem 0;
+  border-radius: 0;
+
+  div.highlight {
+    padding: 1.1rem 1.3rem;
+    border: 0;
+    border-radius: 0;
+  }
+
+  pre.highlight,
+  code {
+    font-size: 0.8125rem;
+    line-height: 1.6;
+  }
+
+  > button {
+    color: $muted;
+
+    svg {
+      fill: $muted;
+    }
+  }
+}
+
+.highlight {
+  .n, .na, .nl, .nn, .nv, .py {
+    color: #e6e6e6;
+  }
+
+  .k, .kd, .kn, .kt, .nt {
+    color: $link-color;
+  }
+
+  .nf, .nb {
+    color: #fff;
+    font-weight: 400;
+  }
+
+  .s, .s1, .s2, .se, .mi, .mf {
+    color: #d3c08a;
+  }
+
+  .c, .c1, .cm, .cd {
+    color: $muted;
+    font-style: normal;
+  }
+
+  .p, .o, .w {
+    color: #9a9a9a;
+  }
+}
+
+// Tables
+
+.table-wrapper {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.65rem 1.5rem 0.65rem 0;
+  border-bottom: 1px solid $border-color;
+  border-left: 0;
+  font-size: 0.875rem;
+  vertical-align: top;
+}
+
+// Low, because a table without a header still has an empty row for one.
+th {
+  padding-top: 0;
+  padding-bottom: 0.4rem;
+  color: $muted;
+  font-weight: 400;
+  line-height: 1.3;
+  text-align: left;
+}
+
+// Warnings and notes
+
+blockquote.warning,
+p.warning,
+blockquote.note,
+p.note {
+  padding: 1.1rem 1.3rem;
+  background: $code-background-color;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+
+  &::before {
+    display: inline-block;
+    margin-bottom: 0.6rem;
+    padding: 0 0.5ch;
+    border-radius: 2px;
+    background: $red;
+    color: #0a0a0a;
+    font-size: 0.8125rem;
+    letter-spacing: 0.04em;
+  }
+}
+
+blockquote.note::before,
+p.note::before {
+  background: $muted;
+}
+
+// The start page
+
+.filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+mark {
+  position: relative;
+  z-index: 0;
+  padding: 0 0.3em;
+  background: none;
+  color: #0a0a0a;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+
+  &::before {
+    position: absolute;
+    top: 0.12em;
+    right: 0;
+    bottom: 0.12em;
+    left: 0;
+    z-index: -1;
+    border-radius: 2px;
+    background: $red;
+    content: "";
+    filter: url("#stamp");
+  }
+}
+
+.main-content .hero {
+  margin-bottom: 3.5rem;
+
+  h1 {
+    margin: 0 0 1.5rem;
+    color: #f0f0f0;
+    font-size: 1.25rem !important;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.6;
+
+    @include mq(sm) {
+      font-size: 1.75rem !important;
+    }
+
+    @include mq(lg) {
+      font-size: 2.5rem !important;
+    }
+  }
+
+  p {
+    max-width: 40rem;
+    font-size: 1.0625rem;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-top: 2rem;
+  }
+}
+
+.main-content .hero .hero-agent {
+  max-width: none;
+  padding: 1rem 1.3rem;
+  background: $code-background-color;
+  font: 400 0.875rem / 1.6 $mono-font-family;
+
+  b {
+    display: block;
+    color: $muted;
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+}
+
+.hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+
+  a {
+    margin: 0.25rem 1.25rem 0.25rem 0;
+  }
+}
+
+.main-content .hero-start {
+  padding: 0.5rem 1rem;
+  border-radius: 2px;
+  background: $red;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    background: $btn-primary-color;
+  }
+}

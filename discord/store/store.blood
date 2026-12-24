@@ -22,6 +22,8 @@ pub shareable service Store {
     /// Like `increment`, counting from at least `used`, without extending the window.
     fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error }
     fn delete(key: str) fails { Error }
+    /// Like `delete` for each. They may be pipelined.
+    fn delete_many(keys: Vec<str>) fails { Error }
 }
 
 /// The store couldn't be reached, or refused.
@@ -69,6 +71,10 @@ pub layer Memory: Store needs { std.sys.Clock } {
     fn increment(key: str, ttl_ms: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), 0) }
     fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) }
     fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
+    fn delete_many(keys: Vec<str>) {
+        let now = std.sys.Clock.now()
+        for key in keys { shelf_delete(shelves, key, now) }
+    }
 }
 
 /// Like [[Memory]], with your own limits.
@@ -84,6 +90,10 @@ pub layer Bounded(config: Config): Store needs { std.sys.Clock } {
     fn increment(key: str, ttl_ms: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), 0) }
     fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 { shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) }
     fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
+    fn delete_many(keys: Vec<str>) {
+        let now = std.sys.Clock.now()
+        for key in keys { shelf_delete(shelves, key, now) }
+    }
 }
 
 priv fn ttl_ns(ttl_ms: u64) -> u64 { std.num.max(ttl_ms, 1).saturating_mul(1_000_000) }

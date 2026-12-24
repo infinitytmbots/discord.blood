@@ -1,0 +1,81 @@
+/// Small made-up specs for the tests of the generator and the update.
+namespace api
+
+priv const RULES: str = """
+    plain = []
+    unsigned = ["count"]
+    permission_fields = ["permissions"]
+    secret_fields = ["token"]
+    not_events = []
+    clears = []
+    copy = []
+    [ids]
+    UserId = "A user."
+    ThingId = "A thing."
+    [types]
+    [hand]
+    [enums]
+    [more_values]
+    [variants]
+    [numbered]
+    [flags]
+    [flag_fields]
+    [id_of]
+    [id_fields]
+    [doc_types]
+    [events]
+    [requests]
+    by_hand = ""
+    raw = ""
+    [left_out]
+    [request_texts]
+    [cached]
+    [style]
+    [renames]
+    [skip]
+    [fields]
+    """
+
+/// A source with these schemas, and a request that returns each `..Response`.
+priv fn source_of(schemas: str, move more: Vec<Operation> = []) -> Source fails { std.json.Bad } {
+    let source = Source { schemas: Map.new() }
+    source.schemas.insert("SnowflakeType", std.json.Value.parse("{\"type\": \"string\"}")?)
+    let given = std.json.Value.parse(schemas)?
+    for name in keys(given) {
+        if given.get_view(name) is .Some(schema) { source.schemas.insert(name.clone(), schema.to_owned()) }
+        if name.ends_with("Response") { source.operations.push(operation("get_${snake(name)}", "get", "/$name", "{\"responses\": {\"200\": ${answer(name)}}}")?) }
+    }
+    source.operations.append_move(more)
+    source
+}
+
+/// An answer that holds a schema.
+priv fn answer(name: str) -> str { "{\"content\": {\"application/json\": {\"schema\": ${refers_to(name)}}}}" }
+
+priv fn refers_to(name: str) -> str { "{\"$$ref\": \"#/components/schemas/$name\"}" }
+
+priv fn operation(id: str, method: str, path: str, about: str, common: str = "[]") -> Operation fails { std.json.Bad } {
+    Operation { id: id.clone(), method: method.clone(), path: path.clone(), about: std.json.Value.parse(about)?, common: std.json.Value.parse(common)? }
+}
+
+/// An object with an id and these properties.
+priv fn thing(required: str, more: str = "") -> str {
+    let rest = if more.is_empty() { "" } else { ", $more" }
+    "{\"type\": \"object\", \"properties\": {\"id\": ${refers_to("SnowflakeType")}$rest}, \"required\": $required}"
+}
+
+priv fn given_of(move source: Source) -> Given fails { Trouble } { Given { source, rules: Rules.parse(RULES)? } }
+
+/// The fields of a type, one on each line.
+priv fn fields_of(m: Model, name: str) -> str {
+    let .Some(one) = m.structs.get_view(name) else { return "no $name" }
+    std.text.join(one.fields.map { field => "${field.name}: ${field.decl}" }, "\n")
+}
+
+/// The question that a person has to answer before this can be built.
+priv fn question(given: Given) -> str {
+    try {
+        let _ = Model.build(given)?
+        "none"
+    } catch { Problem { text } => text }
+}

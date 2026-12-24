@@ -1,0 +1,57 @@
+# Follows Discord's API. When Discord changes something that this library has, this regenerates the types,
+# raises the last number of the version, and opens a pull request, or refreshes the one that is open.
+#
+# It needs "Allow GitHub Actions to create and approve pull requests", in the repository's settings under
+# Actions, General.
+name: discord-api
+on:
+  schedule:
+    - cron: "23 5 * * *" # Every day. Discord publishes changes a few times a month.
+  workflow_dispatch:
+concurrency:
+  group: discord-api
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # Starts the checks, which GitHub doesn't do by itself for what a workflow has pushed.
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0 # The commits that people have added to the pull request are put on top again.
+      - name: Take over the rules from the open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/discord_api_rules.sh
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+          BLOOD_VERSION="$version" sh "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Compare with Discord
+        id: update
+        working-directory: tools/api
+        run: |
+          blood pkg lock
+          blood run -- update --report "$RUNNER_TEMP/report.md"
+      - name: Update the reference and run the tests
+        id: tests
+        if: steps.update.outputs.version != ''
+        continue-on-error: true # The pull request then says so.
+        run: |
+          (cd tools/api && blood run -- reference)
+          blood pkg lock
+          blood check
+          blood test
+      - name: Open or refresh the pull request
+        if: steps.update.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.update.outputs.version }}
+          TESTS: ${{ steps.tests.outcome }}
+        run: bash .github/scripts/discord_api_pr.sh "$RUNNER_TEMP/report.md"

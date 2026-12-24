@@ -38,16 +38,19 @@ Restrict Redis access to the bot and its workers. Readers can see cached data an
 | Test environment | Coverage |
 |---|---|
 | Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
-| Simulated Discord | Everything that is new in 0.2.0: the enums, checks, forms, registration, handling many events at once and interactions over HTTP. Tests also dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
+| Discord, 0.3.0 development build on Blood 0.0.22 | A test bot registered a command in one server, received it through the gateway and sent a private reply. A separate live check confirmed that `get_current_application()` reads team permissions containing `*`. |
+| Simulated Discord | Growing shards while the bot runs, automatic intents and the rules of the cache, the enums, checks, forms, registration, handling many events at once and interactions over HTTP. Tests also dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
+| Discord's description | Each type reads an example with everything that Discord documents for it, also with each value as an unexpected `null`. Each request is sent to the simulated Discord. The generator writes these tests, so they follow Discord too. |
 | Redis 7 in CI | Tests send simulated Discord events through a real Redis stream to workers, and check that each command is answered once. |
 
 From the root of the repository, `blood test discord/client_tests.blood` runs the shard tests, and `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis` the worker tests on a Redis server that you don't need for anything else. Without the variable, they are skipped. Throughput on a live bot depends on the mix of events, cache settings and handler latency. See [Scaling](scaling.html) for the queue limits and worker configuration.
 
 ### Connections and API coverage
 
-- The client receives voice state events but can't join voice channels. Blood's `http` package requires IPv4.
-- Restart the client to change the shard count. A process accepts [up to 200 shards](scaling.html#shards). Discord can reject a login with too few shards.
-- The Social SDK and the Slack and GitHub webhook formats are unsupported. Use `client.rest().request(..)` for JSON routes without a typed method.
+- The client receives voice state events but can't join voice channels.
+- Blood's `http` package requires IPv4.
+- The client [adds shards by itself](scaling.html#growing) in one process. A process accepts up to 200 shards. Bots that run in several processes have to be restarted for more.
+- The types, events and simple requests are generated from Discord's own description, which is checked every day. A value that this version doesn't know arrives as `Other`. The requests of the Social SDK and the Slack and GitHub webhook formats haven't been tried with Discord. Some documented routes, including [application identity profiles](https://docs.discord.com/developers/resources/application-identity-profile), have no typed method in this version. Use `client.rest().request(..)` for those JSON requests.
 - `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
 - Blood disallows a closure inside the one for `discord.run { .. }`. Move the work into a function, as in the [first program](setup.html#what-the-code-means).
 - Services that your handlers use must be `shareable`, because several run at once.

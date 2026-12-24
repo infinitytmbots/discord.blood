@@ -17,4 +17,4 @@ A bot works well without anything on these pages. In all of them, your commands 
 - [Commands over HTTP](http-interactions.html): without a connection that stays open
 - [The parts alone](parts.html): only the HTTP API, or only the events
 - [Security and limits](security-and-limits.html): what is checked, and what has been tested
-- [Moving from 0.1.0](migrating.html)
+- [Moving from older versions](migrating.html)

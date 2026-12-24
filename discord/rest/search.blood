@@ -125,18 +125,8 @@ pub struct ThreadSearch {
     pub offset: u64 = 0,
 }
 
-/// Threads that fit a search.
-@derive(Eq, Show, std.Json)
-pub struct ThreadSearchResult {
-    pub threads: Vec<discord.Channel>,
-    pub members: Vec<discord.ThreadMember>,
-    pub first_messages: Vec<discord.Message> = [],
-    pub has_more: bool,
-    pub total_results: u64,
-}
-
 /// A 202 while Discord builds its search index is reported as an API error.
-pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> ThreadSearchResult needs { Io } fails { discord.Error } {
+pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> discord.ThreadSearchResult needs { Io } fails { discord.Error } {
     let path = "/channels/$channel/threads/search?limit=${search.limit}&offset=${search.offset}"
     if !search.name.is_empty() { path.push("&name=${encoded(search.name)}") }
     if search.slop is .Some(slop) { path.push("&slop=$slop") }

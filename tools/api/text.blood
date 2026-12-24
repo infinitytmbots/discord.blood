@@ -1,0 +1,74 @@
+/// Small steps through text that several files take.
+namespace api
+
+/// True for what a name can have in it.
+fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// Where the letters, digits and `_` that start at `at` end.
+fn word_end(text: str, at: u64) -> u64 { text.skip_bytes(at, { b => is_word(b) }) }
+
+/// Where the digits that start at `at` end.
+fn digits_end(text: str, at: u64) -> u64 { text.skip_bytes(at, { b => std.text.is_ascii_digit(b) }) }
+
+fn is_digits(text: str) -> bool { !text.is_empty() && digits_end(text, 0) == text.len() }
+
+/// `text` without `start`, if it starts with it.
+fn drop_start(text: str, start: str) -> str { text.strip_prefix(start) ?? text.clone() }
+
+/// `text` without `end`, if it ends with it.
+fn drop_end(text: str, end: str) -> str { text.strip_suffix(end) ?? text.clone() }
+
+/// Where `part` is in `text`, from `at`.
+fn next(text: str, part: str, at: u64) -> Option<u64> {
+    if at > text.len() { return .None }
+    (try text.find_from(part, at)).ok()
+}
+
+/// `text` without any of the characters in `set` at its ends.
+fn trim_set(text: str, set: str) -> str {
+    let from = text.skip_bytes(0, { b => has_byte(set, b) })
+    let to = text.rskip_bytes(text.len(), { b => has_byte(set, b) })
+    if from >= to { "" } else { text[from..to].clone() }
+}
+
+fn has_byte(set: str, b: u8) -> bool { set.find_byte_from(0, { x => x == b }).is_some() }
+
+fn capitalized(word: str) -> str {
+    if word.is_empty() { return "" }
+    let first = word.decode_char(0).len
+    "${word[0..first].upper()}${word[first..].clone()}"
+}
+
+fn quoted(names: Vec<str>) -> Vec<str> { names.map { name => "`$name`" } }
+
+/// `a, b and c`.
+fn listed(words: Vec<str>) -> str {
+    let last = words.len() - 1
+    if last == 0 { return words[0].clone() }
+    "${std.text.join(words.slice(0, last), ", ")} and ${words[last]}"
+}
+
+/// The words in the first list that aren't in the second, sorted and each once.
+fn missing(from: Vec<str>, other: Vec<str>) -> Vec<str> {
+    let known: Set<str> = Set.new()
+    for one in other { let _ = known.insert(one.clone()) }
+    let out = from.filter { one => !known.contains(one) }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// The words that are in both lists, sorted and each once.
+fn shared(one: Vec<str>, other: Vec<str>) -> Vec<str> {
+    let known: Set<str> = Set.new()
+    for x in other { let _ = known.insert(x.clone()) }
+    let out = one.filter { x => known.contains(x) }
+    out.sort()
+    out.dedup()
+    out
+}
+
+fn sorted(move words: Vec<str>) -> Vec<str> {
+    words.sort()
+    words
+}

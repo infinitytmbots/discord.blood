@@ -5,9 +5,9 @@ nav_order: 1
 permalink: /
 ---
 
-# Discord bots in Blood
+{% include hero.html %}
 
-You describe your commands with an enum and answer them in one function. This is a whole bot:
+## A whole bot
 
 ```rust
 namespace mybot
@@ -37,7 +37,7 @@ pub fn main() -> u8 {
 It adds `/since` to a server, which shows since when someone has been on Discord.
 
 {: .warning }
-> **Not for production yet.** Blood 0.0.21 uses unaudited TLS and cryptography. Use a test bot. See [Security and limits](security-and-limits.html).
+> **Not for production yet.** Blood 0.0.22 uses unaudited TLS and cryptography. Use a test bot. See [Security and limits](security-and-limits.html).
 
 ## The guide
 

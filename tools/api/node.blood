@@ -1,0 +1,73 @@
+/// Reads Discord's OpenAPI file, where most parts can be missing.
+namespace api
+
+/// The keys of an object in their order. Anything else has none.
+fn keys(node: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if node is .Object { keys, .. } { for key in keys.view_of() { out.push(key.clone()) } }
+    out
+}
+
+/// The items of a list. Anything else has none.
+fn items(node: std.json.Value) -> Vec<view std.json.Value> {
+    let out: Vec<view std.json.Value> = []
+    for i in 0..node.len() { if node.at_view(i) is .Some(item) { out.push(move item) } }
+    out
+}
+
+fn text_of(node: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = node.get_view(key) else { return .None }
+    found.as_str()
+}
+
+/// The keys of the object `properties` of a schema.
+fn properties(node: std.json.Value) -> Vec<str> {
+    let .Some(found) = node.get_view("properties") else { return [] }
+    keys(found)
+}
+
+fn property(node: std.json.Value, key: str) -> Option<view std.json.Value> {
+    let .Some(found) = node.get_view("properties") else { return .None }
+    found.get_view(key)
+}
+
+fn is_required(node: std.json.Value, key: str) -> bool {
+    let .Some(required) = node.get_view("required") else { return false }
+    for one in items(required) { if one.as_str() is .Some(name) && name == key { return true } }
+    false
+}
+
+/// The name of the schema that a node stands for.
+fn ref_of(node: std.json.Value) -> Option<str> {
+    let .Some(address) = text_of(node, "$$ref") else { return .None }
+    let parts = address.split("/")
+    .Some(parts[parts.len() - 1].clone())
+}
+
+/// The content of a body or an answer: JSON if there is a choice.
+fn content_of(node: std.json.Value) -> Option<view std.json.Value> {
+    let .Some(content) = node.get_view("content") else { return .None }
+    if content.get_view("application/json") is .Some(media) { return media.get_view("schema") }
+    let names = keys(content)
+    if names.len() == 0 { return .None }
+    let .Some(media) = content.get_view(names[0]) else { return .None }
+    media.get_view("schema")
+}
+
+/// True if a schema is a list of constants with names.
+fn is_choice(node: std.json.Value) -> bool {
+    let .Some(options) = node.get_view("oneOf") else { return false }
+    let listed = items(options)
+    listed.len() > 0 && listed[0].get_view("const").is_some()
+}
+
+/// The kinds of a schema, without `null`, and whether it has that, too.
+fn kinds_of(node: std.json.Value) -> (Vec<str>, bool) {
+    let out: Vec<str> = []
+    let .Some(given) = node.get_view("type") else { return (out, false) }
+    if given.as_str() is .Some(one) { out.push(one) }
+    for item in items(given) { if item.as_str() is .Some(one) { out.push(one) } }
+    let nullable = out.contains("null")
+    out.retain { kind => kind != "null" }
+    (out, nullable)
+}

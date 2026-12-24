@@ -51,7 +51,7 @@ priv struct Desk {
 @derive(Eq)
 priv enum Outgoing { Frame(str), Packed(Vec<u8>), Close(u64), Break }
 
-priv struct ScriptState { desks: Map<u64, Desk> = Map.new(), sent: Vec<str> = [], interval_ms: u64 = 41_250 }
+priv struct ScriptState { desks: Map<u64, Desk> = Map.new(), sent: Vec<str> = [], heard: Vec<(u64, str)> = [], interval_ms: u64 = 41_250 }
 
 priv struct Script { priv shared: std.sync.Shared<std.sync.Mutex<ScriptState>> }
 
@@ -68,8 +68,12 @@ pub fn FakeGateway.new() -> FakeGateway { FakeGateway { script: Script { shared:
 pub fn FakeGateway.share(f: FakeGateway) -> FakeGateway { FakeGateway { script: share_script(f.script) } }
 
 /// A shard that talks to this fake.
-pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.Error } {
-    new_shard(std.Redacted.new(FAKE_TOKEN.clone()), config, .Some(share_script(f.script)))?
+pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.Error } { f.shard_at(config, config.shard)? }
+
+/// A shard that has another number at this fake than for Discord. When a bot grows, its new shards count
+/// from 1000, after that from 2000, and so on.
+pub fn FakeGateway.shard_at(f: FakeGateway, config: Config, number: u64) -> Shard fails { discord.Error } {
+    new_shard(std.Redacted.new(FAKE_TOKEN.clone()), config, .Some(share_script(f.script)), number)?
 }
 
 /// Sends an event to a shard, as soon as it is logged in. `name` is Discord's, such as
@@ -101,6 +105,11 @@ pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0) {
 
 /// Every frame that shards sent, oldest first, as JSON.
 pub fn FakeGateway.sent(f: FakeGateway) -> Vec<str> { std.sync.Shared.with_mutex(f.script.shared) { mut s => s.sent.clone() } }
+
+/// What one shard sent.
+pub fn FakeGateway.said(f: FakeGateway, shard: u64) -> Vec<str> {
+    std.sync.Shared.with_mutex(f.script.shared) { mut s => [one.1.clone() for one in s.heard if one.0 == shard] }
+}
 
 /// Frees the fake.
 pub fn FakeGateway.close(move f: FakeGateway) {
@@ -163,6 +172,7 @@ priv fn fake_hear(mut line: FakeLine, frame: str) -> bool {
     let shard = line.shard
     std.sync.Shared.with_mutex(line.script.shared) { mut s =>
         s.sent.push(frame.clone())
+        s.heard.push((shard, frame.clone()))
         let d = s.desks.remove(shard) ?? Desk {}
         let heard = std.json.decode<Heard>(frame) catch { std.json.Bad { .. } => Heard { op: 99 } }
         let login = std.json.decode<HeardLogin>(heard.d) catch { std.json.Bad { .. } => HeardLogin {} }

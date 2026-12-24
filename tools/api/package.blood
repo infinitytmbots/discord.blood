@@ -1,0 +1,18 @@
+/// Writes the types and requests of discord.blood from Discord's own description, and the reference from the comments.
+///
+/// It doesn't depend on the library, so that it still runs when the library doesn't compile.
+Package {
+    name: "api"
+    entry: "api.main"
+    toolchain: "0.0.22"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

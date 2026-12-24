@@ -17,6 +17,10 @@ enum Slash {
     },
     /// Asks something
     Ask,
+    /// Shows a layout
+    Status,
+    /// Sends a file
+    Report,
 }
 
 @derive(discord.Modals)
@@ -38,6 +42,13 @@ fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails {
             ephemeral: true
         })?,
         .Ask => ctx.show_modal(Form.Ask { name: "" })?,
+        .Status => ctx.reply(discord.MessageOptions { components: [.Container { components: [
+            .TextDisplay("**All systems** are up"),
+            .Separator {},
+            .Section { texts: ["Latency: 40 ms"], accessory: .Button(discord.Button.new(.Secondary, "again", "Again")) },
+            .MediaGallery([discord.MediaItem { url: "https://x/graph.png", description: .Some("A graph") }]),
+        ] }] })?,
+        .Report => ctx.reply(discord.MessageOptions { files: [discord.File.new("report.csv", [65])] })?,
     }
 }
 
@@ -54,7 +65,9 @@ test "commands can be tried without a token" {
             assert tried(["roll"])? == (0, "A die with 6 sides\n")
             assert tried(["/ban who:5"])? == (0, "Ban user5?\n| Careful\n| This is for good\n[Ban] [Cancel]\n(only visible to the person)\n")
             assert tried(["/ask"])? == (0, "Form: A question\n- Your name\n")
-            assert tried([])? == (0, "/roll [sides]  Rolls a die\n/ban who  Bans someone\n/ask  Asks something\n")
+            assert tried(["/status"])? == (0, "**All systems** are up\n---\nLatency: 40 ms\n[Again]\n(picture: A graph)\n")
+            assert tried(["/report"])? == (0, "(file: report.csv)\n")
+            assert tried([])? == (0, "/roll [sides]  Rolls a die\n/ban who  Bans someone\n/ask  Asks something\n/status  Shows a layout\n/report  Sends a file\n")
             let (code, said) = tried(["/rol"])?
             assert code == 1 && said.contains("there is no `/rol`")
         }
@@ -70,7 +83,7 @@ test "the login can be checked without changing anything" {
             f.api().reply("GET /applications/@me", .Json(r#"{"id":"1","approximate_guild_count":0}"#))
             f.client().check_login<Slash>()?
             let said = std.sys.Stdio.Capture.stderr_text()?
-            assert said.contains("The token is right: this is dicebot.") && said.contains("Connected. The bot is in no server yet") && said.contains("Not registered yet, or changed: roll, ban, ask.")
+            assert said.contains("The token is right: this is dicebot.") && said.contains("Connected. The bot is in no server yet") && said.contains("Not registered yet, or changed: roll, ban, ask, status, report.")
             for s in f.sent() { assert s.route.starts_with("GET ") }
         }
     }
@@ -78,7 +91,7 @@ test "the login can be checked without changing anything" {
 
 test "a check says what is wrong" {
     provide { discord.Live } {
-        let f = discord.Fake.new(discord.Options { intents: [.MessageContent] })?
+        let f = discord.Fake.new(discord.Options { intents: .Only([.MessageContent]) })?
         defer f.close()
         f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
         f.gateway().fail_with(.RefuseLogin(4014))
@@ -112,7 +125,7 @@ test "commands are registered without asking for it" {
 test "a bot that waits for messages without asking Discord for them is told" {
     provide { discord.Live } {
         provide { std.sys.Stdio.Capture } {
-            let f = discord.Fake.new(discord.Options { register: .No })?
+            let f = discord.Fake.new(discord.Options { register: .No, intents: .Only([]) })?
             defer f.close()
             f.gateway().emit("TYPING_START", r#"{"channel_id":"1","user_id":"5"}"#)
             f.client().run { ctx, event: discord.Event =>

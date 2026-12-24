@@ -1,235 +1,11 @@
 /// Messages, received and sent.
 namespace discord
 
-/// A message in a channel.
-@derive(Eq, Show, std.Json)
-pub struct Message {
-    pub id: MessageId,
-    pub channel_id: ChannelId,
-    /// Missing in direct messages, and in messages read over REST.
-    pub guild_id: Option<GuildId> = .None,
-    pub author: User,
-    /// The author's membership. Only in [[Event.MessageCreate]] and [[Event.MessageUpdate]].
-    pub member: Option<Member> = .None,
-    /// Empty without the [[Intent.MessageContent]] intent, except in direct messages, in messages
-    /// that mention the bot, and in its own.
-    pub content: str = "",
-    /// ISO 8601.
-    pub timestamp: str = "",
-    pub edited_timestamp: Option<str> = .None,
-    /// 0 for an ordinary message and 19 for a reply. Discord's documentation lists the others.
-    @std.Json(rename: "type")
-    pub kind: u64 = 0,
-    pub mentions: Vec<User> = [],
-    pub mention_roles: Vec<RoleId> = [],
-    pub mention_everyone: bool = false,
-    pub attachments: Vec<Attachment> = [],
-    pub embeds: Vec<Embed> = [],
-    pub components: Vec<Component> = [],
-    pub reactions: Vec<Reaction> = [],
-    pub pinned: bool = false,
-    /// Set if a webhook wrote the message.
-    pub webhook_id: Option<WebhookId> = .None,
-    pub flags: u64 = 0,
-    pub message_reference: Option<MessageReference> = .None,
-    /// What a reply answers. Missing if it was deleted.
-    pub referenced_message: Option<ReferencedMessage> = .None,
-    /// What a forwarded message says.
-    pub message_snapshots: Vec<MessageSnapshot> = [],
-    pub sticker_items: Vec<StickerItem> = [],
-    pub poll: Option<Poll> = .None,
-    /// The thread that was started from this message.
-    pub thread: Option<Channel> = .None,
-    /// Set if the message answers an interaction, or an app's webhook sent it.
-    pub application_id: Option<ApplicationId> = .None,
-    /// The interaction this message answers.
-    pub interaction_metadata: Option<InteractionMetadata> = .None,
-    pub tts: bool = false,
-    /// About where it is in its thread.
-    pub position: Option<u64> = .None,
-    /// Only in [[Event.MessageCreate]].
-    pub channel_type: Option<ChannelType> = .None,
-    /// Only in messages from an announcement channel of another server.
-    pub mention_channels: Vec<ChannelMention> = [],
-    /// Details on what the message's menus have picked before.
-    pub resolved: Option<Resolved> = .None,
-    /// An invitation to join a game.
-    pub activity: Option<MessageActivity> = .None,
-    /// The game.
-    pub application: Option<Application> = .None,
-    pub call: Option<MessageCall> = .None,
-    pub role_subscription_data: Option<RoleSubscriptionData> = .None,
-    pub shared_client_theme: Option<ClientTheme> = .None,
-    /// Who caused a system message, if it wasn't its author.
-    pub actor: Option<User> = .None,
-}
-
 /// Opens the message in Discord.
 pub fn Message.url(m: Message) -> str {
     let place = match m.guild_id { .Some(id) => "$id", .None => "@me" }
     "https://discord.com/channels/$place/${m.channel_id}/${m.id}"
 }
-
-/// A message as it was when someone forwarded it.
-@derive(Eq, Show, std.Json)
-pub struct MessageSnapshot { pub message: ForwardedMessage }
-
-/// Discord doesn't say who wrote it.
-@derive(Eq, Show, std.Json)
-pub struct ForwardedMessage {
-    pub content: str = "",
-    /// ISO 8601.
-    pub timestamp: str = "",
-    pub attachments: Vec<Attachment> = [],
-    pub embeds: Vec<Embed> = [],
-    pub sticker_items: Vec<StickerItem> = [],
-}
-
-/// Who used which interaction to make the bot send a message.
-@derive(Eq, Show, std.Json)
-pub struct InteractionMetadata {
-    pub id: InteractionId,
-    pub user: User,
-    /// As in Discord's documentation: 2 for a command, 3 for a component, 5 for a modal.
-    @std.Json(rename: "type")
-    pub kind: u64 = 0,
-    /// See [[Interaction]].
-    pub authorizing_integration_owners: Map<str, str> = Map.new(),
-    /// The first answer. Only in later ones.
-    pub original_response_message_id: Option<MessageId> = .None,
-    /// What a menu command was used on.
-    pub target_user: Option<User> = .None,
-    pub target_message_id: Option<MessageId> = .None,
-    /// The message with the component.
-    pub interacted_message_id: Option<MessageId> = .None,
-    /// What opened the modal, as JSON.
-    @std.Json(raw: true)
-    pub triggering_interaction_metadata: str = "null",
-}
-
-/// A channel of another server that a message names.
-@derive(Eq, Show, std.Json)
-pub struct ChannelMention {
-    pub id: ChannelId,
-    pub guild_id: GuildId,
-    @std.Json(rename: "type")
-    pub kind: ChannelType,
-    pub name: str = "",
-}
-
-/// An invitation to join a game or a call.
-@derive(Eq, Show, std.Json)
-pub struct MessageActivity {
-    /// 1 join, 2 spectate, 3 listen, 5 ask to join.
-    @std.Json(rename: "type")
-    pub kind: u64 = 0,
-    pub party_id: Option<str> = .None,
-}
-
-/// A call in a direct message.
-@derive(Eq, Show, std.Json)
-pub struct MessageCall {
-    pub participants: Vec<UserId> = [],
-    /// ISO 8601. `.None` while it goes on.
-    pub ended_timestamp: Option<str> = .None,
-}
-
-/// Someone subscribed to a role.
-@derive(Eq, Show, std.Json)
-pub struct RoleSubscriptionData {
-    pub role_subscription_listing_id: SkuId,
-    pub tier_name: str = "",
-    pub total_months_subscribed: u64 = 0,
-    pub is_renewal: bool = false,
-}
-
-/// Colors for Discord's app that a message shares.
-@derive(Eq, Show, std.Json)
-pub struct ClientTheme {
-    /// Up to five, such as `5865F2`.
-    pub colors: Vec<str> = [],
-    /// 0 to 360.
-    pub gradient_angle: u64 = 0,
-    /// How strong the colors are, 0 to 100.
-    pub base_mix: u64 = 0,
-    /// 1 dark, 2 light, 3 darker, 4 midnight.
-    @std.Json(omit_empty)
-    pub base_theme: Option<u64> = .None,
-}
-
-/// The message that another one replies to.
-@derive(Eq, Show, std.Json)
-pub struct ReferencedMessage {
-    pub id: MessageId,
-    pub channel_id: ChannelId,
-    pub author: User,
-    pub content: str = "",
-    pub attachments: Vec<Attachment> = [],
-    pub embeds: Vec<Embed> = [],
-}
-
-/// The message that another one replies to or forwards.
-@derive(Eq, Show, std.Json)
-pub struct MessageReference {
-    /// 1 if the message is forwarded.
-    @std.Json(rename: "type", omit_empty)
-    pub kind: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub message_id: Option<MessageId> = .None,
-    @std.Json(omit_empty)
-    pub channel_id: Option<ChannelId> = .None,
-    @std.Json(omit_empty)
-    pub guild_id: Option<GuildId> = .None,
-    /// Set this to false to send the message even if the other one is gone.
-    @std.Json(omit_empty)
-    pub fail_if_not_exists: Option<bool> = .None,
-}
-
-/// A file in a message.
-@derive(Eq, Show, std.Json)
-pub struct Attachment {
-    pub id: AttachmentId,
-    pub filename: str = "",
-    pub description: Option<str> = .None,
-    /// What the sender's app called it. It can be wrong.
-    pub content_type: Option<str> = .None,
-    /// In bytes.
-    pub size: u64 = 0,
-    /// Stops working after a while.
-    pub url: str = "",
-    /// Of a voice message.
-    pub duration_secs: Option<f64> = .None,
-    pub flags: u64 = 0,
-    /// Of an image or a video.
-    pub width: Option<u64> = .None,
-    pub height: Option<u64> = .None,
-    pub placeholder: Option<str> = .None,
-    pub placeholder_version: Option<u64> = .None,
-    pub title: Option<str> = .None,
-    /// Discord's copy, which can be a little smaller.
-    pub proxy_url: str = "",
-    /// True if Discord deletes it after a while.
-    pub ephemeral: bool = false,
-    /// Of a voice message, in Base64.
-    pub waveform: Option<str> = .None,
-}
-
-/// How often an emoji was used on a message.
-@derive(Eq, Show, std.Json)
-pub struct Reaction {
-    pub count: u64 = 0,
-    /// True if the bot reacted like this too.
-    pub me: bool = false,
-    pub emoji: Emoji,
-    pub count_details: ReactionCounts = ReactionCounts {},
-    /// True if the bot used a super reaction.
-    pub me_burst: bool = false,
-    pub burst_colors: Vec<str> = [],
-}
-
-/// How many reactions are super reactions, and how many aren't.
-@derive(Copy, Eq, Show, std.Json)
-pub struct ReactionCounts { pub burst: u64 = 0, pub normal: u64 = 0 }
 
 /// A message to send.
 ///
@@ -298,26 +74,11 @@ pub fn File.new(name: str, move data: Vec<u8>) -> File { File { name: name.clone
 
 impl std.Show for File { fn show(f: Self, mut out: str) { out.push("File { name: ${f.name}, ${f.data.len()} bytes }") } }
 
-/// Who a message may ping. Everyone else it names is shown, but not notified.
-///
-/// The default allows users and the author of the message you reply to, and never roles or
-/// `@everyone`, because the text may come from someone else.
-@derive(Eq, Show, std.Json)
-pub struct AllowedMentions {
-    /// Kinds of mention to look for in the text: `users`, `roles` and `everyone`.
-    pub parse: Vec<str> = ["users"],
-    @std.Json(omit_empty)
-    pub users: Vec<UserId> = [],
-    @std.Json(omit_empty)
-    pub roles: Vec<RoleId> = [],
-    pub replied_user: bool = true,
-}
-
 /// Pings nobody.
 pub fn AllowedMentions.none() -> AllowedMentions { AllowedMentions { parse: [], replied_user: false } }
 
 /// Pings everybody the text names, `@everyone` and roles included.
-pub fn AllowedMentions.all() -> AllowedMentions { AllowedMentions { parse: ["users", "roles", "everyone"] } }
+pub fn AllowedMentions.all() -> AllowedMentions { AllowedMentions { parse: [.Users, .Roles, .Everyone] } }
 
 /// What can be sent as a message: text, an [[Embed]], or [[MessageOptions]].
 pub trait IntoMessage { fn into_message(x: Self) -> MessageOptions; }
@@ -451,7 +212,7 @@ priv fn wire_message(m: MessageOptions, nonce: str) -> WireMessage {
     let flags = m.flags | (if m.ephemeral { EPHEMERAL } else { 0 }) | (if m.silent { SUPPRESS_NOTIFICATIONS } else { 0 })
         | (if m.suppress_embeds { SUPPRESS_EMBEDS } else { 0 }) | (if has_layout(m.components) { HAS_LAYOUT } else { 0 })
     let reference: Option<MessageReference> = match m.forward {
-        .Some(from) => .Some(MessageReference { kind: .Some(1), channel_id: .Some(from.0), message_id: .Some(from.1) }),
+        .Some(from) => .Some(MessageReference { kind: .Some(.Forward), channel_id: .Some(from.0), message_id: .Some(from.1) }),
         .None => match m.reply_to { .Some(id) => .Some(MessageReference { message_id: .Some(id) }), .None => .None },
     }
     WireMessage {

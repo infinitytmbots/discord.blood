@@ -1,0 +1,216 @@
+/// Reads the tables of Discord's documentation: events, intents, flags and a few types.
+///
+/// Only names, types and numbers are taken. The descriptions stay where they are.
+namespace api
+
+/// Something the rules don't cover. A person has to decide.
+@derive(Eq, Show)
+struct Problem { text: str }
+
+/// A row of a table of fields.
+@derive(Eq, Show)
+struct DocField { name: str, optional: bool, nullable: bool, kind: str }
+
+/// A name and its number: a flag and its bit, or a value and its id.
+@derive(Eq, Show)
+struct Numbered { name: str, number: u64 }
+
+@derive(Eq, Show)
+struct IntentRow { name: str, bit: u64, privileged: bool, events: Vec<str> }
+
+/// A heading from `start` to `end`, the end of its line.
+priv struct Heading { title: str, start: u64, end: u64 }
+
+/// The text under a heading, up to the next one.
+fn section(page: str, title: str) -> str fails { Problem } {
+    let at: u64 = 0
+    while next_heading(page, at) is .Some(found) {
+        if found.title == title {
+            let to = if next_heading(page, found.end) is .Some(following) { following.start } else { page.len() }
+            return page[found.end..to].clone()
+        }
+        at = found.end
+    }
+    fail Problem { text: "the docs have no heading '$title' any more" }
+}
+
+/// The next line that starts with two to six `#`.
+priv fn next_heading(page: str, from: u64) -> Option<Heading> {
+    let at = if from == 0 || page.byte(from - 1) == '\n' { from } else { (next(page, "\n", from) ?? page.len()) + 1 }
+    while at < page.len() {
+        let end = next(page, "\n", at) ?? page.len()
+        let marks = page.skip_bytes(at, { b => b == '#' })
+        if marks - at >= 2 && marks - at <= 6 && marks < end && page.byte(marks) == ' ' {
+            let title = page[marks + 1..end].trim_end()
+            if !title.is_empty() { return .Some(Heading { title, start: at, end }) }
+        }
+        let .Some(following) = next(page, "\n#", end) else { return .None }
+        at = following + 1
+    }
+    .None
+}
+
+/// The rows of the first table in `text`, without its head.
+priv fn table(text: str) -> Vec<Vec<str>> {
+    let lines = text.split("\n").filter { line => line.starts_with("|") }
+    if lines.len() < 3 { return [] }
+    lines.slice(2, lines.len()).map { line => cells(line) }
+}
+
+/// The cells of a row. `\|` is a `|` in a cell.
+priv fn cells(line: str) -> Vec<str> {
+    let row = trim_set(line.trim(), "|")
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..row.len() {
+        if row.byte(i) == '|' && (i == 0 || row.byte(i - 1) != '\\') {
+            out.push(cell(row[from..i]))
+            from = i + 1
+        }
+    }
+    out.push(cell(row[from..]))
+    out
+}
+
+priv fn cell(text: str) -> str { text.trim().replace("\\|", "|") }
+
+/// `content ***` and `IS_COMPONENTS_V2 \*` without the marks of footnotes.
+priv fn bare(name: str) -> str {
+    let end = name.rskip_bytes(name.len(), { b => b == '*' || b == '\\' || std.text.is_ascii_space(b) })
+    trim_set(name[0..end], "` ")
+}
+
+fn doc_fields(page: str, title: str) -> Vec<DocField> fails { Problem } {
+    let rows = table(section(page, title)?)
+    if rows.is_empty() { fail Problem { text: "'$title' has no table any more" } }
+    rows.map { row =>
+        let name = bare(row[0])
+        let kind = row[1].clone()
+        DocField {
+            name: name[0..name.rskip_bytes(name.len(), { b => b == '?' })].clone(),
+            optional: name.ends_with("?"),
+            nullable: kind.starts_with("?"),
+            kind: kind[kind.skip_bytes(0, { b => b == '?' })..].clone(),
+        }
+    }
+}
+
+/// The name and the bit in each row of a table of flags.
+fn doc_flags(page: str, title: str) -> Vec<Numbered> fails { Problem } {
+    let out: Vec<Numbered> = []
+    for row in table(section(page, title)?) {
+        // Some tables have the number first.
+        for pair in [(0u64, 1u64), (1u64, 0u64)] {
+            let name = row[pair.0].clone()
+            if shifted(row[pair.1]) is .Some(bit) && !name.contains("<<") { out.push(Numbered { name: bare(name), number: bit }) }
+        }
+    }
+    out
+}
+
+/// The `3` in `1 << 3`.
+priv fn shifted(text: str) -> Option<u64> {
+    let at: u64 = 0
+    while next(text, "<<", at) is .Some(found) {
+        let one = text[0..found].ends_with("1") || text[0..found].ends_with("1 ")
+        let from = if text.matches_at(found + 2, " ") { found + 3 } else { found + 2 }
+        let to = digits_end(text, from)
+        if one && to > from { return (try text[from..to].parse_u64()).ok() }
+        at = found + 2
+    }
+    .None
+}
+
+/// The name and the number in each row of a table with ids.
+fn doc_numbered(page: str, title: str) -> Vec<Numbered> fails { Problem } {
+    let out: Vec<Numbered> = []
+    for row in table(section(page, title)?) {
+        let start = row.slice(0, std.num.min(row.len(), 2))
+        let number = start.find { cell => is_digits(cell) }
+        let name = start.find { cell => !is_digits(cell) }
+        if number is .Some(digits) && name is .Some(called) {
+            out.push(Numbered { name: bare(called), number: digits.parse_u64() ?? 0 })
+        }
+    }
+    out
+}
+
+/// The intents with their bits and events, and which are privileged.
+fn doc_intents(page: str) -> Vec<IntentRow> fails { Problem } {
+    let out: Vec<IntentRow> = []
+    for line in section(page, "List of Intents")?.split("\n") {
+        if intent_head(line) is .Some(head) {
+            out.push(head)
+        } else if intent_event(line) is .Some(event) && !out.is_empty() {
+            let last = out.len() - 1
+            out[last].events.push(event)
+        }
+    }
+    if out.len() < 20 { fail Problem { text: "the docs' list of intents looks different" } }
+    out
+}
+
+/// `GUILDS (1 << 0)`. `**` marks privileged intents, and `***` the content of messages, which is one, too.
+priv fn intent_head(line: str) -> Option<IntentRow> {
+    let end = capitals_end(line, 0)
+    if end == 0 || !line.matches_at(end, " (1 << ") { return .None }
+    let from = end + 7
+    let to = digits_end(line, from)
+    if to == from || !line.matches_at(to, ")") { return .None }
+    let stars = line.skip_bytes(to + 1, { b => std.text.is_ascii_space(b) })
+    let marks = line.skip_bytes(stars, { b => b == '*' }) - stars
+    .Some(IntentRow { name: line[0..end].clone(), bit: line[from..to].parse_u64() ?? 0, privileged: marks >= 2, events: [] })
+}
+
+/// `  - GUILD_CREATE`.
+priv fn intent_event(line: str) -> Option<str> {
+    let dash = line.skip_bytes(0, { b => std.text.is_ascii_space(b) })
+    if dash == 0 || !line.matches_at(dash, "- ") { return .None }
+    let end = capitals_end(line, dash + 2)
+    if end == dash + 2 { .None } else { .Some(line[dash + 2..end].clone()) }
+}
+
+priv fn capitals_end(line: str, from: u64) -> u64 { line.skip_bytes(from, { b => std.text.is_ascii_upper(b) || b == '_' }) }
+
+/// The names of all events that are dispatched, such as `MESSAGE_CREATE`.
+fn doc_events(page: str) -> Vec<str> fails { Problem } {
+    let out: Vec<str> = []
+    for row in table(section(page, "Receive Events")?) {
+        if row[0].starts_with("[") && next(row[0], "]", 2) is .Some(end) { out.push(row[0][1..end].upper().replace(" ", "_")) }
+    }
+    if out.len() < 60 { fail Problem { text: "the docs' list of events looks different" } }
+    out
+}
+
+/// What an event holds: the anchor of a type, or `.None` if it has a table of its own.
+fn event_type(page: str, name: str) -> Option<str> fails { Problem } {
+    let title = std.text.join(name.split("_").map { word => capitalized(word.lower()) }, " ")
+    let text = section(page, title)?
+    let start = "inner payload is "
+    let at: u64 = 0
+    while next(text, start, at) is .Some(found) {
+        at = found + start.len()
+        for word in ["a ", "an ", "subset of the "] { if text.matches_at(at, word) { at += word.len() } }
+        if text.matches_at(at, "[") && next(text, "]", at + 2) is .Some(close) && anchor_at(text, close) is .Some(anchor) { return .Some(anchor) }
+    }
+    .None
+}
+
+/// The anchor in the first link that has one.
+fn anchor(text: str) -> Option<str> {
+    let at: u64 = 0
+    while next(text, "](", at) is .Some(close) {
+        if anchor_at(text, close) is .Some(found) { return .Some(found) }
+        at = close + 2
+    }
+    .None
+}
+
+/// The `b` of `](a#b)`, which starts at `close`.
+priv fn anchor_at(text: str, close: u64) -> Option<str> {
+    if !text.matches_at(close, "](") { return .None }
+    let mark = text.skip_bytes(close + 2, { b => b != ')' && b != '#' })
+    if !text.matches_at(mark, "#") { return .None }
+    let end = text.skip_bytes(mark + 1, { b => is_word(b) || b == '-' })
+    if end == mark + 1 || !text.matches_at(end, ")") { .None } else { .Some(text[mark + 1..end].clone()) }
+}

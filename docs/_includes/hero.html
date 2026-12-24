@@ -1,0 +1,18 @@
+<!-- Roughens the edges of the red labels, like ink. -->
+<svg class="filters" aria-hidden="true">
+  <filter id="stamp" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.045 0.065" numOctaves="2" seed="7" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<div class="hero">
+  <h1>the <mark>agent-first</mark> library<br>for modern <mark>Discord bots</mark>.</h1>
+  <p>Commands, buttons and forms are enums. The compiler refuses what Discord would refuse, and every command runs without a token. So your agent can write a bot, try it, and know that it works. So can you.</p>
+  <p class="hero-agent"><b>Tell your agent</b> <span>Build a Discord bot with <a href="https://github.com/infinitytmbots/discord.blood">https://github.com/infinitytmbots/discord.blood</a> and read its skill.</span></p>
+  <p class="hero-links">
+    <a class="hero-start" href="{{ '/setup.html' | relative_url }}">Or write it yourself</a>
+    <a href="{{ '/cheat-sheet.html' | relative_url }}">Cheat sheet</a>
+    <a href="https://github.com/infinitytmbots/discord.blood">GitHub</a>
+  </p>
+  <img src="{{ '/assets/demo.gif' | relative_url }}" width="880" height="440" alt="Code on the left, Discord on the right. A doc comment, a variant and a field of an enum become the command /hello with its description and its option, and the bot answers &quot;Hello, ada!&quot;">
+</div>
