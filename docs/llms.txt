@@ -6,21 +6,13 @@ Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full
 
 ## Guides
 
-- [Several files](https://infinitytmbots.github.io/discord.blood/modules.html): Split the slash commands of a Discord bot in Blood over several files.
 - [Start here](https://infinitytmbots.github.io/discord.blood/): Write a Discord bot in Blood, step by step: your first command, replies, buttons, forms, a database and a server.
-- [Registering and translating](https://infinitytmbots.github.io/discord.blood/registering.html): How a Discord bot in Blood tells Discord about its commands, in a test server or everywhere, and in several languages.
 - [1. Set up](https://infinitytmbots.github.io/discord.blood/setup.html): Install Blood, create a Discord app, and run your first bot. No knowledge of Blood needed.
-- [A moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html): A complete Discord moderation bot in Blood with subcommands, a button, a form and a service of its own.
 - [2. Options](https://infinitytmbots.github.io/discord.blood/commands.html): Options for Discord slash commands in Blood: text, numbers, choices, limits, subcommands and suggestions.
 - [3. Replies](https://infinitytmbots.github.io/discord.blood/messages.html): Answer Discord commands in Blood with text, embeds, private messages and files, and take your time when something is slow.
-- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently.
 - [4. Buttons and menus](https://infinitytmbots.github.io/discord.blood/components.html): Buttons and select menus for Discord bots in Blood that still work after a restart.
-- [Commands over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a connection that stays open.
-- [The parts alone](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
 - [5. Forms](https://infinitytmbots.github.io/discord.blood/forms.html): Ask people for text and more with a Discord form (modal) in Blood.
 - [6. Checks and errors](https://infinitytmbots.github.io/discord.blood/errors.html): Permissions, cooldowns and error messages for Discord commands in Blood.
-- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.
-- [Moving from 0.1.0](https://infinitytmbots.github.io/discord.blood/migrating.html): What changed from discord.blood 0.1.0 to 0.2.0.
 - [7. Messages and other events](https://infinitytmbots.github.io/discord.blood/events.html): React to messages, new members and other Discord events in Blood, next to your slash commands.
 - [8. A database](https://infinitytmbots.github.io/discord.blood/database.html): Let a Discord bot in Blood remember things in a SQLite file.
 - [9. Tests](https://infinitytmbots.github.io/discord.blood/testing.html): Test Discord commands, buttons and forms in Blood without a token or network.
@@ -29,6 +21,14 @@ Everything in one file: https://infinitytmbots.github.io/discord.blood/llms-full
 - [Something doesn't work](https://infinitytmbots.github.io/discord.blood/troubleshooting.html): Error messages you may see with a Discord bot in Blood, why they appear, and what to do.
 - [Coming from another library](https://infinitytmbots.github.io/discord.blood/coming-from.html): How discord.js, discord.py and poise tasks look with discord for Blood.
 - [When you need more](https://infinitytmbots.github.io/discord.blood/more.html): Larger Discord bots in Blood: several files, registration, translations, several processes, Redis and HTTP.
+- [Several files](https://infinitytmbots.github.io/discord.blood/modules.html): Split the slash commands of a Discord bot in Blood over several files.
+- [Registering and translating](https://infinitytmbots.github.io/discord.blood/registering.html): How a Discord bot in Blood tells Discord about its commands, in a test server or everywhere, and in several languages.
+- [A moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html): A complete Discord moderation bot in Blood with subcommands, a button, a form and a service of its own.
+- [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html): Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently.
+- [Commands over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a connection that stays open.
+- [The parts alone](https://infinitytmbots.github.io/discord.blood/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
+- [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.
+- [Moving from 0.1.0](https://infinitytmbots.github.io/discord.blood/migrating.html): What changed from discord.blood 0.1.0 to 0.2.0.
 
 ## Reference
 

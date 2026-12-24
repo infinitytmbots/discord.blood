@@ -174,7 +174,9 @@ def for_agents(pages):
         body = re.sub(r"<h([23])[^>]*>(.*?)</h[23]>", lambda m: "#" * int(m[1]) + " " + m[2], body)
         here = f"{site}/reference/" if name.startswith("reference/") else f"{site}/"
         body = re.sub(r"\]\((?!https?:|#)([^)]+)\)", lambda m: f"]({here}{m[1]})", body)
-        order = (name.startswith("reference/"), int(field("nav_order")) if name != "reference/index.md" else 0)
+        # Navigation numbers restart under each parent. Never break ties by filesystem order.
+        position = 0 if name == "reference/index.md" else int(field("nav_order"))
+        order = (name.startswith("reference/"), field("parent"), position, name)
         url = f"{site}/{name.replace('index.md', '').replace('.md', '.html')}"
         found.append((order, field("title"), url, field("description"), re.sub(r"\n{3,}", "\n\n", body).strip()))
     found.sort(key=lambda f: f[0])

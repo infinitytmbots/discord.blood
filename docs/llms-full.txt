@@ -4,92 +4,6 @@
 
 ---
 
-Source: https://infinitytmbots.github.io/discord.blood/modules.html
-
-# Several files
-
-When the list of commands gets long, give each topic a file of its own, with its own enum and function.
-
-**`music.blood`**:
-
-```rust
-namespace club.music
-
-@derive(discord.Commands)
-pub enum Command {
-    /// Plays a song
-    Play {
-        /// Which song
-        song: str,
-    },
-    /// Stops the music
-    Stop,
-}
-
-pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Play { song } => ctx.reply("Now playing: $song")?,
-        .Stop => ctx.reply("Silence.")?,
-    }
-}
-```
-
-`games.blood` looks the same. **`main.blood`** puts them together:
-
-```rust
-namespace club
-
-@derive(discord.Commands)
-enum Slash {
-    @discord.Commands(flatten)
-    Music(club.music.Command),
-    @discord.Commands(flatten)
-    Games(club.games.Command),
-}
-
-@derive(discord.Events)
-enum Action { Command(Slash), Other(discord.CommandData) }
-
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    if ctx.command() is .Some(name) { check(ctx, name)? }
-    match action {
-        .Command(.Music(command)) => club.music.on_command(ctx, command)?,
-        .Command(.Games(command)) => club.games.on_command(ctx, command)?,
-        .Other(data) => ctx.reply("Nobody has told me yet what /${data.name} does.")?,
-    }
-}
-
-/// Runs before every command.
-fn check(ctx: discord.Context, name: str) fails { discord.Error } {
-    let is_new = name == "quiz"
-    if is_new && ctx.guild_id()? != discord.GuildId.new(200) { fail .Refused("`/$name` is only in our own server for now.") }
-}
-
-pub fn main() -> u8 {
-    provide { discord.Live } {
-        discord.run { ctx, action => try on_action(ctx, action) }
-    }
-}
-```
-
-- `flatten` adds the commands of the other enum as they are. Without it, they would be subcommands: `/music play`.
-- If two files have a command with the same name, the bot doesn't compile, and the message names both.
-- Buttons and forms work the same way: give `Action` one variant for each enum.
-
-## Something before every command
-
-`check` in the example runs before every command and can say no. `ctx.command()` is the command as people type it, such as `note show`. Use it for rules of your own.
-
-## Commands that aren't in an enum
-
-A bot can add commands while it runs, for one server, with `ctx.client.rest().create_guild_command(..)`. `Other(discord.CommandData)` gets those. Put it after your enums. `data.get_string("name")` and the like read the options.
-
-When the bot starts, it leaves such commands alone.
-
-Next: [Registering and translating](https://infinitytmbots.github.io/discord.blood/registering.html)
-
----
-
 Source: https://infinitytmbots.github.io/discord.blood/
 
 # Discord bots in Blood
@@ -150,57 +64,6 @@ Read these in order, or stop when your bot does what you want. Each page adds so
 [When you need more](https://infinitytmbots.github.io/discord.blood/more.html) has the rest: several files, several processes, Redis, HTTP. You can ignore it until then.
 
 Next: [Set up](https://infinitytmbots.github.io/discord.blood/setup.html)
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/registering.html
-
-# Registering and translating
-
-## Registering
-
-Discord has to know the commands before people can use them. The bot tells Discord when it starts, and sends nothing if nothing has changed.
-
-| `register` in the options | |
-|---|---|
-| `.Global` | Everywhere. This is the default. |
-| `.Guild(discord.GuildId.new(123))` | Only in one server, for trying things out |
-| `.No` | Nowhere |
-
-If the commands are registered both everywhere and in your test server, you see them twice there.
-
-Commands that Discord has and your enum doesn't are left alone, and the bot prints their names. `remove_other_commands: true` deletes them.
-
-To do it without starting the bot, such as before you bring a new version:
-
-```rust
-let done = client.register(discord.commands<Slash>(), .Global)?
-```
-
-`done.changed`, `done.removed` and `done.others` are names. `discord.commands<Slash>()` is a plain list, so you can also show it in a `/help`.
-
-## Other languages
-
-Discord shows names and descriptions in the reader's language if you have a translation. The keys are what people type:
-
-```json
-{
-    "order": "bestellen",
-    "order.description": "Bestellt etwas zu trinken",
-    "order drink": "getränk",
-    "order drink=tea": "Tee"
-}
-```
-
-```rust
-discord.Options {
-    translations: [discord.Translation { locale: "de", commands: std.json.decode(german)? }]
-}
-```
-
-A key that fits no command is an error, so you notice when you rename one. `words` in a `Translation` has what the bot [says by itself](https://infinitytmbots.github.io/discord.blood/errors.html#your-own-words).
-
-Next: [A moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html)
 
 ---
 
@@ -368,187 +231,6 @@ The bot runs until you press Ctrl+C. The token is forgotten when you close the t
 - `main` is where the program starts. `provide { discord.Live }` gives it the real Discord. In [tests](https://infinitytmbots.github.io/discord.blood/testing.html), a pretend one takes its place.
 
 Next: [Options](https://infinitytmbots.github.io/discord.blood/commands.html)
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/examples.html
-
-# A moderation bot
-
-This bot asks before it bans, keeps warnings, and lets people report messages from their menu. It is in [examples/moderation](https://github.com/infinitytmbots/discord.blood/tree/main/examples/moderation), with [tests](https://github.com/infinitytmbots/discord.blood/blob/main/examples/moderation/main_tests.blood).
-
-**`main.blood`**:
-
-```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Bans someone, after asking you
-    @discord.Commands(permission: .BanMembers, bot_permission: .BanMembers)
-    Ban {
-        /// Who to ban
-        who: discord.User,
-        /// Which of their messages to delete
-        delete: Option<Period>,
-    },
-    /// Warns members
-    @discord.Commands(permission: .ModerateMembers)
-    Warn(Warn),
-    @discord.Commands(menu: .Message, name: "Report", guild_only, cooldown: 30)
-    Report { message: discord.Message },
-}
-
-@derive(discord.Commands)
-enum Warn {
-    /// Warns a member
-    Add {
-        /// Who to warn
-        who: discord.Member,
-        /// What they did
-        @discord.Commands(max_length: 200)
-        reason: str,
-    },
-    /// Shows the warnings someone has
-    List {
-        /// Whose warnings
-        who: discord.User,
-    },
-}
-
-@derive(discord.Choices, Copy)
-enum Period { LastHour, LastDay, LastWeek }
-
-@derive(discord.Components, Copy)
-enum Click {
-    @discord.Components(permission: .BanMembers)
-    Ban { who: discord.UserId, delete: Option<Period> },
-    Cancel,
-}
-
-@derive(discord.Modals)
-enum Form {
-    /// Report a message
-    Report {
-        @discord.Modals(state)
-        channel: discord.ChannelId,
-        @discord.Modals(state)
-        message: discord.MessageId,
-        /// What is wrong with it?
-        @discord.Modals(paragraph, max_length: 1000)
-        what: str,
-    },
-}
-
-@derive(discord.Events)
-enum Action { Command(Slash), Click(Click), Form(Form) }
-
-/// Where the reports go, from the environment.
-@derive(Copy)
-struct Settings { reports: discord.ChannelId }
-
-fn on_action(ctx: discord.Context, action: Action, settings: Settings) needs { discord.Io, Warnings } fails { discord.Error } {
-    match action {
-        .Command(.Ban { who, delete }) => ask(ctx, who, delete)?,
-        .Command(.Warn(command)) => on_warn(ctx, command)?,
-        .Command(.Report { message }) => ctx.show_modal(Form.Report { channel: message.channel_id, message: message.id, what: "" })?,
-        .Click(.Ban { who, delete }) => ban(ctx, who, delete)?,
-        .Click(.Cancel) => ctx.update(closing("Nothing happened."))?,
-        .Form(.Report { channel, message, what }) => {
-            let link = "https://discord.com/channels/${ctx.guild_id()?}/$channel/$message"
-            let report = discord.Embed.new().with_title("Report").with_description(what).with_url(link)
-            let _ = ctx.client.send(settings.reports, report)?
-            ctx.reply(privately("Thank you. The moderators will look at it."))?
-        },
-    }
-}
-
-fn ask(ctx: discord.Context, who: discord.User, delete: Option<Period>) needs { discord.Io } fails { discord.Error } {
-    ctx.reply(discord.MessageOptions {
-        content: "Ban ${who.mention()}?"
-        components: [.buttons([
-            discord.Button.new(.Danger, Click.Ban { who: who.id, delete }, "Ban"),
-            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
-        ])]
-        ephemeral: true
-    })?
-}
-
-fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>) needs { discord.Io } fails { discord.Error } {
-    ctx.defer_update()?
-    // The permission is checked already. This is about whose role is higher.
-    if !ctx.client.can_ban_member(ctx.interaction()?, who)? { fail .Refused("You and I both need a higher role than they have.") }
-    let seconds: u64 = match delete { .None => 0, .Some(.LastHour) => 3600, .Some(.LastDay) => 86_400, .Some(.LastWeek) => 604_800 }
-    ctx.client.rest().ban_member(ctx.guild_id()?, who, seconds, "Asked for by ${ctx.user()?.username}")?
-    ctx.update(closing("${discord.user_mention(who)} is banned."))?
-}
-
-fn on_warn(ctx: discord.Context, command: Warn) needs { discord.Io, Warnings } fails { discord.Error } {
-    let guild = ctx.guild_id()?
-    match command {
-        .Add { who, reason } => {
-            let user = who.user ?? return
-            let count = Warnings.add(guild, user.id, reason)
-            ctx.reply("${user.mention()} has been warned: $reason ($count in all)")?
-        },
-        .List { who } => {
-            let list = Warnings.of(guild, who.id)
-            ctx.reply(privately(if list.is_empty() { "None." } else { std.text.join(list, "\n") }))?
-        },
-    }
-}
-
-fn privately(text: str) -> discord.MessageOptions { discord.MessageOptions { content: text.clone(), ephemeral: true } }
-
-/// Changes a question to its answer, and takes the buttons away.
-fn closing(text: str) -> discord.MessageEdit { discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) } }
-
-pub fn main() -> u8 {
-    provide { discord.Live, Warnings.Memory } {
-        let id = std.sys.Env.var("REPORTS_CHANNEL_ID") ?? ""
-        let reports = discord.ChannelId.from_str(id) catch {
-            std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("Set REPORTS_CHANNEL_ID to the id of the channel for reports.")
-                return 1
-            },
-        }
-        let settings = Settings { reports }
-        discord.run { ctx, action => try on_action(ctx, action, settings) }
-    }
-}
-```
-
-**`warnings.blood`** forgets everything when the bot stops. [A database](https://infinitytmbots.github.io/discord.blood/database.html) shows how to keep it.
-
-```rust
-shareable service Warnings {
-    /// Returns how many the person has now.
-    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64
-    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str>
-}
-
-layer Warnings.Memory: Warnings {
-    let lists: std.sync.Mutex<Map<str, Vec<str>>> = std.sync.Mutex.new(Map.new())
-    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64 {
-        lists.with { mut all =>
-            let list = all.remove("$guild/$user") ?? []
-            list.push(reason.clone())
-            let count = list.len()
-            all.insert("$guild/$user", list)
-            count
-        }
-    }
-    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str> { lists.with { mut all => all.lookup("$guild/$user") ?? [] } }
-}
-```
-
-Run it with the id of a channel for the reports. To copy an id, turn on **Developer Mode** in Discord under **Advanced**, and right-click the channel.
-
-```sh
-REPORTS_CHANNEL_ID=123 blood run moderation.main
-```
-
-A permission doesn't say whose role is higher. `can_ban_member` asks Discord for the current roles of all three: the moderator, the bot and the person to ban.
-
-Next: [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html)
 
 ---
 
@@ -841,163 +523,6 @@ Next: [Buttons and menus](https://infinitytmbots.github.io/discord.blood/compone
 
 ---
 
-Source: https://infinitytmbots.github.io/discord.blood/scaling.html
-
-# Scaling
-
-`discord.run` is enough for most bots, up to many thousands of servers. It opens as many connections as Discord recommends, keeps what it must remember in memory, and calls your function for several events at once.
-
-You can scale the gateway and your handlers independently. If slow database calls make commands queue up, [run more handlers](#many-events-at-once). If one machine is doing too much gateway work, [divide the shards](#several-processes). If you want to deploy handlers while the gateway stays connected, [use Redis workers](#events-for-workers). The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/examples/scaled) runs one bot in all of these forms.
-
-## Shards
-
-Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
-
-`Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count. The count stays fixed until restart.
-
-The client rejects configurations above 200 shards per process, or above 240 shards and handlers together. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
-
-## Many events at once
-
-`discord.run` handles up to 32 events at once. `Options.concurrency` changes that.
-
-- Events **start** in the order in which they arrive on each shard. They can **end** in any order, so two messages from one channel can be handled at the same time.
-- With `concurrency: 1`, each waits for the one before it.
-- If all handlers are busy, events wait, and commands too. Discord drops a command after three seconds without an answer. Call `ctx.defer_reply()?` before slow work, and raise the number if handlers mostly wait for something.
-
-A handler takes a thread for as long as your function runs. Blood gives a process about 256 of them. In a test with small messages, a bot with 32 handlers used 36 MB of memory, and one with 128 used 93 MB.
-
-## Several processes
-
-For a bot with 16 shards, one process can run shards 0–7 and another can run 8–15. Give both the same `total` and assign each shard to exactly one process. These are the options for the second process.
-
-```rust
-fn part_two() -> discord.Options {
-    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
-}
-```
-
-Both processes use the same bot token. Give them a shared store to coordinate session starts, REST request counts and rate-limit pauses. With the [`discord.redis` package](https://infinitytmbots.github.io/discord.blood/reference/discord-redis.html), replace `discord.Live` with the following providers. Use a Redis address reachable from every process: `provide { discord.Host, discord.redis.Live(url) }`.
-
-If Redis becomes unavailable, REST clients continue enforcing their local limits. Shards wait up to a minute for the store to recover. If they still can't reserve a session start, the login fails with `Error.Store`.
-
-## Event queues
-
-When handlers fall behind, shards pause reads and keep sending scheduled heartbeats. They resume checking acknowledgments when reads continue.
-
-| Buffer | Limit |
-|---|---|
-| Shared event queue | 1,024 events |
-| Extra events held by a shard while collectors are active | 4,096 events per shard |
-| Queued uncompressed frames | Reads pause at about 64 MiB across the client. In-flight frames and decoded objects take additional memory. |
-| Collector history | Up to 10,000 events or about 64 MiB. A slow collector can miss older events. |
-
-Use `ignore_events: ["TYPING_START"]` to skip unwanted dispatches before decoding. Skipped events also bypass collectors and caches. `READY`, `RESUMED`, `GUILD_CREATE` and `GUILD_DELETE` always pass through.
-
-Check the boolean result of gateway commands such as `set_presence` and `request_guild_members`. A full queue, invalid member request, oversized command or shard owned by another process can return `false` while the rest of the bot continues running.
-
-## Resume after a restart
-
-With `resume_after_restart: true` and a persistent store, the client restores the bot identity and guild IDs and tries to resume the gateway session. Discord can require a fresh session. After a clean `stop()`, drain queued events with `next_event()` until it returns `.None`.
-
-The saved sequence advances when the client receives an event. Your handler may still be processing it. A crash, outage or failed publish can lose or repeat events. Use the interaction or message ID to make writes idempotent.
-
-## Events for workers
-
-Keep the gateway connections open while you roll out new commands or add workers. One process holds the connections and passes every event into a Redis stream. Workers in the same group share the events among themselves, and answer through Discord's API. This needs the [`discord.redis`](https://infinitytmbots.github.io/discord.blood/reference/discord-redis.html) package. Add it to your [`package.blood`](https://infinitytmbots.github.io/discord.blood/setup.html#2-make-a-project):
-
-```rust
-Dep {
-    name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "redis" }
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-}
-```
-
-It needs one more grant:
-
-```rust
-Grant { via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
-```
-
-### Gateway process
-
-With `raw: true`, the client passes events on without reading them.
-
-```rust
-/// Keeps the connection to the gateway, and passes events on to the workers.
-fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
-    let client = discord.Client.new(discord.token_from_env()?, discord.Options { raw: true })?
-    defer client.close()
-    let events = discord.redis.Publisher.new(url)
-    defer events.close()
-    events.forward(client)?
-}
-```
-
-If Redis can't be reached, this waits for it, up to a minute for each event. The connection to Discord stays open meanwhile. An event that is given up is named on standard error.
-
-### Worker process
-
-The client in a worker never connects. The handler is the same as in one process.
-
-```rust
-/// Handles events. There can be many of these, each with a name of its own.
-fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
-    let client = discord.Client.new(discord.token_from_env()?, discord.Options {})?
-    defer client.close()
-    let events = discord.redis.Subscriber.new(url, name)
-    defer events.close()
-    events.work(client) { ctx, command => try on_command(ctx, command) }?
-}
-```
-
-- Provide `discord.redis.Live(url)` in both, so that they share rate limits and cooldowns.
-- Give each worker a unique name. Use one stream per bot, and restrict Redis access to its keys.
-- An event is acknowledged when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after `retry_after_ms`, 30 seconds by default, up to three times in total. Choose a time longer than your slowest handler.
-- A command, click or form is only handled once, even if it arrives twice. Other events can come twice after a crash or a broken connection, so make writes idempotent.
-- `max_open` bounds unacknowledged work per subscriber. `dropped()` counts deliveries that were given up.
-- The stream keeps about 10,000 events by default. Workers that fall further behind miss some.
-- Give workers and gateway processes the same `intents` and `cache` settings, so that workers can read what the gateway has cached.
-- `wait_for`, `fetch_members` and `set_presence` need the connection, so they don't work in a worker.
-
-`Subscriber.next`, `ack` and `retry` do the same step by step.
-
-## A proxy for requests
-
-The shared store coordinates per-second counts, global pauses and route cooldowns. In-flight reservations and learned bucket aliases stay local.
-
-If other programs use the same token, you can route requests through a proxy such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy). Set `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }`. Plain HTTP requires [`discord.rest.ProxyHost`](https://infinitytmbots.github.io/discord.blood/reference/discord-rest.html#proxyhost) and sends the token unencrypted. Keep the proxy on the same machine or a private network.
-
-## The cache
-
-Choose which records the client updates from gateway events with `Options.cache`. The default selects guilds and channels. Enable the corresponding [intents](https://infinitytmbots.github.io/discord.blood/events.html) to receive those events.
-
-| `cache` | Read it with | Needs the intent |
-|---|---|---|
-| `.Guilds` | `client.guild(id)`, with roles and emojis | `Guilds` |
-| `.Channels` | `client.channel(id)` | `Guilds` |
-| `.Members` | `client.member(guild, user)` | `GuildMembers` |
-| `.Messages` | `client.message(channel, id)`, for an hour | those for the messages |
-| `.VoiceStates` | `client.voice_state(guild, user)` | `GuildVoiceStates` |
-| `.Presences` | `client.presence(guild, user)` | `GuildPresences` |
-
-On a cache miss, the client queries Discord for the record. Presences are the exception and return `.None` on a miss. `client.guild_ids()` lists the servers on this process's shards even with caching disabled.
-
-`fetch_members` returns matching chunks directly to the caller. They still update enabled caches and reach active collectors. They do not occupy the handler’s event queue, so a large response can complete while a handler waits. The returned vector takes memory proportional to the number of members. For individual `GuildMembersChunk` events in the main loop, use `client.request_guild_members` and check its boolean return value.
-
-Guild removal invalidates older child entries. Temporary unavailability preserves membership. Synchronize worker clocks because expiry markers use wall time. Never authorize sensitive actions from the cache. Large guilds and member chunks are written in batches of 128 on a separate Redis connection.
-
-The in-memory cache uses at most 64 MB, or 100,000 entries, and drops what was used least recently. To change that, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` with `discord.Host` instead of `discord.Live`. `cache: []` turns it off.
-
-## Your own store
-
-Implement the seven operations of [`discord.store.Store`](https://infinitytmbots.github.io/discord.blood/reference/discord-store.html) to use another database. The basic operations are `get`, `set` and `delete`. Use `set_many` for independent cache writes. Make `set_if_absent`, `increment` and `increment_from` atomic across processes. The last one increments from the larger of the saved count and Discord’s reported count, preserving the original expiry.
-
-Next: [Commands over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html)
-
----
-
 Source: https://infinitytmbots.github.io/discord.blood/components.html
 
 # Buttons and menus
@@ -1120,98 +645,6 @@ A menu needs a row of its own. Instead of `.User`, it can offer `.Role`, `.Chann
 - `discord.Button.link("https://..", "Open")` opens a page. Your bot isn't told about it.
 
 Next: [Forms](https://infinitytmbots.github.io/discord.blood/forms.html)
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/http-interactions.html
-
-# Commands over HTTP
-
-Discord can send commands, clicks and forms to a web address instead. The bot needs no connection that stays open, but gets no messages or other events.
-
-Only the start is different. `discord.serve` takes the place of `discord.run`:
-
-```rust
-/// Commands arrive over HTTP, without a connection to the gateway.
-fn web() -> u8 needs { discord.Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
-    let public_key = std.sys.Env.var("DISCORD_PUBLIC_KEY") ?? ""
-    discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
-}
-```
-
-1. Copy the public key from the app's page in the Developer Portal into `DISCORD_PUBLIC_KEY`. It isn't secret.
-2. Discord needs `https://`. Put a server with a certificate in front, and let it pass `/interactions` on to port 8080.
-3. Start the bot, then enter the address, such as `https://example.com/interactions`, as **Interactions Endpoint URL** in the Developer Portal.
-
-`Endpoint` also takes `port` and `path`. In a container, set `public: true`, or only programs on the same machine can connect.
-
-## What it does for you
-
-- It refuses requests that Discord didn't sign, or that are older than five minutes.
-- It answers each request at once, and your function answers through Discord's API. So files and `ctx.defer_reply()?` work as usual.
-- If the queue of 1,024 events is full, the server responds with 503 and asks the store to release the claim so another delivery can be accepted. Don't rely on Discord retrying.
-- An interaction that comes twice is handled once. Several processes need [a store that they share](https://infinitytmbots.github.io/discord.blood/scaling.html#several-processes) for that.
-
-## In your own web server
-
-`discord.Web(client, key, "/interactions")` is an `http.App`, and `client.receive(key, req)` handles a request in a route of your own. Call `client.prepare<Slash>()?` first, and run `client.work { ctx, command => .. }` next to your server. Call `client.stop()` at shutdown to finish queued work and let the workers exit. Your `package.blood` needs Blood's `http` package then.
-
-Next: [The parts alone](https://infinitytmbots.github.io/discord.blood/parts.html)
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/parts.html
-
-# The parts alone
-
-`discord.rest` and `discord.gateway` are in the same package as the client, and work without it.
-
-## Only the HTTP API
-
-This function posts a message without opening a gateway connection.
-
-```rust
-fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.rest.Io } fails { discord.Error } {
-    let api = discord.rest.Client.new(token)?
-    defer api.close()
-    let _ = api.create_message(channel, "The build is green.")?
-}
-```
-
-`provide { discord.rest.Live }` in `main`.
-
-For a JSON route without a typed method, `request` uses the same rate limits and errors.
-
-```rust
-fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord.rest.Io } fails { discord.Error } {
-    api.request(.Get, "/lobbies/$id")?
-}
-```
-
-`discord.rest.Client.bearer(token)` acts for a user who has logged in with OAuth2. `discord.authorization_url` makes the link, and `exchange_code`, `refresh_token` and `revoke_token` handle the tokens. `Client.without_token()` is enough for webhooks.
-
-For [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), generate a fresh random verifier for each login and pass its S256 challenge to `authorization_url`. Check the returned `state` against the browser session and the issuer `iss` against `https://discord.com`. Use `exchange_code_pkce` to exchange the code without a client secret. Only apps with **Public Client** enabled can use `refresh_public_token`. Confidential clients use `refresh_token` with their secret. Discord excludes `role_connections.write` from PKCE.
-
-## Only the gateway
-
-With a single shard, keep calling `next_event` even when the channel is quiet. That call also sends heartbeats.
-
-```rust
-fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.Error } {
-    let shard = discord.gateway.Shard.new(token, discord.gateway.Config { intents: [.GuildMessages] })?
-    defer shard.close()
-    while true {
-        let event = shard.next_event(1000)? ?? continue
-        if event is .MessageCreate(m) { std.sys.Stdio.eprintln("${m.author.username}: ${m.content}") }
-    }
-}
-```
-
-`discord.rest.FakeApi` and `discord.gateway.FakeGateway` are the two halves of `discord.Fake`.
-
-## Only the client
-
-`client.connect()` opens the connections, and `client.next_event()` returns events to as many tasks as you like. `client.handle(event) { .. }` does for one event what `client.run` does for all. `client.for_each_event { .. }` calls you with one event after the other.
 
 ---
 
@@ -1398,86 +831,6 @@ discord.run(discord.Options { words: discord.Words { cooldown: "Slow down! {}" }
 [All errors](https://infinitytmbots.github.io/discord.blood/reference/discord-types.html#error)
 
 Next: [Messages and other events](https://infinitytmbots.github.io/discord.blood/events.html)
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/security-and-limits.html
-
-# Security and limits
-
-## Security
-
-### Tokens and logs
-
-The example reads `DISCORD_TOKEN` from the environment. Keep it out of source control and shell history. Formatting an event prints its name, but raw payloads, application errors and test request records can contain credentials or personal data.
-
-The client sends the token to Discord or to your configured proxy. It checks certificates and ignores resume addresses outside Discord. Plain HTTP requires an explicit opt-in for a proxy.
-
-### Mentions and permissions
-
-By default, messages can notify users and the author of a message you reply to. Roles and `@everyone` stay quiet. Use `AllowedMentions.none()` when forwarding text that should never ping anyone. `AllowedMentions.all()` also enables role and everyone mentions.
-
-Server admins can override what Discord shows to whom. So the bot checks `permission` itself when someone uses a command, a button or a form. It goes by the permissions that Discord sends with the interaction. The [moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html) also calls `client.can_ban_member(i, target)?`, which checks current permissions and role positions over REST. Only a confirmed Unknown Member response skips the target's role check.
-
-Whoever sees a button can click it, and can read its id. Treat what is in one as a request, and check whether the person may do it.
-
-For [HTTP interactions](https://infinitytmbots.github.io/discord.blood/http-interactions.html), `discord.serve` checks the signature and the time over the original bytes before it reads them, and takes each interaction once. Give several replicas a shared store, and synchronize their clocks.
-
-### Shared state
-
-Shards sharing a store reserve a session start against Discord's reported budget. Resuming a session uses no new start. The default pause threshold is 9,000 invalid requests. Requests that are under way and store failures can affect that count.
-
-Restrict Redis access to the bot and its workers. Readers can see cached data and any raw events published to the worker stream. Writers can change shared limits and inject events.
-
-[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
-
-## Limits
-
-| Test environment | Coverage |
-|---|---|
-| Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
-| Simulated Discord | Everything that is new in 0.2.0: the enums, checks, forms, registration, handling many events at once and interactions over HTTP. Tests also dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
-| Redis 7 in CI | Tests send simulated Discord events through a real Redis stream to workers, and check that each command is answered once. |
-
-From the root of the repository, `blood test discord/client_tests.blood` runs the shard tests, and `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis` the worker tests on a Redis server that you don't need for anything else. Without the variable, they are skipped. Throughput on a live bot depends on the mix of events, cache settings and handler latency. See [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html) for the queue limits and worker configuration.
-
-### Connections and API coverage
-
-- The client receives voice state events but can't join voice channels. Blood's `http` package requires IPv4.
-- Restart the client to change the shard count. A process accepts [up to 200 shards](https://infinitytmbots.github.io/discord.blood/scaling.html#shards). Discord can reject a login with too few shards.
-- The Social SDK and the Slack and GitHub webhook formats are unsupported. Use `client.rest().request(..)` for JSON routes without a typed method.
-- `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
-- Blood disallows a closure inside the one for `discord.run { .. }`. Move the work into a function, as in the [first program](https://infinitytmbots.github.io/discord.blood/setup.html#what-the-code-means).
-- Services that your handlers use must be `shareable`, because several run at once.
-
----
-
-Source: https://infinitytmbots.github.io/discord.blood/migrating.html
-
-# Moving from 0.1.0
-
-Everything is in one package now, and most names got shorter. Your old way of handling events still works after these renames:
-
-| 0.1.0 | 0.2.0 |
-|---|---|
-| `discord.model.User`, and all other types | `discord.User` |
-| `discord.ClientOptions` | `discord.Options` |
-| `client.run { event => .. }` | `client.for_each_event { event => .. }` |
-| packages `discord.model`, `discord.rest`, `discord.gateway`, `discord.store` | only `discord`. The names `discord.rest.Client` and the like are the same. |
-| seven grants in `package.blood` | [four grants](https://infinitytmbots.github.io/discord.blood/setup.html#2-make-a-project). The package also needs `.Env` and `.Stdio`. |
-| `Event.InteractionCreate(i)`, then `i.data`, then the command's name | an [enum of commands](https://infinitytmbots.github.io/discord.blood/commands.html) |
-| `client.reply(i, ..)` | `ctx.reply(..)`. The old one is still there, and returns the message. |
-| a separate program to register commands | happens when the bot starts, or with `client.register(..)` |
-| your own loop around `Subscriber.next` | `events.work(client) { .. }` |
-| your own `http.App` for interactions | `discord.serve(..)` |
-
-Things that behave differently:
-
-- The bot registers its commands when it starts. It never deletes others. `register: .No` turns this off.
-- `client.run` handles up to 32 events at once. If two messages in a channel must be handled in their order, set `concurrency: 1`.
-- `discord.Button.new` takes an enum or a text as the id.
-- `Error` has a new variant, `Refused`, for what people should read. A complete `match` needs an arm for it.
-- Upgrade the gateway process and its workers together.
 
 ---
 
@@ -2021,6 +1374,653 @@ A bot works well without anything on these pages. In all of them, your commands 
 - [The parts alone](https://infinitytmbots.github.io/discord.blood/parts.html): only the HTTP API, or only the events
 - [Security and limits](https://infinitytmbots.github.io/discord.blood/security-and-limits.html): what is checked, and what has been tested
 - [Moving from 0.1.0](https://infinitytmbots.github.io/discord.blood/migrating.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/modules.html
+
+# Several files
+
+When the list of commands gets long, give each topic a file of its own, with its own enum and function.
+
+**`music.blood`**:
+
+```rust
+namespace club.music
+
+@derive(discord.Commands)
+pub enum Command {
+    /// Plays a song
+    Play {
+        /// Which song
+        song: str,
+    },
+    /// Stops the music
+    Stop,
+}
+
+pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Play { song } => ctx.reply("Now playing: $song")?,
+        .Stop => ctx.reply("Silence.")?,
+    }
+}
+```
+
+`games.blood` looks the same. **`main.blood`** puts them together:
+
+```rust
+namespace club
+
+@derive(discord.Commands)
+enum Slash {
+    @discord.Commands(flatten)
+    Music(club.music.Command),
+    @discord.Commands(flatten)
+    Games(club.games.Command),
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Other(discord.CommandData) }
+
+fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
+    if ctx.command() is .Some(name) { check(ctx, name)? }
+    match action {
+        .Command(.Music(command)) => club.music.on_command(ctx, command)?,
+        .Command(.Games(command)) => club.games.on_command(ctx, command)?,
+        .Other(data) => ctx.reply("Nobody has told me yet what /${data.name} does.")?,
+    }
+}
+
+/// Runs before every command.
+fn check(ctx: discord.Context, name: str) fails { discord.Error } {
+    let is_new = name == "quiz"
+    if is_new && ctx.guild_id()? != discord.GuildId.new(200) { fail .Refused("`/$name` is only in our own server for now.") }
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live } {
+        discord.run { ctx, action => try on_action(ctx, action) }
+    }
+}
+```
+
+- `flatten` adds the commands of the other enum as they are. Without it, they would be subcommands: `/music play`.
+- If two files have a command with the same name, the bot doesn't compile, and the message names both.
+- Buttons and forms work the same way: give `Action` one variant for each enum.
+
+## Something before every command
+
+`check` in the example runs before every command and can say no. `ctx.command()` is the command as people type it, such as `note show`. Use it for rules of your own.
+
+## Commands that aren't in an enum
+
+A bot can add commands while it runs, for one server, with `ctx.client.rest().create_guild_command(..)`. `Other(discord.CommandData)` gets those. Put it after your enums. `data.get_string("name")` and the like read the options.
+
+When the bot starts, it leaves such commands alone.
+
+Next: [Registering and translating](https://infinitytmbots.github.io/discord.blood/registering.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/registering.html
+
+# Registering and translating
+
+## Registering
+
+Discord has to know the commands before people can use them. The bot tells Discord when it starts, and sends nothing if nothing has changed.
+
+| `register` in the options | |
+|---|---|
+| `.Global` | Everywhere. This is the default. |
+| `.Guild(discord.GuildId.new(123))` | Only in one server, for trying things out |
+| `.No` | Nowhere |
+
+If the commands are registered both everywhere and in your test server, you see them twice there.
+
+Commands that Discord has and your enum doesn't are left alone, and the bot prints their names. `remove_other_commands: true` deletes them.
+
+To do it without starting the bot, such as before you bring a new version:
+
+```rust
+let done = client.register(discord.commands<Slash>(), .Global)?
+```
+
+`done.changed`, `done.removed` and `done.others` are names. `discord.commands<Slash>()` is a plain list, so you can also show it in a `/help`.
+
+## Other languages
+
+Discord shows names and descriptions in the reader's language if you have a translation. The keys are what people type:
+
+```json
+{
+    "order": "bestellen",
+    "order.description": "Bestellt etwas zu trinken",
+    "order drink": "getränk",
+    "order drink=tea": "Tee"
+}
+```
+
+```rust
+discord.Options {
+    translations: [discord.Translation { locale: "de", commands: std.json.decode(german)? }]
+}
+```
+
+A key that fits no command is an error, so you notice when you rename one. `words` in a `Translation` has what the bot [says by itself](https://infinitytmbots.github.io/discord.blood/errors.html#your-own-words).
+
+Next: [A moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/examples.html
+
+# A moderation bot
+
+This bot asks before it bans, keeps warnings, and lets people report messages from their menu. It is in [examples/moderation](https://github.com/infinitytmbots/discord.blood/tree/main/examples/moderation), with [tests](https://github.com/infinitytmbots/discord.blood/blob/main/examples/moderation/main_tests.blood).
+
+**`main.blood`**:
+
+```rust
+@derive(discord.Commands)
+enum Slash {
+    /// Bans someone, after asking you
+    @discord.Commands(permission: .BanMembers, bot_permission: .BanMembers)
+    Ban {
+        /// Who to ban
+        who: discord.User,
+        /// Which of their messages to delete
+        delete: Option<Period>,
+    },
+    /// Warns members
+    @discord.Commands(permission: .ModerateMembers)
+    Warn(Warn),
+    @discord.Commands(menu: .Message, name: "Report", guild_only, cooldown: 30)
+    Report { message: discord.Message },
+}
+
+@derive(discord.Commands)
+enum Warn {
+    /// Warns a member
+    Add {
+        /// Who to warn
+        who: discord.Member,
+        /// What they did
+        @discord.Commands(max_length: 200)
+        reason: str,
+    },
+    /// Shows the warnings someone has
+    List {
+        /// Whose warnings
+        who: discord.User,
+    },
+}
+
+@derive(discord.Choices, Copy)
+enum Period { LastHour, LastDay, LastWeek }
+
+@derive(discord.Components, Copy)
+enum Click {
+    @discord.Components(permission: .BanMembers)
+    Ban { who: discord.UserId, delete: Option<Period> },
+    Cancel,
+}
+
+@derive(discord.Modals)
+enum Form {
+    /// Report a message
+    Report {
+        @discord.Modals(state)
+        channel: discord.ChannelId,
+        @discord.Modals(state)
+        message: discord.MessageId,
+        /// What is wrong with it?
+        @discord.Modals(paragraph, max_length: 1000)
+        what: str,
+    },
+}
+
+@derive(discord.Events)
+enum Action { Command(Slash), Click(Click), Form(Form) }
+
+/// Where the reports go, from the environment.
+@derive(Copy)
+struct Settings { reports: discord.ChannelId }
+
+fn on_action(ctx: discord.Context, action: Action, settings: Settings) needs { discord.Io, Warnings } fails { discord.Error } {
+    match action {
+        .Command(.Ban { who, delete }) => ask(ctx, who, delete)?,
+        .Command(.Warn(command)) => on_warn(ctx, command)?,
+        .Command(.Report { message }) => ctx.show_modal(Form.Report { channel: message.channel_id, message: message.id, what: "" })?,
+        .Click(.Ban { who, delete }) => ban(ctx, who, delete)?,
+        .Click(.Cancel) => ctx.update(closing("Nothing happened."))?,
+        .Form(.Report { channel, message, what }) => {
+            let link = "https://discord.com/channels/${ctx.guild_id()?}/$channel/$message"
+            let report = discord.Embed.new().with_title("Report").with_description(what).with_url(link)
+            let _ = ctx.client.send(settings.reports, report)?
+            ctx.reply(privately("Thank you. The moderators will look at it."))?
+        },
+    }
+}
+
+fn ask(ctx: discord.Context, who: discord.User, delete: Option<Period>) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Ban ${who.mention()}?"
+        components: [.buttons([
+            discord.Button.new(.Danger, Click.Ban { who: who.id, delete }, "Ban"),
+            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+        ])]
+        ephemeral: true
+    })?
+}
+
+fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_update()?
+    // The permission is checked already. This is about whose role is higher.
+    if !ctx.client.can_ban_member(ctx.interaction()?, who)? { fail .Refused("You and I both need a higher role than they have.") }
+    let seconds: u64 = match delete { .None => 0, .Some(.LastHour) => 3600, .Some(.LastDay) => 86_400, .Some(.LastWeek) => 604_800 }
+    ctx.client.rest().ban_member(ctx.guild_id()?, who, seconds, "Asked for by ${ctx.user()?.username}")?
+    ctx.update(closing("${discord.user_mention(who)} is banned."))?
+}
+
+fn on_warn(ctx: discord.Context, command: Warn) needs { discord.Io, Warnings } fails { discord.Error } {
+    let guild = ctx.guild_id()?
+    match command {
+        .Add { who, reason } => {
+            let user = who.user ?? return
+            let count = Warnings.add(guild, user.id, reason)
+            ctx.reply("${user.mention()} has been warned: $reason ($count in all)")?
+        },
+        .List { who } => {
+            let list = Warnings.of(guild, who.id)
+            ctx.reply(privately(if list.is_empty() { "None." } else { std.text.join(list, "\n") }))?
+        },
+    }
+}
+
+fn privately(text: str) -> discord.MessageOptions { discord.MessageOptions { content: text.clone(), ephemeral: true } }
+
+/// Changes a question to its answer, and takes the buttons away.
+fn closing(text: str) -> discord.MessageEdit { discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) } }
+
+pub fn main() -> u8 {
+    provide { discord.Live, Warnings.Memory } {
+        let id = std.sys.Env.var("REPORTS_CHANNEL_ID") ?? ""
+        let reports = discord.ChannelId.from_str(id) catch {
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Set REPORTS_CHANNEL_ID to the id of the channel for reports.")
+                return 1
+            },
+        }
+        let settings = Settings { reports }
+        discord.run { ctx, action => try on_action(ctx, action, settings) }
+    }
+}
+```
+
+**`warnings.blood`** forgets everything when the bot stops. [A database](https://infinitytmbots.github.io/discord.blood/database.html) shows how to keep it.
+
+```rust
+shareable service Warnings {
+    /// Returns how many the person has now.
+    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64
+    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str>
+}
+
+layer Warnings.Memory: Warnings {
+    let lists: std.sync.Mutex<Map<str, Vec<str>>> = std.sync.Mutex.new(Map.new())
+    fn add(guild: discord.GuildId, user: discord.UserId, reason: str) -> u64 {
+        lists.with { mut all =>
+            let list = all.remove("$guild/$user") ?? []
+            list.push(reason.clone())
+            let count = list.len()
+            all.insert("$guild/$user", list)
+            count
+        }
+    }
+    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str> { lists.with { mut all => all.lookup("$guild/$user") ?? [] } }
+}
+```
+
+Run it with the id of a channel for the reports. To copy an id, turn on **Developer Mode** in Discord under **Advanced**, and right-click the channel.
+
+```sh
+REPORTS_CHANNEL_ID=123 blood run moderation.main
+```
+
+A permission doesn't say whose role is higher. `can_ban_member` asks Discord for the current roles of all three: the moderator, the bot and the person to ban.
+
+Next: [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/scaling.html
+
+# Scaling
+
+`discord.run` is enough for most bots, up to many thousands of servers. It opens as many connections as Discord recommends, keeps what it must remember in memory, and calls your function for several events at once.
+
+You can scale the gateway and your handlers independently. If slow database calls make commands queue up, [run more handlers](#many-events-at-once). If one machine is doing too much gateway work, [divide the shards](#several-processes). If you want to deploy handlers while the gateway stays connected, [use Redis workers](#events-for-workers). The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/examples/scaled) runs one bot in all of these forms.
+
+## Shards
+
+Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
+
+`Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count. The count stays fixed until restart.
+
+The client rejects configurations above 200 shards per process, or above 240 shards and handlers together. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
+
+## Many events at once
+
+`discord.run` handles up to 32 events at once. `Options.concurrency` changes that.
+
+- Events **start** in the order in which they arrive on each shard. They can **end** in any order, so two messages from one channel can be handled at the same time.
+- With `concurrency: 1`, each waits for the one before it.
+- If all handlers are busy, events wait, and commands too. Discord drops a command after three seconds without an answer. Call `ctx.defer_reply()?` before slow work, and raise the number if handlers mostly wait for something.
+
+A handler takes a thread for as long as your function runs. Blood gives a process about 256 of them. In a test with small messages, a bot with 32 handlers used 36 MB of memory, and one with 128 used 93 MB.
+
+## Several processes
+
+For a bot with 16 shards, one process can run shards 0–7 and another can run 8–15. Give both the same `total` and assign each shard to exactly one process. These are the options for the second process.
+
+```rust
+fn part_two() -> discord.Options {
+    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
+}
+```
+
+Both processes use the same bot token. Give them a shared store to coordinate session starts, REST request counts and rate-limit pauses. With the [`discord.redis` package](https://infinitytmbots.github.io/discord.blood/reference/discord-redis.html), replace `discord.Live` with the following providers. Use a Redis address reachable from every process: `provide { discord.Host, discord.redis.Live(url) }`.
+
+If Redis becomes unavailable, REST clients continue enforcing their local limits. Shards wait up to a minute for the store to recover. If they still can't reserve a session start, the login fails with `Error.Store`.
+
+## Event queues
+
+When handlers fall behind, shards pause reads and keep sending scheduled heartbeats. They resume checking acknowledgments when reads continue.
+
+| Buffer | Limit |
+|---|---|
+| Shared event queue | 1,024 events |
+| Extra events held by a shard while collectors are active | 4,096 events per shard |
+| Queued uncompressed frames | Reads pause at about 64 MiB across the client. In-flight frames and decoded objects take additional memory. |
+| Collector history | Up to 10,000 events or about 64 MiB. A slow collector can miss older events. |
+
+Use `ignore_events: ["TYPING_START"]` to skip unwanted dispatches before decoding. Skipped events also bypass collectors and caches. `READY`, `RESUMED`, `GUILD_CREATE` and `GUILD_DELETE` always pass through.
+
+Check the boolean result of gateway commands such as `set_presence` and `request_guild_members`. A full queue, invalid member request, oversized command or shard owned by another process can return `false` while the rest of the bot continues running.
+
+## Resume after a restart
+
+With `resume_after_restart: true` and a persistent store, the client restores the bot identity and guild IDs and tries to resume the gateway session. Discord can require a fresh session. After a clean `stop()`, drain queued events with `next_event()` until it returns `.None`.
+
+The saved sequence advances when the client receives an event. Your handler may still be processing it. A crash, outage or failed publish can lose or repeat events. Use the interaction or message ID to make writes idempotent.
+
+## Events for workers
+
+Keep the gateway connections open while you roll out new commands or add workers. One process holds the connections and passes every event into a Redis stream. Workers in the same group share the events among themselves, and answer through Discord's API. This needs the [`discord.redis`](https://infinitytmbots.github.io/discord.blood/reference/discord-redis.html) package. Add it to your [`package.blood`](https://infinitytmbots.github.io/discord.blood/setup.html#2-make-a-project):
+
+```rust
+Dep {
+    name: "discord.redis"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "redis" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+It needs one more grant:
+
+```rust
+Grant { via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
+```
+
+### Gateway process
+
+With `raw: true`, the client passes events on without reading them.
+
+```rust
+/// Keeps the connection to the gateway, and passes events on to the workers.
+fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options { raw: true })?
+    defer client.close()
+    let events = discord.redis.Publisher.new(url)
+    defer events.close()
+    events.forward(client)?
+}
+```
+
+If Redis can't be reached, this waits for it, up to a minute for each event. The connection to Discord stays open meanwhile. An event that is given up is named on standard error.
+
+### Worker process
+
+The client in a worker never connects. The handler is the same as in one process.
+
+```rust
+/// Handles events. There can be many of these, each with a name of its own.
+fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.token_from_env()?, discord.Options {})?
+    defer client.close()
+    let events = discord.redis.Subscriber.new(url, name)
+    defer events.close()
+    events.work(client) { ctx, command => try on_command(ctx, command) }?
+}
+```
+
+- Provide `discord.redis.Live(url)` in both, so that they share rate limits and cooldowns.
+- Give each worker a unique name. Use one stream per bot, and restrict Redis access to its keys.
+- An event is acknowledged when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after `retry_after_ms`, 30 seconds by default, up to three times in total. Choose a time longer than your slowest handler.
+- A command, click or form is only handled once, even if it arrives twice. Other events can come twice after a crash or a broken connection, so make writes idempotent.
+- `max_open` bounds unacknowledged work per subscriber. `dropped()` counts deliveries that were given up.
+- The stream keeps about 10,000 events by default. Workers that fall further behind miss some.
+- Give workers and gateway processes the same `intents` and `cache` settings, so that workers can read what the gateway has cached.
+- `wait_for`, `fetch_members` and `set_presence` need the connection, so they don't work in a worker.
+
+`Subscriber.next`, `ack` and `retry` do the same step by step.
+
+## A proxy for requests
+
+The shared store coordinates per-second counts, global pauses and route cooldowns. In-flight reservations and learned bucket aliases stay local.
+
+If other programs use the same token, you can route requests through a proxy such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy). Set `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }`. Plain HTTP requires [`discord.rest.ProxyHost`](https://infinitytmbots.github.io/discord.blood/reference/discord-rest.html#proxyhost) and sends the token unencrypted. Keep the proxy on the same machine or a private network.
+
+## The cache
+
+Choose which records the client updates from gateway events with `Options.cache`. The default selects guilds and channels. Enable the corresponding [intents](https://infinitytmbots.github.io/discord.blood/events.html) to receive those events.
+
+| `cache` | Read it with | Needs the intent |
+|---|---|---|
+| `.Guilds` | `client.guild(id)`, with roles and emojis | `Guilds` |
+| `.Channels` | `client.channel(id)` | `Guilds` |
+| `.Members` | `client.member(guild, user)` | `GuildMembers` |
+| `.Messages` | `client.message(channel, id)`, for an hour | those for the messages |
+| `.VoiceStates` | `client.voice_state(guild, user)` | `GuildVoiceStates` |
+| `.Presences` | `client.presence(guild, user)` | `GuildPresences` |
+
+On a cache miss, the client queries Discord for the record. Presences are the exception and return `.None` on a miss. `client.guild_ids()` lists the servers on this process's shards even with caching disabled.
+
+`fetch_members` returns matching chunks directly to the caller. They still update enabled caches and reach active collectors. They do not occupy the handler’s event queue, so a large response can complete while a handler waits. The returned vector takes memory proportional to the number of members. For individual `GuildMembersChunk` events in the main loop, use `client.request_guild_members` and check its boolean return value.
+
+Guild removal invalidates older child entries. Temporary unavailability preserves membership. Synchronize worker clocks because expiry markers use wall time. Never authorize sensitive actions from the cache. Large guilds and member chunks are written in batches of 128 on a separate Redis connection.
+
+The in-memory cache uses at most 64 MB, or 100,000 entries, and drops what was used least recently. To change that, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` with `discord.Host` instead of `discord.Live`. `cache: []` turns it off.
+
+## Your own store
+
+Implement the seven operations of [`discord.store.Store`](https://infinitytmbots.github.io/discord.blood/reference/discord-store.html) to use another database. The basic operations are `get`, `set` and `delete`. Use `set_many` for independent cache writes. Make `set_if_absent`, `increment` and `increment_from` atomic across processes. The last one increments from the larger of the saved count and Discord’s reported count, preserving the original expiry.
+
+Next: [Commands over HTTP](https://infinitytmbots.github.io/discord.blood/http-interactions.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/http-interactions.html
+
+# Commands over HTTP
+
+Discord can send commands, clicks and forms to a web address instead. The bot needs no connection that stays open, but gets no messages or other events.
+
+Only the start is different. `discord.serve` takes the place of `discord.run`:
+
+```rust
+/// Commands arrive over HTTP, without a connection to the gateway.
+fn web() -> u8 needs { discord.Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
+    let public_key = std.sys.Env.var("DISCORD_PUBLIC_KEY") ?? ""
+    discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
+}
+```
+
+1. Copy the public key from the app's page in the Developer Portal into `DISCORD_PUBLIC_KEY`. It isn't secret.
+2. Discord needs `https://`. Put a server with a certificate in front, and let it pass `/interactions` on to port 8080.
+3. Start the bot, then enter the address, such as `https://example.com/interactions`, as **Interactions Endpoint URL** in the Developer Portal.
+
+`Endpoint` also takes `port` and `path`. In a container, set `public: true`, or only programs on the same machine can connect.
+
+## What it does for you
+
+- It refuses requests that Discord didn't sign, or that are older than five minutes.
+- It answers each request at once, and your function answers through Discord's API. So files and `ctx.defer_reply()?` work as usual.
+- If the queue of 1,024 events is full, the server responds with 503 and asks the store to release the claim so another delivery can be accepted. Don't rely on Discord retrying.
+- An interaction that comes twice is handled once. Several processes need [a store that they share](https://infinitytmbots.github.io/discord.blood/scaling.html#several-processes) for that.
+
+## In your own web server
+
+`discord.Web(client, key, "/interactions")` is an `http.App`, and `client.receive(key, req)` handles a request in a route of your own. Call `client.prepare<Slash>()?` first, and run `client.work { ctx, command => .. }` next to your server. Call `client.stop()` at shutdown to finish queued work and let the workers exit. Your `package.blood` needs Blood's `http` package then.
+
+Next: [The parts alone](https://infinitytmbots.github.io/discord.blood/parts.html)
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/parts.html
+
+# The parts alone
+
+`discord.rest` and `discord.gateway` are in the same package as the client, and work without it.
+
+## Only the HTTP API
+
+This function posts a message without opening a gateway connection.
+
+```rust
+fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.rest.Io } fails { discord.Error } {
+    let api = discord.rest.Client.new(token)?
+    defer api.close()
+    let _ = api.create_message(channel, "The build is green.")?
+}
+```
+
+`provide { discord.rest.Live }` in `main`.
+
+For a JSON route without a typed method, `request` uses the same rate limits and errors.
+
+```rust
+fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord.rest.Io } fails { discord.Error } {
+    api.request(.Get, "/lobbies/$id")?
+}
+```
+
+`discord.rest.Client.bearer(token)` acts for a user who has logged in with OAuth2. `discord.authorization_url` makes the link, and `exchange_code`, `refresh_token` and `revoke_token` handle the tokens. `Client.without_token()` is enough for webhooks.
+
+For [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), generate a fresh random verifier for each login and pass its S256 challenge to `authorization_url`. Check the returned `state` against the browser session and the issuer `iss` against `https://discord.com`. Use `exchange_code_pkce` to exchange the code without a client secret. Only apps with **Public Client** enabled can use `refresh_public_token`. Confidential clients use `refresh_token` with their secret. Discord excludes `role_connections.write` from PKCE.
+
+## Only the gateway
+
+With a single shard, keep calling `next_event` even when the channel is quiet. That call also sends heartbeats.
+
+```rust
+fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.Error } {
+    let shard = discord.gateway.Shard.new(token, discord.gateway.Config { intents: [.GuildMessages] })?
+    defer shard.close()
+    while true {
+        let event = shard.next_event(1000)? ?? continue
+        if event is .MessageCreate(m) { std.sys.Stdio.eprintln("${m.author.username}: ${m.content}") }
+    }
+}
+```
+
+`discord.rest.FakeApi` and `discord.gateway.FakeGateway` are the two halves of `discord.Fake`.
+
+## Only the client
+
+`client.connect()` opens the connections, and `client.next_event()` returns events to as many tasks as you like. `client.handle(event) { .. }` does for one event what `client.run` does for all. `client.for_each_event { .. }` calls you with one event after the other.
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/security-and-limits.html
+
+# Security and limits
+
+## Security
+
+### Tokens and logs
+
+The example reads `DISCORD_TOKEN` from the environment. Keep it out of source control and shell history. Formatting an event prints its name, but raw payloads, application errors and test request records can contain credentials or personal data.
+
+The client sends the token to Discord or to your configured proxy. It checks certificates and ignores resume addresses outside Discord. Plain HTTP requires an explicit opt-in for a proxy.
+
+### Mentions and permissions
+
+By default, messages can notify users and the author of a message you reply to. Roles and `@everyone` stay quiet. Use `AllowedMentions.none()` when forwarding text that should never ping anyone. `AllowedMentions.all()` also enables role and everyone mentions.
+
+Server admins can override what Discord shows to whom. So the bot checks `permission` itself when someone uses a command, a button or a form. It goes by the permissions that Discord sends with the interaction. The [moderation bot](https://infinitytmbots.github.io/discord.blood/examples.html) also calls `client.can_ban_member(i, target)?`, which checks current permissions and role positions over REST. Only a confirmed Unknown Member response skips the target's role check.
+
+Whoever sees a button can click it, and can read its id. Treat what is in one as a request, and check whether the person may do it.
+
+For [HTTP interactions](https://infinitytmbots.github.io/discord.blood/http-interactions.html), `discord.serve` checks the signature and the time over the original bytes before it reads them, and takes each interaction once. Give several replicas a shared store, and synchronize their clocks.
+
+### Shared state
+
+Shards sharing a store reserve a session start against Discord's reported budget. Resuming a session uses no new start. The default pause threshold is 9,000 invalid requests. Requests that are under way and store failures can affect that count.
+
+Restrict Redis access to the bot and its workers. Readers can see cached data and any raw events published to the worker stream. Writers can change shared limits and inject events.
+
+[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+
+## Limits
+
+| Test environment | Coverage |
+|---|---|
+| Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
+| Simulated Discord | Everything that is new in 0.2.0: the enums, checks, forms, registration, handling many events at once and interactions over HTTP. Tests also dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
+| Redis 7 in CI | Tests send simulated Discord events through a real Redis stream to workers, and check that each command is answered once. |
+
+From the root of the repository, `blood test discord/client_tests.blood` runs the shard tests, and `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis` the worker tests on a Redis server that you don't need for anything else. Without the variable, they are skipped. Throughput on a live bot depends on the mix of events, cache settings and handler latency. See [Scaling](https://infinitytmbots.github.io/discord.blood/scaling.html) for the queue limits and worker configuration.
+
+### Connections and API coverage
+
+- The client receives voice state events but can't join voice channels. Blood's `http` package requires IPv4.
+- Restart the client to change the shard count. A process accepts [up to 200 shards](https://infinitytmbots.github.io/discord.blood/scaling.html#shards). Discord can reject a login with too few shards.
+- The Social SDK and the Slack and GitHub webhook formats are unsupported. Use `client.rest().request(..)` for JSON routes without a typed method.
+- `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
+- Blood disallows a closure inside the one for `discord.run { .. }`. Move the work into a function, as in the [first program](https://infinitytmbots.github.io/discord.blood/setup.html#what-the-code-means).
+- Services that your handlers use must be `shareable`, because several run at once.
+
+---
+
+Source: https://infinitytmbots.github.io/discord.blood/migrating.html
+
+# Moving from 0.1.0
+
+Everything is in one package now, and most names got shorter. Your old way of handling events still works after these renames:
+
+| 0.1.0 | 0.2.0 |
+|---|---|
+| `discord.model.User`, and all other types | `discord.User` |
+| `discord.ClientOptions` | `discord.Options` |
+| `client.run { event => .. }` | `client.for_each_event { event => .. }` |
+| packages `discord.model`, `discord.rest`, `discord.gateway`, `discord.store` | only `discord`. The names `discord.rest.Client` and the like are the same. |
+| seven grants in `package.blood` | [four grants](https://infinitytmbots.github.io/discord.blood/setup.html#2-make-a-project). The package also needs `.Env` and `.Stdio`. |
+| `Event.InteractionCreate(i)`, then `i.data`, then the command's name | an [enum of commands](https://infinitytmbots.github.io/discord.blood/commands.html) |
+| `client.reply(i, ..)` | `ctx.reply(..)`. The old one is still there, and returns the message. |
+| a separate program to register commands | happens when the bot starts, or with `client.register(..)` |
+| your own loop around `Subscriber.next` | `events.work(client) { .. }` |
+| your own `http.App` for interactions | `discord.serve(..)` |
+
+Things that behave differently:
+
+- The bot registers its commands when it starts. It never deletes others. `register: .No` turns this off.
+- `client.run` handles up to 32 events at once. If two messages in a channel must be handled in their order, set `concurrency: 1`.
+- `discord.Button.new` takes an enum or a text as the id.
+- `Error` has a new variant, `Refused`, for what people should read. A complete `match` needs an arm for it.
+- Upgrade the gateway process and its workers together.
 
 ---
 
