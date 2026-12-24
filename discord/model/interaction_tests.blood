@@ -155,3 +155,10 @@ test "option and choice localizations preserve maps and omit nulls on write" {
     let json = std.json.encode(c)
     assert json.contains("sag") && !json.contains("\"name_localizations\":null")
 }
+
+test "a null that Discord's description doesn't mention doesn't cost the interaction" {
+    let json = r#"{"id":"1","application_id":"2","type":2,"token":"t","entitlements":null,"member":{"user":{"id":"5","bot":null},"roles":null},"data":{"id":"9","name":"ban","type":1,"options":[{"name":"who","type":3,"value":"x","focused":null}]}}"#
+    let i = discord.Interaction.from_json(std.bytes.of_str(json))?
+    assert i.user.id.get() == 5 && i.entitlements.is_empty()
+    assert i.data is .Command(data) && data.name == "ban" && data.options.len() == 1
+}

@@ -55,7 +55,7 @@ In the options, `discord.run(discord.Options { .. }) { .. }`:
 
 | | |
 |---|---|
-| `intents: [.GuildMessages, .MessageContent]` | [Which events to get](events.html) |
+| `intents: .Only([.GuildMessages, .MessageContent])` | [Which events to get](events.html). Without it, those that your enum names |
 | `register: .Guild(discord.GuildId.new(123))` | [Commands only in a test server](registering.html) |
 | `presence: .Some(discord.Presence.new(.Idle))` | The bot's status |
 | `concurrency: 1` | One event after the other |

@@ -63,7 +63,7 @@ priv fn permission_bit(at: str, name: str) -> u64 fails { std.meta.Refused } {
 
 /// Discord's number for a channel type by its name.
 priv fn channel_code(at: str, name: str) -> u64 fails { std.meta.Refused } {
-    for n in 0..32 { if std.text.show(channel_type_of(n)) == "ChannelType.$name" { return n } }
+    for n in 0..32 { if std.text.show(ChannelType.from_code(n)) == "ChannelType.$name" { return n } }
     fail refuse(at, "there is no channel type `$name`")
 }
 

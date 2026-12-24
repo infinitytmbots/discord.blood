@@ -1,0 +1,159 @@
+/// Choosing what the cache keeps.
+namespace discord
+
+/// How to keep one kind of thing in the cache.
+///
+/// ```blood
+/// discord.Options {
+///     cache: [.Guilds, .Channels, .Messages],
+///     cache_rules: [
+///         .Guilds { without: [.Emojis, .Stickers] },
+///         .Channels { only: [.Name, .ParentId] },
+///         .Messages { keep_ms: .Some(600_000) },
+///     ],
+/// }
+/// ```
+///
+/// - `without` leaves these fields out, and `only` leaves out all others. What is left out reads as if
+///   Discord hadn't sent it: `client.guild(id)?.emojis` is empty. What a thing is and where it belongs is always kept.
+/// - `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages
+///   and a day for the rest.
+@derive(Eq, Show)
+pub enum CacheRule {
+    Guilds { without: Vec<GuildField> = [], only: Vec<GuildField> = [], keep_ms: Option<u64> = .None },
+    Channels { without: Vec<ChannelField> = [], only: Vec<ChannelField> = [], keep_ms: Option<u64> = .None },
+    Members { without: Vec<MemberField> = [], only: Vec<MemberField> = [], keep_ms: Option<u64> = .None },
+    Messages { without: Vec<MessageField> = [], only: Vec<MessageField> = [], keep_ms: Option<u64> = .None },
+    VoiceStates { without: Vec<VoiceStateField> = [], only: Vec<VoiceStateField> = [], keep_ms: Option<u64> = .None },
+    Presences { without: Vec<PresenceField> = [], only: Vec<PresenceField> = [], keep_ms: Option<u64> = .None },
+}
+
+/// Something that could go into the cache.
+@derive(Eq, Show)
+pub enum CacheItem {
+    Guild(Guild),
+    Channel(Channel),
+    Member { guild: GuildId, member: Member },
+    Message(Message),
+    VoiceState { guild: GuildId, state: VoiceState },
+    Presence { guild: GuildId, presence: PresenceUpdate },
+}
+
+/// Decides about each thing whether the cache keeps it. Write your own as a layer:
+///
+/// ```blood
+/// layer OnlyVoice: discord.CacheFilter {
+///     fn keeps(item: discord.CacheItem) -> bool {
+///         match item {
+///             .Channel(channel) => channel.kind is .GuildVoice,
+///             _ => true,
+///         }
+///     }
+/// }
+/// ```
+///
+/// Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.run { .. } } }`.
+/// Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
+/// The client asks Discord for what the cache doesn't have.
+pub shareable service CacheFilter { fn keeps(item: CacheItem) -> bool }
+
+/// Keeps everything. [[Live]] and [[Host]] have it.
+pub layer CacheFilter.KeepAll: CacheFilter { fn keeps(_item: CacheItem) -> bool { true } }
+
+/// A rule for any kind, with the keys of its fields.
+priv struct Shape { kind: Cached, without: Vec<str>, only: Vec<str>, keep_ms: Option<u64> }
+
+priv fn shape_of(rule: CacheRule) -> Shape {
+    match rule {
+        .Guilds { without, only, keep_ms } => Shape { kind: .Guilds, without: [guild_field_key(x) for x in without], only: [guild_field_key(x) for x in only], keep_ms },
+        .Channels { without, only, keep_ms } => Shape { kind: .Channels, without: [channel_field_key(x) for x in without], only: [channel_field_key(x) for x in only], keep_ms },
+        .Members { without, only, keep_ms } => Shape { kind: .Members, without: [member_field_key(x) for x in without], only: [member_field_key(x) for x in only], keep_ms },
+        .Messages { without, only, keep_ms } => Shape { kind: .Messages, without: [message_field_key(x) for x in without], only: [message_field_key(x) for x in only], keep_ms },
+        .VoiceStates { without, only, keep_ms } => Shape { kind: .VoiceStates, without: [voice_state_field_key(x) for x in without], only: [voice_state_field_key(x) for x in only], keep_ms },
+        .Presences { without, only, keep_ms } => Shape { kind: .Presences, without: [presence_field_key(x) for x in without], only: [presence_field_key(x) for x in only], keep_ms },
+    }
+}
+
+/// `Members`, without the name of the enum.
+priv fn kind_name(kind: Cached) -> str { std.text.show(kind).replace("Cached.", "") }
+
+/// Refuses rules that would do nothing, or that contradict each other.
+priv fn check_cache_rules(options: Options) fails { Error } {
+    let seen: Vec<Cached> = []
+    for rule in options.cache_rules {
+        let s = shape_of(rule)
+        let name = kind_name(s.kind)
+        if !options.cache.contains(s.kind) { fail .Config("`cache_rules` has a rule for $name, but `cache` doesn't have $name") }
+        if seen.contains(s.kind) { fail .Config("`cache_rules` has two rules for $name") }
+        if !s.without.is_empty() && !s.only.is_empty() { fail .Config("the rule for $name needs `only` or `without`, not both") }
+        if s.keep_ms == .Some(0) { fail .Config("the rule for $name keeps nothing: take $name out of `cache`, or set a longer `keep_ms`") }
+        seen.push(s.kind)
+    }
+}
+
+/// Ten years. Redis refuses a time limit that overflows its clock.
+priv const MAX_TTL_MS: u64 = 315_360_000_000
+
+/// How long the longest-lived entry stays.
+priv fn longest(options: Options) -> u64 {
+    let keep = CACHE_TTL_MS
+    for kind in options.cache { keep = std.num.max(keep, lifetime(options, kind)) }
+    keep
+}
+
+/// How long an entry of this kind stays.
+priv fn lifetime(options: Options, kind: Cached) -> u64 {
+    for rule in options.cache_rules {
+        let s = shape_of(rule)
+        if s.kind == kind && s.keep_ms is .Some(ms) { return std.num.min(ms, MAX_TTL_MS) }
+    }
+    if kind is .Messages { MESSAGE_TTL_MS } else { CACHE_TTL_MS }
+}
+
+/// The entry without what its rule leaves out.
+priv fn shaped(options: Options, kind: Cached, json: str) -> str {
+    for rule in options.cache_rules {
+        let s = shape_of(rule)
+        if s.kind == kind && !(s.without.is_empty() && s.only.is_empty()) {
+            let every = every_key(kind)
+            let gone = if s.only.is_empty() { s.without } else { [key.clone() for key in every if !s.only.contains(key)] }
+            return without_keys(json, gone) catch { std.json.Bad { .. } => json.clone() }
+        }
+    }
+    json.clone()
+}
+
+/// The keys that can be left out of a kind.
+priv fn every_key(kind: Cached) -> Vec<str> {
+    match kind {
+        .Guilds => [guild_field_key(x) for x in std.Variants.values<GuildField>()],
+        .Channels => [channel_field_key(x) for x in std.Variants.values<ChannelField>()],
+        .Members => [member_field_key(x) for x in std.Variants.values<MemberField>()],
+        .Messages => [message_field_key(x) for x in std.Variants.values<MessageField>()],
+        .VoiceStates => [voice_state_field_key(x) for x in std.Variants.values<VoiceStateField>()],
+        .Presences => [presence_field_key(x) for x in std.Variants.values<PresenceField>()],
+    }
+}
+
+/// A JSON object without some of its keys. What is inside its values stays as it is.
+priv fn without_keys(json: str, gone: Vec<str>) -> str fails { std.json.Bad } {
+    let bytes: [u8] = std.bytes.of_str(json)
+    let out = "{"
+    let at = std.json.skip_ws(bytes, 0) + 1
+    loop {
+        at = std.json.skip_ws(bytes, at)
+        if at >= bytes.len() || bytes[at] == '}' { break }
+        if bytes[at] == ',' { at += 1; continue }
+        let start = at
+        let key: str = std.Json.from_json_at(bytes, mut at, 0)?
+        at = std.json.skip_ws(bytes, at) + 1
+        at = std.json.skip_ws(bytes, at)
+        std.json.skip_value(bytes, mut at)?
+        if !gone.contains(key) {
+            if out.len() > 1 { out.push(",") }
+            out.push(json[start..at])
+        }
+    }
+    out.push("}")
+    out
+}

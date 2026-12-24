@@ -15,7 +15,7 @@ namespace discord.rest
 /// ```
 ///
 /// Without a reply, sending or editing a message returns that message, and requests that change
-/// something succeed. Reading something fails with a hint.
+/// something succeed. Reading something fails with a hint, and so does a body that isn't JSON.
 pub struct FakeApi { priv script: Script }
 
 /// What a [[FakeApi]] answers.
@@ -98,8 +98,10 @@ priv fn script_answer(script: Script, r: Route, p: Payload) -> Answer fails { Lo
     let parts = r.path.split("?")
     let route = "${method_name(r.method)} ${parts[0]}"
     let query = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let is_json = p.json.is_empty() || (try std.json.Value.parse(p.json)).is_ok()
     let reply = std.sync.Shared.with_mutex(script.shared) { mut s =>
         s.sent.push(SentRequest { route: route.clone(), query: query.clone(), body: if p.form.is_empty() { p.json.clone() } else { form_body(p.form) }, files: [f.name.clone() for f in p.files], reason: p.reason.clone() })
+        if !is_json { return FakeReply.Status { status: 400, json: r#"{"code":50109,"message":"The request body contains invalid JSON."}"# } }
         let at: Option<u64> = for i in 0..s.replies.len() { if s.replies[i].0 == route { break Option<u64>.Some(i) } } else { Option<u64>.None }
         match at {
             .Some(i) => match (try s.replies.remove(i)) {
@@ -146,7 +148,8 @@ priv fn default_reply(mut s: ScriptState, r: Route, p: Payload) -> FakeReply {
         "POST /applications/:id/commands" | "POST /applications/:id/guilds/:id/commands" => return .Json(p.json.clone()),
         "GET /gateway/bot" => return .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":1}}"#),
         "GET /applications/:id/commands" | "GET /applications/:id/guilds/:id/commands" => return .Json("[]"),
-        "GET /applications/@me" => return .Json(r#"{"id":"1"}"#),
+        // All privileged intents are turned on: 1 << 12 | 1 << 14 | 1 << 18.
+        "GET /applications/@me" => return .Json(r#"{"id":"1","flags":282624}"#),
         _ => (),
     }
     if !(r.method is .Get) { return .Status { status: 204, json: "" } }

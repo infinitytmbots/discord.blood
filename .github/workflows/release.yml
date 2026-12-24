@@ -1,0 +1,22 @@
+# Installs a release from its public tag, the way the guide says. Until the tag is there, nothing else can.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          version=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood)
+          curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+          BLOOD_VERSION="$version" sh "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: bash .github/scripts/install.sh --public

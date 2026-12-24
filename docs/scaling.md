@@ -15,7 +15,28 @@ You can scale the gateway and your handlers independently. If slow database call
 
 Each shard opens a gateway connection for a subset of servers. Discord assigns servers by ID and sends direct messages to shard 0.
 
-`Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count. The count stays fixed until restart.
+`Shards.Auto` is the default. At startup, the client asks Discord for its recommended shard count, checks the session start budget and schedules logins within Discord's concurrency limit. Use `Shards.Count(n)` to set a specific count, which then stays.
+
+### Growing
+
+Discord allows 2,500 servers on a shard. With `Shards.Auto`, the client asks Discord every 8 hours whether the bot has outgrown its shards. When they are about 80% full, it connects a new, larger set next to the old one. When all new shards are ready, they take over at once and the old ones close. If a new shard fails before that, the old ones stay in charge. `client.shard_count()` reports the active count.
+
+The two sets are never exactly in step. An event that arrives during the switch can be missed or come twice, so make writes safe to repeat. A bot that is far behind at that moment also misses what its old connections haven't read yet.
+
+- Both sets need threads at the same time. From about 70 shards there aren't enough in one process. The old shards then stop first, and the bot misses what happens until the new ones are connected.
+- The new shards use up logins, of which Discord allows about 1,000 a day. If too few are left, the client waits for the next check.
+- If Discord refuses a shard because there are too few, the client reconnects with more.
+- With `Shards.Range`, the client only prints that it is time. Restart all processes with a larger `total`.
+
+`Options.reshard` changes when this happens. `check_every_ms: 0` turns it off.
+
+```rust
+fn grow_early() -> discord.Options {
+    discord.Options { reshard: discord.Reshard { check_every_ms: 3_600_000, at_percent: 60 } }
+}
+```
+
+### Limits
 
 The client rejects configurations above 200 shards per process, or above 240 shards and handlers together. Split larger configurations across [several processes](#several-processes) with `Shards.Range`. How much traffic a process can handle depends on event volume, cache settings and the work each handler does.
 
@@ -35,7 +56,7 @@ For a bot with 16 shards, one process can run shards 0–7 and another can run 8
 
 ```rust
 fn part_two() -> discord.Options {
-    discord.Options { intents: [.Guilds], shards: .Range { first: 8, count: 8, total: 16 } }
+    discord.Options { intents: .Only([.Guilds]), shards: .Range { first: 8, count: 8, total: 16 } }
 }
 ```
 
@@ -71,7 +92,7 @@ Keep the gateway connections open while you roll out new commands or add workers
 ```rust
 Dep {
     name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.2.0", path: "redis" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.3.0", path: "redis" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -120,7 +141,7 @@ fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env
 - A command, click or form is only handled once, even if it arrives twice. Other events can come twice after a crash or a broken connection, so make writes idempotent.
 - `max_open` bounds unacknowledged work per subscriber. `dropped()` counts deliveries that were given up.
 - The stream keeps about 10,000 events by default. Workers that fall further behind miss some.
-- Give workers and gateway processes the same `intents` and `cache` settings, so that workers can read what the gateway has cached.
+- Give workers and gateway processes the same `intents` and `cache` settings, so that workers can read what the gateway has cached. The gateway process can't see which events the workers handle. Without `intents`, it asks for all that nobody has to turn on, so choose them with `.Only([..])`.
 - `wait_for`, `fetch_members` and `set_presence` need the connection, so they don't work in a worker.
 
 `Subscriber.next`, `ack` and `retry` do the same step by step.
@@ -133,11 +154,11 @@ If other programs use the same token, you can route requests through a proxy suc
 
 ## The cache
 
-Choose which records the client updates from gateway events with `Options.cache`. The default selects guilds and channels. Enable the corresponding [intents](events.html) to receive those events.
+Choose which records the client updates from gateway events with `Options.cache`. The default selects guilds and channels. The client asks for the intents that this needs, unless you [choose them yourself](events.html#all-events-or-your-own-choice).
 
 | `cache` | Read it with | Needs the intent |
 |---|---|---|
-| `.Guilds` | `client.guild(id)`, with roles and emojis | `Guilds` |
+| `.Guilds` | `client.guild(id)`, with roles, emojis and stickers | `Guilds`, plus `GuildExpressions` for emoji and sticker changes |
 | `.Channels` | `client.channel(id)` | `Guilds` |
 | `.Members` | `client.member(guild, user)` | `GuildMembers` |
 | `.Messages` | `client.message(channel, id)`, for an hour | those for the messages |
@@ -148,12 +169,58 @@ On a cache miss, the client queries Discord for the record. Presences are the ex
 
 `fetch_members` returns matching chunks directly to the caller. They still update enabled caches and reach active collectors. They do not occupy the handler’s event queue, so a large response can complete while a handler waits. The returned vector takes memory proportional to the number of members. For individual `GuildMembersChunk` events in the main loop, use `client.request_guild_members` and check its boolean return value.
 
-Guild removal invalidates older child entries. Temporary unavailability preserves membership. Synchronize worker clocks because expiry markers use wall time. Never authorize sensitive actions from the cache. Large guilds and member chunks are written in batches of 128 on a separate Redis connection.
+Guild removal invalidates older child entries for at least the longest configured child lifetime. Use the same cache rules across processes that share a store. Temporary unavailability preserves membership. Synchronize worker clocks because expiry markers use wall time. Never authorize sensitive actions from the cache. Large guilds and member chunks are written in batches of 128 on a separate Redis connection.
 
 The in-memory cache uses at most 64 MB, or 100,000 entries, and drops what was used least recently. To change that, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` with `discord.Host` instead of `discord.Live`. `cache: []` turns it off.
 
+### What to keep of each kind
+
+`Options.cache_rules` leaves out fields and sets how long entries stay:
+
+```rust
+fn lean_cache() -> discord.Options {
+    discord.Options {
+        cache: [.Guilds, .Channels, .Messages]
+        cache_rules: [
+            .Guilds { without: [.Emojis, .Stickers] },
+            .Channels { only: [.Name, .ParentId] },
+            .Messages { keep_ms: .Some(600_000) },
+        ]
+    }
+}
+```
+
+What is left out reads as if Discord hadn't sent it: `client.guild(id)?.emojis` is an empty list, although the server has emojis. Leave out only what your bot never looks at. Ids, kinds and the server that something belongs to are always kept. Entries stay for a day without a change, and messages for an hour.
+
+### Deciding about each item
+
+A `discord.CacheFilter` is asked about everything that would go into the cache:
+
+```rust
+/// Keeps voice channels, and nothing about bots.
+layer OnlyVoice: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool {
+        match item {
+            .Channel(channel) => channel.kind is .GuildVoice,
+            .Member { member, .. } => if member.user is .Some(user) { !user.bot } else { true },
+            _ => true,
+        }
+    }
+}
+```
+
+Provide it in `main`, inside `provide { discord.Live } { .. }`:
+
+```rust
+provide { OnlyVoice } {
+    discord.run(lean_cache()) { ctx, command => try on_command(ctx, command) }
+}
+```
+
+Something that changes is asked about again. If the filter doesn't want it any more, the old copy is deleted. For what isn't in the cache, the client asks Discord.
+
 ## Your own store
 
-Implement the seven operations of [`discord.store.Store`](reference/discord-store.html) to use another database. The basic operations are `get`, `set` and `delete`. Use `set_many` for independent cache writes. Make `set_if_absent`, `increment` and `increment_from` atomic across processes. The last one increments from the larger of the saved count and Discord’s reported count, preserving the original expiry.
+Implement the operations of [`discord.store.Store`](reference/discord-store.html) to use another database. The basic operations are `get`, `set` and `delete`. Use `set_many` and `delete_many` for independent cache entries. Make `set_if_absent`, `increment` and `increment_from` atomic across processes. The last one increments from the larger of the saved count and Discord’s reported count, preserving the original expiry.
 
 Next: [Commands over HTTP](http-interactions.html)

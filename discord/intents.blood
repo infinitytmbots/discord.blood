@@ -1,0 +1,106 @@
+/// Which events the client asks Discord for.
+namespace discord
+
+/// What the client asks Discord for, or has asked for if it is connected.
+pub fn Client.intents(c: Client) -> Vec<Intent> {
+    if c.state.with({ mut s => s.intents.clone() }) is .Some(settled) { return settled }
+    match c.options.intents {
+        .Only(list) => list.clone(),
+        .Auto => needed(c.state.with { mut s => s.wants.clone() ?? ["*"] }, c.options.cache, c.options.cache_rules),
+    }
+}
+
+/// The intent that keeps this part of the cache current. Messages come with the events that the bot
+/// handles anyway.
+priv fn intent_of(kind: Cached) -> Option<Intent> {
+    match kind {
+        .Guilds | .Channels => .Some(.Guilds),
+        .Members => .Some(.GuildMembers),
+        .Messages => .None,
+        .VoiceStates => .Some(.GuildVoiceStates),
+        .Presences => .Some(.GuildPresences),
+    }
+}
+
+/// Guild updates alone don't keep the server's emoji and sticker lists current.
+priv fn keeps_expressions(rules: Vec<CacheRule>) -> bool {
+    for rule in rules {
+        if rule is .Guilds { only, without, .. } {
+            if !only.is_empty() { return only.contains(.Emojis) || only.contains(.Stickers) }
+            return !without.contains(.Emojis) || !without.contains(.Stickers)
+        }
+    }
+    true
+}
+
+/// The intents for these events and this cache, in Discord's order.
+priv fn needed(wants: Vec<str>, cache: Vec<Cached>, rules: Vec<CacheRule> = []) -> Vec<Intent> {
+    let chosen: Vec<Intent> = []
+    for name in wants {
+        if name == "*" { for i in std.Variants.values<Intent>() { if !i.is_privileged() { chosen.push(i) } } }
+        let found = intents_for(name)
+        // Some events also come with a privileged intent, which then only adds detail.
+        let free = [i for i in found if !i.is_privileged()]
+        chosen.append_cloned(if free.is_empty() { found } else { free })
+    }
+    for kind in cache { if intent_of(kind) is .Some(i) { chosen.push(i) } }
+    if cache.contains(.Guilds) && keeps_expressions(rules) { chosen.push(.GuildExpressions) }
+    [i for i in std.Variants.values<Intent>() if chosen.contains(i)]
+}
+
+/// Whether the bot reads messages, and so has a use for their text.
+priv fn reads_messages(wants: Vec<str>) -> bool { wants.contains("*") || wants.contains("MESSAGE_CREATE") || wants.contains("MESSAGE_UPDATE") }
+
+/// Whether a privileged intent is turned on. Apps in few servers have it in the limited form.
+priv fn is_turned_on(app: Application, i: Intent) -> bool {
+    let (full, limited): (ApplicationFlag, ApplicationFlag) = match i {
+        .GuildPresences => (.GatewayPresence, .GatewayPresenceLimited),
+        .GuildMembers => (.GatewayGuildMembers, .GatewayGuildMembersLimited),
+        .MessageContent => (.GatewayMessageContent, .GatewayMessageContentLimited),
+        _ => return true,
+    }
+    app.flags.contains(full) || app.flags.contains(limited)
+}
+
+/// What the Developer Portal calls it.
+priv fn switch_of(i: Intent) -> str {
+    match i { .GuildPresences => "Presence Intent", .GuildMembers => "Server Members Intent", .MessageContent => "Message Content Intent", _ => std.text.show(i) }
+}
+
+priv const WHERE: str = "in the Developer Portal, on the Bot page of your app, under Privileged Gateway Intents"
+
+/// Why the client needs a privileged intent.
+priv fn reason_for(i: Intent, wants: Vec<str>, cache: Vec<Cached>) -> str {
+    for name in wants { if intents_for(name).contains(i) { return "`${variant_of(name)}`" } }
+    for kind in cache { if intent_of(kind) == .Some(i) { return "`${kind_name(kind)}` in the cache" } }
+    "the bot"
+}
+
+/// `GUILD_MEMBER_ADD` as `GuildMemberAdd`.
+priv fn variant_of(name: str) -> str {
+    let out = ""
+    for word in name.split("_") { if !word.is_empty() { out.push("${word[0..1]}${std.text.lower(word[1..])}") } }
+    out
+}
+
+/// Decides on the intents before the first login. Asks Discord what is turned on, if that matters.
+priv fn settle_intents(c: Client) needs { Io } fails { Error } {
+    let list = c.intents()
+    if c.options.intents is .Auto {
+        let wants = c.state.with { mut s => s.wants.clone() ?? ["*"] }
+        let privileged = [i for i in list if i.is_privileged()]
+        if reads_messages(wants) || !privileged.is_empty() {
+            // Without an answer the bot would run without the text of messages, and nobody would know why.
+            let app = c.api.get_current_application()?
+            for i in privileged {
+                if !is_turned_on(app, i) { fail .Config("${reason_for(i, wants, c.options.cache)} needs the ${switch_of(i)}. Turn it on $WHERE") }
+            }
+            if reads_messages(wants) {
+                if is_turned_on(app, .MessageContent) { list.push(.MessageContent) }
+                else { std.sys.Stdio.eprintln("Most messages will come without their text. To get it, turn on the Message Content Intent $WHERE.") }
+            }
+        }
+        list = [i for i in std.Variants.values<Intent>() if list.contains(i)]
+    }
+    c.state.with { mut s => s.intents = .Some(list.clone()) }
+}

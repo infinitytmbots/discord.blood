@@ -139,10 +139,10 @@ priv fn entity_input(kind: EntityKind, now: Vec<DefaultValue>, o: InputOptions) 
     })
 }
 
-priv fn default_value(id: u64, kind: str) -> DefaultValue { DefaultValue { id: Snowflake.new(id), kind: kind.clone() } }
+priv fn default_value(id: u64, kind: DefaultValueType) -> DefaultValue { DefaultValue { id: Snowflake.new(id), kind: kind.clone() } }
 
 impl FormInput for User {
-    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.User, [default_value(u.id.get(), "user") for u in now], o) }
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.User, [default_value(u.id.get(), .User) for u in now], o) }
     fn sent(data: ModalData, custom_id: str) -> Vec<Self> { User.picked(data.get_values(custom_id), data.resolved) }
 }
 
@@ -152,18 +152,18 @@ impl FormInput for Member {
 }
 
 impl FormInput for Role {
-    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Role, [default_value(r.id.get(), "role") for r in now], o) }
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Role, [default_value(r.id.get(), .Role) for r in now], o) }
     fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Role.picked(data.get_values(custom_id), data.resolved) }
 }
 
 impl FormInput for Channel {
-    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Channel, [default_value(c.id.get(), "channel") for c in now], o) }
+    fn input(now: Vec<Self>, o: InputOptions) -> Component { entity_input(.Channel, [default_value(c.id.get(), .Channel) for c in now], o) }
     fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Channel.picked(data.get_values(custom_id), data.resolved) }
 }
 
 impl FormInput for Mentionable {
     fn input(now: Vec<Self>, o: InputOptions) -> Component {
-        entity_input(.Mentionable, [match m { .User(u) => default_value(u.id.get(), "user"), .Role(r) => default_value(r.id.get(), "role") } for m in now], o)
+        entity_input(.Mentionable, [match m { .User(u) => default_value(u.id.get(), .User), .Role(r) => default_value(r.id.get(), .Role) } for m in now], o)
     }
     fn sent(data: ModalData, custom_id: str) -> Vec<Self> { Mentionable.picked(data.get_values(custom_id), data.resolved) }
 }
@@ -205,7 +205,7 @@ priv fn add_input<T: FormInput>(mut m: Modal, now: Vec<T>, custom_id: str, look:
             "max_length" => o.max_length = .Some(number),
             "min" => o.min_values = number,
             "max" => o.max_values = number,
-            "channels" => o.channel_types = [channel_type_of(std.num.parse_u64(n) ?? 0) for n in value.split(",")],
+            "channels" => o.channel_types = [ChannelType.from_code(std.num.parse_u64(n) ?? 0) for n in value.split(",")],
             "file_types" => o.file_types = [t.clone() for t in value.split(" ") if !t.is_empty()],
             _ => (),
         }

@@ -1,0 +1,291 @@
+/// Brings discord.blood up to date with Discord.
+namespace api
+
+/// What is different for somebody who uses the library.
+@derive(Eq, Show)
+struct Changes {
+    breaking: Vec<str> = []
+    /// New values of enums.
+    values: Vec<str> = []
+    added: Vec<str> = []
+    /// Requests with a method written by a person, which the generator doesn't touch.
+    by_hand: Vec<str> = []
+}
+
+fn Changes.is_empty(c: Changes) -> bool { c.breaking.is_empty() && c.values.is_empty() && c.added.is_empty() && c.by_hand.is_empty() }
+
+fn compare(before: Api, after: Api) -> Changes fails { Problem } {
+    let out = Changes {}
+    out.compare_structs(before.model, after.model)
+    out.compare_enums(before.model, after.model)
+    out.compare_requests(before, after)?
+    out.compare_events(before.events, after.events)
+    out.compare_intents(before.model.intents, after.model.intents)
+    out.compare_by_hand(before, after)
+    out
+}
+
+/// The types that only one of both has.
+priv fn Changes.compare_names(mut out: Changes, old: Vec<str>, new: Vec<str>) {
+    for name in missing(old, new) { out.breaking.push("`$name` is gone.") }
+    for name in missing(new, old) { out.added.push("The type `$name`.") }
+}
+
+priv fn Changes.compare_structs(mut out: Changes, old: Model, new: Model) {
+    out.compare_names(old.structs.keys(), new.structs.keys())
+    for name in shared(old.structs.keys(), new.structs.keys()) {
+        if old.structs.get_view(name) is .Some(was) && new.structs.get_view(name) is .Some(now) { out.compare_fields(name, was.fields, now.fields) }
+    }
+}
+
+priv fn Changes.compare_fields(mut out: Changes, name: str, old: Vec<Field>, new: Vec<Field>) {
+    let had = old.map { field => field.name.clone() }
+    let has = new.map { field => field.name.clone() }
+    for field in missing(had, has) { out.breaking.push("`$name.$field` is gone.") }
+    for field in shared(had, has) {
+        let .Some(a) = old.find({ one => one.name == field }) else { continue }
+        let .Some(b) = new.find({ one => one.name == field }) else { continue }
+        let was = a.decl.split(" = ")[0].clone()
+        let now = b.decl.split(" = ")[0].clone()
+        if was != now {
+            out.breaking.push("`$name.$field` is `$now` instead of `$was`.")
+        } else if a.has_default() && !b.has_default() {
+            out.breaking.push("`$name.$field` is required now.")
+        } else if b.has_default() && !a.has_default() {
+            out.added.push("`$name.$field` can be left out now.")
+        }
+    }
+    let more = has.filter { field => !had.contains(field) }
+    if !more.is_empty() { out.added.push("`$name` has ${listed(quoted(more))}.") }
+}
+
+priv fn Changes.compare_enums(mut out: Changes, old: Model, new: Model) {
+    out.compare_names(old.enums.keys(), new.enums.keys())
+    for name in shared(old.enums.keys(), new.enums.keys()) {
+        if old.enums.get_view(name) is .Some(was) && new.enums.get_view(name) is .Some(now) { out.compare_values(was, now) }
+    }
+}
+
+priv fn Changes.compare_values(mut out: Changes, old: Choices, new: Choices) {
+    let name = new.name.clone()
+    let had = old.values.map { one => one.variant.clone() }
+    let has = new.values.map { one => one.variant.clone() }
+    for variant in shared(had, has) {
+        let .Some(was) = old.values.find({ one => one.variant == variant }) else { continue }
+        let .Some(now) = new.values.find({ one => one.variant == variant }) else { continue }
+        if was.value != now.value || old.is_text != new.is_text { out.breaking.push("`$name.$variant` changed from `${was.value}` to `${now.value}`.") }
+    }
+    for variant in missing(had, has) { out.breaking.push("`$name.$variant` is gone.") }
+    let more = missing(has, had)
+    if !more.is_empty() { out.values.push("`$name` has ${listed(quoted(more))}.") }
+}
+
+priv fn Changes.compare_requests(mut out: Changes, before: Api, after: Api) fails { Problem } {
+    let old = before.model.requests.map { r => r.operation.clone() }
+    let new = after.model.requests.map { r => r.operation.clone() }
+    for name in missing(old, new) { out.breaking.push("`Client.$name` is gone.") }
+    for name in missing(new, old) { out.added.push("The request `Client.$name`.") }
+    for name in shared(old, new) {
+        let .Some(was) = before.model.requests.find({ r => r.operation == name }) else { continue }
+        let .Some(now) = after.model.requests.find({ r => r.operation == name }) else { continue }
+        if out.compare_request(was, now) && was.write(before.given.rules)? != now.write(after.given.rules)? {
+            out.added.push("`Client.$name` can be asked for more.")
+        }
+    }
+}
+
+/// True if both take and return the same, so that only their code can differ.
+priv fn Changes.compare_request(mut out: Changes, old: Request, new: Request) -> bool {
+    let had = old.query.map { one => one.field.clone() }
+    let has = new.query.map { one => one.field.clone() }
+    for field in missing(had, has) { out.breaking.push("`${old.name}Query.$field` is gone.") }
+    let same_options = had.len() == has.len()
+    for field in shared(had, has) {
+        let .Some(a) = old.query.find({ one => one.field == field }) else { continue }
+        let .Some(b) = new.query.find({ one => one.field == field }) else { continue }
+        if a.option() == b.option() { continue }
+        same_options = false
+        out.breaking.push("`${old.name}Query.$field` is `${b.option()}` instead of `${a.option()}`.")
+    }
+    let more = missing(has, had)
+    if old.signature() != new.signature() {
+        out.breaking.push("`Client.${new.operation}` takes or returns something else.")
+        return false
+    }
+    // The options after the `?` can all be left out, so more of them don't break anything.
+    if !more.is_empty() { out.added.push("`Client.${new.operation}` can be asked for more.") }
+    more.is_empty() && same_options
+}
+
+/// What a method takes and returns, apart from its options after the `?`.
+priv fn Request.signature(r: Request) -> str {
+    let all = r.arguments.map { one => "${one.name}: ${one.ty}" }
+    if r.body.argument() is .Some(one) { all.push("${one.name}: ${one.ty}") }
+    let gives = if r.answer is .Some(ty) { "$ty" } else { "" }
+    "${std.text.join(all, ", ")} -> $gives ${r.maybe}"
+}
+
+priv fn Changes.compare_events(mut out: Changes, old: Vec<EventRow>, new: Vec<EventRow>) {
+    let had = old.map { one => one.variant.clone() }
+    let has = new.map { one => one.variant.clone() }
+    for name in missing(had, has) { out.breaking.push("`Event.$name` is gone.") }
+    for name in shared(had, has) {
+        let .Some(was) = old.find({ one => one.variant == name }) else { continue }
+        let .Some(now) = new.find({ one => one.variant == name }) else { continue }
+        if was.payload != now.payload { out.breaking.push("`Event.$name` holds `${now.payload}` instead of `${was.payload}`.") }
+    }
+    let more = missing(has, had)
+    if !more.is_empty() { out.values.push("`Event` has ${listed(quoted(more))}.") }
+}
+
+/// The enum covers names and bit numbers. The gateway also specifies privileges and events.
+priv fn Changes.compare_intents(mut out: Changes, old: Vec<IntentRow>, new: Vec<IntentRow>) {
+    for name in shared(old.map { one => one.name.clone() }, new.map { one => one.name.clone() }) {
+        let .Some(was) = old.find({ one => one.name == name }) else { continue }
+        let .Some(now) = new.find({ one => one.name == name }) else { continue }
+        if now.privileged && !was.privileged { out.breaking.push("`$name` now requires a privileged intent.") }
+        if was.privileged && !now.privileged { out.added.push("`$name` no longer requires a privileged intent.") }
+        for event in missing(was.events, now.events) { out.breaking.push("`$name` no longer includes `$event`.") }
+        for event in missing(now.events, was.events) { out.added.push("`$name` now includes `$event`.") }
+    }
+}
+
+priv fn Changes.compare_by_hand(mut out: Changes, before: Api, after: Api) {
+    let names = after.given.rules.requests.by_hand.split_whitespace()
+    names.sort()
+    names.dedup()
+    for name in names {
+        let .Some(was) = before.given.source.find_operation(name) else { continue }
+        let .Some(now) = after.given.source.find_operation(name) else { continue }
+        // The types that a method uses are compared on their own.
+        let generated = after.model.owner_of.contains("body: $name")
+        let more = missing(option_names(now), option_names(was))
+        if !more.is_empty() {
+            out.by_hand.push("`$name`: new options ${listed(quoted(more))}")
+        } else if shape(was, generated) != shape(now, generated) {
+            out.by_hand.push("`$name`: it takes or returns something else")
+        }
+    }
+}
+
+priv fn option_names(one: Operation) -> Vec<str> {
+    let out = sorted(one.parameters().map { given => text_of(given, "name") ?? "" })
+    out.dedup()
+    out
+}
+
+/// What a method has to know about a request, as text to compare.
+priv fn shape(one: Operation, generated: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("${one.path} ${std.text.join(option_names(one), " ")}\n")
+    if !generated && one.about.get_view("requestBody") is .Some(body) { push_schemas(mut out, body, true) }
+    out.push_str("\n")
+    if one.about.get_view("responses") is .Some(answers) {
+        for code in keys(answers) { if answers.get_view(code) is .Some(answer) { push_schemas(mut out, answer, false) } }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_schemas(mut out: std.bytes.Bytes, node: std.json.Value, plain: bool) {
+    let .Some(content) = node.get_view("content") else { return }
+    for media in keys(content) {
+        if content.get_view(media) is .Some(about) && about.get_view("schema") is .Some(schema) { push_canonical(mut out, schema, plain) }
+        out.push_str("\n")
+    }
+}
+
+/// The same text for the same JSON, whatever the order of its keys. `plain` leaves descriptions out.
+priv fn push_canonical(mut out: std.bytes.Bytes, node: std.json.Value, plain: bool) {
+    if node.is_array() {
+        out.push_str("[")
+        for one in items(node) {
+            push_canonical(mut out, one, plain)
+            out.push_str(", ")
+        }
+        out.push_str("]")
+        return
+    }
+    if !node.is_object() {
+        out.push_str(node.encode())
+        return
+    }
+    out.push_str("{")
+    let names = sorted(keys(node))
+    for i in 0..names.len() {
+        let .Some(one) = node.get_view(names[i]) else { continue }
+        if plain && names[i] == "description" && one.is_str() { continue }
+        std.json.push_str(mut out, names[i])
+        out.push_str(": ")
+        push_canonical(mut out, one, plain)
+        if i + 1 < names.len() { out.push_str(", ") }
+    }
+    out.push_str("}")
+}
+
+priv fn bullets(lines: Vec<str>) -> str { std.text.join(lines.map { line => "- $line\n" }, "") }
+
+/// For people who use the library, the worst first.
+fn changelog(changes: Changes) -> str { "Discord's API has changed. This version was made by `tools/api`.\n\n${changes.sections()}" }
+
+priv fn Changes.sections(changes: Changes) -> str {
+    let parts: Vec<str> = []
+    if !changes.breaking.is_empty() { parts.push("### Breaks code that uses it\n\n${bullets(changes.breaking)}") }
+    if !changes.values.is_empty() {
+        parts.push("### New values\n\nA `match` that lists every value, without a `_`, needs these too.\n\n${bullets(changes.values)}")
+    }
+    if !changes.added.is_empty() { parts.push("### New\n\n${bullets(changes.added)}") }
+    if parts.is_empty() { parts.push("Only requests that are written by hand are affected.\n") }
+    std.text.join(parts, "\n")
+}
+
+/// For the person who merges this.
+fn report(changes: Changes, version: str, old: Pins, new: Pins) -> str {
+    let out = ""
+    if !changes.breaking.is_empty() {
+        out.push("> [!WARNING]\n> This breaks code that uses what is gone or different. Consider a larger version than a patch.\n\n")
+    } else if !changes.values.is_empty() {
+        out.push("> [!NOTE]\n> There are new enum values. They break a bot whose `match` lists every value without a `_`.\n\n")
+    }
+    out.push("Discord changed its API. This is **$version**.\n\n${changes.sections()}")
+    if !changes.by_hand.is_empty() {
+        out.push("\n### For you to do\n\nThese requests have methods written by hand, which the generator doesn't change.\n\n")
+        for line in changes.by_hand { out.push("- [ ] $line\n") }
+    }
+    let sources: Vec<str> = []
+    if old.spec != new.spec { sources.push("[spec](https://github.com/$SPEC/compare/${old.spec}...${new.spec})") }
+    if old.docs != new.docs { sources.push("[docs](https://github.com/$DOCS/compare/${old.docs}...${new.docs})") }
+    out.push("\nWhat Discord changed: ${listed(sources)}.\n\nAfter merging, tag the release as usual: `v$version`.\n")
+    out
+}
+
+/// Regenerates, raises the version and writes the changelog if something changed for the library.
+///
+/// The report is the text of a pull request. It goes to `report_to`, or is printed. In GitHub Actions the new
+/// version is the output `version`, which is empty if nothing changed.
+fn update(root: str, report_to: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+    let old = pins(root)?
+    let new = Pins { spec: newest(SPEC)?, docs: newest(DOCS)? }
+    let made = if old == new { "" } else { follow(root, old, new, report_to)? }
+    if made.is_empty() { std.sys.Stdio.write_out("Nothing has changed for this library.\n")? }
+    if std.sys.Env.var_non_empty("GITHUB_OUTPUT") is .Some(path) {
+        let fd = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "version=$made\n")?
+    }
+}
+
+/// Goes from the old commits to the new ones, and returns the new version. It's empty if nothing changed.
+priv fn follow(root: str, old: Pins, new: Pins, report_to: Option<str>) -> str needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+    let after = Api.at(root, new)?
+    let changes = compare(Api.at(root, old)?, after)?
+    if changes.is_empty() { return "" }
+    let next_version = version_after(version(root)?)
+    // Before the first change, so that a question leaves everything as it was.
+    let files = after.files()?
+    write(root, PINS, new.text())?
+    for file in files { write(root, file.path, file.text)? }
+    bump(root, next_version, changelog(changes))?
+    let text = report(changes, next_version, old, new)
+    if report_to is .Some(path) { std.sys.write_text(path, text)? } else { std.sys.Stdio.write_out("$text\n")? }
+    next_version
+}

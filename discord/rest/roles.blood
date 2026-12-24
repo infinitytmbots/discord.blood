@@ -1,9 +1,6 @@
 /// Roles, and members of a server.
 namespace discord.rest
 
-@derive(std.Json)
-priv struct WireRoleCounts { @std.Json(raw: true) raw: str = "{}" }
-
 /// Lets a user join a server with an access token.
 @derive(std.Json)
 priv struct WireJoin {

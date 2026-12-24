@@ -1,0 +1,54 @@
+/// What the generator promises about the types it writes.
+namespace discord.model_tests
+
+test "a value from the future doesn't cost the message" {
+    let m: discord.Message = std.json.decode(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"type":9999,"flags":4611686018427387904,"attachments":[]}"#)?
+    assert m.kind == .Other(9999) && m.kind.code() == 9999
+    assert m.flags.bits == 4_611_686_018_427_387_904 && !m.flags.contains(.Ephemeral)
+    let g: discord.Guild = std.json.decode(r#"{"id":"1","verification_level":77,"features":["SOMETHING_NEW"]}"#)?
+    assert g.verification_level == .Other(77) && std.json.encode(g.verification_level) == "77"
+    let member: discord.TeamMember = std.json.decode(r#"{"user":{"id":"3"},"role":"captain"}"#)?
+    assert member.role == .Other("captain")
+}
+
+test "an application can have team members with wildcard permissions" {
+    let app: discord.Application = std.json.decode(r#"{"id":"1","team":{"id":"2","members":[{"user":{"id":"3"},"role":"admin","membership_state":2,"permissions":["*"]}]}}"#)?
+    assert app.team is .Some(t) && t.members[0].permissions == ["*"]
+}
+
+test "a partial thing is enough, and an unknown key is skipped" {
+    let u: discord.User = std.json.decode(r#"{"id":"3","brand_new":{"a":[1]}}"#)?
+    assert u.id.get() == 3 && u.flags == discord.UserFlags {}
+    let c: discord.Channel = std.json.decode(r#"{"id":"2","type":16,"name":null,"flags":131072}"#)?
+    assert c.kind is .GuildMedia && c.is_obfuscated()
+}
+
+test "a null that Discord's description doesn't mention doesn't cost the event" {
+    let json = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada","bot":null},"content":"\"hit\":null, \\ é","hit":null,"stickers":null,"nonce":null,"attachments":[{"id":"7","filename":"a.png","clip_participants":null}],"embeds":[]}"#
+    let read = discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str(json))
+    assert read is .MessageCreate(m) && m.author.username == "ada" && m.content == "\"hit\":null, \\ é"
+    if read is .MessageCreate(m) { assert !m.hit && m.stickers.is_empty() && m.attachments.len() == 1 && m.attachments[0].filename == "a.png" }
+    // Nothing can stand in for an id.
+    assert discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str(r#"{"id":null,"channel_id":"2","author":{"id":"3"}}"#)) is .Malformed { .. }
+}
+
+test "a set of flags" {
+    let set = discord.MessageFlags.of([.Ephemeral, .SuppressEmbeds])
+    assert set.bits == 68 && set.contains(.Ephemeral) && !set.contains(.Loading)
+    assert set.without(.Ephemeral).with(.Loading) == discord.MessageFlags.of([.SuppressEmbeds, .Loading])
+    // Discord writes the newer flags of an app as text.
+    let app: discord.Application = std.json.decode(r#"{"id":"1","flags":16384,"flags_new":"1152921504606863360"}"#)?
+    assert app.flags.contains(.GatewayGuildMembers) && app.flags_new.contains(.GatewayGuildMembers)
+    assert (try std.json.decode<discord.MessageFlags>(r#""many""#)).is_err()
+}
+
+test "secrets of generated types aren't printed" {
+    let t: discord.ProvisionalToken = std.json.decode(r#"{"token_type":"Bearer","access_token":"very-secret","expires_in":5,"scope":"","id_token":"also-secret"}"#)?
+    assert t.access_token.expose() == "very-secret" && !std.text.show(t).contains("secret")
+}
+
+test "a forwarded message, and the message that a reply is about" {
+    let m: discord.Message = std.json.decode(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"message_reference":{"type":1,"message_id":"9"},"referenced_message":{"id":"9","channel_id":"2","author":{"id":"4"},"content":"old"}}"#)?
+    assert m.message_reference is .Some(r) && r.kind == .Some(.Forward)
+    assert m.referenced_message is .Some(old) && old.content == "old" && old.author.id.get() == 4
+}

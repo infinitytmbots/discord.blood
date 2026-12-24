@@ -108,8 +108,8 @@ priv fn is_known(w: Command, has: Vec<Command>) -> bool {
 /// defaults and has its own order. What `asked` leaves open is left out.
 priv fn outline(c: Command, asked: Command) -> str {
     let out = "${c.name}|${c.description}|${c.nsfw}|${if c.default_member_permissions is .Some(p) { "$p" } else { "" }}"
-    if asked.contexts.is_some() { out.push("|${numbers(c.contexts.clone() ?? [])}") }
-    if asked.integration_types.is_some() { out.push("|${numbers(c.integration_types.clone() ?? [])}") }
+    if asked.contexts.is_some() { out.push("|${numbers([x.code() for x in c.contexts.clone() ?? []])}") }
+    if asked.integration_types.is_some() { out.push("|${numbers([x.code() for x in c.integration_types.clone() ?? []])}") }
     out.push("|${texts(c.name_localizations)}|${texts(c.description_localizations)}")
     for o in c.options { outline_option(o, mut out) }
     out
@@ -117,7 +117,7 @@ priv fn outline(c: Command, asked: Command) -> str {
 
 priv fn outline_option(o: CommandOption, mut out: str) {
     out.push("(${o.kind}|${o.name}|${o.description}|${o.required}|${o.autocomplete}|${texts(o.name_localizations)}|${texts(o.description_localizations)}")
-    out.push("|${bound(o.min_value)}|${bound(o.max_value)}|${o.min_length ?? 0}|${o.max_length ?? 0}|${numbers([channel_type_code(t) for t in o.channel_types])}|${std.text.join(o.file_types, ",")}")
+    out.push("|${bound(o.min_value)}|${bound(o.max_value)}|${o.min_length ?? 0}|${o.max_length ?? 0}|${numbers([t.code() for t in o.channel_types])}|${std.text.join(o.file_types, ",")}")
     for x in o.choices { out.push("[${x.name}|${value_text(x.value)}|${texts(x.name_localizations)}]") }
     for inner in o.options { outline_option(inner, mut out) }
     out.push(")")

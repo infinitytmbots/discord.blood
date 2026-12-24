@@ -1,0 +1,107 @@
+/// The banner, in the style of https://blood-lang.org: red ink with rough edges, and plain text on top.
+namespace demo
+
+const INK: u32 = 0xdc1f3a
+const NIGHT: u32 = 0x0a0a0a
+
+/// Moves each pixel a little, along with its neighbours, as if the red had been brushed on.
+fn Picture.brushed(p: Picture, reach: f32, grain: f32) -> Picture {
+    let paper = noise.Noise { seed: 7 }
+    let spec = noise.Fractal { octaves: 3 }
+    let (right, bottom) = ((p.w - 1).to_f32(), (p.h - 1).to_f32())
+    let px: Vec<u32> = Vec.with_capacity<u32>(p.px.len())
+    for y in 0..p.h {
+        for x in 0..p.w {
+            let (fx, fy) = (x.to_f32(), y.to_f32())
+            let dx = paper.fractal2(fx * grain, fy * grain, spec).value * reach
+            let dy = paper.fractal2(fx * grain + 57.0, fy * grain + 131.0, spec).value * reach
+            px.push(p.between(std.num.clamp(fx + dx, 0.0, right), std.num.clamp(fy + dy, 0.0, bottom)))
+        }
+    }
+    Picture { w: p.w, h: p.h, px }
+}
+
+/// The colour at a place that can be between pixels.
+fn Picture.between(p: Picture, x: f32, y: f32) -> u32 {
+    let (left, top) = (x.to_u64(), y.to_u64())
+    let (right, bottom) = (std.num.min(left + 1, p.w - 1), std.num.min(top + 1, p.h - 1))
+    let (u, v) = (x - left.to_f32(), y - top.to_f32())
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let at = [p.px[top * p.w + left], p.px[top * p.w + right], p.px[bottom * p.w + left], p.px[bottom * p.w + right]]
+        let upper = channel(at[0], shift) * (1.0 - u) + channel(at[1], shift) * u
+        let lower = channel(at[2], shift) * (1.0 - u) + channel(at[3], shift) * u
+        out |= (upper * (1.0 - v) + lower * v + 0.5).to_u32() << shift
+    }
+    out
+}
+
+fn channel(c: u32, shift: u32) -> f32 { ((c >> shift) & 255).to_f32() }
+
+/// A drop, as on the website: `M16 2c5 7 9 11.5 9 17a9 9 0 0 1-18 0c0-5.5 4-10 9-17z`, `h` high.
+fn drop(mut c: Canvas, x: f32, y: f32, h: f32) {
+    let one = h / 26.0
+    c.quad(x, y + 8.0 * one, 18.0 * one, 18.0 * one, Look { fill: INK, radius: 9.0 * one })
+    // The tip, in thin slices along the two curves.
+    let steps: u64 = 160
+    for i in 0..steps {
+        let t = (i.to_f32() + 0.5) / steps.to_f32()
+        let r = 1.0 - t
+        let wide = 3.0 * r * r * t * 5.0 + 3.0 * r * t * t * 9.0 + t * t * t * 9.0
+        let down = 3.0 * r * r * t * 7.0 + 3.0 * r * t * t * 11.5 + t * t * t * 17.0
+        c.quad(x + (9.0 - wide) * one, y + down * one, 2.0 * wide * one, 0.4 * one, Look { fill: INK })
+    }
+}
+
+/// A line in which every second part is marked.
+fn sentence(mut c: Canvas, x: f32, y: f32, parts: Vec<str>, size: f32, is_ink: bool) needs { ui.WindowHost } {
+    let plain = Ink { rgb: 0xf0f0f0, size, face: MONO }
+    let marked = Ink { rgb: NIGHT, size: size * 0.94, face: MONO_BOLD }
+    let pad = size * 0.28
+    let at = x
+    for i in 0..parts.len() {
+        let ink = if i % 2 == 0 { plain } else { marked }
+        let w = c.width(parts[i], ink)
+        if i % 2 == 1 {
+            if is_ink { c.quad(at, y - size * 0.68, w + 2.0 * pad, size * 1.32, Look { fill: INK, radius: 3.0 }) } else { let _ = c.write(at + pad, y, parts[i], ink) }
+            at += w + 2.0 * pad
+        } else {
+            if !is_ink { let _ = c.write(at, y, parts[i], ink) }
+            at += w
+        }
+    }
+}
+
+@derive(Copy)
+struct Layout { w: f32, h: f32, left: f32, logo_y: f32, logo: f32, text_y: f32, text: f32, small: Option<f32> }
+
+/// The picture for links and for the settings of the repository.
+fn card() -> Layout { Layout { w: 1280.0, h: 640.0, left: 88.0, logo_y: 100.0, logo: 112.0, text_y: 332.0, text: 68.0, small: .Some(556.0) } }
+
+/// The same for the top of the README, where there is less room.
+fn strip() -> Layout { Layout { w: 1280.0, h: 400.0, left: 72.0, logo_y: 52.0, logo: 92.0, text_y: 224.0, text: 64.0, small: .None } }
+
+fn lines(mut c: Canvas, l: Layout, is_ink: bool) needs { ui.WindowHost } {
+    sentence(mut c, l.left, l.text_y, ["the ", "AGENT-FIRST", " library"], l.text, is_ink)
+    sentence(mut c, l.left, l.text_y + l.text * 1.6, ["for modern ", "DISCORD BOTS", "."], l.text, is_ink)
+}
+
+fn banner(l: Layout, assets: str) -> Vec<u8> needs { ui.WindowHost } fails { NoCanvas, image.Error } {
+    let c = Canvas.open(l.w, l.h)?
+    defer c.close()
+    c.font(MONO, "$assets/fonts/openmono-kinky-400.woff2")?
+    c.font(MONO_BOLD, "$assets/fonts/openmono-brand-700.woff2")?
+    c.font(LOGO, "$assets/fonts/anton.woff2")?
+    c.quad(0.0, 0.0, l.w, l.h, Look { fill: 0x090909 })
+    drop(mut c, l.left, l.logo_y, l.logo)
+    let _ = c.write(l.left + l.logo * 0.9, l.logo_y + l.logo * 0.52, "DISCORD.BLOOD", Ink { rgb: INK, size: l.logo * 1.16, face: LOGO })
+    lines(mut c, l, true)
+    let ink = c.finish()?.brushed(5.5, 0.03)
+    c.lay(ink)
+    lines(mut c, l, false)
+    if l.small is .Some(y) {
+        let x = c.write(l.left, y, "written in Blood. ", Ink { rgb: 0x8a8a8a, size: 26.0, face: MONO })
+        let _ = c.write(x, y, "discord.bloodpkgs.org", Ink { rgb: 0xff4258, size: 26.0, face: MONO })
+    }
+    c.finish()?.png()?
+}

@@ -127,6 +127,8 @@ pub linear struct Shard {
     /// False after compression has failed once.
     priv compress: bool,
     priv script: Option<Script>,
+    /// Its number at a fake.
+    priv desk: u64,
 }
 
 /// Prepares a shard. It connects with the first call to [[Shard.next_event]].
@@ -134,7 +136,7 @@ pub fn Shard.new(token: std.Redacted<str>, config: Config) -> Shard fails { disc
     new_shard(token, config, .None)?
 }
 
-priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<Script>) -> Shard fails { discord.Error } {
+priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<Script>, desk: u64 = 0) -> Shard fails { discord.Error } {
     let checked: Result<discord.UserId, discord.Error> = try {
         if config.shards == 0 || config.shard >= config.shards { fail discord.Error.Config("shard ${config.shard} of ${config.shards} doesn't exist: they count from 0") }
         if !is_gateway_url(config.url) { fail discord.Error.Config("the gateway's address isn't one of Discord's") }
@@ -144,7 +146,7 @@ priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<
         .Ok(id) => Shard {
             config: config.clone(), token: std.Redacted.new(token.expose().to_owned()), prefix: "discord:$id", link: Link { wire: .Closed, unpacker: unpacker() },
             session: Session { shard: config.shard, shards: config.shards, raw: config.raw, ignore_events: config.ignore_events.clone() },
-            connect_at: 0, failures: 0, store_failing_since: .None, reset_at: 0, started: false, last_frame: 0, compress: config.compress, script,
+            connect_at: 0, failures: 0, store_failing_since: .None, reset_at: 0, started: false, last_frame: 0, compress: config.compress, script, desk,
         },
         .Err(e) => {
             drop_script(move script)
@@ -199,7 +201,7 @@ pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> nee
             .Frame(text) => {
                 s.last_frame = text.len()
                 let first = s.session.interval == 0
-                let step = session_receive(mut s.session, text, std.sys.Clock.now(), random_u64())
+                let step = session_receive(mut s.session, text, std.sys.Clock.now(), discord.internal.random_u64())
                 if s.follow(move step) is .Some(event) { return .Some(event) }
                 if first && s.session.interval > 0 && s.session.saved is .Some(saved) {
                     if !s.link.write(resume(saved, s.token)) { return .Some(s.lost("the connection broke", false)) }
@@ -350,7 +352,7 @@ priv fn Shard.lost(mut s: Shard, reason: str, pause: bool) -> discord.Event need
     if held { s.failures = 0 }
     let base: u64 = if s.failures == 0 && !pause { 0 } else { std.num.min(SECOND << std.num.min(s.failures, 6), 60 * SECOND) }
     // Discord asks for a random pause, so that not all bots come back at once.
-    s.connect_at = now + base + (if base == 0 { 0 } else { random_u64() % (base + SECOND) })
+    s.connect_at = now + base + (if base == 0 { 0 } else { discord.internal.random_u64() % (base + SECOND) })
     s.failures += 1
     .Disconnected { shard: s.config.shard, reason: reason.clone() }
 }
@@ -360,7 +362,7 @@ priv struct Unreached { text: str }
 priv fn Shard.connect(mut s: Shard) needs { Io } fails { Unreached } {
     session_opened(mut s.session)
     let place = match s.session.saved { .Some(saved) if !saved.url.is_empty() => saved.url.clone(), _ => s.config.url.clone() }
-    let opened: Result<Wire, Unreached> = if s.script is .Some(script) { try dial_fake(script, s.config.shard) } else { try dial(place, s.compress) }
+    let opened: Result<Wire, Unreached> = if s.script is .Some(script) { try dial_fake(script, s.desk) } else { try dial(place, s.compress) }
     s.link.unpacker = unpacker()
     match move opened {
         .Ok(w) => close_wire(std.mem.replace(mut s.link.wire, move w), RESUMABLE),
@@ -500,10 +502,4 @@ priv fn Shard.load_session(mut s: Shard) needs { discord.store.Store } {
     if (try std.json.decode<Saved>(json)) is .Ok(saved) {
         s.session.saved = .Some(Saved { url: if is_gateway_url(saved.url) { saved.url.clone() } else { "" }, ..saved.clone() })
     }
-}
-
-/// The clock is good enough if the system has no randomness: nothing secret depends on this.
-priv fn random_u64() -> u64 needs { std.sys.Random, std.sys.Clock } {
-    let bytes = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => return std.sys.Clock.now() }
-    if bytes.len() < 8 { std.sys.Clock.now() } else { std.bytes.load_u64_le(bytes, 0) }
 }

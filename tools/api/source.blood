@@ -1,0 +1,156 @@
+/// Where the generator gets Discord's API from: two public repositories, pinned by commit.
+namespace api
+
+const SPEC: str = "discord/discord-api-spec"
+const DOCS: str = "discord/discord-api-docs"
+const PINS: str = "tools/api/pins.json"
+const CACHE: str = ".blood/discord-api"
+
+/// The pages with tables that the OpenAPI file has no counterpart for.
+fn page_paths() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [
+        ("gateway", "developers/events/gateway.mdx"),
+        ("events", "developers/events/gateway-events.mdx"),
+        ("permissions", "developers/topics/permissions.mdx"),
+        ("components", "developers/components/reference.mdx"),
+    ]
+    for name in ["application", "channel", "guild", "invite", "lobby", "message", "sku", "user", "voice"] {
+        out.push((name.clone(), "developers/resources/$name.mdx"))
+    }
+    out
+}
+
+/// The commits of both repositories.
+@derive(Eq, Show, std.Json)
+struct Pins { spec: str, docs: str }
+
+/// A request in Discord's description.
+struct Operation {
+    id: str
+    /// Such as `get`.
+    method: str
+    path: str
+    about: std.json.Value
+    /// The parameters that all requests to this path have.
+    common: std.json.Value
+}
+
+/// Discord's API at one point in time.
+struct Source {
+    schemas: Map<str, std.json.Value>
+    operations: Vec<Operation> = []
+    pages: Map<str, str> = Map.new()
+}
+
+/// Reads the OpenAPI file.
+fn Source.of(spec: std.json.Value) -> Source fails { Problem } {
+    let source = Source { schemas: Map.new() }
+    let .Some(components) = spec.get_view("components") else { fail Problem { text: "Discord's spec has no components" } }
+    let .Some(schemas) = components.get_view("schemas") else { fail Problem { text: "Discord's spec has no schemas" } }
+    let .Some(paths) = spec.get_view("paths") else { fail Problem { text: "Discord's spec has no paths" } }
+    for name in keys(schemas) { if schemas.get_view(name) is .Some(schema) { source.schemas.insert(name.clone(), schema.to_owned()) } }
+    for path in keys(paths) {
+        let .Some(item) = paths.get_view(path) else { continue }
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let .Some(about) = item.get_view(method) else { continue }
+            let .Some(id) = text_of(about, "operationId") else { fail Problem { text: "$method $path has no operationId" } }
+            let common = if item.get_view("parameters") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
+            source.operations.push(Operation { id, method: method.clone(), path: path.clone(), about: about.to_owned(), common })
+        }
+    }
+    source
+}
+
+fn Source.find_operation(source: Source, id: str) -> Option<view Operation> {
+    let .Some(i) = source.operations.find_index({ one => one.id == id }) else { return .None }
+    source.operations.get_view(i)
+}
+
+fn Source.operation(source: Source, id: str) -> view Operation fails { Problem } {
+    let .Some(found) = source.find_operation(id) else { fail Problem { text: "Discord's spec has no operation $id any more" } }
+    found
+}
+
+/// The schema of what a request takes.
+fn Operation.body(one: Operation) -> Option<view std.json.Value> {
+    let .Some(body) = one.about.get_view("requestBody") else { return .None }
+    content_of(body)
+}
+
+/// The parameters of the path, and then its own.
+fn Operation.parameters(one: Operation) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for given in items(one.common) { out.push(given.to_owned()) }
+    if one.about.get_view("parameters") is .Some(own) { for given in items(own) { out.push(given.to_owned()) } }
+    out
+}
+
+fn Source.schema(source: Source, name: str) -> view std.json.Value fails { Problem } {
+    let .Some(found) = source.schemas.get_view(name) else { fail Problem { text: "Discord's spec has no $name any more" } }
+    found
+}
+
+fn Source.page(source: Source, name: str) -> view str fails { Problem } {
+    let .Some(found) = source.pages.get_view(name) else { fail Problem { text: "there is no page called $name" } }
+    found
+}
+
+/// Reads a file of the repository, by its path from the root.
+fn read(root: str, path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.read_text(std.path.join(root, path))? } catch {
+        std.Malformed { .. } => fail Trouble { text: "$path isn't UTF-8" },
+        e => fail Trouble { text: "$e" },
+    }
+}
+
+/// Writes a file of the repository, and makes its folder if there is none.
+fn write(root: str, path: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+    let full = std.path.join(root, path)
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(full) ?? root)?
+        std.sys.write_text(full, text)?
+    } catch { e => fail Trouble { text: "$e" } }
+}
+
+fn pins(root: str) -> Pins needs { std.sys.Fs } fails { Trouble } {
+    std.json.decode(read(root, PINS)?) catch { _ => fail Trouble { text: "$PINS needs the commits `spec` and `docs`" } }
+}
+
+fn Pins.text(pins: Pins) -> str { "${std.json.encode_pretty(pins)}\n" }
+
+/// The commit that `main` is at.
+fn newest(repository: str) -> str needs { std.sys.Process } fails { Problem, Trouble } {
+    let git = std.sys.command("git")
+    git.args = ["ls-remote", "https://github.com/$repository.git", "refs/heads/main"]
+    let out = std.sys.Process.run(git) catch {
+        std.sys.Nonzero { output } => fail Trouble { text: "git ls-remote: ${output.stderr.trim()}" },
+        std.sys.IoError { path, kind } => fail Trouble { text: "$path: ${kind.message()}" },
+    }
+    let words = out.stdout.split_whitespace()
+    if words.is_empty() { fail Problem { text: "$repository has no main branch" } }
+    words[0].clone()
+}
+
+/// A repository of Discord at a commit.
+struct Checkout { repository: str, commit: str }
+
+/// A file as it was at the commit. A commit never changes, so it is downloaded once.
+priv fn Checkout.fetch(at: Checkout, root: str, path: str) -> str needs { std.sys.Fs, http.Client } fails { Trouble } {
+    let saved = "$CACHE/${at.commit}/$path"
+    if !(std.sys.Fs.exists(std.path.join(root, saved)) ?? false) {
+        let answer = download("https://raw.githubusercontent.com/${at.repository}/${at.commit}/$path") catch { e => fail Trouble { text: e.describe() } }
+        write(root, saved, answer)?
+    }
+    read(root, saved)?
+}
+
+priv fn download(url: str) -> str needs { http.Client } fails { http.ClientError } { http.Client.get(url)?.filter_status_ok()?.text()? }
+
+/// Discord's API as it was at these commits.
+fn Source.at(root: str, at: Pins) -> Source needs { std.sys.Fs, http.Client } fails { Problem, Trouble } {
+    let spec = std.json.Value.parse(Checkout { repository: SPEC, commit: at.spec.clone() }.fetch(root, "specs/openapi.json")?) catch { _ => fail Trouble { text: "openapi.json isn't JSON" } }
+    let source = Source.of(spec)?
+    let docs = Checkout { repository: DOCS, commit: at.docs.clone() }
+    for page in page_paths() { source.pages.insert(page.0.clone(), docs.fetch(root, page.1)?) }
+    source
+}

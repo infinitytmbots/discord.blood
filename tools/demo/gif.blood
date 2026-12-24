@@ -1,0 +1,137 @@
+/// Moving GIFs. Blood's `image` package writes one picture at a time, so this puts its pictures in a row.
+namespace demo
+
+/// A picture as `0xRRGGBB` for each pixel.
+struct Picture { w: u64, h: u64, px: Vec<u32> }
+
+fn Picture.rgba(p: Picture) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(p.px.len() * 4)
+    for x in p.px { out.push_bytes([(x >> 16).to_u8(), ((x >> 8) & 255).to_u8(), (x & 255).to_u8(), 255]) }
+    out
+}
+
+fn Picture.png(p: Picture) -> Vec<u8> fails { image.Error } { image.png_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: p.rgba() })? }
+
+/// The colours of the whole film. A GIF picture can have 256, and one of them stands for "as before".
+struct Palette { colors: Vec<u32> = [], nearest: Map<u32, u32> = Map.new() }
+
+const MOST: u64 = 255
+
+fn apart(a: u32, b: u32) -> u64 {
+    let sum: u64 = 0
+    for shift in [0u32, 8, 16] {
+        let (x, y) = ((a >> shift) & 255, (b >> shift) & 255)
+        let d = (if x > y { x - y } else { y - x }).to_u64()
+        sum += d * d
+    }
+    sum
+}
+
+/// Picks the colours that are seen most, without those that nobody can tell from one that is there already.
+fn Palette.of(counts: Map<u32, u64>) -> Palette {
+    let seen: Vec<(u64, u32)> = []
+    counts.for_each { color, n => seen.push((n, color)) }
+    seen.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let p = Palette {}
+    for one in seen {
+        if p.colors.len() == MOST { break }
+        if p.colors.any({ c => apart(c, one.1) < 30 }) { continue }
+        p.colors.push(one.1)
+    }
+    p
+}
+
+fn Palette.pick(mut p: Palette, color: u32) -> u32 {
+    if p.nearest.lookup(color) is .Some(known) { return known }
+    let best = p.colors[0]
+    for c in p.colors { if apart(c, color) < apart(best, color) { best = c } }
+    p.nearest.insert(color, best)
+    best
+}
+
+struct Movie {
+    w: u64,
+    h: u64,
+    /// What the viewer sees at the end so far.
+    shown: Vec<u32> = [],
+    out: Vec<u8> = [],
+    /// Where the time of the last picture is, in hundredths of a second.
+    time_at: u64 = 0,
+    time: u64 = 0,
+}
+
+fn push_u16(mut out: Vec<u8>, n: u64) {
+    out.push((n & 255).to_u8())
+    out.push((n >> 8).to_u8())
+}
+
+/// A film that starts again forever.
+fn Movie.new(w: u64, h: u64) -> Movie {
+    let m = Movie { w, h }
+    m.out.push_bytes(b"GIF89a")
+    push_u16(mut m.out, w)
+    push_u16(mut m.out, h)
+    m.out.push_bytes([0, 0, 0, 0x21, 0xff, 11])
+    m.out.push_bytes(b"NETSCAPE2.0")
+    m.out.push_bytes([3, 1, 0, 0, 0])
+    m
+}
+
+/// Shows `next` for `time` hundredths of a second. Only the part that has changed is written.
+fn Movie.show(mut m: Movie, next: Vec<u32>, time: u64) fails { image.Error } {
+    let first = m.shown.is_empty()
+    let (left, top, right, bottom) = (m.w, m.h, 0u64, 0u64)
+    for y in 0..m.h {
+        for x in 0..m.w {
+            let i = y * m.w + x
+            if !first && next[i] == m.shown[i] { continue }
+            left = std.num.min(left, x)
+            right = std.num.max(right, x + 1)
+            top = std.num.min(top, y)
+            bottom = y + 1
+        }
+    }
+    if right == 0 {
+        // Nothing has changed: the last picture stays longer.
+        m.time += time
+        m.out[m.time_at] = (m.time & 255).to_u8()
+        m.out[m.time_at + 1] = (m.time >> 8).to_u8()
+        return
+    }
+    let (w, h) = (right - left, bottom - top)
+    let px: Vec<u8> = Vec.with_capacity<u8>(w * h * 4)
+    for y in top..bottom {
+        for x in left..right {
+            let i = y * m.w + x
+            let c = next[i]
+            if !first && c == m.shown[i] { px.push_bytes([0, 0, 0, 0]) } else { px.push_bytes([(c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255]) }
+        }
+    }
+    let one = image.gif_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px })?
+    // After 13 bytes comes the table of colours, then which of them is see-through, and then the picture.
+    let size = one[10] & 7
+    let table = 13 + (3u64 << (size.to_u64() + 1))
+    let at = table
+    let clear: Option<u8> = .None
+    if one[at] == 0x21 {
+        clear = .Some(one[at + 6])
+        at += 8
+    }
+    m.out.push_bytes([0x21, 0xf9, 4, if clear.is_some() { 5 } else { 4 }])
+    m.time_at = m.out.len()
+    m.time = time
+    push_u16(mut m.out, time)
+    m.out.push(clear ?? 0)
+    m.out.push(0)
+    m.out.push(0x2c)
+    for n in [left, top, w, h] { push_u16(mut m.out, n) }
+    m.out.push(0x80 | size)
+    m.out.push_bytes(one[13..table])
+    m.out.push_bytes(one[at + 10..one.len() - 1])
+    m.shown = next.clone()
+}
+
+fn Movie.finish(move m: Movie) -> Vec<u8> {
+    m.out.push(0x3b)
+    m.out
+}

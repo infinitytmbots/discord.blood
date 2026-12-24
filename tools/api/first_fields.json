@@ -1,0 +1,1647 @@
+{
+ "ActivitiesAttachment": [
+  "attachment"
+ ],
+ "Activity": [
+  "name",
+  "type",
+  "url",
+  "details",
+  "state",
+  "emoji",
+  "application_id",
+  "created_at",
+  "timestamps",
+  "party",
+  "assets",
+  "secrets",
+  "instance",
+  "flags",
+  "buttons",
+  "status_display_type",
+  "details_url",
+  "state_url"
+ ],
+ "ActivityAssets": [
+  "large_image",
+  "large_text",
+  "large_url",
+  "small_image",
+  "small_text",
+  "small_url",
+  "invite_cover_image"
+ ],
+ "ActivityInstance": [
+  "application_id",
+  "instance_id",
+  "launch_id",
+  "location",
+  "users"
+ ],
+ "ActivityLocation": [
+  "id",
+  "kind",
+  "channel_id",
+  "guild_id"
+ ],
+ "ActivityParty": [
+  "id",
+  "size"
+ ],
+ "ActivitySecrets": [
+  "join",
+  "spectate",
+  "match"
+ ],
+ "ActivityTimestamps": [
+  "start",
+  "end"
+ ],
+ "AddLobbyMember": [
+  "metadata",
+  "flags",
+  "additional_name"
+ ],
+ "AllowedMentions": [
+  "parse",
+  "users",
+  "roles",
+  "replied_user"
+ ],
+ "Application": [
+  "id",
+  "name",
+  "icon",
+  "description",
+  "bot_public",
+  "bot",
+  "owner",
+  "team",
+  "verify_key",
+  "flags",
+  "approximate_guild_count",
+  "approximate_user_install_count",
+  "interactions_endpoint_url",
+  "tags",
+  "guild_id",
+  "primary_sku_id",
+  "slug",
+  "cover_image",
+  "terms_of_service_url",
+  "privacy_policy_url",
+  "rpc_origins",
+  "bot_require_code_grant",
+  "redirect_uris",
+  "approximate_user_authorization_count",
+  "role_connections_verification_url",
+  "event_webhooks_url",
+  "event_webhooks_status",
+  "event_webhooks_types",
+  "install_params",
+  "integration_types_config",
+  "custom_install_url"
+ ],
+ "ApplicationEdit": [
+  "description",
+  "icon",
+  "interactions_endpoint_url",
+  "tags",
+  "cover_image",
+  "custom_install_url",
+  "role_connections_verification_url",
+  "install_params",
+  "integration_types_config",
+  "flags",
+  "event_webhooks_url",
+  "event_webhooks_status",
+  "event_webhooks_types"
+ ],
+ "Attachment": [
+  "id",
+  "filename",
+  "description",
+  "content_type",
+  "size",
+  "url",
+  "duration_secs",
+  "flags",
+  "width",
+  "height",
+  "placeholder",
+  "placeholder_version",
+  "title",
+  "proxy_url",
+  "ephemeral",
+  "waveform"
+ ],
+ "AuditLog": [
+  "audit_log_entries",
+  "users",
+  "webhooks",
+  "threads",
+  "guild_scheduled_events",
+  "auto_moderation_rules",
+  "application_commands",
+  "integrations"
+ ],
+ "AuditLogChange": [
+  "key",
+  "old_value",
+  "new_value"
+ ],
+ "AuditLogEntry": [
+  "id",
+  "guild_id",
+  "target_id",
+  "user_id",
+  "action_type",
+  "changes",
+  "options",
+  "reason"
+ ],
+ "AuthToken": [
+  "client_id",
+  "client_secret",
+  "external_auth_token",
+  "external_auth_type"
+ ],
+ "AuthUnmerge": [
+  "client_id",
+  "client_secret",
+  "external_auth_token",
+  "external_auth_type"
+ ],
+ "Authorization": [
+  "application",
+  "scopes",
+  "expires",
+  "user"
+ ],
+ "AutoModerationAction": [
+  "type",
+  "metadata"
+ ],
+ "AutoModerationActionOptions": [
+  "channel_id",
+  "duration_seconds",
+  "custom_message"
+ ],
+ "AutoModerationExecution": [
+  "guild_id",
+  "action",
+  "rule_id",
+  "rule_trigger_type",
+  "user_id",
+  "channel_id",
+  "message_id",
+  "alert_system_message_id",
+  "content",
+  "matched_keyword",
+  "matched_content"
+ ],
+ "AutoModerationFilter": [
+  "keyword_filter",
+  "regex_patterns",
+  "presets",
+  "allow_list",
+  "mention_total_limit",
+  "mention_raid_protection_enabled"
+ ],
+ "AutoModerationRule": [
+  "id",
+  "guild_id",
+  "name",
+  "creator_id",
+  "event_type",
+  "trigger_type",
+  "trigger_metadata",
+  "actions",
+  "enabled",
+  "exempt_roles",
+  "exempt_channels"
+ ],
+ "AutoModerationRuleOptions": [
+  "name",
+  "event_type",
+  "trigger_type",
+  "trigger_metadata",
+  "actions",
+  "enabled",
+  "exempt_roles",
+  "exempt_channels"
+ ],
+ "AvatarDecoration": [
+  "asset",
+  "sku_id"
+ ],
+ "Ban": [
+  "reason",
+  "user"
+ ],
+ "BulkBan": [
+  "banned_users",
+  "failed_users"
+ ],
+ "Channel": [
+  "id",
+  "type",
+  "guild_id",
+  "name",
+  "topic",
+  "parent_id",
+  "position",
+  "nsfw",
+  "permission_overwrites",
+  "rate_limit_per_user",
+  "last_message_id",
+  "owner_id",
+  "recipients",
+  "flags",
+  "bitrate",
+  "user_limit",
+  "rtc_region",
+  "thread_metadata",
+  "message_count",
+  "member_count",
+  "applied_tags",
+  "available_tags",
+  "default_reaction_emoji",
+  "default_auto_archive_duration",
+  "permissions",
+  "app_permissions",
+  "icon",
+  "application_id",
+  "managed",
+  "last_pin_timestamp",
+  "video_quality_mode",
+  "member",
+  "total_message_sent",
+  "default_thread_rate_limit_per_user",
+  "default_sort_order",
+  "default_forum_layout"
+ ],
+ "ChannelInfo": [
+  "guild_id",
+  "channels"
+ ],
+ "ChannelMention": [
+  "id",
+  "guild_id",
+  "type",
+  "name"
+ ],
+ "ChannelOptions": [
+  "name",
+  "type",
+  "topic",
+  "nsfw",
+  "parent_id",
+  "position",
+  "permission_overwrites",
+  "rate_limit_per_user",
+  "bitrate",
+  "user_limit",
+  "rtc_region",
+  "available_tags",
+  "default_reaction_emoji",
+  "default_auto_archive_duration",
+  "default_sort_order",
+  "default_forum_layout",
+  "flags",
+  "archived",
+  "auto_archive_duration",
+  "locked",
+  "invitable",
+  "applied_tags",
+  "video_quality_mode",
+  "default_thread_rate_limit_per_user"
+ ],
+ "ChannelPins": [
+  "channel_id",
+  "guild_id",
+  "last_pin_timestamp"
+ ],
+ "ChannelPosition": [
+  "id",
+  "position",
+  "lock_permissions",
+  "parent_id"
+ ],
+ "Choice": [
+  "name",
+  "value",
+  "name_localizations"
+ ],
+ "ClientStatus": [
+  "desktop",
+  "mobile",
+  "web",
+  "vr"
+ ],
+ "ClientTheme": [
+  "colors",
+  "gradient_angle",
+  "base_mix",
+  "base_theme"
+ ],
+ "Collectibles": [
+  "nameplate"
+ ],
+ "Command": [
+  "id",
+  "type",
+  "name",
+  "description",
+  "options",
+  "default_member_permissions",
+  "contexts",
+  "integration_types",
+  "name_localizations",
+  "description_localizations",
+  "nsfw",
+  "handler",
+  "application_id",
+  "guild_id",
+  "version"
+ ],
+ "CommandOption": [
+  "type",
+  "name",
+  "description",
+  "name_localizations",
+  "description_localizations",
+  "required",
+  "choices",
+  "options",
+  "channel_types",
+  "min_value",
+  "max_value",
+  "min_length",
+  "max_length",
+  "file_types",
+  "autocomplete"
+ ],
+ "CommandPermission": [
+  "id",
+  "type",
+  "permission"
+ ],
+ "CommandPermissions": [
+  "id",
+  "application_id",
+  "guild_id",
+  "permissions"
+ ],
+ "ConnectedAccountGuild": [
+  "id",
+  "name",
+  "icon"
+ ],
+ "Connection": [
+  "id",
+  "name",
+  "type",
+  "verified",
+  "revoked",
+  "friend_sync",
+  "show_activity",
+  "two_way_link",
+  "visibility",
+  "integrations"
+ ],
+ "ContentScanMetadata": [
+  "flags"
+ ],
+ "CurrentMemberEdit": [
+  "nick",
+  "avatar",
+  "banner",
+  "bio"
+ ],
+ "CurrentUserEdit": [
+  "username",
+  "avatar",
+  "banner"
+ ],
+ "DefaultReaction": [
+  "emoji_id",
+  "emoji_name"
+ ],
+ "DefaultValue": [
+  "id",
+  "type"
+ ],
+ "Embed": [
+  "title",
+  "description",
+  "url",
+  "timestamp",
+  "color",
+  "footer",
+  "image",
+  "thumbnail",
+  "author",
+  "fields",
+  "type",
+  "video",
+  "provider",
+  "components",
+  "audio",
+  "flags"
+ ],
+ "EmbedAudio": [
+  "url",
+  "proxy_url",
+  "content_type",
+  "description"
+ ],
+ "EmbedAuthor": [
+  "name",
+  "url",
+  "icon_url",
+  "proxy_icon_url"
+ ],
+ "EmbedField": [
+  "name",
+  "value",
+  "inline"
+ ],
+ "EmbedFooter": [
+  "text",
+  "icon_url",
+  "proxy_icon_url"
+ ],
+ "EmbedImage": [
+  "url",
+  "proxy_url",
+  "width",
+  "height",
+  "description",
+  "content_type",
+  "placeholder",
+  "placeholder_version",
+  "flags"
+ ],
+ "EmbedProvider": [
+  "name",
+  "url"
+ ],
+ "Emoji": [
+  "id",
+  "name",
+  "animated",
+  "roles",
+  "user",
+  "managed",
+  "available"
+ ],
+ "Entitlement": [
+  "id",
+  "sku_id",
+  "application_id",
+  "user_id",
+  "guild_id",
+  "type",
+  "deleted",
+  "starts_at",
+  "ends_at",
+  "consumed"
+ ],
+ "FollowedChannel": [
+  "channel_id",
+  "webhook_id"
+ ],
+ "FormField": [
+  "field_type",
+  "label",
+  "description",
+  "required",
+  "values",
+  "response",
+  "placeholder",
+  "choices"
+ ],
+ "ForumTag": [
+  "id",
+  "name",
+  "moderated",
+  "emoji_id",
+  "emoji_name"
+ ],
+ "ForwardedMessage": [
+  "content",
+  "timestamp",
+  "attachments",
+  "embeds",
+  "sticker_items"
+ ],
+ "GatewayBot": [
+  "url",
+  "shards",
+  "session_start_limit"
+ ],
+ "GatewayRateLimit": [
+  "opcode",
+  "retry_after",
+  "meta"
+ ],
+ "GatewayRateLimitMeta": [
+  "guild_id",
+  "nonce"
+ ],
+ "Guild": [
+  "id",
+  "name",
+  "owner_id",
+  "icon",
+  "description",
+  "roles",
+  "emojis",
+  "features",
+  "preferred_locale",
+  "stickers",
+  "banner",
+  "verification_level",
+  "nsfw_level",
+  "premium_tier",
+  "premium_subscription_count",
+  "afk_channel_id",
+  "system_channel_id",
+  "rules_channel_id",
+  "public_updates_channel_id",
+  "vanity_url_code",
+  "approximate_member_count",
+  "approximate_presence_count",
+  "member_count",
+  "unavailable",
+  "splash",
+  "discovery_splash",
+  "afk_timeout",
+  "default_message_notifications",
+  "explicit_content_filter",
+  "mfa_level",
+  "application_id",
+  "system_channel_flags",
+  "safety_alerts_channel_id",
+  "widget_enabled",
+  "widget_channel_id",
+  "max_members",
+  "max_presences",
+  "max_video_channel_users",
+  "max_stage_video_channel_users",
+  "premium_progress_bar_enabled",
+  "welcome_screen",
+  "incidents_data",
+  "owner",
+  "permissions"
+ ],
+ "GuildEdit": [
+  "name",
+  "description",
+  "icon",
+  "banner",
+  "splash",
+  "verification_level",
+  "default_message_notifications",
+  "explicit_content_filter",
+  "afk_channel_id",
+  "afk_timeout",
+  "system_channel_id",
+  "system_channel_flags",
+  "rules_channel_id",
+  "public_updates_channel_id",
+  "safety_alerts_channel_id",
+  "preferred_locale",
+  "features",
+  "premium_progress_bar_enabled",
+  "discovery_splash"
+ ],
+ "GuildEmojis": [
+  "guild_id",
+  "emojis"
+ ],
+ "GuildJoinRequest": [
+  "id",
+  "guild_id",
+  "user_id",
+  "user",
+  "created_at",
+  "application_status",
+  "reviewed_at",
+  "rejection_reason",
+  "actioned_by_user",
+  "form_responses"
+ ],
+ "GuildJoinRequests": [
+  "total",
+  "guild_join_requests"
+ ],
+ "GuildMembersChunk": [
+  "guild_id",
+  "members",
+  "chunk_index",
+  "chunk_count",
+  "nonce",
+  "not_found",
+  "presences"
+ ],
+ "GuildPreview": [
+  "id",
+  "name",
+  "icon",
+  "description",
+  "emojis",
+  "stickers",
+  "features",
+  "approximate_member_count",
+  "approximate_presence_count",
+  "splash",
+  "discovery_splash"
+ ],
+ "GuildProductPurchase": [
+  "listing_id",
+  "product_name"
+ ],
+ "GuildRole": [
+  "guild_id",
+  "role"
+ ],
+ "GuildRoleDelete": [
+  "guild_id",
+  "role_id"
+ ],
+ "GuildSounds": [
+  "guild_id",
+  "soundboard_sounds"
+ ],
+ "GuildStickers": [
+  "guild_id",
+  "stickers"
+ ],
+ "GuildTemplate": [
+  "code",
+  "name",
+  "description",
+  "usage_count",
+  "creator",
+  "created_at",
+  "updated_at",
+  "source_guild_id",
+  "is_dirty",
+  "creator_id",
+  "serialized_source_guild"
+ ],
+ "GuildUser": [
+  "guild_id",
+  "user"
+ ],
+ "IncidentActions": [
+  "invites_disabled_until",
+  "dms_disabled_until",
+  "dm_spam_detected_at",
+  "raid_detected_at"
+ ],
+ "InstallParams": [
+  "scopes",
+  "permissions"
+ ],
+ "Integration": [
+  "id",
+  "guild_id",
+  "name",
+  "type",
+  "enabled",
+  "role_id",
+  "user",
+  "account",
+  "scopes",
+  "application",
+  "syncing",
+  "enable_emoticons",
+  "expire_behavior",
+  "expire_grace_period",
+  "synced_at",
+  "subscriber_count",
+  "revoked"
+ ],
+ "IntegrationAccount": [
+  "id",
+  "name"
+ ],
+ "IntegrationDelete": [
+  "id",
+  "guild_id",
+  "application_id"
+ ],
+ "IntegrationTypeConfig": [
+  "oauth2_install_params"
+ ],
+ "InteractionMetadata": [
+  "id",
+  "user",
+  "type",
+  "authorizing_integration_owners",
+  "original_response_message_id",
+  "target_user",
+  "target_message_id",
+  "interacted_message_id",
+  "triggering_interaction_metadata"
+ ],
+ "Invite": [
+  "code",
+  "guild",
+  "channel",
+  "inviter",
+  "target_user",
+  "approximate_member_count",
+  "approximate_presence_count",
+  "expires_at",
+  "guild_scheduled_event",
+  "roles",
+  "uses",
+  "max_uses",
+  "max_age",
+  "temporary",
+  "created_at",
+  "type",
+  "target_type",
+  "target_application",
+  "flags"
+ ],
+ "InviteCreate": [
+  "code",
+  "channel_id",
+  "guild_id",
+  "inviter",
+  "max_age",
+  "max_uses",
+  "temporary",
+  "created_at",
+  "expires_at",
+  "target_user",
+  "role_ids",
+  "target_type",
+  "target_application",
+  "uses"
+ ],
+ "InviteDelete": [
+  "code",
+  "channel_id",
+  "guild_id"
+ ],
+ "InviteTargetJob": [
+  "status",
+  "total_users",
+  "processed_users",
+  "created_at",
+  "completed_at",
+  "error_message"
+ ],
+ "Lobby": [
+  "id",
+  "application_id",
+  "metadata",
+  "members",
+  "linked_channel",
+  "flags",
+  "override_event_webhooks_url"
+ ],
+ "LobbyEdit": [
+  "idle_timeout_seconds",
+  "metadata",
+  "members",
+  "flags",
+  "override_event_webhooks_url",
+  "name"
+ ],
+ "LobbyInvite": [
+  "code"
+ ],
+ "LobbyJoin": [
+  "idle_timeout_seconds",
+  "lobby_metadata",
+  "member_metadata",
+  "secret",
+  "flags",
+  "name"
+ ],
+ "LobbyLink": [
+  "channel_id"
+ ],
+ "LobbyMember": [
+  "id",
+  "metadata",
+  "flags",
+  "additional_name"
+ ],
+ "LobbyMemberOptions": [
+  "id",
+  "metadata",
+  "flags",
+  "additional_name"
+ ],
+ "LobbyMemberUpdate": [
+  "id",
+  "metadata",
+  "flags",
+  "additional_name",
+  "remove_member"
+ ],
+ "LobbyMessage": [
+  "id",
+  "type",
+  "content",
+  "lobby_id",
+  "channel_id",
+  "author",
+  "lobby_member",
+  "metadata",
+  "moderation_metadata",
+  "flags",
+  "application_id"
+ ],
+ "Member": [
+  "user",
+  "nick",
+  "avatar",
+  "roles",
+  "joined_at",
+  "premium_since",
+  "deaf",
+  "mute",
+  "flags",
+  "communication_disabled_until",
+  "pending",
+  "permissions",
+  "banner",
+  "avatar_decoration_data",
+  "collectibles"
+ ],
+ "MemberEdit": [
+  "nick",
+  "roles",
+  "mute",
+  "deaf",
+  "channel_id",
+  "communication_disabled_until",
+  "flags"
+ ],
+ "Message": [
+  "id",
+  "channel_id",
+  "guild_id",
+  "author",
+  "member",
+  "content",
+  "timestamp",
+  "edited_timestamp",
+  "type",
+  "mentions",
+  "mention_roles",
+  "mention_everyone",
+  "attachments",
+  "embeds",
+  "components",
+  "reactions",
+  "pinned",
+  "webhook_id",
+  "flags",
+  "message_reference",
+  "referenced_message",
+  "message_snapshots",
+  "sticker_items",
+  "poll",
+  "thread",
+  "application_id",
+  "interaction_metadata",
+  "tts",
+  "position",
+  "channel_type",
+  "mention_channels",
+  "resolved",
+  "activity",
+  "application",
+  "call",
+  "role_subscription_data",
+  "shared_client_theme",
+  "actor"
+ ],
+ "MessageActivity": [
+  "type",
+  "party_id"
+ ],
+ "MessageCall": [
+  "participants",
+  "ended_timestamp"
+ ],
+ "MessageDelete": [
+  "id",
+  "channel_id",
+  "guild_id"
+ ],
+ "MessageDeleteBulk": [
+  "ids",
+  "channel_id",
+  "guild_id"
+ ],
+ "MessageInteraction": [
+  "id",
+  "type",
+  "name",
+  "user",
+  "name_localized"
+ ],
+ "MessageLobbyMember": [
+  "additional_name"
+ ],
+ "MessageReaction": [
+  "user_id",
+  "channel_id",
+  "message_id",
+  "guild_id",
+  "emoji",
+  "member",
+  "message_author_id",
+  "burst",
+  "burst_colors"
+ ],
+ "MessageReactionRemoveAll": [
+  "message_id",
+  "channel_id",
+  "guild_id"
+ ],
+ "MessageReactionRemoveEmoji": [
+  "message_id",
+  "channel_id",
+  "guild_id",
+  "emoji"
+ ],
+ "MessageReference": [
+  "type",
+  "message_id",
+  "channel_id",
+  "guild_id",
+  "fail_if_not_exists"
+ ],
+ "MessageSnapshot": [
+  "message"
+ ],
+ "Nameplate": [
+  "sku_id",
+  "asset",
+  "label",
+  "palette"
+ ],
+ "NewAttachment": [
+  "id",
+  "filename",
+  "description",
+  "duration_secs",
+  "waveform",
+  "title",
+  "is_spoiler"
+ ],
+ "NewInvite": [
+  "max_age",
+  "max_uses",
+  "temporary",
+  "unique",
+  "role_ids",
+  "target_user_ids",
+  "target_type",
+  "target_user_id",
+  "target_application_id"
+ ],
+ "NewLobby": [
+  "idle_timeout_seconds",
+  "members",
+  "metadata",
+  "flags",
+  "override_event_webhooks_url",
+  "name"
+ ],
+ "NewLobbyMessage": [
+  "content",
+  "embeds",
+  "allowed_mentions",
+  "sticker_ids",
+  "components",
+  "flags",
+  "attachments",
+  "poll",
+  "shared_client_theme",
+  "message_reference",
+  "nonce",
+  "enforce_nonce",
+  "tts"
+ ],
+ "NewMemberAction": [
+  "channel_id",
+  "action_type",
+  "title",
+  "description",
+  "emoji",
+  "icon"
+ ],
+ "NewPoll": [
+  "question",
+  "answers",
+  "duration",
+  "allow_multiselect"
+ ],
+ "NewPollAnswer": [
+  "poll_media"
+ ],
+ "NewSound": [
+  "name",
+  "sound",
+  "volume",
+  "emoji_id",
+  "emoji_name"
+ ],
+ "NewThread": [
+  "name",
+  "type",
+  "auto_archive_duration",
+  "rate_limit_per_user",
+  "invitable"
+ ],
+ "NthWeekday": [
+  "n",
+  "day"
+ ],
+ "OAuth2Key": [
+  "kty",
+  "use",
+  "kid",
+  "n",
+  "e",
+  "alg"
+ ],
+ "OAuth2Keys": [
+  "keys"
+ ],
+ "Onboarding": [
+  "guild_id",
+  "prompts",
+  "default_channel_ids",
+  "enabled",
+  "mode"
+ ],
+ "OnboardingOption": [
+  "id",
+  "title",
+  "description",
+  "channel_ids",
+  "role_ids",
+  "emoji"
+ ],
+ "OnboardingPrompt": [
+  "id",
+  "type",
+  "title",
+  "options",
+  "single_select",
+  "required",
+  "in_onboarding"
+ ],
+ "OnlyGuild": [
+  "guild_id"
+ ],
+ "OpenIdUser": [
+  "sub",
+  "email",
+  "email_verified",
+  "preferred_username",
+  "nickname",
+  "picture",
+  "locale"
+ ],
+ "Overwrite": [
+  "id",
+  "type",
+  "allow",
+  "deny"
+ ],
+ "Pin": [
+  "pinned_at",
+  "message"
+ ],
+ "Pins": [
+  "items",
+  "has_more"
+ ],
+ "PlayerToken": [
+  "provisional_user_id",
+  "external_user_id",
+  "preferred_global_name"
+ ],
+ "PlayerUnmerge": [
+  "external_user_id"
+ ],
+ "Poll": [
+  "question",
+  "answers",
+  "expiry",
+  "allow_multiselect",
+  "results"
+ ],
+ "PollAnswer": [
+  "answer_id",
+  "poll_media"
+ ],
+ "PollAnswerCount": [
+  "id",
+  "count",
+  "me_voted"
+ ],
+ "PollMedia": [
+  "text",
+  "emoji"
+ ],
+ "PollResults": [
+  "is_finalized",
+  "answer_counts"
+ ],
+ "PollVote": [
+  "user_id",
+  "channel_id",
+  "message_id",
+  "guild_id",
+  "answer_id"
+ ],
+ "PresenceUpdate": [
+  "user",
+  "guild_id",
+  "status",
+  "activities",
+  "client_status"
+ ],
+ "PrimaryGuild": [
+  "identity_guild_id",
+  "identity_enabled",
+  "tag",
+  "badge"
+ ],
+ "ProvisionalToken": [
+  "token_type",
+  "access_token",
+  "expires_in",
+  "scope",
+  "id_token",
+  "refresh_token",
+  "scopes",
+  "expires_at_s"
+ ],
+ "PurchaseNotification": [
+  "type",
+  "guild_product_purchase"
+ ],
+ "Reaction": [
+  "count",
+  "me",
+  "emoji",
+  "count_details",
+  "me_burst",
+  "burst_colors"
+ ],
+ "ReactionCounts": [
+  "burst",
+  "normal"
+ ],
+ "Ready": [
+  "user",
+  "guilds",
+  "shard",
+  "application"
+ ],
+ "RecurrenceRule": [
+  "start",
+  "frequency",
+  "interval",
+  "by_weekday",
+  "by_n_weekday",
+  "by_month",
+  "by_month_day",
+  "end",
+  "count"
+ ],
+ "Resolved": [
+  "users",
+  "members",
+  "roles",
+  "channels",
+  "messages",
+  "attachments"
+ ],
+ "ResourceChannel": [
+  "channel_id",
+  "title",
+  "emoji",
+  "icon",
+  "description"
+ ],
+ "Role": [
+  "id",
+  "name",
+  "permissions",
+  "position",
+  "color",
+  "colors",
+  "icon",
+  "unicode_emoji",
+  "flags",
+  "hoist",
+  "managed",
+  "mentionable",
+  "tags"
+ ],
+ "RoleColors": [
+  "primary_color",
+  "secondary_color",
+  "tertiary_color"
+ ],
+ "RoleConnection": [
+  "platform_name",
+  "platform_username",
+  "metadata"
+ ],
+ "RoleConnectionMetadata": [
+  "type",
+  "key",
+  "name",
+  "description"
+ ],
+ "RoleOptions": [
+  "name",
+  "permissions",
+  "colors",
+  "hoist",
+  "icon",
+  "unicode_emoji",
+  "mentionable"
+ ],
+ "RolePosition": [
+  "id",
+  "position"
+ ],
+ "RoleSubscriptionData": [
+  "role_subscription_listing_id",
+  "tier_name",
+  "total_months_subscribed",
+  "is_renewal"
+ ],
+ "ScheduledEvent": [
+  "id",
+  "guild_id",
+  "channel_id",
+  "creator_id",
+  "name",
+  "description",
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "status",
+  "entity_type",
+  "entity_metadata",
+  "creator",
+  "user_count",
+  "image",
+  "recurrence_rule",
+  "entity_id"
+ ],
+ "ScheduledEventException": [
+  "event_id",
+  "event_exception_id",
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "is_canceled"
+ ],
+ "ScheduledEventExceptionOptions": [
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "is_canceled"
+ ],
+ "ScheduledEventInterest": [
+  "guild_scheduled_event_id",
+  "user_id",
+  "guild_id"
+ ],
+ "ScheduledEventOptions": [
+  "name",
+  "description",
+  "channel_id",
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "entity_type",
+  "entity_metadata",
+  "status",
+  "image",
+  "recurrence_rule",
+  "privacy_level"
+ ],
+ "ScheduledEventPlace": [
+  "location"
+ ],
+ "ScheduledEventUser": [
+  "guild_scheduled_event_id",
+  "user",
+  "member"
+ ],
+ "ScheduledEventUserCount": [
+  "guild_scheduled_event_count",
+  "guild_scheduled_event_exception_counts"
+ ],
+ "ServerGuide": [
+  "guild_id",
+  "enabled",
+  "welcome_message",
+  "new_member_actions",
+  "resource_channels"
+ ],
+ "SessionStartLimit": [
+  "total",
+  "remaining",
+  "reset_after",
+  "max_concurrency"
+ ],
+ "Sku": [
+  "id",
+  "type",
+  "application_id",
+  "name",
+  "slug",
+  "flags"
+ ],
+ "Sound": [
+  "sound_id",
+  "name",
+  "volume",
+  "emoji_id",
+  "emoji_name",
+  "guild_id",
+  "available",
+  "user"
+ ],
+ "SoundDelete": [
+  "sound_id",
+  "guild_id"
+ ],
+ "SoundEdit": [
+  "name",
+  "volume",
+  "emoji_id",
+  "emoji_name"
+ ],
+ "SourceChannel": [
+  "id",
+  "name"
+ ],
+ "SourceGuild": [
+  "id",
+  "name",
+  "icon"
+ ],
+ "StageInstance": [
+  "id",
+  "guild_id",
+  "channel_id",
+  "topic",
+  "guild_scheduled_event_id"
+ ],
+ "Sticker": [
+  "id",
+  "pack_id",
+  "name",
+  "description",
+  "tags",
+  "type",
+  "format_type",
+  "available",
+  "guild_id",
+  "user",
+  "sort_value"
+ ],
+ "StickerEdit": [
+  "name",
+  "description",
+  "tags"
+ ],
+ "StickerItem": [
+  "id",
+  "name",
+  "format_type"
+ ],
+ "StickerPack": [
+  "id",
+  "name",
+  "description",
+  "stickers",
+  "sku_id",
+  "cover_sticker_id",
+  "banner_asset_id"
+ ],
+ "Subscription": [
+  "id",
+  "user_id",
+  "sku_ids",
+  "entitlement_ids",
+  "renewal_sku_ids",
+  "current_period_start",
+  "current_period_end",
+  "status",
+  "canceled_at",
+  "country"
+ ],
+ "Team": [
+  "id",
+  "name",
+  "owner_user_id",
+  "members",
+  "icon"
+ ],
+ "TeamMember": [
+  "user",
+  "role",
+  "membership_state"
+ ],
+ "ThreadList": [
+  "threads",
+  "members",
+  "has_more"
+ ],
+ "ThreadListSync": [
+  "guild_id",
+  "channel_ids",
+  "threads",
+  "members"
+ ],
+ "ThreadMember": [
+  "id",
+  "user_id",
+  "guild_id",
+  "join_timestamp",
+  "member",
+  "flags"
+ ],
+ "ThreadMembersUpdate": [
+  "id",
+  "guild_id",
+  "member_count",
+  "added_members",
+  "removed_member_ids"
+ ],
+ "ThreadMetadata": [
+  "archived",
+  "auto_archive_duration",
+  "archive_timestamp",
+  "locked",
+  "invitable",
+  "create_timestamp"
+ ],
+ "ThreadSearchResult": [
+  "threads",
+  "members",
+  "first_messages",
+  "has_more",
+  "total_results"
+ ],
+ "TypingStart": [
+  "channel_id",
+  "user_id",
+  "guild_id",
+  "timestamp",
+  "member"
+ ],
+ "User": [
+  "id",
+  "username",
+  "global_name",
+  "bot",
+  "avatar",
+  "banner",
+  "accent_color",
+  "system",
+  "public_flags",
+  "discriminator",
+  "avatar_decoration_data",
+  "collectibles",
+  "primary_guild",
+  "flags",
+  "locale",
+  "mfa_enabled",
+  "premium_type",
+  "email",
+  "verified"
+ ],
+ "VoiceChannelEffect": [
+  "channel_id",
+  "guild_id",
+  "user_id",
+  "emoji",
+  "sound_id",
+  "sound_volume",
+  "animation_type",
+  "animation_id"
+ ],
+ "VoiceChannelInfo": [
+  "id",
+  "guild_id",
+  "status",
+  "voice_start_time"
+ ],
+ "VoiceRegion": [
+  "id",
+  "name",
+  "optimal",
+  "deprecated",
+  "custom"
+ ],
+ "VoiceServerUpdate": [
+  "token",
+  "guild_id",
+  "endpoint"
+ ],
+ "VoiceState": [
+  "guild_id",
+  "channel_id",
+  "user_id",
+  "member",
+  "session_id",
+  "deaf",
+  "mute",
+  "self_deaf",
+  "self_mute",
+  "self_stream",
+  "self_video",
+  "suppress",
+  "request_to_speak_timestamp"
+ ],
+ "Webhook": [
+  "id",
+  "type",
+  "guild_id",
+  "channel_id",
+  "user",
+  "name",
+  "avatar",
+  "token",
+  "application_id",
+  "source_guild",
+  "source_channel",
+  "url"
+ ],
+ "WebhookEdit": [
+  "name",
+  "avatar",
+  "channel_id"
+ ],
+ "WebhooksUpdate": [
+  "guild_id",
+  "channel_id"
+ ],
+ "WelcomeChannel": [
+  "channel_id",
+  "description",
+  "emoji_id",
+  "emoji_name"
+ ],
+ "WelcomeMessage": [
+  "author_ids",
+  "message"
+ ],
+ "WelcomeScreen": [
+  "description",
+  "welcome_channels"
+ ],
+ "WelcomeScreenEdit": [
+  "enabled",
+  "description",
+  "welcome_channels"
+ ],
+ "Widget": [
+  "id",
+  "name",
+  "instant_invite",
+  "presence_count",
+  "channels",
+  "members"
+ ],
+ "WidgetActivity": [
+  "name"
+ ],
+ "WidgetChannel": [
+  "id",
+  "name",
+  "position"
+ ],
+ "WidgetMember": [
+  "id",
+  "username",
+  "status",
+  "avatar_url"
+ ],
+ "WidgetSettings": [
+  "enabled",
+  "channel_id"
+ ]
+}

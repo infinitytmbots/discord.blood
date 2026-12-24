@@ -14,7 +14,7 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.2.0
+    git -C "$work/repo" tag v0.3.0
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi

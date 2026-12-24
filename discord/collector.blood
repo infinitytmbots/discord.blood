@@ -122,6 +122,8 @@ priv fn collect(c: Client, item: Queued) -> (bool, bool) {
 
 priv fn is_collecting(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.places.is_empty() || !log.fetches.is_empty() } }
 
+priv fn is_fetching(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.fetches.is_empty() } }
+
 /// Lets every collector return.
 priv fn end_collecting(c: Client) { std.sync.Shared.with_mutex(c.log) { mut log => log.ended = true } }
 

@@ -97,6 +97,38 @@ test "rate limits: a refusal is waited out, for this route or for all" {
     }
 }
 
+/// What Discord or a proxy answers when it refuses a request with these headers.
+priv fn refusal(headers: Vec<(str, str)>) -> http.StubRoute fails { http.InvalidHeader } {
+    let list = http.ClientHeaders.new()
+    for h in headers { list.append(h.0, h.1)? }
+    http.StubRoute.ok(.Get, .Exact { path: "/api/v10/users/5" }, 429, list, std.bytes.of_str(r#"{"message":"You are being rate limited.","retry_after":90,"global":false}"#))
+}
+
+/// Whether a refusal with these headers stops requests to other routes, too.
+priv fn stops_all(headers: Vec<(str, str)>) -> bool needs { discord.rest.Io, http.ClientStubCtrl } fails { discord.Error, http.InvalidHeader } {
+    let client = discord.rest.Client.new(std.Redacted.new("MQ.fake.token"))?
+    defer client.close()
+    http.ClientStubCtrl.add_route(refusal(headers)?)
+    // The route itself waits in any case.
+    for _ in 0..2 { assert failure(try client.get_user(discord.UserId.new(5))) is .RateLimited { .. } }
+    assert http.ClientStubCtrl.request_count() == 1
+    http.ClientStubCtrl.on_get("/api/v10/channels/7", 200, r#"{"id":"7","type":0}"#)
+    failure(try client.get_channel(discord.ChannelId.new(CHANNEL))) is .RateLimited { .. }
+}
+
+test "rate limits: only a refusal that says it is for all requests stops the others" {
+    let cases: Vec<(Vec<(str, str)>, bool)> = [
+        ([("x-ratelimit-global", "true"), ("x-ratelimit-scope", "global"), ("retry-after", "90")], true),
+        ([("x-ratelimit-global", "false"), ("retry-after", "90")], false),
+        ([("retry-after", "90")], false),
+        // What nirn-proxy answers by itself when it can't queue a request.
+        ([("generated-by-proxy", "true"), ("x-ratelimit-scope", "user"), ("x-ratelimit-limit", "1"), ("x-ratelimit-remaining", "0"), ("retry-after", "90")], false),
+    ]
+    for c in cases {
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } { assert stops_all(c.0)? == c.1 }
+    }
+}
+
 test "rate limits: a server that never stops refusing is given up on" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
         let api = discord.rest.FakeApi.new()
@@ -155,6 +187,7 @@ layer Watched: discord.store.Store {
         fail discord.store.Error { reason: "test counter unavailable" }
     }
     fn delete(key: str) fails { discord.store.Error } { let _ = refuse(key)? }
+    fn delete_many(keys: Vec<str>) fails { discord.store.Error } { for key in keys { let _ = refuse(key)? } }
 }
 
 priv fn refuse(text: str) -> bool fails { discord.store.Error } {
@@ -245,6 +278,18 @@ test "errors say what Discord said" {
             assert failure(try client.get_channel(discord.ChannelId.new(CHANNEL))) is .Decode { .. }
         }
         assert failure(try client.get_user(discord.UserId.new(8))).is_not_found()
+    }
+}
+
+test "a null that Discord's description doesn't mention doesn't cost the answer" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("GET /channels/7/messages", .Json(r#"[{"id":"1","channel_id":"7","author":{"id":"3","bot":null},"content":"hi","mentions":null,"hit":null}]"#))
+        let found = client.get_messages(discord.ChannelId.new(CHANNEL))?
+        assert found.len() == 1 && found[0].content == "hi" && !found[0].author.bot
     }
 }
 

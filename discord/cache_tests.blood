@@ -1,0 +1,129 @@
+/// Choosing what the cache keeps.
+namespace discord.tests
+
+priv const HOME: str = r#"{"id":"200","name":"Home","description":"d","roles":[{"id":"9","name":"mod"}],"emojis":[{"id":"8","name":"e"}],
+    "channels":[{"id":"101","type":2,"name":"Lounge","topic":"t"},{"id":"100","type":0,"name":"general","topic":"t"}],"members":[{"user":{"id":"5"},"nick":"Ada"},{"user":{"id":"6"}}]}"#
+
+/// Runs until everything that was sent before has been seen.
+priv fn settle(f: discord.Fake) needs { discord.Io } fails { discord.Error } {
+    f.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+    let c = f.client()
+    c.for_each_event { event => if event is .TypingStart(_) { c.stop() } }?
+}
+
+priv fn outlive(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// True if the client has it without asking Discord.
+priv fn has_channel(f: discord.Fake, id: u64) -> bool needs { discord.Io } {
+    let before = f.sent().len()
+    f.api().reply("GET /channels/$id", .Json("{\"id\":\"$id\",\"type\":0}"))
+    let _ = try f.client().channel(discord.ChannelId.new(id))
+    f.sent().len() == before
+}
+
+test "fields that are left out read as empty, also after a change" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options {
+            intents: .Only([.Guilds])
+            cache_rules: [.Guilds { without: [.Roles, .Emojis] }, .Channels { only: [.Name] }]
+        })?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOME)
+        f.gateway().emit("GUILD_ROLE_CREATE", r#"{"guild_id":"200","role":{"id":"10","name":"new"}}"#)
+        f.gateway().emit("CHANNEL_UPDATE", r#"{"id":"100","type":0,"guild_id":"200","name":"renamed","topic":"other"}"#)
+        settle(f)?
+        let g = f.client().guild(discord.GuildId.new(200))?
+        assert g.name == "Home" && g.description == .Some("d") && g.roles.is_empty() && g.emojis.is_empty()
+        let ch = f.client().channel(discord.ChannelId.new(100))?
+        assert ch.name == .Some("renamed") && ch.topic is .None && ch.kind is .GuildText
+        assert f.client().channel(discord.ChannelId.new(101))?.kind is .GuildVoice
+        // Only `GET /gateway/bot`.
+        assert f.sent().len() == 1
+    }
+}
+
+test "each kind is kept as long as its rule says" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), cache_rules: [.Channels { keep_ms: .Some(1) }] })?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOME)
+        settle(f)?
+        outlive(20)
+        assert !has_channel(f, 100)
+        let before = f.sent().len()
+        assert f.client().guild(discord.GuildId.new(200))?.name == "Home" && f.sent().len() == before
+    }
+}
+
+/// Only voice channels, and only members with a nickname.
+layer VoiceAndNicknames: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool {
+        match item {
+            .Channel(ch) => ch.kind is .GuildVoice,
+            .Member { member, .. } => member.nick.is_some(),
+            _ => true,
+        }
+    }
+}
+
+test "a filter decides about each item, and what stops matching is forgotten" {
+    provide { discord.Live } {
+        provide { VoiceAndNicknames } {
+            let f = discord.Fake.new(discord.Options { cache: [.Guilds, .Channels, .Members] })?
+            defer f.close()
+            f.gateway().emit("GUILD_CREATE", HOME)
+            settle(f)?
+            assert has_channel(f, 101) && !has_channel(f, 100)
+            let guild = discord.GuildId.new(200)
+            f.api().reply("GET /guilds/200/members/6", .Json(r#"{"user":{"id":"6"}}"#))
+            let before = f.sent().len()
+            assert f.client().member(guild, discord.UserId.new(5))?.nick == .Some("Ada") && f.sent().len() == before
+            assert f.client().member(guild, discord.UserId.new(6))?.nick is .None && f.sent().len() == before + 1
+        }
+    }
+    // The second time, the channel has changed while the bot was running, and the member when it wasn't.
+    provide { discord.Live } {
+        provide { VoiceAndNicknames } {
+            let f = discord.Fake.new(discord.Options { cache: [.Channels, .Members] })?
+            defer f.close()
+            f.gateway().emit("GUILD_CREATE", HOME)
+            f.gateway().emit("CHANNEL_UPDATE", r#"{"id":"101","type":0,"guild_id":"200"}"#)
+            f.gateway().emit("GUILD_CREATE", r#"{"id":"200","members":[{"user":{"id":"5"}}]}"#)
+            settle(f)?
+            assert !has_channel(f, 101)
+            f.api().reply("GET /guilds/200/members/5", .Json(r#"{"user":{"id":"5"}}"#))
+            assert f.client().member(discord.GuildId.new(200), discord.UserId.new(5))?.nick is .None
+        }
+    }
+}
+
+test "a long-lived channel stays forgotten after leaving its guild" {
+    provide { discord.Live } {
+        provide { std.sys.Clock.Test, discord.store.Memory } {
+            let f = discord.Fake.new(discord.Options { cache_rules: [.Channels { keep_ms: .Some(172_800_000) }] })?
+            defer f.close()
+            f.gateway().emit("GUILD_CREATE", HOME)
+            f.gateway().emit("GUILD_DELETE", r#"{"id":"200","unavailable":false}"#)
+            settle(f)?
+            std.sys.Clock.Test.advance(std.time.nanos(86_401_000_000_000))
+            assert !has_channel(f, 101)
+        }
+    }
+}
+
+priv fn refused(options: discord.Options, why: str) -> bool {
+    match (try discord.Client.new(std.Redacted.new("MQ.fake.token"), options)) {
+        .Ok(c) => {
+            c.close()
+            false
+        },
+        .Err(e) => "$e".contains(why),
+    }
+}
+
+test "rules that can't work are refused" {
+    assert refused(discord.Options { cache_rules: [.Members { without: [.Avatar] }] }, "`cache` doesn't have Members")
+    assert refused(discord.Options { cache_rules: [.Guilds { without: [.Icon] }, .Guilds { only: [.Icon] }] }, "two rules for Guilds")
+    assert refused(discord.Options { cache_rules: [.Guilds { without: [.Icon], only: [.Banner] }] }, "`only` or `without`")
+    assert refused(discord.Options { cache_rules: [.Guilds { keep_ms: .Some(0) }] }, "keep_ms")
+}

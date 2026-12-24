@@ -1,0 +1,25 @@
+/// Nobody notices a request that is wrong until a bot sends it, so each needs a test that does.
+namespace api
+
+test "every request is sent in a test" {
+    provide { std.sys.Host } {
+        let root = find_root()?
+        let tests = ""
+        let files = blood_files(root, "discord")?
+        for path in files { if path.ends_with("_tests.blood") { tests.push(read(root, path)?) } }
+        let start = "pub fn Client."
+        let untested: Vec<str> = []
+        let requests: u64 = 0
+        for path in files {
+            if !path.starts_with("discord/rest/") || path.ends_with("_tests.blood") { continue }
+            for line in read(root, path)?.split("\n") {
+                if !line.starts_with(start) { continue }
+                let name = line[start.len()..word_end(line, start.len())].clone()
+                requests += 1
+                if !tests.contains(".$name(") { untested.push(name) }
+            }
+        }
+        assert requests > 0
+        assert std.text.join(untested, ", ") == ""
+    }
+}

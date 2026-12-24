@@ -2,6 +2,48 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.3.0
+
+For Blood 0.0.22. The types come from Discord's own description now, and follow it by themselves. This breaks some code written for 0.2.0. For example, `m.kind == 19` is now `m.kind is .Reply`. The compiler finds these places, and [the migration guide](docs/migrating.md) shows what to write instead.
+
+### Types and requests
+
+- Discord's OpenAPI file and gateway documentation now supply most types, enums, flags and events. They have about 90 more fields. Team member permissions keep Discord's original strings, including `*`.
+- What Discord writes as a number or a word has names, such as `MessageType`, `VerificationLevel` and `TeamRole`. A value that this version doesn't know is `Other`.
+- Flags are sets: `m.flags.contains(.Ephemeral)`, `MessageFlags.of([..])`, `with` and `without`.
+- `client.rest()` adds methods for Social SDK lobbies and provisional accounts, OpenID Connect, GitHub and Slack webhooks, the server guide, and users interested in individual occurrences of scheduled events. See [API coverage](docs/security-and-limits.md#connections-and-api-coverage) for exceptions.
+- `discord.widget_image_url` is the picture of a server's widget.
+- A `null` that Discord's description doesn't mention counts as a missing field, instead of costing the bot the whole event or answer.
+- A refusal with status 429 stops all requests only if it has `X-RateLimit-Global: true`, as in nirn-proxy. Any other only holds back its route.
+- `discord.data_uri` doesn't take a WAV file for a WebP picture any more.
+- Every day, a job compares the library with Discord's API, and opens a pull request with a new version if something has changed.
+
+### Intents
+
+- The client asks for the intents that the bot needs. `Options.intents` is `.Auto`, or `.Only([..])` to choose them.
+- In an enum with `@derive(discord.Events)`, a variant with the name of an event takes that event: `MessageCreate(discord.Message)`.
+- If a privileged intent is needed and turned off, the error says for what, and which switch it is. A bot that would get messages without their text says so when it starts.
+
+### Shards
+
+- With `Shards.Auto`, a growing bot can add shards while it runs. If a new shard fails before all are ready, the old ones keep running. `Options.reshard` says when. `client.shard_count()` is new.
+- A bot that Discord refuses for having too few shards reconnects with more instead of stopping. If it has no logins left for that, it stops with `Error.SessionLimit`, which says when it can connect again.
+
+### Cache
+
+- `Options.cache_rules` leaves out fields of a kind, or sets how long entries stay.
+- A `discord.CacheFilter` decides about each item.
+- Stores have `delete_many`.
+
+### Testing
+
+- `FakeApi` refuses a body that isn't JSON, as Discord does.
+- `blood run -- try` also shows layouts, pictures and files. `fake.reply()` has the names of the `files`.
+
+### Agents
+
+- [A skill](skills/discord-blood/SKILL.md) tells coding agents how to write a bot, try it and test it without a token.
+
 ## 0.2.0
 
 For Blood 0.0.21. Slash commands, buttons and forms are enums now, and `discord.run` starts a bot. Everything but `discord.redis` is one package. This breaks code written for 0.1.0: see [Moving from 0.1.0](docs/migrating.md).

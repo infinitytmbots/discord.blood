@@ -1,0 +1,983 @@
+/// What happens on Discord while the bot is connected.
+///
+/// Written by `tools/api`. Change its rules instead of this file.
+namespace discord
+
+/// Something that happened.
+///
+/// The names are Discord's. Match the ones you need and end with `_ => ()`, or name them in an enum
+/// with [[Events]].
+@derive(std.Name)
+pub enum Event {
+    /// A shard has connected. Its servers follow as [[Event.GuildCreate]].
+    Ready(Ready),
+    /// A shard is back after a broken connection, and has caught up on what it missed.
+    Resumed { shard: u64 },
+    /// A shard lost its connection. It reconnects by itself, and resumes if it can.
+    Disconnected { shard: u64, reason: str },
+    /// Discord ignored a gateway command because there were too many.
+    RateLimited(GatewayRateLimit),
+    ApplicationCommandPermissionsUpdate(CommandPermissions),
+    AutoModerationRuleCreate(AutoModerationRule),
+    AutoModerationRuleUpdate(AutoModerationRule),
+    AutoModerationRuleDelete(AutoModerationRule),
+    AutoModerationActionExecution(AutoModerationExecution),
+    ChannelCreate(Channel),
+    ChannelUpdate(Channel),
+    ChannelDelete(Channel),
+    ChannelInfo(ChannelInfo),
+    ChannelPinsUpdate(ChannelPins),
+    ThreadCreate(Channel),
+    ThreadUpdate(Channel),
+    /// Only the ids and the type are set.
+    ThreadDelete(Channel),
+    ThreadListSync(ThreadListSync),
+    /// The bot itself joined a thread, or its settings there changed.
+    ThreadMemberUpdate(ThreadMember),
+    ThreadMembersUpdate(ThreadMembersUpdate),
+    EntitlementCreate(Entitlement),
+    EntitlementUpdate(Entitlement),
+    EntitlementDelete(Entitlement),
+    /// The bot joined a server, or a server it is in became available. After connecting there is
+    /// one for each.
+    GuildCreate(GuildCreate),
+    GuildUpdate(Guild),
+    /// The bot left a server, or was removed from it. With `unavailable` it is only an outage.
+    GuildDelete(Guild),
+    /// Someone changed something in a server. Needs the `ViewAuditLog` permission.
+    GuildAuditLogEntryCreate(AuditLogEntry),
+    GuildBanAdd(GuildUser),
+    GuildBanRemove(GuildUser),
+    /// All of the server's emojis, after a change.
+    GuildEmojisUpdate(GuildEmojis),
+    GuildStickersUpdate(GuildStickers),
+    GuildIntegrationsUpdate(OnlyGuild),
+    GuildMemberAdd(GuildMember),
+    GuildMemberRemove(GuildUser),
+    GuildMemberUpdate(GuildMember),
+    GuildMembersChunk(GuildMembersChunk),
+    GuildRoleCreate(GuildRole),
+    GuildRoleUpdate(GuildRole),
+    GuildRoleDelete(GuildRoleDelete),
+    GuildScheduledEventCreate(ScheduledEvent),
+    GuildScheduledEventUpdate(ScheduledEvent),
+    GuildScheduledEventDelete(ScheduledEvent),
+    GuildScheduledEventUserAdd(ScheduledEventInterest),
+    GuildScheduledEventUserRemove(ScheduledEventInterest),
+    GuildSoundboardSoundCreate(Sound),
+    GuildSoundboardSoundUpdate(Sound),
+    GuildSoundboardSoundDelete(SoundDelete),
+    GuildSoundboardSoundsUpdate(GuildSounds),
+    /// The answer to `request_soundboard_sounds`.
+    SoundboardSounds(GuildSounds),
+    IntegrationCreate(Integration),
+    IntegrationUpdate(Integration),
+    IntegrationDelete(IntegrationDelete),
+    InteractionCreate(Interaction),
+    InviteCreate(InviteCreate),
+    InviteDelete(InviteDelete),
+    MessageCreate(Message),
+    MessageUpdate(Message),
+    MessageDelete(MessageDelete),
+    MessageDeleteBulk(MessageDeleteBulk),
+    MessageReactionAdd(MessageReaction),
+    MessageReactionRemove(MessageReaction),
+    MessageReactionRemoveAll(MessageReactionRemoveAll),
+    MessageReactionRemoveEmoji(MessageReactionRemoveEmoji),
+    PresenceUpdate(PresenceUpdate),
+    StageInstanceCreate(StageInstance),
+    StageInstanceUpdate(StageInstance),
+    StageInstanceDelete(StageInstance),
+    SubscriptionCreate(Subscription),
+    SubscriptionUpdate(Subscription),
+    SubscriptionDelete(Subscription),
+    TypingStart(TypingStart),
+    /// The bot itself changed.
+    UserUpdate(User),
+    VoiceChannelEffectSend(VoiceChannelEffect),
+    VoiceChannelStartTimeUpdate(VoiceChannelInfo),
+    VoiceChannelStatusUpdate(VoiceChannelInfo),
+    /// Someone joined, left or moved between voice channels, or muted themselves.
+    VoiceStateUpdate(VoiceState),
+    VoiceServerUpdate(VoiceServerUpdate),
+    /// A channel's webhooks changed. Discord doesn't say how.
+    WebhooksUpdate(WebhooksUpdate),
+    MessagePollVoteAdd(PollVote),
+    MessagePollVoteRemove(PollVote),
+    /// An event this version doesn't know, with Discord's name for it and its JSON.
+    Other { name: str, json: str },
+    /// An event that didn't look as documented. It is reported instead of being dropped silently.
+    Malformed { name: str, reason: str },
+}
+
+/// Discord's dispatch name. Formatting an event never prints its payload or tokens.
+pub fn Event.name(e: Event) -> str {
+    match e {
+        .Other { name, .. } | .Malformed { name, .. } => name.clone(),
+        .Disconnected { .. } => "DISCONNECTED",
+        .Resumed { .. } => "RESUMED",
+        .Ready(_) => "READY",
+        .RateLimited(_) => "RATE_LIMITED",
+        .ApplicationCommandPermissionsUpdate(_) => "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
+        .AutoModerationRuleCreate(_) => "AUTO_MODERATION_RULE_CREATE",
+        .AutoModerationRuleUpdate(_) => "AUTO_MODERATION_RULE_UPDATE",
+        .AutoModerationRuleDelete(_) => "AUTO_MODERATION_RULE_DELETE",
+        .AutoModerationActionExecution(_) => "AUTO_MODERATION_ACTION_EXECUTION",
+        .ChannelCreate(_) => "CHANNEL_CREATE",
+        .ChannelUpdate(_) => "CHANNEL_UPDATE",
+        .ChannelDelete(_) => "CHANNEL_DELETE",
+        .ChannelInfo(_) => "CHANNEL_INFO",
+        .ChannelPinsUpdate(_) => "CHANNEL_PINS_UPDATE",
+        .ThreadCreate(_) => "THREAD_CREATE",
+        .ThreadUpdate(_) => "THREAD_UPDATE",
+        .ThreadDelete(_) => "THREAD_DELETE",
+        .ThreadListSync(_) => "THREAD_LIST_SYNC",
+        .ThreadMemberUpdate(_) => "THREAD_MEMBER_UPDATE",
+        .ThreadMembersUpdate(_) => "THREAD_MEMBERS_UPDATE",
+        .EntitlementCreate(_) => "ENTITLEMENT_CREATE",
+        .EntitlementUpdate(_) => "ENTITLEMENT_UPDATE",
+        .EntitlementDelete(_) => "ENTITLEMENT_DELETE",
+        .GuildCreate(_) => "GUILD_CREATE",
+        .GuildUpdate(_) => "GUILD_UPDATE",
+        .GuildDelete(_) => "GUILD_DELETE",
+        .GuildAuditLogEntryCreate(_) => "GUILD_AUDIT_LOG_ENTRY_CREATE",
+        .GuildBanAdd(_) => "GUILD_BAN_ADD",
+        .GuildBanRemove(_) => "GUILD_BAN_REMOVE",
+        .GuildEmojisUpdate(_) => "GUILD_EMOJIS_UPDATE",
+        .GuildStickersUpdate(_) => "GUILD_STICKERS_UPDATE",
+        .GuildIntegrationsUpdate(_) => "GUILD_INTEGRATIONS_UPDATE",
+        .GuildMemberAdd(_) => "GUILD_MEMBER_ADD",
+        .GuildMemberRemove(_) => "GUILD_MEMBER_REMOVE",
+        .GuildMemberUpdate(_) => "GUILD_MEMBER_UPDATE",
+        .GuildMembersChunk(_) => "GUILD_MEMBERS_CHUNK",
+        .GuildRoleCreate(_) => "GUILD_ROLE_CREATE",
+        .GuildRoleUpdate(_) => "GUILD_ROLE_UPDATE",
+        .GuildRoleDelete(_) => "GUILD_ROLE_DELETE",
+        .GuildScheduledEventCreate(_) => "GUILD_SCHEDULED_EVENT_CREATE",
+        .GuildScheduledEventUpdate(_) => "GUILD_SCHEDULED_EVENT_UPDATE",
+        .GuildScheduledEventDelete(_) => "GUILD_SCHEDULED_EVENT_DELETE",
+        .GuildScheduledEventUserAdd(_) => "GUILD_SCHEDULED_EVENT_USER_ADD",
+        .GuildScheduledEventUserRemove(_) => "GUILD_SCHEDULED_EVENT_USER_REMOVE",
+        .GuildSoundboardSoundCreate(_) => "GUILD_SOUNDBOARD_SOUND_CREATE",
+        .GuildSoundboardSoundUpdate(_) => "GUILD_SOUNDBOARD_SOUND_UPDATE",
+        .GuildSoundboardSoundDelete(_) => "GUILD_SOUNDBOARD_SOUND_DELETE",
+        .GuildSoundboardSoundsUpdate(_) => "GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+        .SoundboardSounds(_) => "SOUNDBOARD_SOUNDS",
+        .IntegrationCreate(_) => "INTEGRATION_CREATE",
+        .IntegrationUpdate(_) => "INTEGRATION_UPDATE",
+        .IntegrationDelete(_) => "INTEGRATION_DELETE",
+        .InteractionCreate(_) => "INTERACTION_CREATE",
+        .InviteCreate(_) => "INVITE_CREATE",
+        .InviteDelete(_) => "INVITE_DELETE",
+        .MessageCreate(_) => "MESSAGE_CREATE",
+        .MessageUpdate(_) => "MESSAGE_UPDATE",
+        .MessageDelete(_) => "MESSAGE_DELETE",
+        .MessageDeleteBulk(_) => "MESSAGE_DELETE_BULK",
+        .MessageReactionAdd(_) => "MESSAGE_REACTION_ADD",
+        .MessageReactionRemove(_) => "MESSAGE_REACTION_REMOVE",
+        .MessageReactionRemoveAll(_) => "MESSAGE_REACTION_REMOVE_ALL",
+        .MessageReactionRemoveEmoji(_) => "MESSAGE_REACTION_REMOVE_EMOJI",
+        .PresenceUpdate(_) => "PRESENCE_UPDATE",
+        .StageInstanceCreate(_) => "STAGE_INSTANCE_CREATE",
+        .StageInstanceUpdate(_) => "STAGE_INSTANCE_UPDATE",
+        .StageInstanceDelete(_) => "STAGE_INSTANCE_DELETE",
+        .SubscriptionCreate(_) => "SUBSCRIPTION_CREATE",
+        .SubscriptionUpdate(_) => "SUBSCRIPTION_UPDATE",
+        .SubscriptionDelete(_) => "SUBSCRIPTION_DELETE",
+        .TypingStart(_) => "TYPING_START",
+        .UserUpdate(_) => "USER_UPDATE",
+        .VoiceChannelEffectSend(_) => "VOICE_CHANNEL_EFFECT_SEND",
+        .VoiceChannelStartTimeUpdate(_) => "VOICE_CHANNEL_START_TIME_UPDATE",
+        .VoiceChannelStatusUpdate(_) => "VOICE_CHANNEL_STATUS_UPDATE",
+        .VoiceStateUpdate(_) => "VOICE_STATE_UPDATE",
+        .VoiceServerUpdate(_) => "VOICE_SERVER_UPDATE",
+        .WebhooksUpdate(_) => "WEBHOOKS_UPDATE",
+        .MessagePollVoteAdd(_) => "MESSAGE_POLL_VOTE_ADD",
+        .MessagePollVoteRemove(_) => "MESSAGE_POLL_VOTE_REMOVE",
+    }
+}
+
+priv fn read_event(name: str, json: [u8]) -> Event fails { std.json.Bad } {
+    match name {
+        "READY" => .Ready(std.json.decode_bytes(json)?),
+        "RATE_LIMITED" => .RateLimited(std.json.decode_bytes(json)?),
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => .ApplicationCommandPermissionsUpdate(std.json.decode_bytes(json)?),
+        "AUTO_MODERATION_RULE_CREATE" => .AutoModerationRuleCreate(std.json.decode_bytes(json)?),
+        "AUTO_MODERATION_RULE_UPDATE" => .AutoModerationRuleUpdate(std.json.decode_bytes(json)?),
+        "AUTO_MODERATION_RULE_DELETE" => .AutoModerationRuleDelete(std.json.decode_bytes(json)?),
+        "AUTO_MODERATION_ACTION_EXECUTION" => .AutoModerationActionExecution(std.json.decode_bytes(json)?),
+        "CHANNEL_CREATE" => .ChannelCreate(std.json.decode_bytes(json)?),
+        "CHANNEL_UPDATE" => .ChannelUpdate(std.json.decode_bytes(json)?),
+        "CHANNEL_DELETE" => .ChannelDelete(std.json.decode_bytes(json)?),
+        "CHANNEL_INFO" => .ChannelInfo(std.json.decode_bytes(json)?),
+        "CHANNEL_PINS_UPDATE" => .ChannelPinsUpdate(std.json.decode_bytes(json)?),
+        "THREAD_CREATE" => .ThreadCreate(std.json.decode_bytes(json)?),
+        "THREAD_UPDATE" => .ThreadUpdate(std.json.decode_bytes(json)?),
+        "THREAD_DELETE" => .ThreadDelete(std.json.decode_bytes(json)?),
+        "THREAD_LIST_SYNC" => .ThreadListSync(std.json.decode_bytes(json)?),
+        "THREAD_MEMBER_UPDATE" => .ThreadMemberUpdate(std.json.decode_bytes(json)?),
+        "THREAD_MEMBERS_UPDATE" => .ThreadMembersUpdate(std.json.decode_bytes(json)?),
+        "ENTITLEMENT_CREATE" => .EntitlementCreate(std.json.decode_bytes(json)?),
+        "ENTITLEMENT_UPDATE" => .EntitlementUpdate(std.json.decode_bytes(json)?),
+        "ENTITLEMENT_DELETE" => .EntitlementDelete(std.json.decode_bytes(json)?),
+        "GUILD_CREATE" => .GuildCreate(std.json.decode_bytes(json)?),
+        "GUILD_UPDATE" => .GuildUpdate(std.json.decode_bytes(json)?),
+        "GUILD_DELETE" => .GuildDelete(std.json.decode_bytes(json)?),
+        "GUILD_AUDIT_LOG_ENTRY_CREATE" => .GuildAuditLogEntryCreate(std.json.decode_bytes(json)?),
+        "GUILD_BAN_ADD" => .GuildBanAdd(std.json.decode_bytes(json)?),
+        "GUILD_BAN_REMOVE" => .GuildBanRemove(std.json.decode_bytes(json)?),
+        "GUILD_EMOJIS_UPDATE" => .GuildEmojisUpdate(std.json.decode_bytes(json)?),
+        "GUILD_STICKERS_UPDATE" => .GuildStickersUpdate(std.json.decode_bytes(json)?),
+        "GUILD_INTEGRATIONS_UPDATE" => .GuildIntegrationsUpdate(std.json.decode_bytes(json)?),
+        "GUILD_MEMBER_ADD" => .GuildMemberAdd(std.json.decode_bytes(json)?),
+        "GUILD_MEMBER_REMOVE" => .GuildMemberRemove(std.json.decode_bytes(json)?),
+        "GUILD_MEMBER_UPDATE" => .GuildMemberUpdate(std.json.decode_bytes(json)?),
+        "GUILD_MEMBERS_CHUNK" => .GuildMembersChunk(std.json.decode_bytes(json)?),
+        "GUILD_ROLE_CREATE" => .GuildRoleCreate(std.json.decode_bytes(json)?),
+        "GUILD_ROLE_UPDATE" => .GuildRoleUpdate(std.json.decode_bytes(json)?),
+        "GUILD_ROLE_DELETE" => .GuildRoleDelete(std.json.decode_bytes(json)?),
+        "GUILD_SCHEDULED_EVENT_CREATE" => .GuildScheduledEventCreate(std.json.decode_bytes(json)?),
+        "GUILD_SCHEDULED_EVENT_UPDATE" => .GuildScheduledEventUpdate(std.json.decode_bytes(json)?),
+        "GUILD_SCHEDULED_EVENT_DELETE" => .GuildScheduledEventDelete(std.json.decode_bytes(json)?),
+        "GUILD_SCHEDULED_EVENT_USER_ADD" => .GuildScheduledEventUserAdd(std.json.decode_bytes(json)?),
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE" => .GuildScheduledEventUserRemove(std.json.decode_bytes(json)?),
+        "GUILD_SOUNDBOARD_SOUND_CREATE" => .GuildSoundboardSoundCreate(std.json.decode_bytes(json)?),
+        "GUILD_SOUNDBOARD_SOUND_UPDATE" => .GuildSoundboardSoundUpdate(std.json.decode_bytes(json)?),
+        "GUILD_SOUNDBOARD_SOUND_DELETE" => .GuildSoundboardSoundDelete(std.json.decode_bytes(json)?),
+        "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => .GuildSoundboardSoundsUpdate(std.json.decode_bytes(json)?),
+        "SOUNDBOARD_SOUNDS" => .SoundboardSounds(std.json.decode_bytes(json)?),
+        "INTEGRATION_CREATE" => .IntegrationCreate(std.json.decode_bytes(json)?),
+        "INTEGRATION_UPDATE" => .IntegrationUpdate(std.json.decode_bytes(json)?),
+        "INTEGRATION_DELETE" => .IntegrationDelete(std.json.decode_bytes(json)?),
+        "INTERACTION_CREATE" => .InteractionCreate(Interaction.from_json(json)?),
+        "INVITE_CREATE" => .InviteCreate(std.json.decode_bytes(json)?),
+        "INVITE_DELETE" => .InviteDelete(std.json.decode_bytes(json)?),
+        "MESSAGE_CREATE" => .MessageCreate(std.json.decode_bytes(json)?),
+        "MESSAGE_UPDATE" => .MessageUpdate(std.json.decode_bytes(json)?),
+        "MESSAGE_DELETE" => .MessageDelete(std.json.decode_bytes(json)?),
+        "MESSAGE_DELETE_BULK" => .MessageDeleteBulk(std.json.decode_bytes(json)?),
+        "MESSAGE_REACTION_ADD" => .MessageReactionAdd(std.json.decode_bytes(json)?),
+        "MESSAGE_REACTION_REMOVE" => .MessageReactionRemove(std.json.decode_bytes(json)?),
+        "MESSAGE_REACTION_REMOVE_ALL" => .MessageReactionRemoveAll(std.json.decode_bytes(json)?),
+        "MESSAGE_REACTION_REMOVE_EMOJI" => .MessageReactionRemoveEmoji(std.json.decode_bytes(json)?),
+        "PRESENCE_UPDATE" => .PresenceUpdate(std.json.decode_bytes(json)?),
+        "STAGE_INSTANCE_CREATE" => .StageInstanceCreate(std.json.decode_bytes(json)?),
+        "STAGE_INSTANCE_UPDATE" => .StageInstanceUpdate(std.json.decode_bytes(json)?),
+        "STAGE_INSTANCE_DELETE" => .StageInstanceDelete(std.json.decode_bytes(json)?),
+        "SUBSCRIPTION_CREATE" => .SubscriptionCreate(std.json.decode_bytes(json)?),
+        "SUBSCRIPTION_UPDATE" => .SubscriptionUpdate(std.json.decode_bytes(json)?),
+        "SUBSCRIPTION_DELETE" => .SubscriptionDelete(std.json.decode_bytes(json)?),
+        "TYPING_START" => .TypingStart(std.json.decode_bytes(json)?),
+        "USER_UPDATE" => .UserUpdate(std.json.decode_bytes(json)?),
+        "VOICE_CHANNEL_EFFECT_SEND" => .VoiceChannelEffectSend(std.json.decode_bytes(json)?),
+        "VOICE_CHANNEL_START_TIME_UPDATE" => .VoiceChannelStartTimeUpdate(std.json.decode_bytes(json)?),
+        "VOICE_CHANNEL_STATUS_UPDATE" => .VoiceChannelStatusUpdate(std.json.decode_bytes(json)?),
+        "VOICE_STATE_UPDATE" => .VoiceStateUpdate(std.json.decode_bytes(json)?),
+        "VOICE_SERVER_UPDATE" => .VoiceServerUpdate(std.json.decode_bytes(json)?),
+        "WEBHOOKS_UPDATE" => .WebhooksUpdate(std.json.decode_bytes(json)?),
+        "MESSAGE_POLL_VOTE_ADD" => .MessagePollVoteAdd(std.json.decode_bytes(json)?),
+        "MESSAGE_POLL_VOTE_REMOVE" => .MessagePollVoteRemove(std.json.decode_bytes(json)?),
+        _ => .Other { name: name.clone(), json: std.text.from_utf8_lossy(json) },
+    }
+}
+
+/// The event that a variant is named after, and the type it holds.
+priv fn event_called(variant: str) -> Option<(str, str)> {
+    match variant {
+        "Ready" => .Some(("READY", "discord.Ready")),
+        "RateLimited" => .Some(("RATE_LIMITED", "discord.GatewayRateLimit")),
+        "ApplicationCommandPermissionsUpdate" => .Some(("APPLICATION_COMMAND_PERMISSIONS_UPDATE", "discord.CommandPermissions")),
+        "AutoModerationRuleCreate" => .Some(("AUTO_MODERATION_RULE_CREATE", "discord.AutoModerationRule")),
+        "AutoModerationRuleUpdate" => .Some(("AUTO_MODERATION_RULE_UPDATE", "discord.AutoModerationRule")),
+        "AutoModerationRuleDelete" => .Some(("AUTO_MODERATION_RULE_DELETE", "discord.AutoModerationRule")),
+        "AutoModerationActionExecution" => .Some(("AUTO_MODERATION_ACTION_EXECUTION", "discord.AutoModerationExecution")),
+        "ChannelCreate" => .Some(("CHANNEL_CREATE", "discord.Channel")),
+        "ChannelUpdate" => .Some(("CHANNEL_UPDATE", "discord.Channel")),
+        "ChannelDelete" => .Some(("CHANNEL_DELETE", "discord.Channel")),
+        "ChannelInfo" => .Some(("CHANNEL_INFO", "discord.ChannelInfo")),
+        "ChannelPinsUpdate" => .Some(("CHANNEL_PINS_UPDATE", "discord.ChannelPins")),
+        "ThreadCreate" => .Some(("THREAD_CREATE", "discord.Channel")),
+        "ThreadUpdate" => .Some(("THREAD_UPDATE", "discord.Channel")),
+        "ThreadDelete" => .Some(("THREAD_DELETE", "discord.Channel")),
+        "ThreadListSync" => .Some(("THREAD_LIST_SYNC", "discord.ThreadListSync")),
+        "ThreadMemberUpdate" => .Some(("THREAD_MEMBER_UPDATE", "discord.ThreadMember")),
+        "ThreadMembersUpdate" => .Some(("THREAD_MEMBERS_UPDATE", "discord.ThreadMembersUpdate")),
+        "EntitlementCreate" => .Some(("ENTITLEMENT_CREATE", "discord.Entitlement")),
+        "EntitlementUpdate" => .Some(("ENTITLEMENT_UPDATE", "discord.Entitlement")),
+        "EntitlementDelete" => .Some(("ENTITLEMENT_DELETE", "discord.Entitlement")),
+        "GuildCreate" => .Some(("GUILD_CREATE", "discord.GuildCreate")),
+        "GuildUpdate" => .Some(("GUILD_UPDATE", "discord.Guild")),
+        "GuildDelete" => .Some(("GUILD_DELETE", "discord.Guild")),
+        "GuildAuditLogEntryCreate" => .Some(("GUILD_AUDIT_LOG_ENTRY_CREATE", "discord.AuditLogEntry")),
+        "GuildBanAdd" => .Some(("GUILD_BAN_ADD", "discord.GuildUser")),
+        "GuildBanRemove" => .Some(("GUILD_BAN_REMOVE", "discord.GuildUser")),
+        "GuildEmojisUpdate" => .Some(("GUILD_EMOJIS_UPDATE", "discord.GuildEmojis")),
+        "GuildStickersUpdate" => .Some(("GUILD_STICKERS_UPDATE", "discord.GuildStickers")),
+        "GuildIntegrationsUpdate" => .Some(("GUILD_INTEGRATIONS_UPDATE", "discord.OnlyGuild")),
+        "GuildMemberAdd" => .Some(("GUILD_MEMBER_ADD", "discord.GuildMember")),
+        "GuildMemberRemove" => .Some(("GUILD_MEMBER_REMOVE", "discord.GuildUser")),
+        "GuildMemberUpdate" => .Some(("GUILD_MEMBER_UPDATE", "discord.GuildMember")),
+        "GuildMembersChunk" => .Some(("GUILD_MEMBERS_CHUNK", "discord.GuildMembersChunk")),
+        "GuildRoleCreate" => .Some(("GUILD_ROLE_CREATE", "discord.GuildRole")),
+        "GuildRoleUpdate" => .Some(("GUILD_ROLE_UPDATE", "discord.GuildRole")),
+        "GuildRoleDelete" => .Some(("GUILD_ROLE_DELETE", "discord.GuildRoleDelete")),
+        "GuildScheduledEventCreate" => .Some(("GUILD_SCHEDULED_EVENT_CREATE", "discord.ScheduledEvent")),
+        "GuildScheduledEventUpdate" => .Some(("GUILD_SCHEDULED_EVENT_UPDATE", "discord.ScheduledEvent")),
+        "GuildScheduledEventDelete" => .Some(("GUILD_SCHEDULED_EVENT_DELETE", "discord.ScheduledEvent")),
+        "GuildScheduledEventUserAdd" => .Some(("GUILD_SCHEDULED_EVENT_USER_ADD", "discord.ScheduledEventInterest")),
+        "GuildScheduledEventUserRemove" => .Some(("GUILD_SCHEDULED_EVENT_USER_REMOVE", "discord.ScheduledEventInterest")),
+        "GuildSoundboardSoundCreate" => .Some(("GUILD_SOUNDBOARD_SOUND_CREATE", "discord.Sound")),
+        "GuildSoundboardSoundUpdate" => .Some(("GUILD_SOUNDBOARD_SOUND_UPDATE", "discord.Sound")),
+        "GuildSoundboardSoundDelete" => .Some(("GUILD_SOUNDBOARD_SOUND_DELETE", "discord.SoundDelete")),
+        "GuildSoundboardSoundsUpdate" => .Some(("GUILD_SOUNDBOARD_SOUNDS_UPDATE", "discord.GuildSounds")),
+        "SoundboardSounds" => .Some(("SOUNDBOARD_SOUNDS", "discord.GuildSounds")),
+        "IntegrationCreate" => .Some(("INTEGRATION_CREATE", "discord.Integration")),
+        "IntegrationUpdate" => .Some(("INTEGRATION_UPDATE", "discord.Integration")),
+        "IntegrationDelete" => .Some(("INTEGRATION_DELETE", "discord.IntegrationDelete")),
+        "InteractionCreate" => .Some(("INTERACTION_CREATE", "discord.Interaction")),
+        "InviteCreate" => .Some(("INVITE_CREATE", "discord.InviteCreate")),
+        "InviteDelete" => .Some(("INVITE_DELETE", "discord.InviteDelete")),
+        "MessageCreate" => .Some(("MESSAGE_CREATE", "discord.Message")),
+        "MessageUpdate" => .Some(("MESSAGE_UPDATE", "discord.Message")),
+        "MessageDelete" => .Some(("MESSAGE_DELETE", "discord.MessageDelete")),
+        "MessageDeleteBulk" => .Some(("MESSAGE_DELETE_BULK", "discord.MessageDeleteBulk")),
+        "MessageReactionAdd" => .Some(("MESSAGE_REACTION_ADD", "discord.MessageReaction")),
+        "MessageReactionRemove" => .Some(("MESSAGE_REACTION_REMOVE", "discord.MessageReaction")),
+        "MessageReactionRemoveAll" => .Some(("MESSAGE_REACTION_REMOVE_ALL", "discord.MessageReactionRemoveAll")),
+        "MessageReactionRemoveEmoji" => .Some(("MESSAGE_REACTION_REMOVE_EMOJI", "discord.MessageReactionRemoveEmoji")),
+        "PresenceUpdate" => .Some(("PRESENCE_UPDATE", "discord.PresenceUpdate")),
+        "StageInstanceCreate" => .Some(("STAGE_INSTANCE_CREATE", "discord.StageInstance")),
+        "StageInstanceUpdate" => .Some(("STAGE_INSTANCE_UPDATE", "discord.StageInstance")),
+        "StageInstanceDelete" => .Some(("STAGE_INSTANCE_DELETE", "discord.StageInstance")),
+        "SubscriptionCreate" => .Some(("SUBSCRIPTION_CREATE", "discord.Subscription")),
+        "SubscriptionUpdate" => .Some(("SUBSCRIPTION_UPDATE", "discord.Subscription")),
+        "SubscriptionDelete" => .Some(("SUBSCRIPTION_DELETE", "discord.Subscription")),
+        "TypingStart" => .Some(("TYPING_START", "discord.TypingStart")),
+        "UserUpdate" => .Some(("USER_UPDATE", "discord.User")),
+        "VoiceChannelEffectSend" => .Some(("VOICE_CHANNEL_EFFECT_SEND", "discord.VoiceChannelEffect")),
+        "VoiceChannelStartTimeUpdate" => .Some(("VOICE_CHANNEL_START_TIME_UPDATE", "discord.VoiceChannelInfo")),
+        "VoiceChannelStatusUpdate" => .Some(("VOICE_CHANNEL_STATUS_UPDATE", "discord.VoiceChannelInfo")),
+        "VoiceStateUpdate" => .Some(("VOICE_STATE_UPDATE", "discord.VoiceState")),
+        "VoiceServerUpdate" => .Some(("VOICE_SERVER_UPDATE", "discord.VoiceServerUpdate")),
+        "WebhooksUpdate" => .Some(("WEBHOOKS_UPDATE", "discord.WebhooksUpdate")),
+        "MessagePollVoteAdd" => .Some(("MESSAGE_POLL_VOTE_ADD", "discord.PollVote")),
+        "MessagePollVoteRemove" => .Some(("MESSAGE_POLL_VOTE_REMOVE", "discord.PollVote")),
+        _ => .None,
+    }
+}
+
+/// True if some event holds this type.
+priv fn is_payload(path: str) -> bool {
+    match path {
+        "discord.AuditLogEntry" => true,
+        "discord.AutoModerationExecution" => true,
+        "discord.AutoModerationRule" => true,
+        "discord.Channel" => true,
+        "discord.ChannelInfo" => true,
+        "discord.ChannelPins" => true,
+        "discord.CommandPermissions" => true,
+        "discord.Entitlement" => true,
+        "discord.GatewayRateLimit" => true,
+        "discord.Guild" => true,
+        "discord.GuildCreate" => true,
+        "discord.GuildEmojis" => true,
+        "discord.GuildMember" => true,
+        "discord.GuildMembersChunk" => true,
+        "discord.GuildRole" => true,
+        "discord.GuildRoleDelete" => true,
+        "discord.GuildSounds" => true,
+        "discord.GuildStickers" => true,
+        "discord.GuildUser" => true,
+        "discord.Integration" => true,
+        "discord.IntegrationDelete" => true,
+        "discord.Interaction" => true,
+        "discord.InviteCreate" => true,
+        "discord.InviteDelete" => true,
+        "discord.Message" => true,
+        "discord.MessageDelete" => true,
+        "discord.MessageDeleteBulk" => true,
+        "discord.MessageReaction" => true,
+        "discord.MessageReactionRemoveAll" => true,
+        "discord.MessageReactionRemoveEmoji" => true,
+        "discord.OnlyGuild" => true,
+        "discord.PollVote" => true,
+        "discord.PresenceUpdate" => true,
+        "discord.Ready" => true,
+        "discord.ScheduledEvent" => true,
+        "discord.ScheduledEventInterest" => true,
+        "discord.Sound" => true,
+        "discord.SoundDelete" => true,
+        "discord.StageInstance" => true,
+        "discord.Subscription" => true,
+        "discord.ThreadListSync" => true,
+        "discord.ThreadMember" => true,
+        "discord.ThreadMembersUpdate" => true,
+        "discord.TypingStart" => true,
+        "discord.User" => true,
+        "discord.VoiceChannelEffect" => true,
+        "discord.VoiceChannelInfo" => true,
+        "discord.VoiceServerUpdate" => true,
+        "discord.VoiceState" => true,
+        "discord.WebhooksUpdate" => true,
+        _ => false,
+    }
+}
+
+/// Only for the code that the derives write.
+pub trait discord.internal.Payload {
+    /// What the event called `name` holds, if `event` is one.
+    fn take(event: Event, name: str) -> Option<Self>;
+}
+
+impl discord.internal.Payload for AuditLogEntry {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildAuditLogEntryCreate(x) if name == "GUILD_AUDIT_LOG_ENTRY_CREATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for AutoModerationExecution {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .AutoModerationActionExecution(x) if name == "AUTO_MODERATION_ACTION_EXECUTION" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for AutoModerationRule {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .AutoModerationRuleCreate(x) if name == "AUTO_MODERATION_RULE_CREATE" => .Some(x.clone()),
+            .AutoModerationRuleUpdate(x) if name == "AUTO_MODERATION_RULE_UPDATE" => .Some(x.clone()),
+            .AutoModerationRuleDelete(x) if name == "AUTO_MODERATION_RULE_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Channel {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ChannelCreate(x) if name == "CHANNEL_CREATE" => .Some(x.clone()),
+            .ChannelUpdate(x) if name == "CHANNEL_UPDATE" => .Some(x.clone()),
+            .ChannelDelete(x) if name == "CHANNEL_DELETE" => .Some(x.clone()),
+            .ThreadCreate(x) if name == "THREAD_CREATE" => .Some(x.clone()),
+            .ThreadUpdate(x) if name == "THREAD_UPDATE" => .Some(x.clone()),
+            .ThreadDelete(x) if name == "THREAD_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ChannelInfo {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ChannelInfo(x) if name == "CHANNEL_INFO" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ChannelPins {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ChannelPinsUpdate(x) if name == "CHANNEL_PINS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for CommandPermissions {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ApplicationCommandPermissionsUpdate(x) if name == "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Entitlement {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .EntitlementCreate(x) if name == "ENTITLEMENT_CREATE" => .Some(x.clone()),
+            .EntitlementUpdate(x) if name == "ENTITLEMENT_UPDATE" => .Some(x.clone()),
+            .EntitlementDelete(x) if name == "ENTITLEMENT_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GatewayRateLimit {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .RateLimited(x) if name == "RATE_LIMITED" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Guild {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildUpdate(x) if name == "GUILD_UPDATE" => .Some(x.clone()),
+            .GuildDelete(x) if name == "GUILD_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildCreate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildCreate(x) if name == "GUILD_CREATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildEmojis {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildEmojisUpdate(x) if name == "GUILD_EMOJIS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildMember {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildMemberAdd(x) if name == "GUILD_MEMBER_ADD" => .Some(x.clone()),
+            .GuildMemberUpdate(x) if name == "GUILD_MEMBER_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildMembersChunk {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildMembersChunk(x) if name == "GUILD_MEMBERS_CHUNK" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildRole {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildRoleCreate(x) if name == "GUILD_ROLE_CREATE" => .Some(x.clone()),
+            .GuildRoleUpdate(x) if name == "GUILD_ROLE_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildRoleDelete {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildRoleDelete(x) if name == "GUILD_ROLE_DELETE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildSounds {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildSoundboardSoundsUpdate(x) if name == "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => .Some(x.clone()),
+            .SoundboardSounds(x) if name == "SOUNDBOARD_SOUNDS" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildStickers {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildStickersUpdate(x) if name == "GUILD_STICKERS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for GuildUser {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildBanAdd(x) if name == "GUILD_BAN_ADD" => .Some(x.clone()),
+            .GuildBanRemove(x) if name == "GUILD_BAN_REMOVE" => .Some(x.clone()),
+            .GuildMemberRemove(x) if name == "GUILD_MEMBER_REMOVE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Integration {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .IntegrationCreate(x) if name == "INTEGRATION_CREATE" => .Some(x.clone()),
+            .IntegrationUpdate(x) if name == "INTEGRATION_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for IntegrationDelete {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .IntegrationDelete(x) if name == "INTEGRATION_DELETE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Interaction {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .InteractionCreate(x) if name == "INTERACTION_CREATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for InviteCreate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .InviteCreate(x) if name == "INVITE_CREATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for InviteDelete {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .InviteDelete(x) if name == "INVITE_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Message {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageCreate(x) if name == "MESSAGE_CREATE" => .Some(x.clone()),
+            .MessageUpdate(x) if name == "MESSAGE_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for MessageDelete {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageDelete(x) if name == "MESSAGE_DELETE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for MessageDeleteBulk {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageDeleteBulk(x) if name == "MESSAGE_DELETE_BULK" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for MessageReaction {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageReactionAdd(x) if name == "MESSAGE_REACTION_ADD" => .Some(x.clone()),
+            .MessageReactionRemove(x) if name == "MESSAGE_REACTION_REMOVE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for MessageReactionRemoveAll {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageReactionRemoveAll(x) if name == "MESSAGE_REACTION_REMOVE_ALL" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for MessageReactionRemoveEmoji {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessageReactionRemoveEmoji(x) if name == "MESSAGE_REACTION_REMOVE_EMOJI" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for OnlyGuild {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildIntegrationsUpdate(x) if name == "GUILD_INTEGRATIONS_UPDATE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for PollVote {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .MessagePollVoteAdd(x) if name == "MESSAGE_POLL_VOTE_ADD" => .Some(x),
+            .MessagePollVoteRemove(x) if name == "MESSAGE_POLL_VOTE_REMOVE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for PresenceUpdate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .PresenceUpdate(x) if name == "PRESENCE_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Ready {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .Ready(x) if name == "READY" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ScheduledEvent {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildScheduledEventCreate(x) if name == "GUILD_SCHEDULED_EVENT_CREATE" => .Some(x.clone()),
+            .GuildScheduledEventUpdate(x) if name == "GUILD_SCHEDULED_EVENT_UPDATE" => .Some(x.clone()),
+            .GuildScheduledEventDelete(x) if name == "GUILD_SCHEDULED_EVENT_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ScheduledEventInterest {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildScheduledEventUserAdd(x) if name == "GUILD_SCHEDULED_EVENT_USER_ADD" => .Some(x),
+            .GuildScheduledEventUserRemove(x) if name == "GUILD_SCHEDULED_EVENT_USER_REMOVE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Sound {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildSoundboardSoundCreate(x) if name == "GUILD_SOUNDBOARD_SOUND_CREATE" => .Some(x.clone()),
+            .GuildSoundboardSoundUpdate(x) if name == "GUILD_SOUNDBOARD_SOUND_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for SoundDelete {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildSoundboardSoundDelete(x) if name == "GUILD_SOUNDBOARD_SOUND_DELETE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for StageInstance {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .StageInstanceCreate(x) if name == "STAGE_INSTANCE_CREATE" => .Some(x.clone()),
+            .StageInstanceUpdate(x) if name == "STAGE_INSTANCE_UPDATE" => .Some(x.clone()),
+            .StageInstanceDelete(x) if name == "STAGE_INSTANCE_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Subscription {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .SubscriptionCreate(x) if name == "SUBSCRIPTION_CREATE" => .Some(x.clone()),
+            .SubscriptionUpdate(x) if name == "SUBSCRIPTION_UPDATE" => .Some(x.clone()),
+            .SubscriptionDelete(x) if name == "SUBSCRIPTION_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ThreadListSync {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ThreadListSync(x) if name == "THREAD_LIST_SYNC" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ThreadMember {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ThreadMemberUpdate(x) if name == "THREAD_MEMBER_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for ThreadMembersUpdate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .ThreadMembersUpdate(x) if name == "THREAD_MEMBERS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for TypingStart {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .TypingStart(x) if name == "TYPING_START" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for User {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .UserUpdate(x) if name == "USER_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for VoiceChannelEffect {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .VoiceChannelEffectSend(x) if name == "VOICE_CHANNEL_EFFECT_SEND" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for VoiceChannelInfo {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .VoiceChannelStartTimeUpdate(x) if name == "VOICE_CHANNEL_START_TIME_UPDATE" => .Some(x.clone()),
+            .VoiceChannelStatusUpdate(x) if name == "VOICE_CHANNEL_STATUS_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for VoiceServerUpdate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .VoiceServerUpdate(x) if name == "VOICE_SERVER_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for VoiceState {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .VoiceStateUpdate(x) if name == "VOICE_STATE_UPDATE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for WebhooksUpdate {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .WebhooksUpdate(x) if name == "WEBHOOKS_UPDATE" => .Some(x),
+            _ => .None,
+        }
+    }
+}
+
+/// The intents that bring an event, by Discord's name for it. Empty if it always arrives.
+pub fn intents_for(event: str) -> Vec<Intent> {
+    match event {
+        "GUILD_CREATE" => [.Guilds],
+        "GUILD_UPDATE" => [.Guilds],
+        "GUILD_DELETE" => [.Guilds],
+        "GUILD_ROLE_CREATE" => [.Guilds],
+        "GUILD_ROLE_UPDATE" => [.Guilds],
+        "GUILD_ROLE_DELETE" => [.Guilds],
+        "CHANNEL_CREATE" => [.Guilds],
+        "CHANNEL_UPDATE" => [.Guilds],
+        "CHANNEL_DELETE" => [.Guilds],
+        "CHANNEL_PINS_UPDATE" => [.Guilds, .DirectMessages],
+        "THREAD_CREATE" => [.Guilds],
+        "THREAD_UPDATE" => [.Guilds],
+        "THREAD_DELETE" => [.Guilds],
+        "THREAD_LIST_SYNC" => [.Guilds],
+        "THREAD_MEMBER_UPDATE" => [.Guilds],
+        "THREAD_MEMBERS_UPDATE" => [.Guilds, .GuildMembers],
+        "STAGE_INSTANCE_CREATE" => [.Guilds],
+        "STAGE_INSTANCE_UPDATE" => [.Guilds],
+        "STAGE_INSTANCE_DELETE" => [.Guilds],
+        "VOICE_CHANNEL_STATUS_UPDATE" => [.Guilds],
+        "VOICE_CHANNEL_START_TIME_UPDATE" => [.Guilds],
+        "GUILD_MEMBER_ADD" => [.GuildMembers],
+        "GUILD_MEMBER_UPDATE" => [.GuildMembers],
+        "GUILD_MEMBER_REMOVE" => [.GuildMembers],
+        "GUILD_AUDIT_LOG_ENTRY_CREATE" => [.GuildModeration],
+        "GUILD_BAN_ADD" => [.GuildModeration],
+        "GUILD_BAN_REMOVE" => [.GuildModeration],
+        "GUILD_EMOJIS_UPDATE" => [.GuildExpressions],
+        "GUILD_STICKERS_UPDATE" => [.GuildExpressions],
+        "GUILD_SOUNDBOARD_SOUND_CREATE" => [.GuildExpressions],
+        "GUILD_SOUNDBOARD_SOUND_UPDATE" => [.GuildExpressions],
+        "GUILD_SOUNDBOARD_SOUND_DELETE" => [.GuildExpressions],
+        "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => [.GuildExpressions],
+        "GUILD_INTEGRATIONS_UPDATE" => [.GuildIntegrations],
+        "INTEGRATION_CREATE" => [.GuildIntegrations],
+        "INTEGRATION_UPDATE" => [.GuildIntegrations],
+        "INTEGRATION_DELETE" => [.GuildIntegrations],
+        "WEBHOOKS_UPDATE" => [.GuildWebhooks],
+        "INVITE_CREATE" => [.GuildInvites],
+        "INVITE_DELETE" => [.GuildInvites],
+        "VOICE_CHANNEL_EFFECT_SEND" => [.GuildVoiceStates],
+        "VOICE_STATE_UPDATE" => [.GuildVoiceStates],
+        "PRESENCE_UPDATE" => [.GuildPresences],
+        "MESSAGE_CREATE" => [.GuildMessages, .DirectMessages],
+        "MESSAGE_UPDATE" => [.GuildMessages, .DirectMessages],
+        "MESSAGE_DELETE" => [.GuildMessages, .DirectMessages],
+        "MESSAGE_DELETE_BULK" => [.GuildMessages],
+        "MESSAGE_REACTION_ADD" => [.GuildMessageReactions, .DirectMessageReactions],
+        "MESSAGE_REACTION_REMOVE" => [.GuildMessageReactions, .DirectMessageReactions],
+        "MESSAGE_REACTION_REMOVE_ALL" => [.GuildMessageReactions, .DirectMessageReactions],
+        "MESSAGE_REACTION_REMOVE_EMOJI" => [.GuildMessageReactions, .DirectMessageReactions],
+        "TYPING_START" => [.GuildMessageTyping, .DirectMessageTyping],
+        "GUILD_SCHEDULED_EVENT_CREATE" => [.GuildScheduledEvents],
+        "GUILD_SCHEDULED_EVENT_UPDATE" => [.GuildScheduledEvents],
+        "GUILD_SCHEDULED_EVENT_DELETE" => [.GuildScheduledEvents],
+        "GUILD_SCHEDULED_EVENT_USER_ADD" => [.GuildScheduledEvents],
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE" => [.GuildScheduledEvents],
+        "AUTO_MODERATION_RULE_CREATE" => [.AutoModerationConfiguration],
+        "AUTO_MODERATION_RULE_UPDATE" => [.AutoModerationConfiguration],
+        "AUTO_MODERATION_RULE_DELETE" => [.AutoModerationConfiguration],
+        "AUTO_MODERATION_ACTION_EXECUTION" => [.AutoModerationExecution],
+        "MESSAGE_POLL_VOTE_ADD" => [.GuildMessagePolls, .DirectMessagePolls],
+        "MESSAGE_POLL_VOTE_REMOVE" => [.GuildMessagePolls, .DirectMessagePolls],
+        _ => [],
+    }
+}
+
+/// True if the intent has to be turned on in the Developer Portal first.
+pub fn Intent.is_privileged(x: Intent) -> bool {
+    x is .GuildMembers | .GuildPresences | .MessageContent
+}

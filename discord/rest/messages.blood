@@ -9,7 +9,7 @@ pub fn Client.create_message<M: discord.IntoMessage>(c: Client, channel: discord
     needs { Io } fails { discord.Error } {
     let m = with_mentions(c, discord.IntoMessage.into_message(message))
     let r = route_of(.Post, "/channels/$channel/messages")
-    read(r, client_send(c, r, Payload { json: m.to_body("${random_u64()}"), files: m.files.clone() }, true)?)?
+    read(r, client_send(c, r, Payload { json: m.to_body("${discord.internal.random_u64()}"), files: m.files.clone() }, true)?)?
 }
 
 /// Changes one of the bot's messages. Descriptions of added files are left out.
@@ -101,23 +101,8 @@ pub fn Client.crosspost_message(c: Client, channel: discord.ChannelId, message: 
     change(c, route_of(.Post, "/channels/$channel/messages/$message/crosspost"), "", "", false)?
 }
 
-/// A message that is pinned.
-@derive(Eq, Show, std.Json)
-pub struct Pin {
-    /// ISO 8601.
-    pub pinned_at: str,
-    pub message: discord.Message,
-}
-
-/// One part of a channel's pinned messages.
-@derive(Eq, Show, std.Json)
-pub struct Pins {
-    pub items: Vec<Pin> = [],
-    pub has_more: bool = false,
-}
-
 /// Up to 50 pinned messages, latest first. For the next ones pass the last `pinned_at` as `before`.
-pub fn Client.get_pins(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> Pins needs { Io } fails { discord.Error } {
+pub fn Client.get_pins(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.Pins needs { Io } fails { discord.Error } {
     fetch(c, archived("/channels/$channel/messages/pins", limit, before))?
 }
 

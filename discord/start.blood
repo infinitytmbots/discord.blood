@@ -65,22 +65,44 @@ priv fn spoken(said: Said) -> Vec<str> {
         for part in [e.title.clone() ?? "", e.description.clone() ?? ""] { if !part.is_empty() { out.push("| $part") } }
         for f in e.fields { out.push("| ${f.name}: ${f.value}") }
     }
-    for c in said.components {
-        let .ActionRow(parts) = c else { continue }
-        let row: Vec<str> = []
-        for part in parts {
-            match part {
-                .Button(b) => row.push("[${b.label}]"),
-                .StringSelect(s) => row.push("[${std.text.join([o.label.clone() for o in s.options], " | ")}]"),
-                _ => row.push("[menu]"),
-            }
-        }
-        out.push(std.text.join(row, " "))
-    }
+    for c in said.components { out.append_move(drawn(c)) }
+    for name in said.files { if !out.contains(file_line(name)) { out.push(file_line(name)) } }
     if out.is_empty() { out.push("The bot said nothing.") }
     if said.ephemeral { out.push("(only visible to the person)") }
     out
 }
+
+priv fn file_line(name: str) -> str { "(file: $name)" }
+
+/// A part of a message as lines of text.
+priv fn drawn(c: Component) -> Vec<str> {
+    let out: Vec<str> = []
+    match c {
+        .ActionRow(parts) => out.push(std.text.join([std.text.join(drawn(part), " ") for part in parts], " ")),
+        .Button(b) => out.push("[${b.label}]"),
+        .StringSelect(s) => out.push("[${std.text.join([o.label.clone() for o in s.options], " | ")}]"),
+        .OverflowMenu(groups) => for g in groups { out.push("[${std.text.join([a.label.clone() for a in g.actions], " | ")}]") },
+        .TextDisplay(text) => out.push(text.clone()),
+        .Section { texts, accessory } => {
+            out.append_cloned(texts)
+            out.append_move(drawn(accessory))
+        },
+        .Thumbnail(item) => out.push(picture_line(item)),
+        .MediaGallery(items) => for item in items { out.push(picture_line(item)) },
+        .File { url, .. } => out.push(file_line(url.replace("attachment://", ""))),
+        .Separator { divider, .. } => if divider { out.push("---") },
+        .Container { components, .. } => for inner in components { out.append_move(drawn(inner)) },
+        .Collapsible(items) => for item in items {
+            out.push("> ${item.label}")
+            for inner in item.components { out.append_move(drawn(inner)) }
+        },
+        .Other { kind, .. } => out.push("(a component of type $kind)"),
+        _ => out.push("[menu]"),
+    }
+    out
+}
+
+priv fn picture_line(item: MediaItem) -> str { "(picture: ${item.description ?? item.url})" }
 
 /// Checks the token, the intents and the connection, and prints what it finds. It changes nothing on
 /// Discord, and uses up one of the bot's daily logins for each shard. [[run]] does this if the program is
@@ -93,6 +115,7 @@ priv fn spoken(said: Said) -> Vec<str> {
 /// A client connects once, so make a new one afterwards.
 pub fn Client.check_login<A: Events>(c: Client) needs { Io } fails { Error } {
     let commands = check_events<A>()?
+    c.state.with { mut s => s.wants = .Some(A.wants()) }
     let me = c.api.get_current_user()?
     std.sys.Stdio.eprintln("The token is right: this is ${me.username}.")
     let app = c.api.get_current_application()?

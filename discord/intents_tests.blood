@@ -1,0 +1,111 @@
+/// Working out the intents from what a bot handles.
+namespace discord.tests
+
+@derive(discord.Commands, Copy)
+enum Tool {
+    /// Says hi
+    Hi,
+}
+
+@derive(discord.Events)
+enum Named { Command(Tool), MessageCreate(discord.Message), GuildMemberAdd(discord.GuildMember), ThreadMembersUpdate(discord.ThreadMembersUpdate) }
+
+@derive(discord.Events)
+enum Everything { Command(Tool), TypingStart(discord.TypingStart), Event(discord.Event) }
+
+/// The intents that a bot logs in with. Each has a store of its own, or it would wait five seconds for its turn after
+/// the one before.
+priv fn asked<A: discord.Events>(options: discord.Options, app: str) -> Vec<discord.Intent> needs { discord.Io } fails { discord.Error } {
+    provide { discord.store.Memory } {
+        let f = discord.Fake.new(discord.Options { register: .No, ..options.clone() })?
+        defer f.close()
+        if !app.is_empty() { f.api().reply("GET /applications/@me", .Json(app.clone())) }
+        let c = f.client()
+        c.prepare<A>()?
+        c.for_each_event { event => if event is .Ready(_) { c.stop() } }?
+        // A heartbeat can come before the login.
+        let logins = [s.clone() for s in f.gateway().sent() if s.starts_with("{\"op\":2")]
+        assert logins.len() == 1 && logins[0].contains("\"intents\":${discord.intent_bits(c.intents())},")
+        c.intents()
+    }
+}
+
+/// The app with these privileged intents turned on.
+priv fn app_with(flags: Vec<discord.ApplicationFlag>) -> str { "{\"id\":\"1\",\"flags\":${discord.ApplicationFlags.of(flags)}}" }
+
+test "a variant that is named after an event takes only that event" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.Events.read<Named>(f.message("hello"))) is .Ok(.Some(.MessageCreate(m))) && m.content == "hello"
+        let edited = discord.Event.from_json("MESSAGE_UPDATE", std.bytes.of_str(r#"{"id":"1","channel_id":"2","author":{"id":"3"}}"#))
+        assert (try discord.Events.read<Named>(edited)) is .Ok(.None)
+        assert (try discord.Events.read<Everything>(edited)) is .Ok(.Some(.Event(_)))
+        assert (try discord.Events.read<Named>(f.command("hi"))) is .Ok(.Some(.Command(.Hi)))
+    }
+    assert Named.wants() == ["MESSAGE_CREATE", "GUILD_MEMBER_ADD", "THREAD_MEMBERS_UPDATE"]
+    assert Tool.wants().is_empty() && discord.Event.wants() == ["*"]
+}
+
+test "the intents are those of the events and of the cache" {
+    provide { discord.Live } {
+        let on = app_with([.GatewayGuildMembersLimited, .GatewayMessageContent])
+        assert asked<Named>(discord.Options {}, on)? == [.Guilds, .GuildMembers, .GuildExpressions, .GuildMessages, .DirectMessages, .MessageContent]
+        assert asked<Tool>(discord.Options { cache: [] }, "")?.is_empty()
+        assert asked<Tool>(discord.Options { cache: [.Channels, .VoiceStates] }, "")? == [.Guilds, .GuildVoiceStates]
+        assert asked<Tool>(discord.Options { cache: [.Presences] }, app_with([.GatewayPresence]))? == [.GuildPresences]
+    }
+}
+
+test "only ask for guild expressions when the cache keeps emojis or stickers" {
+    provide { discord.Live } {
+        assert asked<Tool>(discord.Options {}, "")? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { only: [.Name] }] }, "")? == [.Guilds]
+        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { without: [.Emojis, .Stickers] }] }, "")? == [.Guilds]
+        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { only: [.Stickers] }] }, "")? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { without: [.Stickers] }] }, "")? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(discord.Options { intents: .Only([.Guilds]) }, "")? == [.Guilds]
+    }
+}
+
+test "a bot that takes every event gets those that nobody has to turn on" {
+    provide { discord.Live } {
+        let got = asked<Everything>(discord.Options {}, app_with([]))?
+        assert got == [i for i in std.Variants.values<discord.Intent>() if !i.is_privileged()]
+        // The text of messages is worth having if it is turned on. It brings no more events.
+        assert asked<Everything>(discord.Options {}, app_with([.GatewayMessageContent, .GatewayPresence]))?.len() == got.len() + 1
+    }
+}
+
+test "a chosen list is taken as it is" {
+    provide { discord.Live } {
+        assert asked<Named>(discord.Options { intents: .Only([.GuildInvites]) }, "")? == [.GuildInvites]
+        assert asked<Named>(discord.Options { intents: .Only([]) }, "")?.is_empty()
+    }
+}
+
+test "an intent that has to be turned on is named" {
+    provide { discord.Live } {
+        let off = try asked<Named>(discord.Options {}, app_with([.GatewayMessageContent]))
+        assert off is .Err(e) && "$e".contains("Server Members Intent") && "$e".contains("GuildMemberAdd")
+        let cached = try asked<Tool>(discord.Options { cache: [.Presences] }, app_with([]))
+        assert cached is .Err(e) && "$e".contains("Presence Intent") && "$e".contains("cache")
+        provide { std.sys.Stdio.Capture } {
+            assert !asked<Everything>(discord.Options {}, app_with([]))?.contains(.MessageContent)
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("Message Content Intent")
+        }
+        // A fake has everything turned on, unless a test says otherwise.
+        assert asked<Named>(discord.Options {}, "")? == [.Guilds, .GuildMembers, .GuildExpressions, .GuildMessages, .DirectMessages, .MessageContent]
+    }
+}
+
+test "a bot that can't find out what is turned on doesn't start without the text of messages" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { register: .No, rest: discord.rest.Config { max_retries: 0 } })?
+        defer f.close()
+        f.api().reply("GET /applications/@me", .Status { status: 503, json: "" })
+        f.client().prepare<Everything>()?
+        let ended = try f.client().for_each_event { _ => f.client().stop() }
+        assert ended is .Err(.Api(e)) && e.status == 503
+    }
+}

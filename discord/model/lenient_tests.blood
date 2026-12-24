@@ -1,0 +1,95 @@
+/// A `null` in the wrong place must cost nothing but the value that it stands for.
+namespace discord.model_tests
+
+/// Copies a value. The member number `at`, counted through all objects inside, becomes `null` or is left out.
+priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, at: u64, leave_out: bool) fails { std.json.Bad } {
+    let rest = value
+    let first = true
+    match value.kind()? {
+        .Object => {
+            out.push_byte('{')
+            while rest.next_field()? is .Some(f) {
+                let is_it = seen == at
+                seen += 1
+                if is_it && leave_out { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_str("\"${f.key_str()?}\":")
+                if is_it { out.push_str("null") } else { change(mut out, f.value, mut seen, at, leave_out)? }
+            }
+            out.push_byte('}')
+        },
+        .Array => {
+            out.push_byte('[')
+            while rest.next_elem()? is .Some(x) {
+                if !first { out.push_byte(',') }
+                first = false
+                change(mut out, x, mut seen, at, leave_out)?
+            }
+            out.push_byte(']')
+        },
+        _ => out.push_bytes(value.raw()?),
+    }
+}
+
+priv fn changed(json: str, at: u64, leave_out: bool) -> str fails { std.json.Bad, std.Malformed } {
+    let out = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, at, leave_out)?
+    out.to_str()?
+}
+
+priv fn members(json: str) -> u64 fails { std.json.Bad } {
+    let out = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, std.u64.MAX, false)?
+    seen
+}
+
+priv fn read<T: std.Json>(json: str) -> T fails { std.json.Bad } { discord.internal.lenient(std.bytes.of_str(json)) { j => try std.json.decode_bytes<T>(j) }? }
+
+/// Puts a `null` in each place of `json`, one after the other. Where the type has no use for one, the result is
+/// as if the key weren't there, and everything else stays.
+fn check_nulls<T: std.Json + std.Eq>(json: str) fails { std.json.Bad, std.Malformed } {
+    let _: T = std.json.decode(json)?
+    for i in 0..members(json)? {
+        let with_null = changed(json, i, false)?
+        let is_allowed = (try std.json.decode<T>(with_null)).is_ok()
+        let expected = (try std.json.decode<T>(if is_allowed { with_null } else { changed(json, i, true)? })).ok()
+        let got = (try read<T>(with_null)).ok()
+        if got != expected { let _ = dbg(with_null.clone()) }
+        assert got == expected
+    }
+}
+
+const SERVER: str = r#"{"id":"1","name":"Home","owner_id":"2","afk_timeout":300,"features":["COMMUNITY"],"verification_level":1,"premium_progress_bar_enabled":true,"roles":[{"id":"1","name":"@everyone","permissions":"0"},{"id":"7","name":"Booster","permissions":"8","hoist":true,"position":3,"tags":{"premium_subscriber":null}},{"id":"8","name":"Shop","permissions":"0","tags":{"bot_id":"5","available_for_purchase":null,"guild_connections":null}}],"emojis":[{"id":"3","name":"e","animated":true,"require_colons":true,"available":true}],"stickers":[{"id":"4","name":"s","tags":"t","type":2,"format_type":1,"available":true}]}"#
+
+test "a null in the wrong place doesn't change what else a server has" {
+    check_nulls<discord.Guild>(SERVER)?
+    // Discord says with a `null` in a role's tags that it is true.
+    let g: discord.Guild = read(SERVER.replace("\"features\":[\"COMMUNITY\"]", "\"features\":null"))?
+    assert g.features.is_empty() && g.roles[1].tags.premium_subscriber
+    assert g.roles[2].tags.available_for_purchase && g.roles[2].tags.guild_connections && !g.roles[2].tags.premium_subscriber
+}
+
+test "a null in the wrong place doesn't change what else a message has" {
+    check_nulls<discord.Message>(r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada","bot":true},"content":"hi \"there\"","type":19,"flags":4,"pinned":true,"tts":false,"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":null,"mentions":[{"id":"4","username":"bob"}],"mention_roles":["9"],"attachments":[{"id":"5","filename":"a.png","size":3,"url":"https://x/a.png","ephemeral":true,"clip_participants":[{"id":"6"}]}],"embeds":[{"title":"T","fields":[{"name":"n","value":"v","inline":true}]}],"reactions":[{"count":2,"me":true,"emoji":{"id":null,"name":"👍"},"count_details":{"burst":0,"normal":2}}],"message_reference":{"type":0,"message_id":"8"},"referenced_message":{"id":"8","channel_id":"2","author":{"id":"4"},"content":"old"},"poll":{"question":{"text":"?"},"answers":[{"answer_id":1,"poll_media":{"text":"a"}}],"allow_multiselect":true,"layout_type":1},"sticker_items":[{"id":"7","name":"s","format_type":1}],"hit":true}"#)?
+}
+
+test "a null in the wrong place doesn't cost any event that can do without the value" {
+    for e in documented() {
+        for i in 0..members(e.1)? {
+            let without = discord.Event.from_json(e.0, std.bytes.of_str(changed(e.1, i, true)?))
+            let with_null = discord.Event.from_json(e.0, std.bytes.of_str(changed(e.1, i, false)?))
+            if !(without is .Malformed { .. }) && with_null is .Malformed { reason, .. } { let _ = dbg("${e.0}: $reason") }
+            assert without is .Malformed { .. } || !(with_null is .Malformed { .. })
+        }
+    }
+}
+
+test "a null in a list or a map costs only itself" {
+    let m: discord.Message = read(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"mentions":[null,{"id":"4"}],"content":"hi"}"#)?
+    assert m.mentions.len() == 1 && m.mentions[0].id.get() == 4 && m.content == "hi"
+    let l: discord.Lobby = read(r#"{"id":"1","application_id":"2","metadata":{"a":null,"b":"x"}}"#)?
+    assert l.metadata is .Some(map) && map.len() == 1 && map.lookup("b") == .Some("x")
+}

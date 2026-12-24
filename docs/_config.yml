@@ -1,13 +1,14 @@
-title: "discord: Discord bot library for Blood"
-description: "A strongly typed Discord API library for Blood with automatic sharding and support for distributed workers."
+title: "discord.blood: the agent-first library for Discord bots"
+description: "Commands, buttons and forms are enums in Blood. The compiler refuses what Discord would refuse, and every command runs without a token, so an agent can check its own work."
+version: 0.3.0
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
-url: https://infinitytmbots.github.io
-baseurl: /discord.blood
+url: https://discord.bloodpkgs.org
+baseurl: ""
 color_scheme: blood
 defaults:
   - scope: { path: "" }
-    values: { layout: default, image: { path: /assets/preview.png, width: 1200, height: 630, alt: "discord: Discord bot library for Blood" } }
+    values: { layout: default, image: { path: /assets/preview.png, width: 2560, height: 1280, alt: "discord.blood: the agent-first library for modern Discord bots" } }
 heading_anchors: true
 aux_links:
   GitHub: https://github.com/infinitytmbots/discord.blood

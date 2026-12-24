@@ -12,7 +12,7 @@ pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Rando
 /// The real thing, for `provide` in `main`. State is kept in memory.
 pub bundle Live = { http.Client.Host, discord.store.Memory }
 
-priv const VERSION: str = "0.2.0"
+priv const VERSION: str = "0.3.0"
 priv const MS: u64 = 1_000_000
 
 /// How a [[Client]] behaves.
@@ -350,16 +350,10 @@ priv fn tell_others(key: str, wait_ns: u64) needs { discord.store.Store, std.sys
 /// Waits longer after each failure, and never exactly as long as other clients do.
 priv fn pause_before_retry(attempt: u64, deadline: u64) -> bool needs { std.sys.Clock, std.sys.Random } {
     let base = 250 * MS << std.num.min(attempt, 6)
-    let delay = base + random_u64() % base
+    let delay = base + discord.internal.random_u64() % base
     if std.sys.Clock.now().saturating_add(delay) >= deadline { return false }
     std.sys.Clock.sleep(std.time.nanos(delay))
     true
-}
-
-/// The clock is good enough if the system has no randomness: nothing secret depends on this.
-priv fn random_u64() -> u64 needs { std.sys.Random, std.sys.Clock } {
-    let bytes = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => return std.sys.Clock.now() }
-    if bytes.len() < 8 { std.sys.Clock.now() } else { std.bytes.load_u64_le(bytes, 0) }
 }
 
 /// Sends a request once.
@@ -382,7 +376,7 @@ priv fn Client.transmit(c: Client, r: Route, p: Payload, timeout_ms: u64) -> Ans
             req = req.with_header("X-Audit-Log-Reason", encoded)?
         }
         if !p.files.is_empty() {
-            let boundary = "blood-${random_u64()}-${random_u64()}"
+            let boundary = "blood-${discord.internal.random_u64()}-${discord.internal.random_u64()}"
             let body = if p.file_field.is_empty() { multipart_body(boundary, p.json, p.files) } else { multipart_form(boundary, p.form, p.file_field, p.files[0]) }
             req = req.with_header("Content-Type", "multipart/form-data; boundary=$boundary")?.with_bytes_body(body)
         } else if !p.form.is_empty() {
@@ -405,7 +399,8 @@ priv fn Client.transmit(c: Client, r: Route, p: Payload, timeout_ms: u64) -> Ans
         seen: seen_in(resp),
         retry_after_ns: retry_after(resp.header("retry-after"), resp.body),
         shared: resp.header("x-ratelimit-scope") == .Some("shared"),
-        global: resp.header("x-ratelimit-global") is .Some(_) || resp.header("x-ratelimit-bucket") is .None,
+        // Anything else, such as a proxy's own refusal, only holds back the route, as in nirn-proxy.
+        global: resp.header("x-ratelimit-global") == .Some("true"),
         body: resp.body,
     }
 }
@@ -480,7 +475,7 @@ priv fn api_error(r: Route, a: Answer) -> discord.ApiError {
 
 /// Reads the JSON of an answer.
 priv fn read<T: std.Json>(r: Route, a: Answer) -> T fails { discord.Error } {
-    std.json.decode_bytes(a.body) catch { bad => fail .Decode { route: r.shown.clone(), reason: bad.format() } }
+    discord.internal.lenient(a.body) { j => try std.json.decode_bytes(j) } catch { bad => fail .Decode { route: r.shown.clone(), reason: bad.format() } }
 }
 
 /// Asks for something and reads the answer.

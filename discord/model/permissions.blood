@@ -1,36 +1,6 @@
 /// What members may do.
 namespace discord
 
-/// One permission.
-@derive(Copy, Eq, Show, std.FromName, std.Variants)
-pub enum Permission {
-    CreateInstantInvite, KickMembers, BanMembers, Administrator, ManageChannels, ManageGuild, AddReactions, ViewAuditLog,
-    PrioritySpeaker, Stream, ViewChannel, SendMessages, SendTtsMessages, ManageMessages, EmbedLinks, AttachFiles,
-    ReadMessageHistory, MentionEveryone, UseExternalEmojis, ViewGuildInsights, Connect, Speak, MuteMembers, DeafenMembers,
-    MoveMembers, UseVad, ChangeNickname, ManageNicknames, ManageRoles, ManageWebhooks, ManageGuildExpressions,
-    UseApplicationCommands, RequestToSpeak, ManageEvents, ManageThreads, CreatePublicThreads, CreatePrivateThreads,
-    UseExternalStickers, SendMessagesInThreads, UseEmbeddedActivities, ModerateMembers, ViewCreatorMonetizationAnalytics,
-    UseSoundboard, CreateGuildExpressions, CreateEvents, UseExternalSounds, SendVoiceMessages, SetVoiceChannelStatus,
-    SendPolls, UseExternalApps, PinMessages, BypassSlowmode,
-}
-
-/// The permission's bit, from Discord's table.
-priv fn permission_shift(p: Permission) -> u64 {
-    match p {
-        .CreateInstantInvite => 0, .KickMembers => 1, .BanMembers => 2, .Administrator => 3, .ManageChannels => 4,
-        .ManageGuild => 5, .AddReactions => 6, .ViewAuditLog => 7, .PrioritySpeaker => 8, .Stream => 9,
-        .ViewChannel => 10, .SendMessages => 11, .SendTtsMessages => 12, .ManageMessages => 13, .EmbedLinks => 14,
-        .AttachFiles => 15, .ReadMessageHistory => 16, .MentionEveryone => 17, .UseExternalEmojis => 18, .ViewGuildInsights => 19,
-        .Connect => 20, .Speak => 21, .MuteMembers => 22, .DeafenMembers => 23, .MoveMembers => 24,
-        .UseVad => 25, .ChangeNickname => 26, .ManageNicknames => 27, .ManageRoles => 28, .ManageWebhooks => 29,
-        .ManageGuildExpressions => 30, .UseApplicationCommands => 31, .RequestToSpeak => 32, .ManageEvents => 33, .ManageThreads => 34,
-        .CreatePublicThreads => 35, .CreatePrivateThreads => 36, .UseExternalStickers => 37, .SendMessagesInThreads => 38,
-        .UseEmbeddedActivities => 39, .ModerateMembers => 40, .ViewCreatorMonetizationAnalytics => 41, .UseSoundboard => 42,
-        .CreateGuildExpressions => 43, .CreateEvents => 44, .UseExternalSounds => 45, .SendVoiceMessages => 46,
-        .SetVoiceChannelStatus => 48, .SendPolls => 49, .UseExternalApps => 50, .PinMessages => 51, .BypassSlowmode => 52,
-    }
-}
-
 /// A set of permissions.
 @derive(Copy, Eq)
 pub struct Permissions { pub bits: u64 = 0 }
@@ -38,20 +8,20 @@ pub struct Permissions { pub bits: u64 = 0 }
 /// The set with these permissions.
 pub fn Permissions.of(list: Vec<Permission>) -> Permissions {
     let bits: u64 = 0
-    for p in list { bits |= 1 << permission_shift(p) }
+    for p in list { bits |= 1 << p.bit() }
     Permissions { bits }
 }
 
 /// True if `p` is allowed. Administrators may do everything.
 pub fn Permissions.contains(set: Permissions, p: Permission) -> bool {
-    let wanted: u64 = (1 << permission_shift(p)) | (1 << permission_shift(.Administrator))
+    let wanted: u64 = (1 << p.bit()) | (1 << Permission.Administrator.bit())
     set.bits & wanted != 0
 }
 
 /// The permissions in `wanted` that `set` doesn't have.
 pub fn Permissions.missing(set: Permissions, wanted: Permissions) -> Vec<Permission> {
     if set.contains(.Administrator) { return [] }
-    [p for p in std.Variants.values<Permission>() if wanted.bits & ~set.bits & (1 << permission_shift(p)) != 0]
+    [p for p in std.Variants.values<Permission>() if wanted.bits & ~set.bits & (1 << p.bit()) != 0]
 }
 
 /// The permission as Discord's settings write it, such as `Ban Members`.
@@ -86,18 +56,6 @@ impl std.Json for Permissions {
     fn absent() -> Self fails { std.json.Bad } { Permissions {} }
 }
 
-/// Changes to what a role or member may do in one channel.
-@derive(Copy, Eq, Show, std.Json)
-pub struct Overwrite {
-    /// The role's or member's id.
-    pub id: Snowflake,
-    /// 0 for a role, 1 for a member.
-    @std.Json(rename: "type")
-    pub kind: u64 = 0,
-    pub allow: Permissions = Permissions {},
-    pub deny: Permissions = Permissions {},
-}
-
 /// What `member` may do in `channel`, worked out the way Discord does. Returns nothing at all if
 /// `member.user` is missing.
 ///
@@ -118,17 +76,17 @@ pub fn permissions_in(guild: Guild, channel: Channel, member: Member, now: Optio
     let allow: u64 = 0
     let deny: u64 = 0
     for o in channel.permission_overwrites {
-        if o.kind == 0 && o.id.get() == guild.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
+        if o.kind is .Role && o.id.get() == guild.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
     }
     for o in channel.permission_overwrites {
-        if o.kind == 0 && o.id.get() != guild.id.get() && member.roles.contains(RoleId { id: o.id }) {
+        if o.kind is .Role && o.id.get() != guild.id.get() && member.roles.contains(RoleId { id: o.id }) {
             allow |= o.allow.bits
             deny |= o.deny.bits
         }
     }
     bits = (bits & ~deny) | allow
     for o in channel.permission_overwrites {
-        if o.kind == 1 && o.id.get() == user.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
+        if o.kind is .Member && o.id.get() == user.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
     }
     if now is .Some(t) && is_timed_out(member, t) { bits &= Permissions.of([.ViewChannel, .ReadMessageHistory]).bits }
     usable(bits, channel.kind)

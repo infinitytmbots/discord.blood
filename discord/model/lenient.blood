@@ -1,0 +1,65 @@
+/// Reading what Discord sends, even if it isn't quite as described.
+namespace discord
+
+/// The keys with a `null` that can't be read.
+priv struct Refused {
+    /// These are `null` themselves.
+    keys: Vec<str> = [],
+    /// These hold a map or a list with a `null` in it.
+    holders: Vec<str> = [],
+}
+
+/// Reads JSON with `read`. A `null` that Discord's description doesn't mention must not cost the bot a whole
+/// event, so a value that is `null` and can't be read counts as missing.
+///
+/// Every other `null` stays, because it can have a meaning: see [[RoleTags]].
+pub fn discord.internal.lenient<T>(json: [u8], read: [u8] -> Result<T, std.json.Bad>) -> T fails { std.json.Bad } {
+    let refused = Refused {}
+    let text: Vec<u8> = []
+    loop {
+        match move read(if refused.keys.is_empty() { json } else { text.view_of() }) {
+            .Ok(x) => return x,
+            .Err(bad) => {
+                let .Some(key) = bad.field else { fail bad }
+                // After the third time, something needs what is missing.
+                if !(bad.found is .Null) || refused.holders.contains(key) { fail bad }
+                if refused.keys.contains(key) { refused.holders.push(key.clone()) } else { refused.keys.push(key.clone()) }
+            },
+        }
+        let out = std.bytes.Bytes.with_capacity(json.len())
+        put_readable(mut out, std.json.Cursor.new(json), refused, false)?
+        text = out.into_vec()
+    }
+}
+
+/// Copies a value without what is `refused`. `is_holder` is true for a map or a list whose own `null`s are.
+priv fn put_readable(mut out: std.bytes.Bytes, value: std.json.Cursor, refused: Refused, is_holder: bool) fails { std.json.Bad } {
+    let rest = value
+    let first = true
+    match value.kind()? {
+        .Object => {
+            out.push_byte('{')
+            while rest.next_field()? is .Some(f) {
+                if f.value.kind()? is .Null && (is_holder || refused.keys.any({ key => f.key_eq(key) })) { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_byte('"')
+                out.push_bytes(f.key_raw)
+                out.push_str("\":")
+                put_readable(mut out, f.value, refused, refused.holders.any({ key => f.key_eq(key) }))?
+            }
+            out.push_byte('}')
+        },
+        .Array => {
+            out.push_byte('[')
+            while rest.next_elem()? is .Some(x) {
+                if x.kind()? is .Null && is_holder { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                put_readable(mut out, x, refused, false)?
+            }
+            out.push_byte(']')
+        },
+        _ => out.push_bytes(value.raw()?),
+    }
+}

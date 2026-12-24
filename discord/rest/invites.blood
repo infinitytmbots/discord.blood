@@ -48,18 +48,7 @@ pub fn Client.update_invite_target_users(c: Client, code: str, csv: discord.File
     let _ = client_send(c, r, Payload { files: [csv.clone()], file_field: "target_users_file" }, false)?
 }
 
-/// Progress of a target user upload. Status 1 is processing, 2 completed, 3 failed.
-@derive(Eq, Show, std.Json)
-pub struct InviteTargetJob {
-    pub status: u64,
-    pub total_users: u64,
-    pub processed_users: u64,
-    pub created_at: Option<str> = .None,
-    pub completed_at: Option<str> = .None,
-    pub error_message: Option<str> = .None,
-}
-
 /// Returns the invite target users job status.
-pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> InviteTargetJob needs { Io } fails { discord.Error } {
+pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> discord.InviteTargetJob needs { Io } fails { discord.Error } {
     fetch(c, "/invites/${encoded(code)}/target-users/job-status")?
 }

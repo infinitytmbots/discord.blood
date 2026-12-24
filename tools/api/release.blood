@@ -1,0 +1,82 @@
+/// The library's version, which is in several files, and its changelog.
+namespace api
+
+/// Text around the current version in a file.
+struct VersionPlace { path: str, start: str, end: str }
+
+/// Every place that names the current version. Text about old versions isn't here.
+fn version_places() -> Vec<VersionPlace> {
+    let out: Vec<VersionPlace> = [
+        VersionPlace { path: "discord/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "redis/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "discord/rest/client.blood", start: "VERSION: str = \"", end: "\"" },
+        VersionPlace { path: "docs/_config.yml", start: "version: ", end: "" },
+        VersionPlace { path: ".github/scripts/install.sh", start: "tag v", end: "" },
+    ]
+    for path in ["README.md", "docs/setup.md", "docs/scaling.md", "skills/discord-blood/SKILL.md"] {
+        out.push(VersionPlace { path: path.clone(), start: "discord.blood\", tag: \"v", end: "\"" })
+    }
+    out
+}
+
+/// The versions that a file names.
+priv fn VersionPlace.versions(place: VersionPlace, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next(text, place.start, at) is .Some(found) {
+        let from = found + place.start.len()
+        at = from
+        let end = version_end(text, from)
+        if end > from && text.matches_at(end, place.end) { out.push(text[from..end].clone()) }
+    }
+    out
+}
+
+/// Where the `1.2.3` that starts at `from` ends, or `from` if there is none.
+priv fn version_end(text: str, from: u64) -> u64 {
+    let at = from
+    for i in 0u64..3 {
+        if i > 0 {
+            if !text.matches_at(at, ".") { return from }
+            at += 1
+        }
+        let end = digits_end(text, at)
+        if end == at { return from }
+        at = end
+    }
+    at
+}
+
+/// The version, if all files agree on it.
+fn version(root: str) -> str needs { std.sys.Fs } fails { Problem, Trouble } {
+    let found: Map<str, str> = Map.new()
+    for place in version_places() {
+        let versions = place.versions(read(root, place.path)?)
+        if versions.is_empty() { fail Problem { text: "${place.path} doesn't name the version any more" } }
+        for one in versions { if !found.contains(one) { found.insert(one.clone(), place.path.clone()) } }
+    }
+    if found.len() > 1 {
+        let all: Vec<str> = []
+        found.for_each { one, path => all.push("$one in $path") }
+        fail Problem { text: "the files name different versions: ${std.text.join(all, ", ")}" }
+    }
+    found.keys_view()[0].clone()
+}
+
+/// `x.y.z` with one more `z`.
+fn version_after(old: str) -> str {
+    let parts = old.split(".")
+    "${parts[0]}.${parts[1]}.${(parts[2].parse_u64() ?? 0) + 1}"
+}
+
+/// Writes the new version everywhere, and `text` into the changelog.
+fn bump(root: str, new: str, text: str) needs { std.sys.Fs } fails { Problem, Trouble } {
+    let old = version(root)?
+    for place in version_places() {
+        let file = read(root, place.path)?
+        write(root, place.path, file.replace("${place.start}$old${place.end}", "${place.start}$new${place.end}"))?
+    }
+    let log = read(root, "CHANGELOG.md")?
+    let .Some(before) = next(log, "\n## ", 0) else { fail Trouble { text: "CHANGELOG.md has no versions" } }
+    write(root, "CHANGELOG.md", "${log[0..before + 1].clone()}## $new\n\n${text.trim()}\n\n${log[before + 1..].clone()}")?
+}

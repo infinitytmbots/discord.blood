@@ -244,7 +244,8 @@ test "what a shard asks for" {
         shard.request_soundboard_sounds([guild])?
         shard.request_channel_info(guild)?
         let _ = shard.next_event(100)?
-        let sent = gateway.sent()
+        // The first heartbeat comes at a random time.
+        let sent = [s.clone() for s in gateway.sent() if !s.starts_with("{\"op\":1,")]
         assert sent[0].contains(r#""large_threshold":250"#)
         assert sent[sent.len() - 5..].to_vec() == [
             r#"{"op":8,"d":{"guild_id":"7","query":"","limit":0}}"#,

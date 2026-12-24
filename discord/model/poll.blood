@@ -1,61 +1,6 @@
 /// Polls.
 namespace discord
 
-/// A poll in a message.
-@derive(Eq, Show, std.Json)
-pub struct Poll {
-    pub question: PollMedia,
-    pub answers: Vec<PollAnswer> = [],
-    /// ISO 8601.
-    pub expiry: Option<str> = .None,
-    pub allow_multiselect: bool = false,
-    /// Missing if Discord hasn't counted, which doesn't mean that nobody voted.
-    pub results: Option<PollResults> = .None,
-}
-
-/// A question or an answer. Questions only have text.
-@derive(Eq, Show, std.Json)
-pub struct PollMedia {
-    @std.Json(omit_empty)
-    pub text: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub emoji: Option<Emoji> = .None,
-}
-
-/// One answer of a poll.
-@derive(Eq, Show, std.Json)
-pub struct PollAnswer { pub answer_id: u64 = 0, pub poll_media: PollMedia = PollMedia {} }
-
-/// How people have voted.
-@derive(Eq, Show, std.Json)
-pub struct PollResults {
-    /// True once the votes are counted exactly.
-    pub is_finalized: bool = false,
-    pub answer_counts: Vec<PollAnswerCount> = [],
-}
-
-/// How many chose one answer.
-@derive(Copy, Eq, Show, std.Json)
-pub struct PollAnswerCount { pub id: u64, pub count: u64 = 0, pub me_voted: bool = false }
-
-/// A poll to send.
-///
-/// ```blood
-/// discord.NewPoll.new("Pizza?").with_answer("Yes").with_answer("No")
-/// ```
-@derive(Eq, Show, std.Json)
-pub struct NewPoll {
-    pub question: PollMedia,
-    pub answers: Vec<NewPollAnswer> = [],
-    /// Hours, at most 32 days.
-    pub duration: u64 = 24,
-    pub allow_multiselect: bool = false,
-}
-
-/// An answer for a poll that you make.
-@derive(Eq, Show, std.Json)
-pub struct NewPollAnswer { pub poll_media: PollMedia }
-
 /// A poll with a question and answers.
 pub fn NewPoll.new(question: str) -> NewPoll { NewPoll { question: PollMedia { text: .Some(question.clone()) } } }
 
@@ -63,14 +8,4 @@ pub fn NewPoll.new(question: str) -> NewPoll { NewPoll { question: PollMedia { t
 pub fn NewPoll.with_answer(move p: NewPoll, text: str) -> NewPoll {
     p.answers.push(NewPollAnswer { poll_media: PollMedia { text: .Some(text.clone()) } })
     p
-}
-
-/// Someone's vote, given or taken back.
-@derive(Copy, Eq, Show, std.Json)
-pub struct PollVote {
-    pub user_id: UserId,
-    pub channel_id: ChannelId,
-    pub message_id: MessageId,
-    pub guild_id: Option<GuildId> = .None,
-    pub answer_id: u64,
 }

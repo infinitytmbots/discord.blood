@@ -65,29 +65,8 @@ pub fn Client.get_user(c: Client, user: discord.UserId) -> discord.User needs { 
 /// The bot itself.
 pub fn Client.get_current_user(c: Client) -> discord.User needs { Io } fails { discord.Error } { fetch(c, "/users/@me")? }
 
-/// How to connect to the gateway.
-@derive(Copy, Eq, Show, std.Json)
-pub struct SessionStartLimit {
-    /// Connections allowed per day.
-    pub total: u64,
-    pub remaining: u64,
-    /// Milliseconds until `remaining` is `total` again.
-    pub reset_after: u64,
-    /// How many shards may connect every five seconds.
-    pub max_concurrency: u64 = 1,
-}
-
-/// How Discord wants the bot to connect.
-@derive(Eq, Show, std.Json)
-pub struct GatewayBot {
-    pub url: str,
-    /// How many shards Discord recommends.
-    pub shards: u64,
-    pub session_start_limit: SessionStartLimit,
-}
-
 /// Where to connect, with how many shards, and how often.
-pub fn Client.get_gateway_bot(c: Client) -> GatewayBot needs { Io } fails { discord.Error } { fetch(c, "/gateway/bot")? }
+pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fails { discord.Error } { fetch(c, "/gateway/bot")? }
 
 /// Lists applications to join the server. For pending applications use `SUBMITTED`.
 pub fn Client.get_guild_join_requests(c: Client, guild: discord.GuildId, status: str = "SUBMITTED", page: Page = Page {}) -> discord.GuildJoinRequests needs { Io } fails { discord.Error } {

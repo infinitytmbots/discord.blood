@@ -1,0 +1,142 @@
+/// Tests of the daily update, without the network.
+namespace api
+
+priv fn kinds(names: Vec<str>) -> str {
+    let values: Vec<str> = []
+    for i in 0..names.len() { values.push("{\"title\": \"${names[i]}\", \"const\": $i}") }
+    "{\"type\": \"integer\", \"oneOf\": [${std.text.join(values, ", ")}]}"
+}
+
+priv fn api_of(move source: Source, move events: Vec<EventRow> = [], by_hand: str = "") -> Api fails { Problem, Trouble } {
+    let given = given_of(source)?
+    given.rules.requests.by_hand = by_hand.clone()
+    let model = Model.build(given)?
+    Api { given, model, events }
+}
+
+/// An event whose payload is a type.
+priv fn event(variant: str, payload: str) -> EventRow { EventRow { name: "X", variant: variant.clone(), payload: payload.clone() } }
+
+test "nothing has changed" {
+    let old = "{\"ThingResponse\": ${thing(r#"["id"]"#, r#""name": {"type": "string"}"#)}}"
+    assert compare(api_of(source_of(old)?)?, api_of(source_of(old)?)?)?.is_empty()
+    // Only the words are different.
+    let described = "{\"ThingResponse\": ${thing(r#"["id"]"#, r#""name": {"type": "string", "description": "the name"}"#)}}"
+    assert compare(api_of(source_of(old)?)?, api_of(source_of(described)?)?)?.is_empty()
+}
+
+test "what is new and what breaks" {
+    let kind = "\"kind\": ${refers_to("ThingKinds")}"
+    let had = thing(r#"["id", "kind"]"#, "$kind, ${r#""a": {"type": "string"}, "b": {"type": "string"}"#}")
+    let has = thing(r#"["id", "kind"]"#, "$kind, ${r#""b": {"type": "integer"}, "c": {"type": "string"}"#}")
+    let old = source_of("{\"ThingKinds\": ${kinds(["ONE", "GONE"])}, \"ThingResponse\": $had}")?
+    let new = source_of("{\"ThingKinds\": ${kinds(["ONE", "GONE", "MORE"])}, \"ThingResponse\": $has}")?
+    let got = compare(api_of(old, [event("Ready", "Ready")])?, api_of(new, [event("Ready", "Ready"), event("ThingAdd", "Thing")])?)?
+    assert got.breaking == ["`Thing.a` is gone.", "`Thing.b` is `Option<i64>` instead of `Option<str>`."]
+    assert got.values == ["`ThingKinds` has `More`.", "`Event` has `ThingAdd`."]
+    assert got.added == ["`Thing` has `c`."]
+}
+
+/// A spec whose gateway page has these lines and nineteen other intents.
+priv fn gateway(first: str) -> Api fails { Problem, Trouble, std.json.Bad } {
+    let source = source_of("{}")?
+    let lines: Vec<str> = ["## List of Intents", first.clone()]
+    for i in 1u64..20 { lines.push("TEST_${"ABCDEFGHIJKLMNOPQRS"[i - 1..i].clone()} (1 << $i)") }
+    source.pages.insert("gateway", std.text.join(lines, "\n"))
+    api_of(source)?
+}
+
+test "gateway intents change without new dispatches" {
+    let original = gateway("GUILDS (1 << 0)\n  - CHANNEL_CREATE")?
+    assert compare(original, original)?.is_empty()
+    let added = gateway("GUILDS (1 << 0)\n  - CHANNEL_CREATE\n  - CHANNEL_UPDATE")?
+    assert compare(original, added)?.added == ["`GUILDS` now includes `CHANNEL_UPDATE`."]
+    assert !compare(added, original)?.breaking.is_empty()
+    let privileged = gateway("GUILDS (1 << 0) **\n  - CHANNEL_CREATE")?
+    assert !compare(original, privileged)?.breaking.is_empty()
+    let moved = gateway("GUILDS (1 << 22)\n  - CHANNEL_CREATE")?
+    assert !compare(original, moved)?.breaking.is_empty()
+}
+
+/// A request without a body or an answer, and with these options of the given types.
+priv fn asks(id: str, options: Vec<(str, str)>) -> Operation fails { std.json.Bad } {
+    let listed = options.map { one => "{\"in\": \"query\", \"name\": \"${one.0}\", \"schema\": {\"type\": \"${one.1}\"}}" }
+    operation(id, "get", "/x", "{\"responses\": {\"204\": {}}, \"parameters\": [${std.text.join(listed, ", ")}]}")?
+}
+
+test "requests" {
+    let old = source_of("{}", [asks("mine", [])?, asks("old", [])?])?
+    let new = source_of("{}", [asks("mine", [("limit", "string")])?, asks("old", [("q", "string")])?, asks("fresh", [])?])?
+    let got = compare(api_of(old, [], "mine")?, api_of(new, [], "mine")?)?
+    assert got.by_hand == ["`mine`: new options `limit`"]
+    assert got.added == ["The request `Client.fresh`.", "`Client.old` can be asked for more."]
+    assert got.breaking.is_empty()
+}
+
+test "an option of a request that goes or changes breaks" {
+    let old = source_of("{}", [asks("find", [("a", "string"), ("b", "string"), ("c", "string")])?])?
+    let new = source_of("{}", [asks("find", [("b", "boolean"), ("c", "string"), ("d", "string")])?])?
+    let got = compare(api_of(old)?, api_of(new)?)?
+    assert got.breaking == ["`FindQuery.a` is gone.", "`FindQuery.b` is `Option<bool>` instead of `Option<str>`."]
+    assert got.added == ["`Client.find` can be asked for more."]
+    // Fewer options aren't more.
+    let one = source_of("{}", [asks("find", [("a", "string")])?])?
+    let none = source_of("{}", [asks("find", [])?])?
+    assert compare(api_of(one)?, api_of(none)?)?.added.is_empty()
+}
+
+test "the report puts the worst first" {
+    let changes = Changes { added: ["`Thing` has `c`."], by_hand: ["`mine`: new options `limit`"] }
+    let old = Pins { spec: "a", docs: "b" }
+    let new = Pins { spec: "c", docs: "b" }
+    let text = report(changes, "0.3.1", old, new)
+    assert !text.contains("[!")
+    assert text.contains("- [ ] `mine`")
+    assert text.contains("discord-api-spec/compare/a...c")
+    assert !text.contains("discord-api-docs")
+    changes.breaking = ["`Thing.a` is gone."]
+    let worse = report(changes, "0.3.1", old, new)
+    assert worse.starts_with("> [!WARNING]")
+    assert worse.find("Breaks code")? < worse.find("### New")?
+}
+
+/// Copies the files that name the version, and the changelog.
+priv fn copy_versions(to: str) needs { std.sys.Fs } fails { Trouble } {
+    let root = find_root()?
+    let paths = version_places().map { place => place.path.clone() }
+    paths.push("CHANGELOG.md")
+    for path in paths { write(to, path, read(root, path)?)? }
+}
+
+test "the last number goes up" {
+    assert version_after("0.3.0") == "0.3.1"
+    assert version_after("1.2.9") == "1.2.10"
+}
+
+test "every file gets the version" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("versions")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let root = folder.path()
+        copy_versions(root)?
+        let old = version(root)?
+        let new = version_after(old)
+        bump(root, new, "- Something new.")?
+        assert version(root)? == new
+        let log = read(root, "CHANGELOG.md")?
+        assert log.find("## $new\n\n- Something new.\n\n")? < log.find("## $old\n")?
+    }
+}
+
+test "files that disagree are a question" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("versions")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let root = folder.path()
+        copy_versions(root)?
+        let path = "redis/package.blood"
+        write(root, path, read(root, path)?.replace(version(root)?, "9.9.9"))?
+        let asked = try { version(root)? } catch { Problem { text } => text, _ => ? }
+        assert asked.contains("different versions")
+    }
+}

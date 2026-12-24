@@ -27,6 +27,9 @@ test "channels" {
         api.reply("GET /channels/2/permissions/role/5", .Json(r#"{"permissions":"8"}"#))
         assert client.get_channel_role_permissions(channel, role)?.bits == 8
         client.edit_channel_overwrite(channel, discord.Overwrite { id: discord.Snowflake.new(20), allow: discord.Permissions.of([.ViewChannel]) }, "why")?
+        assert api.sent()[3].body == r#"{"type":0,"allow":"1024","deny":"0"}"#
+        client.edit_channel_overwrite(channel, discord.Overwrite { id: discord.Snowflake.new(4), kind: .Member, deny: discord.Permissions.of([.ViewChannel]) }, "why")?
+        assert api.sent()[4].body == r#"{"type":1,"allow":"0","deny":"1024"}"#
         client.delete_channel_overwrite(channel, discord.Snowflake.new(20), "why")?
         client.set_voice_channel_status(channel, "hi", "why")?
         api.reply("POST /channels/2/followers", .Json(r#"{"channel_id":"2","webhook_id":"8"}"#))
@@ -65,6 +68,7 @@ test "channels" {
             "GET /channels/2/permissions/member/4",
             "GET /channels/2/permissions/role/5",
             "PUT /channels/2/permissions/20 !",
+            "PUT /channels/2/permissions/4 !",
             "DELETE /channels/2/permissions/20 !",
             "PUT /channels/2/voice-status !",
             "POST /channels/2/followers !",
@@ -496,7 +500,7 @@ test "commands" {
         api.reply("GET /applications/6/guilds/1/commands/7/permissions", .Json(r#"{"id":"7","application_id":"6","guild_id":"1"}"#))
         assert client.get_command_permissions(app, guild, discord.CommandId.new(7))?.id.get() == 7
         api.reply("PUT /applications/6/guilds/1/commands/7/permissions", .Json(r#"{"id":"7","application_id":"6","guild_id":"1"}"#))
-        assert client.edit_command_permissions(app, guild, discord.CommandId.new(7), [discord.CommandPermission { id: discord.Snowflake.new(5), kind: 1, permission: true }])?.id.get() == 7
+        assert client.edit_command_permissions(app, guild, discord.CommandId.new(7), [discord.CommandPermission { id: discord.Snowflake.new(5), kind: .Role, permission: true }])?.id.get() == 7
         assert called(api) == std.text.join([
             "GET /applications/6/commands/7",
             "POST /applications/6/commands",
@@ -573,9 +577,9 @@ test "users" {
         assert client.edit_role_connection(app, discord.RoleConnection { platform_name: .Some("x") })?.platform_name is .Some(_)
         client.delete_role_connection(app)?
         api.reply("GET /applications/6/role-connections/metadata", .Json(r#"[{"type":1,"key":"k","name":"n","description":"d"}]"#))
-        assert client.get_role_connection_metadata(app)?[0].kind == 1
+        assert client.get_role_connection_metadata(app)?[0].kind is .IntegerLessThanEqual
         api.reply("PUT /applications/6/role-connections/metadata", .Json(r#"[{"type":1,"key":"k","name":"n","description":"d"}]"#))
-        assert client.set_role_connection_metadata(app, [discord.RoleConnectionMetadata { kind: 1, key: "k", name: "n", description: "d" }])?[0].kind == 1
+        assert client.set_role_connection_metadata(app, [discord.RoleConnectionMetadata { kind: .IntegerLessThanEqual, key: "k", name: "n", description: "d" }])?[0].kind is .IntegerLessThanEqual
         api.reply("GET /applications/@me", .Json(r#"{"id":"6"}"#))
         assert client.get_current_application()?.id.get() == 6
         api.reply("GET /applications/6/activity-instances/i-1", .Json(r#"{"application_id":"6","instance_id":"i-1","launch_id":"23","location":{"id":"l","channel_id":"2"}}"#))
@@ -901,5 +905,52 @@ test "messages, pins and reaction ownership use distinct routes" {
             "DELETE /channels/2/messages/3 !", "POST /channels/2/messages/bulk-delete !", "DELETE /channels/2 !",
         ], "\n")
         assert api.sent()[10].body == r#"{"messages":["5","6"]}"#
+    }
+}
+
+test "a member's name and timeout, and single messages" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let (guild, user) = (discord.GuildId.new(1), discord.UserId.new(4))
+        client.set_nickname(guild, user, "the \"new\" one", "why")?
+        client.timeout_member(guild, user, .Some(std.time.parse_rfc3339("2026-01-01T00:00:00Z")?), "why")?
+        client.timeout_member(guild, user, .None, "why")?
+        api.reply("GET /channels/2/messages/3", .Json(r#"{"id":"3","channel_id":"2","author":{"id":"4"},"content":"hi"}"#))
+        assert client.get_message(discord.ChannelId.new(2), discord.MessageId.new(3))?.content == "hi"
+        api.reply("GET /webhooks/9/tok/messages/@original", .Json(r#"{"id":"3","channel_id":"2","author":{"id":"4"},"content":"first"}"#))
+        let i = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"8","application_id":"9","token":"tok","type":3,"user":{"id":"4"},"data":{"custom_id":"a","component_type":2}}"#))?
+        assert client.get_response(i)?.content == "first"
+        assert called(api) == "PATCH /guilds/1/members/4 !\nPATCH /guilds/1/members/4 !\nPATCH /guilds/1/members/4 !\nGET /channels/2/messages/3\nGET /webhooks/9/tok/messages/@original"
+        let sent = api.sent()
+        assert sent[0].body == r#"{"nick":"the \"new\" one"}"# && sent[1].body.starts_with(r#"{"communication_disabled_until":"2026-01-01T00:00:00"#) && sent[2].body == r#"{"communication_disabled_until":null}"#
+    }
+}
+
+test "the fake refuses a body that isn't JSON, as Discord does" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("PUT /channels/2/permissions/3", .Json("{}"))
+        let e = failure(try client.request(.Put, "/channels/2/permissions/3", r#"{"type":OverwriteType.Role}"#))
+        assert e.code() == .Some(50109) && client.request(.Put, "/channels/2/permissions/3", r#"{"type":0}"#)? == "{}"
+    }
+}
+
+test "a refused login of another service doesn't stop the bot" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("POST /partner-sdk/token", .Status { status: 401, json: r#"{"code":0,"message":"401: Unauthorized"}"# })
+        let login: discord.AuthToken = std.json.decode(r#"{"client_id":"1","external_auth_token":"x","external_auth_type":"OIDC"}"#)?
+        assert failure(try client.partner_sdk_token(login)) is .Api(a) && a.status == 401
+        api.reply("GET /users/5", .Json(r#"{"id":"5"}"#))
+        assert client.get_user(discord.UserId.new(5))?.id.get() == 5
     }
 }

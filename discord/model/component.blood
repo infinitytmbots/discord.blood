@@ -89,10 +89,6 @@ pub struct MediaMetadata {
     pub content_scan_metadata: Option<ContentScanMetadata> = .None,
 }
 
-/// What Discord found when it looked at a file.
-@derive(Copy, Eq, Show, std.Json)
-pub struct ContentScanMetadata { pub flags: u64 }
-
 /// One part of a [[Component.Collapsible]].
 @derive(Eq, Show)
 pub struct CollapsibleItem {
@@ -228,15 +224,6 @@ pub struct EntitySelect {
     pub channel_types: Vec<ChannelType> = [],
     /// What is picked from the start.
     pub default_values: Vec<DefaultValue> = [],
-}
-
-/// Something that is picked from the start in an [[EntitySelect]].
-@derive(Eq, Show, std.Json)
-pub struct DefaultValue {
-    pub id: Snowflake,
-    /// `user`, `role` or `channel`.
-    @std.Json(rename: "type")
-    pub kind: str,
 }
 
 /// A box for text in a modal. Put it in a [[Component.Label]].

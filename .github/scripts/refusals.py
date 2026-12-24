@@ -52,6 +52,7 @@ OTHER = {
     "`@derive(discord.Commands)` goes on an enum": "@derive(discord.Commands)\nstruct {n} {{ a: str }}",
     "`@derive(discord.Choices)` goes on an enum of 1 to 25 variants": "@derive(discord.Choices)\nenum {n} {{ A {{ b: str }} }}",
     "Everything: put the variant with `discord.Event` last": "@derive(discord.Commands)\nenum {n}S {{\n    /// d\n    Ping,\n}}\n@derive(discord.Events)\nenum {n} {{ Everything(discord.Event), Command({n}S) }}",
+    "MessageCreate: the event with this name holds a `discord.Message`": "@derive(discord.Events)\nenum {n} {{ MessageCreate(discord.User) }}",
     "B: two choices have the same name or value": '@derive(discord.Choices)\nenum {n} {{ A, @discord.Choices(value: "a") B }}',
 }
 

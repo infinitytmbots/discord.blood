@@ -111,14 +111,17 @@ pub trait Commands {
 ///     Click(Click),
 ///     Form(Form),
 ///     Autocomplete(discord.Autocomplete),
-///     /// Everything else, such as messages.
-///     Event(discord.Event),
+///     MessageCreate(discord.Message),
+///     GuildMemberAdd(discord.GuildMember),
 /// }
 /// ```
 ///
+/// A variant with the name of an [[Event]] takes that event. The client asks Discord for what they need:
+/// see [[Intents]]. `Event(discord.Event)` at the end takes everything else.
+///
 /// [[run]] reads each event as this type and hands it to your function. The variants are tried from the
 /// top, and what fits none of them is left out.
-@deriver(discord.internal.derive_events, uses: [Rules, std.Option, discord.internal.rules, discord.internal.rules_within, discord.internal.all_commands, discord.internal.all_ids, discord.internal.first_rules])
+@deriver(discord.internal.derive_events, uses: [Rules, std.Option, discord.internal.rules, discord.internal.rules_within, discord.internal.all_commands, discord.internal.all_ids, discord.internal.first_rules, discord.internal.Payload])
 pub trait Events {
     /// What to register with Discord.
     fn commands() -> Vec<Command>;
@@ -126,6 +129,8 @@ pub trait Events {
     fn ids() -> Vec<str>;
     /// Whether it takes [[Autocomplete]].
     fn completes() -> bool;
+    /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
+    fn wants() -> Vec<str> { [] }
     /// Access checks while typing, before all required options are present.
     fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
@@ -149,6 +154,7 @@ impl Events for Event {
     fn commands() -> Vec<Command> { [] }
     fn ids() -> Vec<str> { [] }
     fn completes() -> bool { false }
+    fn wants() -> Vec<str> { ["*"] }
     fn read(event: Event) -> Option<Self> fails { Error } { .Some(event.clone()) }
     fn autocomplete_rules(_data: CommandData, _level: u64) -> Option<Rules> { .None }
     fn rules(_x: Self) -> Rules { Rules {} }
@@ -340,8 +346,8 @@ pub fn discord.internal.add_command(mut out: Vec<Command>, name: str, descriptio
         kind: match menu { 1 => .User, 2 => .Message, _ => .ChatInput },
         default_member_permissions: if permissions == 0 { .None } else { .Some(Permissions { bits: permissions }) },
         // Said in full, so that the commands can be compared with those Discord has.
-        contexts: .Some(if flags & GUILD_ONLY != 0 { [0] } else if flags & DM_ONLY != 0 { [1] } else if user_install { [0, 1, 2] } else { [0, 1] }),
-        integration_types: .Some(if user_install { [0, 1] } else { [0] }),
+        contexts: .Some(if flags & GUILD_ONLY != 0 { [.Guild] } else if flags & DM_ONLY != 0 { [.BotDm] } else if user_install { [.Guild, .BotDm, .PrivateChannel] } else { [.Guild, .BotDm] }),
+        integration_types: .Some(if user_install { [.GuildInstall, .UserInstall] } else { [.GuildInstall] }),
         nsfw: flags & NSFW != 0,
     })
 }
@@ -361,7 +367,7 @@ pub fn discord.internal.add_option<T: FromOption>(mut out: Vec<Command>, name: s
             "max" => o.max_value = .Some(.Integer(number)),
             "min_length" => o.min_length = .Some(number.to_u64()),
             "max_length" => o.max_length = .Some(number.to_u64()),
-            "channels" => o.channel_types = [channel_type_of(std.num.parse_u64(n) ?? 0) for n in value.split(",")],
+            "channels" => o.channel_types = [ChannelType.from_code(std.num.parse_u64(n) ?? 0) for n in value.split(",")],
             "file_types" => o.file_types = [t.clone() for t in value.split(" ") if !t.is_empty()],
             _ => (),
         }

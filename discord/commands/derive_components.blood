@@ -147,10 +147,9 @@ priv fn read_by_id(mut b: std.meta.Builder, s: std.meta.Schema, list: Vec<ReadAr
     std.meta.let_expr(mut b, "parts", list_ty, split, picked)
 }
 
-/// `.Ban { who: v_who, .. } => { let id = "ban"; id_add(mut id, v_who); id }`
-priv fn id_arm(mut b: std.meta.Builder, s: std.meta.Schema, variant: str, name: str, state: Vec<StateSpec>) -> std.meta.MatchArm fails { std.meta.Refused } {
+/// Binds each field that the id keeps, and adds it to the id: `id_add(mut id, v_who)`.
+priv fn id_steps(mut b: std.meta.Builder, s: std.meta.Schema, state: Vec<StateSpec>, mut fields: Vec<std.meta.PatField>) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
     let add = std.meta.declared_use(s, "discord.internal.id_add")?
-    let fields: Vec<std.meta.PatField> = []
     let steps: Vec<std.meta.Expr> = []
     for f in state {
         let bound = std.meta.bind_pat(mut b, "v_${f.field}")
@@ -160,6 +159,13 @@ priv fn id_arm(mut b: std.meta.Builder, s: std.meta.Schema, variant: str, name: 
         let ty = f.ty
         steps.push(quote { $add::<$ty>(mut $id, $value) })
     }
+    steps
+}
+
+/// `.Ban { who: v_who, .. } => { let id = "ban"; id_add(mut id, v_who); id }`
+priv fn id_arm(mut b: std.meta.Builder, s: std.meta.Schema, variant: str, name: str, state: Vec<StateSpec>) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let fields: Vec<std.meta.PatField> = []
+    let steps = id_steps(mut b, s, state, mut fields)?
     let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: variant.clone(), fields })
     let start = std.meta.str_lit(mut b, name)
     if steps.is_empty() { return std.meta.arm(mut b, pat, start) }
@@ -303,18 +309,9 @@ priv fn modals_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
 
 /// `.Report { who: v_who, what: v_what } => { let id = ..; let m = new_modal(id, title); input_one(mut m, v_what, ..); m }`
 priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> std.meta.MatchArm fails { std.meta.Refused } {
-    let add = std.meta.declared_use(s, "discord.internal.id_add")?
     let new_modal = std.meta.declared_use(s, "discord.internal.new_modal")?
     let fields: Vec<std.meta.PatField> = []
-    let steps: Vec<std.meta.Expr> = []
-    for f in c.state {
-        let bound = std.meta.bind_pat(mut b, "v_${f.field}")
-        fields.push(std.meta.PatField { name: f.field.clone(), pat: bound })
-        let id = std.meta.local(mut b, "id")
-        let value = std.meta.local(mut b, "v_${f.field}")
-        let ty = f.ty
-        steps.push(quote { $add::<$ty>(mut $id, $value) })
-    }
+    let steps = id_steps(mut b, s, c.state, mut fields)?
     let inputs: Vec<std.meta.Expr> = []
     for i in c.inputs {
         let bound = std.meta.bind_pat(mut b, "v_${i.field}")
@@ -366,14 +363,30 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let access: Vec<std.meta.Expr> = []
     let rules: Vec<std.meta.MatchArm> = []
     let read: std.meta.Expr = quote { std.Option.None }
+    let wants: Vec<std.meta.Expr> = []
+    let payload = std.meta.declared_use(s, "discord.internal.Payload")?
     for n in 0..variants.len() {
         // From the last one, as each is what happens if those before it don't fit.
         let v = variants[variants.len() - 1 - n]
         if !v.positional || v.fields.len() != 1 { fail refuse(v.name, EVENTS_HOW) }
         let ty = v.fields[0].ty
         if n > 0 && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } && std.meta.def_info(s, def).path == "discord.Event" { fail refuse(v.name, "put the variant with `discord.Event` last, because it takes everything") }
+        // `MessageCreate(discord.Message)` takes one kind of event.
+        if event_called(v.name) is .Some(called) && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } {
+            let path = std.meta.def_info(s, def).path
+            if path == called.1 {
+                let event = std.meta.param(mut b, 0)
+                let name = std.meta.str_lit(mut b, called.0)
+                read = wrap_found(mut b, s, quote { $payload.take::<$ty>($event, $name) }, v.name, read)?
+                rule_arm(mut b, s, v.name, RuleSpec { flags: 0, permissions: 0, bot_permissions: 0, cooldown: 0 }, .None, mut rules)?
+                wants.push(quote { [$name] })
+                continue
+            }
+            if path == "discord.Event" || is_payload(path) { fail refuse(v.name, "the event with this name holds a `${called.1}`") }
+        }
         let data = std.meta.param(mut b, 0)
         let level = std.meta.param(mut b, 1)
+        wants.push(quote { $this.wants::<$ty>() })
         access.push(quote { $this.autocomplete_rules::<$ty>($data, $level) })
         lists.push(quote { $this.commands::<$ty>() })
         ids.push(quote { $this.ids::<$ty>() })
@@ -384,17 +397,20 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         read = wrap_found(mut b, s, found, v.name, read)?
     }
     access.reverse()
+    wants.reverse()
+    let all_names = std.meta.declared_use(s, "discord.internal.all_ids")?
+    let every_want: std.meta.Expr = quote { $all_names([..$wants]) }
     let first = std.meta.declared_use(s, "discord.internal.first_rules")?
     let autocomplete: std.meta.Expr = quote { $first([..$access]) }
     lists.reverse()
     let commands: std.meta.Expr = quote { $all([..$lists]) }
     let all_ids = std.meta.declared_use(s, "discord.internal.all_ids")?
     let every_id: std.meta.Expr = quote { $all_ids([..$ids]) }
-    let x = std.meta.param(mut b, 0)
-    let rules_body = std.meta.match_expr(mut b, x, rules)
+    let rules_body = rules_match(mut b, s, move rules, variants.len())?
     std.meta.emit(b, [
         std.meta.ImplFn { name: "commands", overflow: .Default, body: commands },
         std.meta.ImplFn { name: "ids", overflow: .Default, body: every_id },
+        std.meta.ImplFn { name: "wants", overflow: .Default, body: every_want },
         std.meta.ImplFn { name: "autocomplete_rules", overflow: .Default, body: autocomplete },
         std.meta.ImplFn { name: "completes", overflow: .Default, body: completes },
         std.meta.ImplFn { name: "read", overflow: .Default, body: read },

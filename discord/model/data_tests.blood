@@ -215,6 +215,10 @@ test "text helpers" {
     assert discord.time_mention(std.time.Timestamp { ns: 1_618_953_630_000_000_000 }, .Relative) == "<t:1618953630:R>"
     assert discord.command_mention("role add", discord.CommandId.new(5)) == "</role add:5>"
     assert discord.data_uri([137, 80, 78, 71, 1]) == "data:image/png;base64,iVBORwE="
+    // A WAV file starts like a WebP picture. What tells them apart comes after the length.
+    assert discord.data_uri(std.bytes.of_str("RIFF1234WEBPVP8 ")).starts_with("data:image/webp;")
+    assert discord.data_uri(std.bytes.of_str("RIFF1234WAVEfmt ")).starts_with("data:application/octet-stream;")
+    assert discord.data_uri(std.bytes.of_str("RIFF")).starts_with("data:application/octet-stream;")
     assert discord.invite_url(discord.ApplicationId.new(1), discord.Permissions.of([.SendMessages])) == "https://discord.com/oauth2/authorize?client_id=1&permissions=2048&scope=bot%20applications.commands"
     let url = discord.authorization_url(discord.ApplicationId.new(1), "https://a.b/c?d=e&f", ["identify"], "s&t")
     assert url == "https://discord.com/oauth2/authorize?response_type=code&client_id=1&redirect_uri=https%3A%2F%2Fa.b%2Fc%3Fd%3De%26f&scope=identify&state=s%26t"
@@ -259,7 +263,7 @@ test "an interaction says where it happened and what was bought" {
 test "menus: which channels, what is picked at first, and whether they may stay empty" {
     let menu = discord.Component.EntitySelect(discord.EntitySelect {
         kind: .Channel, custom_id: "where", channel_types: [.GuildText, .GuildForum], required: false,
-        default_values: [discord.DefaultValue { id: discord.Snowflake.new(5), kind: "channel" }],
+        default_values: [discord.DefaultValue { id: discord.Snowflake.new(5), kind: .Channel }],
     })
     let json = std.json.encode(menu)
     assert json.contains(r#""channel_types":[0,15]"#) && json.contains(r#""default_values":[{"id":"5","type":"channel"}]"#) && json.contains(r#""required":false"#)
@@ -306,7 +310,7 @@ test "received files keep metadata in storage and send only writable fields" {
                 .File { name, size, metadata, spoiler, .. } => {
                     assert name == .Some("zero.bin") && size == .Some(0) && spoiler
                     assert metadata.attachment_id == .Some(discord.AttachmentId.new(42))
-                    assert metadata.content_scan_metadata == .Some(discord.ContentScanMetadata { flags: 2 })
+                    assert metadata.content_scan_metadata == .Some(discord.ContentScanMetadata { flags: discord.ContentScanFlags.of([.IsGoreContent]) })
                 },
                 _ => assert false,
             }
@@ -332,9 +336,9 @@ test "message updates keep component previews and media flags without echoing th
             assert saved.embeds[0].components[0] == discord.Component.TextDisplay("preview")
             assert saved.embeds[0].components[1] is .Other { kind: 93, .. }
             assert saved.embeds[1].audio == .Some(discord.EmbedAudio { url: .Some("https://x/sound"), content_type: .Some("audio/ogg") })
-            assert saved.embeds[2].flags == .Some(64)
+            assert saved.embeds[2].flags == .Some(discord.EmbedFlags.of([.ContainsGoreContent]))
             let image = saved.embeds[2].image.clone() ?? discord.EmbedImage {}
-            assert image.placeholder == .Some("thumb") && image.flags == .Some(1)
+            assert image.placeholder == .Some("thumb") && image.flags == .Some(discord.EmbedMediaFlags { bits: 1 })
             let create = discord.MessageOptions { embeds: m.embeds.clone() }
             let edit = discord.MessageEdit { embeds: .Some(m.embeds.clone()) }
             for body in [create.to_body(), edit.to_body()] {
@@ -353,7 +357,7 @@ test "a thumbnail keeps its display size without sending received media metadata
     match item {
         .Section { accessory: .Thumbnail(pic), .. } => {
             assert pic.size == 4 && pic.metadata.width == .Some(150) && pic.metadata.height is .None
-            assert pic.metadata.content_scan_metadata == .Some(discord.ContentScanMetadata { flags: 1 })
+            assert pic.metadata.content_scan_metadata == .Some(discord.ContentScanMetadata { flags: discord.ContentScanFlags.of([.IsExplicitContent]) })
         },
         _ => assert false,
     }
