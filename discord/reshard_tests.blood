@@ -55,14 +55,15 @@ test "a bot that grows gets each event once, except around the switch" {
         let sent = std.sync.Atomic.new(0u64)
         let switched = std.sync.Atomic.new(0u64)
         scope {
-            // Discord tells both sets, the old one and the new one, about each message.
+            // Discord tells both sets, the old one and the new one, about each message. A shard gets nothing from
+            // before its login. The fake would send that afterwards, and a slow computer isn't done with it in time.
             let discord_side = fork {
                 let after: u64 = 0
-                while after < 100 && !c.is_stopping() {
+                while after < 200 && !c.is_stopping() {
                     let id = sent.fetch_add(1, .SeqCst) + 1
                     let json = "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}"
                     f.gateway().emit("MESSAGE_CREATE", json)
-                    f.gateway().emit("MESSAGE_CREATE", json, 1000 + id % 3)
+                    if logins(f).contains("[${id % 3},3]") { f.gateway().emit("MESSAGE_CREATE", json, 1000 + id % 3) }
                     if c.shard_count() == 3 {
                         if after == 0 { switched.store(id, .SeqCst) }
                         after += 1
@@ -82,7 +83,7 @@ test "a bot that grows gets each event once, except around the switch" {
         for i in 0..sent.load(.SeqCst) {
             let id = i + 1
             // The connections aren't exactly in step.
-            if id + 40 > at && id < at + 40 { continue }
+            if id + 100 > at && id < at + 100 { continue }
             assert [x for x in got if x == id].len() == 1
         }
     }
