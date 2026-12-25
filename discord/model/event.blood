@@ -22,22 +22,19 @@ pub struct GuildCreate {
     pub stage_instances: Vec<StageInstance> = [],
     pub guild_scheduled_events: Vec<ScheduledEvent> = [],
     pub soundboard_sounds: Vec<Sound> = [],
+    /// True if the bot has just joined the server. Otherwise it was there already, and the shard has connected or
+    /// an outage is over. The client finds this out: Discord doesn't say.
+    pub is_new: bool = false,
     /// When the bot joined, in ISO 8601.
     pub joined_at: Option<str> = .None,
     /// True if `members` isn't complete because the server is large.
     pub large: bool = false,
 }
 
-/// A member and their server.
-@derive(Eq, Show, std.Json)
-pub struct GuildMember {
-    pub guild_id: GuildId,
-    @std.Json(flatten)
-    pub member: Member,
-}
-
 /// Reads the event that Discord calls `name`. Never fails: see [[Event.Other]] and
 /// [[Event.Malformed]].
 pub fn Event.from_json(name: str, json: [u8]) -> Event {
-    try { discord.internal.lenient(json) { j => try read_event(name, j) }? } catch { bad => .Malformed { name: name.clone(), reason: bad.format() } }
+    try {
+        discord.internal.lenient(json) { j => try read_event(name, j) }?
+    } catch { bad => .Malformed { name: name.clone(), reason: bad.format() } }
 }

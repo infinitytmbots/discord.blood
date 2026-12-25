@@ -14,11 +14,15 @@ test "a signed interaction is accepted, and nothing else is" {
     assert !v.verify(signature, "1700000000", std.bytes.of_str(r#"{"type":2}"#))
     // The time and the body can't be shifted against each other.
     assert !v.verify(signature, "17000000001", std.bytes.of_str(r#"{"type":1}"#))
-    for bad in ["", "zz", signature[0..126].clone(), "${signature}00", "0".repeat(128)] { assert !v.verify(bad, "1700000000", body) }
+    for bad in ["", "zz", signature[0..126].clone(), "${signature}00", "0".repeat(128)] {
+        assert !v.verify(bad, "1700000000", body)
+    }
     let other = discord.Verifier.new(std.enc.hex_str(std.crypto.ed25519_public([8u8; 32])))?
     assert !other.verify(signature, "1700000000", body)
 }
 
 test "a public key must be one" {
-    for bad in ["", "ab", "zz".repeat(32), "ab".repeat(33)] { assert (try discord.Verifier.new(bad)) is .Err(.Config(_)) }
+    for bad in ["", "ab", "zz".repeat(32), "ab".repeat(33)] {
+        assert (try discord.Verifier.new(bad)) is .Err(.Config(_))
+    }
 }

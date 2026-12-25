@@ -31,19 +31,19 @@ const WARM: u32 = 0xffb59e
 /// A bot with this code compiles, and answers `/hello who:ada` as the film shows.
 fn code() -> Vec<Vec<(str, u32)>> {
     [
-        [("@derive(discord.Commands)", DIM)],
-        [("enum ", RED), ("Slash", WHITE), (" {", PLAIN)],
-        [("    /// Says hello to someone", WARM)],
-        [("    Hello", WHITE), (" {", PLAIN)],
-        [("        /// Who to greet", WARM)],
-        [("        who: ", PLAIN), ("discord.User", WHITE), (",", PLAIN)],
-        [("    },", PLAIN)],
+        [("/// Says hello to someone", WARM)],
+        [("@derive(discord.SlashCommand)", DIM)],
+        [("struct ", RED), ("Hello", WHITE), (" {", PLAIN)],
+        [("    /// Who to greet", WARM)],
+        [("    who: ", PLAIN), ("discord.User", WHITE), (",", PLAIN)],
         [("}", PLAIN)],
         [],
-        [("match ", RED), ("command {", PLAIN)],
-        [("    .Hello", WHITE), (" { who } => {", PLAIN)],
-        [("        ctx.reply(", PLAIN), ("\"Hello, ", WARM), ("$${who.display_name()}", WHITE), ("!\"", WARM), (")?", PLAIN)],
-        [("    },", PLAIN)],
+        [("fn ", RED), ("Hello.run", WHITE), ("(c: Hello, ctx: discord.Context)", PLAIN)],
+        [("    needs { discord.Io } fails { discord.Error } {", PLAIN)],
+        [
+            ("    ctx.reply(", PLAIN), ("\"Hello, ", WARM), ("$${c.who.display_name()}", WHITE), ("!\"", WARM),
+            (")?", PLAIN),
+        ],
         [("}", PLAIN)],
     ]
 }
@@ -51,7 +51,9 @@ fn code() -> Vec<Vec<(str, u32)>> {
 fn row(i: u64) -> f32 { 84.0 + i.to_f32() * 23.0 }
 
 /// From 0 to 1 between two moments.
-fn over(t: f32, from: f32, to: f32) -> f32 { motion.ease_at(.QuartOut, std.num.clamp((t - from) / (to - from), 0.0, 1.0)) }
+fn over(t: f32, from: f32, to: f32) -> f32 {
+    motion.ease_at(.QuartOut, std.num.clamp((t - from) / (to - from), 0.0, 1.0))
+}
 
 /// Comes at one moment and goes at another.
 fn between(t: f32, from: f32, to: f32) -> f32 { over(t, from, from + 0.35) * (1.0 - over(t, to, to + 0.25)) }
@@ -103,9 +105,9 @@ fn scene(mut c: Canvas, t: f32) needs { ui.WindowHost } {
     let command = between(t, 1.2, 2.9)
     let option = between(t, 3.0, 5.1)
     let answer = between(t, 5.5, 7.9)
-    tie(mut c, 2, 3, 322.0, command)
-    tie(mut c, 4, 5, 306.0, option)
-    tie(mut c, 11, 11, 177.0, answer)
+    tie(mut c, 0, 2, 322.0, command)
+    tie(mut c, 3, 4, 306.0, option)
+    tie(mut c, 9, 9, 177.0, answer)
 
     face(mut c, 546.0, 82.0, 34.0, "a", 0x7a5c8e, 1.0)
     let _ = c.write(592.0, 90.0, "ada", Ink { rgb: WHITE, face: SANS_BOLD })
@@ -147,7 +149,10 @@ fn scene(mut c: Canvas, t: f32) needs { ui.WindowHost } {
     else { at = c.write(at, 385.0, words, Ink { rgb: WHITE }) }
     if t >= 3.0 && !sent {
         let who = typed("ada", t, 3.7)
-        c.quad(at + 7.0, 373.0, 46.0 + (if who.is_empty() { 0.0 } else { 26.0 }), 24.0, Look { fill: 0x3a2228, radius: 5.0 })
+        c.quad(
+            at + 7.0, 373.0, 46.0 + (if who.is_empty() { 0.0 } else { 26.0 }), 24.0,
+            Look { fill: 0x3a2228, radius: 5.0 },
+        )
         at = c.write(at + 14.0, 385.0, "who:", Ink { rgb: RED, face: SANS_BOLD })
         at = c.write(at + 4.0, 385.0, who, Ink { rgb: WHITE })
     }

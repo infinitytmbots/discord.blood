@@ -3,7 +3,9 @@ namespace discord.rest
 
 priv const SECOND: u64 = 1_000_000_000
 
-priv fn seen(limit: u64, remaining: u64, reset_after_ns: u64) -> Option<Seen> { .Some(Seen { bucket: "abcd", limit, remaining, reset_after_ns }) }
+priv fn seen(limit: u64, remaining: u64, reset_after_ns: u64) -> Option<Seen> {
+    .Some(Seen { bucket: "abcd", limit, remaining, reset_after_ns })
+}
 
 test "routes: ids are placeholders, except for the first channel, server or webhook" {
     let a = route_of(.Get, "/channels/1/messages/2?limit=5")
@@ -14,9 +16,13 @@ test "routes: ids are placeholders, except for the first channel, server or webh
     assert route_of(.Get, "/users/5").major == ""
     assert route_of(.Get, "/invites/abc").key == "GET /invites/:code"
     // Otherwise every code would get a limit of its own, which is never forgotten.
-    assert route_of(.Get, "/guilds/templates/abc").key == "GET /guilds/templates/:code" && route_of(.Get, "/guilds/templates/abc").major == ""
+    assert route_of(
+        .Get, "/guilds/templates/abc",
+    ).key == "GET /guilds/templates/:code" && route_of(.Get, "/guilds/templates/abc").major == ""
     assert route_of(.Put, "/guilds/1/templates/abc").key == "PUT /guilds/:id/templates/:code"
-    assert route_of(.Get, "/applications/1/activity-instances/i-1").key == "GET /applications/:id/activity-instances/:code"
+    assert route_of(
+        .Get, "/applications/1/activity-instances/i-1",
+    ).key == "GET /applications/:id/activity-instances/:code"
 }
 
 test "routes: tokens never reach a message or a key" {
@@ -98,8 +104,12 @@ test "idle limits are forgotten" {
 }
 
 test "headers that make no sense are ignored" {
-    assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: "1.5" }) == .Some(Seen { bucket: "b", limit: 5, remaining: 4, reset_after_ns: 1_501_000_000 })
-    for bad in ["", "NaN", "inf", "-1", "1e999", "soon"] { assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: bad.clone() }) is .None }
+    assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: "1.5" }) == .Some(Seen {
+        bucket: "b", limit: 5, remaining: 4, reset_after_ns: 1_501_000_000,
+    })
+    for bad in ["", "NaN", "inf", "-1", "1e999", "soon"] {
+        assert make_seen(Headers { bucket: "b", limit: "5", remaining: "4", reset_after: bad.clone() }) is .None
+    }
     assert make_seen(Headers { bucket: "b", limit: "-5", remaining: "4", reset_after: "1" }) is .None && make_seen(Headers { bucket: "b", limit: "5", remaining: "99999999999999999999", reset_after: "1" }) is .None && make_seen(Headers { bucket: "", limit: "5", remaining: "4", reset_after: "1" }) is .None
     assert seconds_to_ns("1e300") == .Some(MAX_WAIT_NS + 1_000_000)
 }
@@ -112,6 +122,40 @@ test "the body says more exactly when to try again than the header" {
 }
 
 test "uploads: a file name can't break out of its header" {
-    let body = std.text.from_utf8_lossy(multipart_body("B", "{}", [discord.File.new("a\"\r\nX: y.png", std.bytes.of_str("DATA"))]))
+    let body = std.text.from_utf8_lossy(multipart_body(
+        "B", "{}", [discord.File.new("a\"\r\nX: y.png", std.bytes.of_str("DATA"))],
+    ))
     assert body == "--B\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--B\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"a%22%0D%0AX: y.png\"\r\nContent-Type: application/octet-stream\r\n\r\nDATA\r\n--B--\r\n"
+}
+
+/// Such as deleting messages, where old ones have a limit of their own.
+test "a late answer from another limit doesn't hide that one is used up" {
+    let l = Limiter {}
+    let r = route_of(.Delete, "/channels/1/messages/2")
+    let was = bucket_key(l, r)
+    let _ = admit(mut l, r, 0)
+    finish(mut l, r, was, seen(5, 0, SECOND), true, 0)
+    assert admit(mut l, r, 0) is .Wait(_)
+    finish(mut l, r, was, .Some(Seen { bucket: "other", limit: 5, remaining: 4, reset_after_ns: SECOND }), true, 0)
+    assert admit(mut l, r, 0) is .Wait(_)
+    assert admit(mut l, r, 2 * SECOND) == .Go
+}
+
+test "a path that someone wrote has one form only" {
+    for good in ["/guilds/1/invites", "/channels/7/messages?limit=5", "/channels/7/messages/9/reactions/%F0%9F%91%8D/@me"] {
+        assert is_plain_path(good)
+    }
+    for bad in ["guilds/1", "/channels//messages", "/channels/7/", "/channels/./7", "/channels/../users/@me", "/channels/%2e%2E/x", "/a%2Fb", "/a\\b", "/a%5cb"] {
+        assert !is_plain_path(bad)
+    }
+}
+
+test "a token in a path doesn't end up in a text or a shared key" {
+    let hook = route_of(.Post, "/webhooks/8/s3cr3t-hook/messages/@original?thread_id=5")
+    assert without_token("could not reach https://discord.com/api/v10/webhooks/8/s3cr3t-hook/messages", hook) == "could not reach https://discord.com/api/v10/webhooks/8/:token/messages"
+    assert hook.shown == "POST /webhooks/8/:token/messages/@original" && !hook.key.contains("s3cr3t")
+    let answer = route_of(.Post, "/interactions/1/s3cr3t-answer/callback")
+    assert answer.shown == "POST /interactions/1/:token/callback" && without_token("s3cr3t-answer", answer) == ":token"
+    // Other paths have no token, and the text stays as it is.
+    assert without_token("s3cr3t", route_of(.Get, "/users/s3cr3t")) == "s3cr3t"
 }

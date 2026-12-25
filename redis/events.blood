@@ -20,13 +20,20 @@ pub struct Publisher { priv line: std.sync.Mutex<Line>, priv stream: str, priv m
 
 /// Prepares a publisher for the server at `url`. The stream keeps about the last `max_length`
 /// events: if workers fall further behind, they miss some. It connects when it is first used.
-pub fn Publisher.new(url: str, stream: str = STREAM, max_length: u64 = 10_000) -> Publisher { Publisher { line: new_line(url), stream: stream.clone(), max_length } }
+pub fn Publisher.new(url: str, stream: str = STREAM, max_length: u64 = 10_000) -> Publisher {
+    Publisher { line: new_line(url), stream: stream.clone(), max_length }
+}
 
 /// Adds an event. `name` is Discord's, such as `MESSAGE_CREATE`.
 ///
 /// If the connection breaks at the wrong moment, the event can be there twice.
 pub fn Publisher.publish(p: Publisher, name: str, json: str) needs { Io } fails { discord.store.Error } {
-    let _ = ask(p.line, .Command(["XADD", p.stream.clone(), "MAXLEN", "~", "${p.max_length}", "*", "name", name.clone(), "data", json.clone()]))?
+    let _ = ask(
+        p.line,
+        .Command([
+            "XADD", p.stream.clone(), "MAXLEN", "~", "${p.max_length}", "*", "name", name.clone(), "data", json.clone(),
+        ]),
+    )?
 }
 
 /// How long [[Publisher.forward]] tries to get rid of an event while Redis can't be reached.
@@ -35,25 +42,26 @@ priv const PATIENCE_NS: u64 = 60_000_000_000
 /// Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`.
 ///
 /// If Redis can't be reached, this waits for it, up to a minute for each event. Meanwhile the connection
-/// stays open and events queue up. An event that is given up is named on standard error.
+/// stays open and events queue up. After `stop`, each event that is left gets one try. The observer hears
+/// of an event that is given up, as `discord.Notice.NotPublished`.
 pub fn Publisher.forward(p: Publisher, client: discord.Client) needs { discord.Io, Io } fails { discord.Error } {
     if !client.options().raw { fail .Config("set `raw: true` in the options of a client whose events go to Redis") }
-    client.for_each_event { event => p.pass_on(event) }?
+    client.for_each_event { event => p.pass_on(client, event) }?
 }
 
-priv fn Publisher.pass_on(p: Publisher, event: discord.Event) needs { Io, std.sys.Stdio } {
+priv fn Publisher.pass_on(p: Publisher, client: discord.Client, event: discord.Event) needs { Io, discord.Observer } {
     let .Other { name, json } = event else { return }
     let deadline = std.sys.Clock.now().saturating_add(PATIENCE_NS)
     let pause: u64 = 100_000_000
     loop {
         let result = try p.publish(name, json)
         let .Err(e) = result else { return }
-        if std.sys.Clock.now() >= deadline {
-            std.sys.Stdio.eprintln("lost $name: $e")
+        if std.sys.Clock.now() >= deadline || client.is_stopping() {
+            discord.Observer.observe(.NotPublished { event: discord.internal.subject(event), error: e.clone() })
             return
         }
         std.sys.Clock.sleep(std.time.nanos(pause))
-        pause = std.num.min(pause * 2, 5_000_000_000)
+        pause = std.num.min(pause * 2, 2_000_000_000)
     }
 }
 
@@ -73,7 +81,7 @@ pub struct SubscriberOptions {
     /// have crashed. Longer than handling an event ever takes.
     pub retry_after_ms: u64 = 30_000,
     /// How often an event is handed out before it is dropped, so that one that crashes every worker
-    /// doesn't come back forever.
+    /// doesn't come back forever. The observer hears of it, as `discord.Notice.GaveUp`.
     pub max_tries: u64 = 3,
     /// Stop fetching until this worker acknowledges or releases some of its deliveries.
     pub max_open: u64 = 1024,
@@ -87,6 +95,9 @@ pub struct Delivery {
     /// Such as `MESSAGE_CREATE`.
     pub name: str,
     pub json: str,
+    /// How often a worker got it, this time included. More than 1 means that a worker had it before, and
+    /// may have done some or all of it.
+    pub tries: u64 = 1,
 }
 
 impl std.Show for Delivery { fn show(d: Self, mut out: str) { out.push("${d.id} ${d.name}") } }
@@ -100,7 +111,7 @@ impl std.Show for Delivery { fn show(d: Self, mut out: str) { out.push("${d.id} 
 /// ```
 ///
 /// [[Subscriber.next]] and [[Subscriber.ack]] do the same step by step. An event can come twice, after a
-/// crash or a broken connection. Tasks can share a subscriber.
+/// crash or a broken connection: [[Delivery.tries]] says so. Tasks can share a subscriber.
 pub struct Subscriber {
     priv options: SubscriberOptions,
     priv name: str,
@@ -118,15 +129,18 @@ priv struct Desk {
     joined: bool = false,
     /// When to look for events that others have left.
     look_at: u64 = 0,
+    /// A new event is next, after one that another worker had left.
+    owes_new: bool = false,
     pending_start: str = "-",
-    dropped: u64 = 0,
 }
 
 /// Prepares a subscriber for the server at `url`. `name` must be different in every process of the
 /// group, and best stays the same after a restart. It connects when it is first used.
 pub fn Subscriber.new(url: str, name: str, options: SubscriberOptions = SubscriberOptions {}) -> Subscriber {
     Subscriber {
-        options: options.clone(), name: name.clone(), desk: std.sync.Mutex.new(Desk { line: Line { url: url.clone(), client: .None } }), acks: new_line(url), open: std.sync.Mutex.new<Vec<str>>([]),
+        options: options.clone(), name: name.clone(),
+        desk: std.sync.Mutex.new(Desk { line: Line { url: url.clone(), client: .None } }), acks: new_line(url),
+        open: std.sync.Mutex.new<Vec<str>>([]),
     }
 }
 
@@ -140,25 +154,39 @@ pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll } 
     let _ = std.sync.Mutex.into_inner(move open)
 }
 
-/// Handles events with your function, as `discord.run` does, until `discord.Client.stop`. The client only
+/// Handles events with your function, as `discord.cli.run` does, until `discord.Client.stop`. The client only
 /// sends requests, and never connects.
 ///
 /// Up to `discord.Options.concurrency` events are handled at once. An event is acknowledged when your
-/// function has returned, also if it failed, because doing it again could post something twice. If the
-/// worker crashes in between, another one gets the event. A command, click or form is only ever handled
-/// once: when it could come again, Discord doesn't take an answer any more.
-pub fn Subscriber.work<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>)
-    needs { discord.Io, Io } fails { discord.Error } {
+/// function has returned, also if it failed, because doing it again could post something twice.
+///
+/// If the worker crashes before that, another one gets the event after
+/// [[SubscriberOptions.retry_after_ms]] and handles it again, so what your function does must be safe to
+/// repeat. A command, click or form is the exception: it is handled by the first worker that takes it,
+/// because Discord takes one first answer only, so it stays unanswered if that worker crashed first.
+/// The observer hears of every event that comes again, as `discord.Notice.Repeated`.
+pub fn Subscriber.work<A: discord.Events, E: std.Show>(
+    s: Subscriber,
+    client: discord.Client,
+    on: (discord.Context, A) -> Result<(),
+    E>,
+) needs { discord.Io, Io } fails { discord.Error } {
     client.prepare<A>()?
     scope {
         let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for _ in 0..std.num.max(client.options().concurrency, 1) { crew.push_linear(move fork { work_alone(s, client, on) }) }
+        for _ in 0..std.num.max(client.options().concurrency, 1) {
+            crew.push_linear(move fork { work_alone(s, client, on) })
+        }
         std.Vec.drain_with(move crew) { move one => one.join_ok() }
     }
 }
 
-priv fn work_alone<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>)
-    needs { discord.Io, Io } {
+priv fn work_alone<A: discord.Events, E: std.Show>(
+    s: Subscriber,
+    client: discord.Client,
+    on: (discord.Context, A) -> Result<(),
+    E>,
+) needs { discord.Io, Io } {
     while !client.is_stopping() {
         match (try s.next(BLOCK_MS)) {
             .Ok(.None) => (),
@@ -166,25 +194,50 @@ priv fn work_alone<A: discord.Events, E: discord.Failure + std.Show>(s: Subscrib
                 let event = discord.Event.from_json(d.name, std.bytes.of_str(d.json))
                 match (try client.claim(event)) {
                     .Ok(is_new) => {
-                        if is_new { client.handle(event, on) }
-                        if (try s.ack(d)) is .Err(e) { std.sys.Stdio.eprintln("can't acknowledge ${d.name}: $e") }
+                        if d.tries > 1 || !is_new {
+                            let named = discord.internal.subject(event)
+                            discord.Observer.observe(.Repeated { event: named, tries: d.tries, handled: is_new })
+                        }
+                        if is_new { let _ = discord.internal.handle_arrived(client, event, s.arrived(d, event), on) }
+                        if (try s.ack(d)) is .Err(e) { discord.internal.store_failed(client.api(), e) }
                     },
                     .Err(e) => {
-                        std.sys.Stdio.eprintln("${d.name} has to wait: $e")
+                        discord.internal.store_failed(client.api(), discord.store.Error { reason: "$e" })
                         s.retry(d)
+                        // The next events would fail as well, and each has only so many tries.
+                        std.sys.Clock.sleep(std.time.nanos(PAUSE_NS))
                     },
                 }
             },
             .Err(e) => {
-                std.sys.Stdio.eprintln("can't get events: $e")
-                std.sys.Clock.sleep(std.time.nanos(1_000_000_000))
+                discord.internal.store_failed(client.api(), e)
+                std.sys.Clock.sleep(std.time.nanos(PAUSE_NS))
             },
         }
     }
 }
 
+/// How long a worker rests when the store fails.
+priv const PAUSE_NS: u64 = 1_000_000_000
+
+/// When the event was published, by this process's clock, or 0 if that isn't known. Discord's three seconds count
+/// from about then. Redis tells the age, because the clocks of two machines can differ. Only an interaction has
+/// a time limit, so nothing is asked for other events.
+priv fn Subscriber.arrived(s: Subscriber, d: Delivery, event: discord.Event) -> u64 needs { Io } {
+    if !(event is .InteractionCreate(_)) { return 0 }
+    let published = std.num.parse_u64(d.id.split("-")[0]) ?? return 0
+    let now = match (try ask(s.acks, .Command(["TIME"]))) {
+        .Ok(.Value(v)) if items(v).len() == 2 => {
+            (std.num.parse_u64(text(items(v)[0])) ?? 0) * 1000 + (std.num.parse_u64(text(items(v)[1])) ?? 0) / 1000
+        },
+        _ => return 0,
+    }
+    std.num.max(std.sys.Clock.now().saturating_sub(now.saturating_sub(published) * 1_000_000), 1)
+}
+
 /// Waits up to `wait_ms` for an event. Call [[Subscriber.ack]] when it is done.
-pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery> needs { Io } fails { discord.store.Error } {
+pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery>
+    needs { Io, discord.Observer } fails { discord.store.Error } {
     let deadline = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(1_000_000))
     loop {
         let got: Result<Option<Delivery>, redis.Error> = s.desk.with { mut d =>
@@ -196,14 +249,20 @@ pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery> needs { 
         match move got {
             .Err(e) => fail discord.store.Error { reason: reason_of(e) },
             .Ok(.Some(found)) => return .Some(found),
-            .Ok(.None) => if std.sys.Clock.now() >= deadline || at_capacity(s) { return .None },
+            .Ok(.None) => {
+                let now = std.sys.Clock.now()
+                if now >= deadline { return .None }
+                if at_capacity(s) { std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, FULL_NS))) }
+            },
         }
     }
 }
 
 priv fn mark_open(s: Subscriber, id: str) { s.open.with { mut ids => ids.push(id.clone()) } }
 
-priv fn at_capacity(s: Subscriber) -> bool { s.open.with { mut ids => ids.len() >= std.num.max(s.options.max_open, 1) } }
+priv fn at_capacity(s: Subscriber) -> bool {
+    s.open.with { mut ids => ids.len() >= std.num.max(s.options.max_open, 1) }
+}
 
 /// Says that an event is done, so that no other worker gets it.
 pub fn Subscriber.ack(s: Subscriber, d: Delivery) needs { Io } fails { discord.store.Error } {
@@ -211,9 +270,6 @@ pub fn Subscriber.ack(s: Subscriber, d: Delivery) needs { Io } fails { discord.s
     s.retry(d)
     if result is .Err(e) { fail e.clone() }
 }
-
-/// How many exhausted deliveries this subscriber has retired.
-pub fn Subscriber.dropped(s: Subscriber) -> u64 { s.desk.with { mut desk => desk.dropped } }
 
 /// Leave the event pending for another attempt, including by this same worker.
 pub fn Subscriber.retry(s: Subscriber, d: Delivery) {
@@ -227,29 +283,50 @@ priv fn release_id(mut ids: Vec<str>, done: str) {
 /// How long one question to Redis waits for events.
 priv const BLOCK_MS: u64 = 1000
 
-/// How many events to read at once.
-priv const BATCH: str = "10"
+/// How often a worker that has enough to do looks whether that has changed.
+priv const FULL_NS: u64 = 20_000_000
 
 /// The next event, asking Redis at most once for new ones.
-priv fn fetch(s: Subscriber, mut d: Desk, deadline: u64) -> Result<Option<Delivery>, redis.Error> needs { Io } {
+priv fn fetch(s: Subscriber, mut d: Desk, deadline: u64) -> Result<Option<Delivery>, redis.Error>
+    needs { Io, discord.Observer } {
     try {
         if d.fetched.pop_front() is .Some(found) { return .Ok(.Some(found)) }
         if !d.joined { join(s, mut d)? }
         let now = std.sys.Clock.now()
-        if now >= d.look_at {
+        let owes_new = std.mem.replace(mut d.owes_new, false)
+        if now >= d.look_at && !owes_new {
             d.look_at = now + std.num.min(s.options.retry_after_ms, 5000) * 1_000_000
-            take_over(s, mut d)?
-            if d.fetched.pop_front() is .Some(found) { return .Ok(.Some(found)) }
+            let left = try take_over(s, mut d)
+            if left is .Err(.Server(e)) && e.code() == "NOGROUP" {
+                d.joined = false
+                return .Ok(.None)
+            }
+            left?
+            if d.fetched.pop_front() is .Some(found) {
+                // There may be more, but new events mustn't wait for all of them.
+                d.look_at = 0
+                d.owes_new = true
+                return .Ok(.Some(found))
+            }
         }
-        // 0 would wait forever.
-        let block = std.num.clamp(deadline.saturating_sub(now) / 1_000_000, 1, BLOCK_MS)
-        let answer = send(mut d.line, ["XREADGROUP", "GROUP", s.options.group.clone(), s.name.clone(), "COUNT", BATCH.clone(), "BLOCK", "$block", "STREAMS", s.options.stream.clone(), ">"])
+        // Only one event at a time: Redis counts the time and the tries from here, not from when there is a hand free
+        // for it. 0 would wait forever.
+        let block = if owes_new { 1 } else { std.num.clamp(deadline.saturating_sub(now) / 1_000_000, 1, BLOCK_MS) }
+        let answer = send(
+            mut d.line,
+            [
+                "XREADGROUP", "GROUP", s.options.group.clone(), s.name.clone(), "COUNT", "1", "BLOCK", "$block",
+                "STREAMS", s.options.stream.clone(), ">",
+            ],
+        )
         if answer is .Err(.Server(e)) && e.code() == "NOGROUP" {
             // Redis has forgotten the stream, as after a restart without persistence.
             d.joined = false
             return .Ok(.None)
         }
-        for stream in items(answer?) { if items(stream).len() == 2 { for entry in items(items(stream)[1]) { keep(mut d, entry) } } }
+        for stream in items(answer?) {
+            if items(stream).len() == 2 { for entry in items(items(stream)[1]) { keep(mut d, entry, 1) } }
+        }
         .Ok(d.fetched.pop_front())
     } catch { e => .Err(e) }
 }
@@ -264,12 +341,13 @@ priv fn join(s: Subscriber, mut d: Desk) needs { Io } fails { redis.Error } {
     d.joined = true
 }
 
-/// Takes over events that a worker has left lying, perhaps because it crashed.
-priv fn take_over(s: Subscriber, mut d: Desk) needs { Io } fails { redis.Error } {
+/// Takes over an event that a worker has left lying, perhaps because it crashed.
+priv fn take_over(s: Subscriber, mut d: Desk) needs { Io, discord.Observer } fails { redis.Error } {
     let (stream, group) = (s.options.stream.clone(), s.options.group.clone())
     // `fetched` is empty here.
     let working_on = s.open.with { mut ids => ids.clone() }
-    let page = items(send(mut d.line, ["XPENDING", stream.clone(), group.clone(), d.pending_start.clone(), "+", "100"])?)
+    let start = d.pending_start.clone()
+    let page = items(send(mut d.line, ["XPENDING", stream.clone(), group.clone(), start.clone(), "+", "100"])?)
     d.pending_start = "-"
     for entry in page {
         // The id, the worker, how long ago it got the event, and how often it was handed out.
@@ -279,20 +357,36 @@ priv fn take_over(s: Subscriber, mut d: Desk) needs { Io } fails { redis.Error }
         if page.len() == 100 { d.pending_start = "($id" }
         if count(parts[2]) < s.options.retry_after_ms || working_on.contains(id) { continue }
         // Claim first so a concurrent worker that won the race cannot lose its delivery.
-        let claimed = items(send(mut d.line, ["XCLAIM", stream.clone(), group.clone(), s.name.clone(), "${s.options.retry_after_ms}", id.clone()])?)
+        let claimed = items(send(
+            mut d.line,
+            ["XCLAIM", stream.clone(), group.clone(), s.name.clone(), "${s.options.retry_after_ms}", id.clone()],
+        )?)
+        // Claiming hands it out once more.
+        let tries = count(parts[3]) + 1
         if !claimed.is_empty() && count(parts[3]) >= s.options.max_tries {
-            let _ = send(mut d.line, ["XACK", stream.clone(), group.clone(), id])?
-            d.dropped += 1
-        } else {
-            for c in claimed { keep(mut d, c) }
+            let _ = send(mut d.line, ["XACK", stream.clone(), group.clone(), id.clone()])?
+            let event = match read(claimed[0]) {
+                .Some(e) => discord.internal.subject(discord.Event.from_json(e.name, std.bytes.of_str(e.json))),
+                .None => "event $id",
+            }
+            discord.Observer.observe(.GaveUp { event, tries: count(parts[3]) })
+        } else if !claimed.is_empty() {
+            for c in claimed { keep(mut d, c, tries) }
+            d.pending_start = start
+            return
         }
     }
 }
 
+/// Keeps an entry for later, as a worker's `tries`th.
+priv fn keep(mut d: Desk, entry: redis.Value, tries: u64) {
+    if read(entry) is .Some(found) { d.fetched.push_back(Delivery { tries, ..found }) }
+}
+
 /// Reads an entry: its id, and a list of names and values.
-priv fn keep(mut d: Desk, entry: redis.Value) {
+priv fn read(entry: redis.Value) -> Option<Delivery> {
     let parts = items(entry)
-    if parts.len() != 2 { return }
+    if parts.len() != 2 { return .None }
     let fields = items(parts[1])
     let found = Delivery { id: text(parts[0]), name: "", json: "" }
     for i in 0..fields.len() / 2 {
@@ -302,7 +396,7 @@ priv fn keep(mut d: Desk, entry: redis.Value) {
             _ => (),
         }
     }
-    d.fetched.push_back(found)
+    .Some(found)
 }
 
 /// Sends a command, once more if the connection was broken.
@@ -323,6 +417,8 @@ priv fn items(v: redis.Value) -> Vec<redis.Value> {
     }
 }
 
-priv fn text(v: redis.Value) -> str { match v { .Bulk(bytes) => std.text.from_utf8_lossy(bytes), .SimpleString(s) => s.clone(), _ => "" } }
+priv fn text(v: redis.Value) -> str {
+    match v { .Bulk(bytes) => std.text.from_utf8_lossy(bytes), .SimpleString(s) => s.clone(), _ => "" }
+}
 
 priv fn count(v: redis.Value) -> u64 { match v { .Int(n) if n > 0 => n.to_u64(), _ => 0 } }

@@ -12,47 +12,44 @@ permalink: /
 ```rust
 namespace mybot
 
-@derive(discord.Commands)
-enum Slash {
-    /// Shows since when someone has been on Discord
-    Since {
-        /// Whose account
-        who: discord.User,
-    },
+/// Shows since when someone has been on Discord
+@derive(discord.SlashCommand)
+struct Since {
+    /// Whose account
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Since { who } => ctx.reply("${who.display_name()} joined Discord on ${discord.time_mention(who.id.created_at(), .LongDate)}")?,
-    }
+fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("${c.who.display_name()} joined Discord on ${discord.time_mention(c.who.id.created_at(), .LongDate)}")?
 }
 
 pub fn main() -> u8 {
     provide { discord.Live } {
-        discord.run { ctx, command => try on_command(ctx, command) }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
     }
 }
 ```
 
-It adds `/since` to a server, which shows since when someone has been on Discord.
+It has one command, `/since`, which shows when an account was created. The next page explains each line.
 
 {: .warning }
-> **Not for production yet.** Blood 0.0.22 uses unaudited TLS and cryptography. Use a test bot. See [Security and limits](security-and-limits.html).
+> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.23. Use a test bot. See [Security and limits](security-and-limits.html).
 
 ## The guide
 
-Read these in order, or stop when your bot does what you want. Each page adds something small to the bot above.
+Read these in order, and stop when your bot does what you want. You don't need to know Blood, but it helps if you have programmed before.
 
 1. [Set up](setup.html): from an empty folder to a bot that answers
-2. [Options](commands.html): what people fill in
+2. [Commands](commands.html): options, choices and subcommands
 3. [Replies](messages.html): embeds, private answers, files
-4. [Buttons and menus](components.html)
-5. [Forms](forms.html)
-6. [Checks and errors](errors.html): who may do what, and what happens if something fails
-7. [Messages and other events](events.html)
-8. [A database](database.html)
-9. [Tests](testing.html)
-10. [Put it online](hosting.html)
+4. [Channels, roles and messages](actions.html): everything besides answering
+5. [Buttons and menus](components.html)
+6. [Forms](forms.html)
+7. [Permissions and errors](errors.html): who may do what, and what happens when something fails
+8. [Messages and other events](events.html)
+9. [A database](database.html)
+10. [Tests](testing.html)
+11. [Put it online](hosting.html)
 
 ## Look something up
 
@@ -61,6 +58,6 @@ Read these in order, or stop when your bot does what you want. Each page adds so
 - [Coming from discord.js, discord.py or poise](coming-from.html)
 - [Reference](reference/): every function and type
 
-[When you need more](more.html) has the rest: several files, several processes, Redis, HTTP. You can ignore it until then.
+[When you need more](more.html) is about bigger bots.
 
 Next: [Set up](setup.html)

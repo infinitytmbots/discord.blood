@@ -23,14 +23,17 @@ enum Form {
         @discord.Modals(state)
         who: discord.UserId,
         /// What happened?
-        @discord.Modals(paragraph, min_length: 5, max_length: 500, placeholder: "In your own words", description: "Moderators read this")
+        @discord.Modals(
+            paragraph, min_length: 5, max_length: 500, placeholder: "In your own words",
+            description: "Moderators read this",
+        )
         what: str,
         /// Link
         link: Option<str>,
         /// Tell them who you are
         open: bool,
     },
-    @discord.Modals(title: "Everything else", owner_only)
+    @discord.Modals(title: "Everything else", guild_only)
     Other {
         /// Color
         color: Color,
@@ -48,15 +51,16 @@ enum Form {
     },
 }
 
-@derive(discord.Commands, Eq, Show)
-enum Slash {
-    /// Finds a city
-    City {
-        /// Which
-        @discord.Commands(autocomplete, max_length: 50)
-        name: str,
-    },
+/// Finds a city
+@derive(discord.SlashCommand, Eq, Show)
+struct City {
+    /// Which
+    @discord.SlashCommand(autocomplete, max_length: 50)
+    name: str,
 }
+
+@derive(discord.Events, Eq, Show)
+enum Slash { City(City) }
 
 @derive(discord.Events)
 enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete), Event(discord.Event) }
@@ -65,7 +69,9 @@ fn interaction(kind: u64, data: str) -> discord.Event fails { std.json.Bad } {
     .InteractionCreate(discord.Interaction.from_json(std.bytes.of_str("{\"id\":\"1\",\"application_id\":\"2\",\"type\":$kind,\"token\":\"t\",\"user\":{\"id\":\"5\"},\"data\":$data}"))?)
 }
 
-fn click(id: str, more: str = "") -> discord.Event fails { std.json.Bad } { interaction(3, "{\"custom_id\":${std.json.encode(id)}$more}")? }
+fn click(id: str, more: str = "") -> discord.Event fails { std.json.Bad } {
+    interaction(3, "{\"custom_id\":${std.json.encode(id)}$more}")?
+}
 
 test "state goes into the id of a button and comes back" {
     let sent = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some("50% off: spam"), silent: true }
@@ -83,62 +89,125 @@ test "buttons take the enum or a text" {
     assert discord.Button.new(.Danger, "mine", "No").custom_id == "mine"
 }
 
-test "an id that doesn't fit isn't read" {
-    for id in ["", "confirm_ban", "confirm_ban:81", "confirm_ban:81::0:9", "confirm_ban:x::0", "confirm_ban:81:oops:0", "confirm_ban:81::2", "confirm_ban:081::0", "Cancel", "cancel:", "other", "paint:gold:1", "paint:red:+1"] {
+test "an id of something else isn't read, and one of ours that can't be read is invalid" {
+    for id in ["", "confirm_ban", "confirm_ban:81", "confirm_ban:81::0:9", "Cancel", "cancel:", "other"] {
         assert discord.Events.read<Click>(click(id)?)? is .None
+    }
+    // As with a button of an older version of the bot.
+    for id in ["confirm_ban:x::0", "confirm_ban:81:oops:0", "confirm_ban:81::2", "confirm_ban:081::0", "paint:gold:1", "paint:red:+1"] {
+        assert (try discord.Events.read<Click>(click(id)?)) is .Err(.Outdated(name)) && name == id.split(":")[0]
     }
 }
 
 test "menus say what was picked" {
     let id = discord.custom_id(Click.Paint { shade: .DarkBlue, count: -3, picked: [] })
     assert id == "paint:dark_blue:-3"
-    assert discord.Events.read<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint { shade: .DarkBlue, count: -3, picked: [.Red, .DarkBlue] })
-    let whom = discord.Events.read<Click>(click("w:a", r#","values":["9"],"resolved":{"users":{"9":{"id":"9","username":"eve"}}}"#)?)?
+    assert discord.Events.read<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint {
+        shade: .DarkBlue, count: -3, picked: [.Red, .DarkBlue],
+    })
+    let whom = discord.Events.read<Click>(click(
+        "w:a", r#","values":["9"],"resolved":{"users":{"9":{"id":"9","username":"eve"}}}"#,
+    )?)?
     assert whom is .Some(.Whom { note, users }) && note == "a" && users.len() == 1 && users[0].username == "eve"
     assert discord.Events.read<Click>(click("words", r#","values":["a"]"#)?)? == .Some(.Words { picked: ["a"] })
 }
 
+test "a pick that the bot doesn't have any more is invalid, and not left out" {
+    let menu = click("paint:red:1", r#","values":["red","gold"]"#)?
+    assert (try discord.Events.read<Click>(menu)) is .Err(.Outdated("paint"))
+    // Discord sends what it knows about each user with the click.
+    assert (try discord.Events.read<Click>(click("w:a", r#","values":["9"]"#)?)) is .Err(.Outdated("w"))
+    let form = "{\"custom_id\":\"other\",\"components\":[${field("color", r#""type":3,"values":["red"]"#)},${field("more", r#""type":3,"values":["gold"]"#)}]}"
+    assert (try discord.Events.read<Form>(interaction(5, form)?)) is .Err(.Outdated("more"))
+    let empty = r#"{"custom_id":"other","components":[]}"#
+    assert (try discord.Events.read<Form>(interaction(5, empty)?)) is .Err(.Outdated("color"))
+}
+
+@derive(discord.Components)
+enum Invite { People { picked: Vec<discord.Member> } }
+
+test "a member who was picked, and isn't in the server, is named" {
+    let picked = r#","values":["8","9"],"resolved":{"users":{"8":{"id":"8"},"9":{"id":"9"}},"members":{"8":{"roles":[]}}}"#
+    assert (try discord.Events.read<Invite>(click("people", picked)?)) is .Err(.NotAMember(user)) && user == discord.UserId.new(9)
+}
+
 test "a form is made from the enum" {
-    let m = discord.IntoModal.into_modal(Form.Report { who: discord.UserId.new(7), what: "", link: .Some("https://x"), open: true })
+    let m = discord.IntoModal.into_modal(Form.Report {
+        who: discord.UserId.new(7), what: "", link: .Some("https://x"), open: true,
+    })
     assert m.custom_id == "report:7" && m.title == "Report someone" && m.components.len() == 3
     let .Label { label, description, component } = m.components[0] else { fail discord.Error.Config("no label") }
     assert label == "What happened?" && description == .Some("Moderators read this")
-    assert component == .TextInput(discord.TextInput { custom_id: "what", paragraph: true, min_length: .Some(5), max_length: .Some(500), placeholder: "In your own words" })
+    assert component == .TextInput(discord.TextInput {
+        custom_id: "what", paragraph: true, min_length: .Some(5), max_length: .Some(500),
+        placeholder: "In your own words",
+    })
     assert m.components[1] is .Label { component: .TextInput(t), .. } && t.value == "https://x" && !t.required
-    assert m.components[2] is .Label { component: .Checkbox { custom_id, selected }, .. } && custom_id == "open" && selected
+    assert m.components[2] is .Label {
+        component: .Checkbox { custom_id, selected }, ..,
+    } && custom_id == "open" && selected
 }
 
 test "a form offers menus and uploads" {
-    let m = discord.IntoModal.into_modal(Form.Other { color: .DarkBlue, more: [], witness: .None, places: [], files: [] })
+    let m = discord.IntoModal.into_modal(Form.Other {
+        color: .DarkBlue, more: [], witness: .None, places: [], files: [],
+    })
     assert m.title == "Everything else"
-    assert m.components[0] is .Label { component: .StringSelect(s), .. } && s.required && s.options.len() == 2 && s.options[1].selected && !s.options[0].selected && s.max_values == 1
-    assert m.components[1] is .Label { component: .StringSelect(s), .. } && !s.required && s.min_values == 0 && s.max_values == 2
-    assert m.components[2] is .Label { component: .EntitySelect(e), .. } && e.kind is .User && !e.required && e.max_values == 1
-    assert m.components[3] is .Label { component: .EntitySelect(e), .. } && e.kind is .Channel && e.required && e.channel_types == [.GuildText] && e.max_values == 25
-    assert m.components[4] is .Label { component: .FileUpload(f), .. } && f.max_values == 3 && f.file_types == ["image"] && !f.required
+    assert m.components[0] is .Label {
+        component: .StringSelect(s), ..,
+    } && s.required && s.options.len() == 2 && s.options[1].selected && !s.options[0].selected && s.max_values == 1
+    assert m.components[1] is .Label {
+        component: .StringSelect(s), ..,
+    } && !s.required && s.min_values == 0 && s.max_values == 2
+    assert m.components[2] is .Label {
+        component: .EntitySelect(e), ..,
+    } && e.kind is .User && !e.required && e.max_values == 1
+    assert m.components[3] is .Label {
+        component: .EntitySelect(e), ..,
+    } && e.kind is .Channel && e.required && e.channel_types == [.GuildText] && e.max_values == 25
+    assert m.components[4] is .Label {
+        component: .FileUpload(f), ..,
+    } && f.max_values == 3 && f.file_types == ["image"] && !f.required
 }
 
 fn field(id: str, more: str) -> str { "{\"type\":18,\"component\":{\"custom_id\":\"$id\",$more}}" }
 
 test "a sent form arrives as its variant" {
-    let parts: Vec<str> = [field("what", r#""type":4,"value":"He spams""#), field("link", r#""type":4,"value":"""#), field("open", r#""type":23,"value":true"#)]
-    let got = discord.Events.read<Form>(interaction(5, "{\"custom_id\":\"report:7\",\"components\":[${std.text.join(parts, ",")}]}")?)?
+    let parts: Vec<str> = [
+        field("what", r#""type":4,"value":"He spams""#), field("link", r#""type":4,"value":"""#),
+        field("open", r#""type":23,"value":true"#),
+    ]
+    let got = discord.Events.read<Form>(interaction(
+        5, "{\"custom_id\":\"report:7\",\"components\":[${std.text.join(parts, ",")}]}",
+    )?)?
     assert got == .Some(.Report { who: discord.UserId.new(7), what: "He spams", link: .None, open: true })
 }
 
 test "what was picked or uploaded in a form is looked up" {
-    let parts: Vec<str> = [field("color", r#""type":3,"values":["red"]"#), field("more", r#""type":3,"values":[]"#), field("witness", r#""type":5,"values":["9"]"#), field("places", r#""type":8,"values":["3"]"#), field("files", r#""type":19,"values":["6"]"#)]
+    let parts: Vec<str> = [
+        field("color", r#""type":3,"values":["red"]"#), field("more", r#""type":3,"values":[]"#),
+        field("witness", r#""type":5,"values":["9"]"#), field("places", r#""type":8,"values":["3"]"#),
+        field("files", r#""type":19,"values":["6"]"#),
+    ]
     let resolved = r#"{"users":{"9":{"id":"9","username":"eve"}},"channels":{"3":{"id":"3","type":0}},"attachments":{"6":{"id":"6","filename":"a.png","size":3,"url":"u","proxy_url":"p"}}}"#
-    let got = discord.Events.read<Form>(interaction(5, "{\"custom_id\":\"other\",\"components\":[${std.text.join(parts, ",")}],\"resolved\":$resolved}")?)?
-    assert got is .Some(.Other { color, more, witness, places, files }) && color == .Red && more.is_empty() && witness is .Some(w) && w.username == "eve" && places.len() == 1 && files[0].filename == "a.png"
+    let got = discord.Events.read<Form>(interaction(
+        5, "{\"custom_id\":\"other\",\"components\":[${std.text.join(parts, ",")}],\"resolved\":$resolved}",
+    )?)?
+    assert got is .Some(.Other {
+        color, more, witness, places, files,
+    }) && color == .Red && more.is_empty() && witness is .Some(w) && w.username == "eve" && places.len() == 1 && files[0].filename == "a.png"
 }
 
 test "one enum holds commands, clicks, forms and suggestions" {
     assert [c.name.clone() for c in discord.commands<Action>()] == ["city"]
     assert discord.Events.completes<Action>() && !discord.Events.completes<Slash>()
     assert discord.Events.read<Action>(click("cancel")?)? is .Some(.Click(.Cancel))
-    assert discord.Events.read<Action>(interaction(2, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Bern"}]}"#)?)? is .Some(.Command(.City { name })) && name == "Bern"
-    let typing = discord.Events.read<Action>(interaction(4, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Be","focused":true}]}"#)?)?
+    assert discord.Events.read<Action>(interaction(
+        2, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Bern"}]}"#,
+    )?)? is .Some(.Command(.City(City { name }))) && name == "Bern"
+    let typing = discord.Events.read<Action>(interaction(
+        4, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Be","focused":true}]}"#,
+    )?)?
     assert typing is .Some(.Autocomplete(a)) && a.command == "city" && a.option == "name" && a.text == "Be"
     // The last variant takes what is left.
     assert discord.Events.read<Action>(click("unknown")?)? is .Some(.Event(.InteractionCreate(_)))
@@ -149,5 +218,5 @@ test "rules reach through" {
     let ban = Click.ConfirmBan { who: discord.UserId.new(1), reason: .None, silent: false }
     assert discord.Events.rules(Action.Click(ban)).permissions == discord.Permissions.of([.BanMembers])
     assert discord.Events.rules(Action.Click(.Cancel)) == discord.Rules {}
-    assert discord.Events.rules(Form.Other { color: .Red, more: [], witness: .None, places: [], files: [] }).owner_only
+    assert discord.Events.rules(Form.Other { color: .Red, more: [], witness: .None, places: [], files: [] }).guild_only
 }

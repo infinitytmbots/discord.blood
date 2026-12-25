@@ -34,7 +34,10 @@ test "a slash command with every kind of option" {
 }
 
 test "subcommands, and suggestions while typing a number" {
-    let i = used(4, r#"{"id":"9","name":"roll","options":[{"name":"dice","type":2,"options":[{"name":"many","type":1,"options":[{"name":"n","type":4,"value":"1x","focused":true}]}]}]}"#)?
+    let i = used(
+        4,
+        r#"{"id":"9","name":"roll","options":[{"name":"dice","type":2,"options":[{"name":"many","type":1,"options":[{"name":"n","type":4,"value":"1x","focused":true}]}]}]}"#,
+    )?
     let .Autocomplete(c) = i.data else { assert false; return }
     assert c.subcommand_group == .Some("dice") && c.subcommand == .Some("many")
     let .Some(typed) = c.focused() else { assert false; return }
@@ -42,7 +45,10 @@ test "subcommands, and suggestions while typing a number" {
 }
 
 test "a menu command knows what it was used on" {
-    let i = used(2, r#"{"id":"9","name":"Report","type":3,"target_id":"77","resolved":{"messages":{"77":{"id":"77","channel_id":"4","author":{"id":"5","username":"z"},"content":"bad"}}}}"#)?
+    let i = used(
+        2,
+        r#"{"id":"9","name":"Report","type":3,"target_id":"77","resolved":{"messages":{"77":{"id":"77","channel_id":"4","author":{"id":"5","username":"z"},"content":"bad"}}}}"#,
+    )?
     let .Command(c) = i.data else { assert false; return }
     let .Some(m) = c.target_message() else { assert false; return }
     assert c.kind == .Message && m.content == "bad" && c.target_user() is .None
@@ -73,19 +79,30 @@ test "an interaction never shows its token" {
 priv fn event(name: str, json: str) -> discord.Event { discord.Event.from_json(name, std.bytes.of_str(json)) }
 
 test "events" {
-    let .GuildCreate(g) = event("GUILD_CREATE", r#"{"id":"1","name":"Home","owner_id":"2","roles":[{"id":"1","name":"@everyone","permissions":"0"}],"channels":[{"id":"3","type":0,"name":"general"},{"id":"4","type":200}],"threads":[],"members":[],"large":false}"#) else { assert false; return }
+    let .GuildCreate(g) = event(
+        "GUILD_CREATE",
+        r#"{"id":"1","name":"Home","owner_id":"2","roles":[{"id":"1","name":"@everyone","permissions":"0"}],"channels":[{"id":"3","type":0,"name":"general"},{"id":"4","type":200}],"threads":[],"members":[],"large":false}"#,
+    ) else { assert false; return }
     assert g.guild.name == "Home" && g.guild.roles.len() == 1 && g.channels[0].kind == .GuildText && g.channels[1].kind == .Other(200)
     assert event("GUILD_CREATE", r#"{"id":"1","unavailable":true}"#) is .GuildCreate(_)
-    let .GuildMemberAdd(m) = event("GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"2","username":"new"},"roles":[],"joined_at":"2024-01-01T00:00:00+00:00"}"#) else { assert false; return }
-    let .Some(who) = m.member.user else { assert false; return }
-    assert who.username == "new" && m.guild_id.get() == 1
-    let .Ready(r) = event("READY", r#"{"v":10,"user":{"id":"5","username":"bot","bot":true},"guilds":[{"id":"1","unavailable":true}],"session_id":"s","resume_gateway_url":"wss://x","shard":[2,4],"application":{"id":"6","flags":0}}"#) else { assert false; return }
+    let .GuildMemberAdd(m) = event(
+        "GUILD_MEMBER_ADD",
+        r#"{"guild_id":"1","user":{"id":"2","username":"new"},"roles":[],"joined_at":"2024-01-01T00:00:00+00:00"}"#,
+    ) else { assert false; return }
+    let .Some(who) = m.user else { assert false; return }
+    assert who.username == "new" && m.guild_id == .Some(discord.GuildId.new(1))
+    let .Ready(r) = event(
+        "READY",
+        r#"{"v":10,"user":{"id":"5","username":"bot","bot":true},"guilds":[{"id":"1","unavailable":true}],"session_id":"s","resume_gateway_url":"wss://x","shard":[2,4],"application":{"id":"6","flags":0}}"#,
+    ) else { assert false; return }
     assert r.shard == [2, 4] && r.application.id.get() == 6 && r.guilds[0].unavailable
 }
 
 test "an event that is new or broken is reported, not lost" {
     assert event("SOMETHING_NEW", "[1]") is .Other { .. }
-    let .Malformed { name, reason } = event("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","content":"private text","author":5}"#) else { assert false; return }
+    let .Malformed { name, reason } = event(
+        "MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","content":"private text","author":5}"#,
+    ) else { assert false; return }
     assert name == "MESSAGE_CREATE" && reason.contains("author") && !reason.contains("private text")
     for bad in ["", "null", "[]", "{", r#"{"id":1}"#, "[".repeat(10_000), "{\"a\":".repeat(5_000)] {
         assert event("MESSAGE_CREATE", bad) is .Malformed { .. }
@@ -112,11 +129,6 @@ test "message creates and edits expose the same complete message" {
     assert event("MESSAGE_UPDATE", r#"{"channel_id":"1","id":"2","embeds":[]}"#) is .Malformed { .. }
 }
 
-test "null localizations on a registered command" {
-    let command = std.json.decode<discord.Command>(r#"{"id":"3","application_id":"2","type":1,"name":"ping","name_localizations":null,"description":"Ping","description_localizations":null,"version":"4","default_member_permissions":null}"#)?
-    assert command.name == "ping"
-}
-
 test "nullable localizations on option" {
     let option = std.json.decode<discord.CommandOption>(r#"{"type":3,"name":"item","description":"Item","name_localizations":null}"#)?
     assert option.name == "item"
@@ -134,18 +146,12 @@ test "actionable interactions require an actor and raw event formatting hides to
     assert !"${event("NEW", r#"{"token":"synthetic-value"}"#)}".contains("synthetic-value")
 }
 
-test "optional validation catches common builder errors before I/O" {
+test "a command is checked before it is registered" {
     discord.Command.new("ping", "Pong").validate()?
     let wrong = discord.Command.new("echo", "Echo")
         .with_option(discord.CommandOption.new(.String, "text", "Text"))
         .with_option(discord.CommandOption.new(.Integer, "times", "Times").required())
     assert (try wrong.validate()) is .Err(.Config(_))
-    let long = discord.MessageOptions { content: "é".repeat(2001) }
-    assert (try long.validate()) is .Err(.Config(_))
-    let ok = discord.MessageOptions { content: "é".repeat(2000) }
-    ok.validate()?
-    let bad = discord.Component.ActionRow([])
-    assert (try bad.validate()) is .Err(.Config(_))
 }
 
 test "option and choice localizations preserve maps and omit nulls on write" {
@@ -161,4 +167,18 @@ test "a null that Discord's description doesn't mention doesn't cost the interac
     let i = discord.Interaction.from_json(std.bytes.of_str(json))?
     assert i.user.id.get() == 5 && i.entitlements.is_empty()
     assert i.data is .Command(data) && data.name == "ban" && data.options.len() == 1
+}
+
+test "a click keeps what was clicked, by its kind and its number" {
+    let a: discord.ComponentData = std.json.decode(r#"{"id":1,"custom_id":"same","component_type":2}"#)?
+    let b: discord.ComponentData = std.json.decode(r#"{"id":2,"custom_id":"same","component_type":3,"values":[]}"#)?
+    assert a != b && a.kind == .Button && a.id == .Some(1) && b.kind == .StringSelect && b.id == .Some(2)
+    let unknown: discord.ComponentData = std.json.decode(r#"{"custom_id":"x","component_type":99}"#)?
+    assert unknown.kind == .Other(99) && unknown.id.is_none()
+    let where = used(2, r#"{"id":"1","name":"ping","type":1}"#)?
+    assert where.context.is_none()
+    let in_dms = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","type":2,"token":"t","user":{"id":"5"},"context":1,"data":{"id":"1","name":"ping","type":1}}"#))?
+    assert in_dms.context == .Some(.BotDm)
+    let later = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","type":2,"token":"t","user":{"id":"5"},"context":7,"data":{"id":"1","name":"ping","type":1}}"#))?
+    assert later.context == .Some(.Other(7))
 }

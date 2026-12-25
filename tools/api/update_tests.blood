@@ -7,7 +7,8 @@ priv fn kinds(names: Vec<str>) -> str {
     "{\"type\": \"integer\", \"oneOf\": [${std.text.join(values, ", ")}]}"
 }
 
-priv fn api_of(move source: Source, move events: Vec<EventRow> = [], by_hand: str = "") -> Api fails { Problem, Trouble } {
+priv fn api_of(move source: Source, move events: Vec<EventRow> = [], by_hand: str = "") -> Api
+    fails { Problem, Trouble } {
     let given = given_of(source)?
     given.rules.requests.by_hand = by_hand.clone()
     let model = Model.build(given)?
@@ -15,7 +16,9 @@ priv fn api_of(move source: Source, move events: Vec<EventRow> = [], by_hand: st
 }
 
 /// An event whose payload is a type.
-priv fn event(variant: str, payload: str) -> EventRow { EventRow { name: "X", variant: variant.clone(), payload: payload.clone() } }
+priv fn event(variant: str, payload: str) -> EventRow {
+    EventRow { name: "X", variant: variant.clone(), payload: payload.clone() }
+}
 
 test "nothing has changed" {
     let old = "{\"ThingResponse\": ${thing(r#"["id"]"#, r#""name": {"type": "string"}"#)}}"
@@ -31,7 +34,9 @@ test "what is new and what breaks" {
     let has = thing(r#"["id", "kind"]"#, "$kind, ${r#""b": {"type": "integer"}, "c": {"type": "string"}"#}")
     let old = source_of("{\"ThingKinds\": ${kinds(["ONE", "GONE"])}, \"ThingResponse\": $had}")?
     let new = source_of("{\"ThingKinds\": ${kinds(["ONE", "GONE", "MORE"])}, \"ThingResponse\": $has}")?
-    let got = compare(api_of(old, [event("Ready", "Ready")])?, api_of(new, [event("Ready", "Ready"), event("ThingAdd", "Thing")])?)?
+    let got = compare(
+        api_of(old, [event("Ready", "Ready")])?, api_of(new, [event("Ready", "Ready"), event("ThingAdd", "Thing")])?,
+    )?
     assert got.breaking == ["`Thing.a` is gone.", "`Thing.b` is `Option<i64>` instead of `Option<str>`."]
     assert got.values == ["`ThingKinds` has `More`.", "`Event` has `ThingAdd`."]
     assert got.added == ["`Thing` has `c`."]
@@ -60,13 +65,17 @@ test "gateway intents change without new dispatches" {
 
 /// A request without a body or an answer, and with these options of the given types.
 priv fn asks(id: str, options: Vec<(str, str)>) -> Operation fails { std.json.Bad } {
-    let listed = options.map { one => "{\"in\": \"query\", \"name\": \"${one.0}\", \"schema\": {\"type\": \"${one.1}\"}}" }
+    let listed = options.map { one =>
+        "{\"in\": \"query\", \"name\": \"${one.0}\", \"schema\": {\"type\": \"${one.1}\"}}"
+    }
     operation(id, "get", "/x", "{\"responses\": {\"204\": {}}, \"parameters\": [${std.text.join(listed, ", ")}]}")?
 }
 
 test "requests" {
     let old = source_of("{}", [asks("mine", [])?, asks("old", [])?])?
-    let new = source_of("{}", [asks("mine", [("limit", "string")])?, asks("old", [("q", "string")])?, asks("fresh", [])?])?
+    let new = source_of(
+        "{}", [asks("mine", [("limit", "string")])?, asks("old", [("q", "string")])?, asks("fresh", [])?],
+    )?
     let got = compare(api_of(old, [], "mine")?, api_of(new, [], "mine")?)?
     assert got.by_hand == ["`mine`: new options `limit`"]
     assert got.added == ["The request `Client.fresh`.", "`Client.old` can be asked for more."]
@@ -95,8 +104,9 @@ test "the report puts the worst first" {
     assert text.contains("discord-api-spec/compare/a...c")
     assert !text.contains("discord-api-docs")
     changes.breaking = ["`Thing.a` is gone."]
-    let worse = report(changes, "0.3.1", old, new)
+    let worse = report(changes, "0.4.0", old, new)
     assert worse.starts_with("> [!WARNING]")
+    assert worse.contains("This is **0.4.0**, a break.")
     assert worse.find("Breaks code")? < worse.find("### New")?
 }
 
@@ -108,9 +118,35 @@ priv fn copy_versions(to: str) needs { std.sys.Fs } fails { Trouble } {
     for path in paths { write(to, path, read(root, path)?)? }
 }
 
-test "the last number goes up" {
-    assert version_after("0.3.0") == "0.3.1"
-    assert version_after("1.2.9") == "1.2.10"
+test "a break raises the middle number before 1.0, and the first one after" {
+    assert version_after("0.3.0", .Fix) == "0.3.1"
+    assert version_after("0.3.0", .Addition) == "0.3.1"
+    assert version_after("0.3.4", .Break) == "0.4.0"
+    assert version_after("1.2.9", .Fix) == "1.2.10"
+    assert version_after("1.2.9", .Addition) == "1.3.0"
+    assert version_after("1.2.9", .Break) == "2.0.0"
+}
+
+test "what breaks code, new values included, makes a break" {
+    assert Changes { by_hand: ["`mine`: new options `limit`"] }.release() == .Fix
+    assert Changes { added: ["The type `Thing`."] }.release() == .Addition
+    assert Changes { added: ["The type `Thing`."], values: ["`Kind.New`"] }.release() == .Break
+    assert Changes { breaking: ["`Thing.a` is gone."] }.release() == .Break
+}
+
+test "a public item that the new files take away or change is a break, also if the spec doesn't say" {
+    let thing = "/// A thing.\npub struct Thing {\n    pub a: u64 = 0,\n}\n"
+    let old: Vec<File> = [File { path: "a.blood", text: "$thing\n/// Goes.\npub fn gone() {}\n" }]
+    let changed = thing.replace("u64 = 0", "str = \"\"")
+    let new: Vec<File> = [File { path: "a.blood", text: "$changed\n/// Comes.\npub fn made() {}\n" }]
+    let changes = Changes { breaking: ["`Thing.b` is gone."] }
+    changes.compare_signatures(old, new)
+    assert changes.breaking == ["`Thing.b` is gone.", "`gone` is gone."]
+    assert changes.added == ["`made`."]
+    let plain = Changes {}
+    plain.compare_signatures(old, new)
+    assert plain.breaking.len() == 2 && plain.breaking[1] == "`gone` is gone."
+    assert plain.breaking[0].starts_with("`Thing` is different now:")
 }
 
 test "every file gets the version" {
@@ -120,7 +156,7 @@ test "every file gets the version" {
         let root = folder.path()
         copy_versions(root)?
         let old = version(root)?
-        let new = version_after(old)
+        let new = version_after(old, .Fix)
         bump(root, new, "- Something new.")?
         assert version(root)? == new
         let log = read(root, "CHANGELOG.md")?

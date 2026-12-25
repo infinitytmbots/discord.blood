@@ -1,21 +1,26 @@
 /// Working out the intents from what a bot handles.
 namespace discord.tests
 
-@derive(discord.Commands, Copy)
-enum Tool {
-    /// Says hi
-    Hi,
-}
+/// Says hi
+@derive(discord.SlashCommand, Copy)
+struct Hi {}
+
+@derive(discord.Events, Copy)
+enum Tool { Hi(Hi) }
 
 @derive(discord.Events)
-enum Named { Command(Tool), MessageCreate(discord.Message), GuildMemberAdd(discord.GuildMember), ThreadMembersUpdate(discord.ThreadMembersUpdate) }
+enum Named {
+    Command(Tool), MessageCreate(discord.Message), GuildMemberAdd(discord.Member),
+    ThreadMembersUpdate(discord.ThreadMembersUpdate),
+}
 
 @derive(discord.Events)
 enum Everything { Command(Tool), TypingStart(discord.TypingStart), Event(discord.Event) }
 
 /// The intents that a bot logs in with. Each has a store of its own, or it would wait five seconds for its turn after
 /// the one before.
-priv fn asked<A: discord.Events>(options: discord.Options, app: str) -> Vec<discord.Intent> needs { discord.Io } fails { discord.Error } {
+priv fn asked<A: discord.Events>(options: discord.Options, app: str) -> Vec<discord.Intent>
+    needs { discord.Io } fails { discord.Error } {
     provide { discord.store.Memory } {
         let f = discord.Fake.new(discord.Options { register: .No, ..options.clone() })?
         defer f.close()
@@ -31,17 +36,21 @@ priv fn asked<A: discord.Events>(options: discord.Options, app: str) -> Vec<disc
 }
 
 /// The app with these privileged intents turned on.
-priv fn app_with(flags: Vec<discord.ApplicationFlag>) -> str { "{\"id\":\"1\",\"flags\":${discord.ApplicationFlags.of(flags)}}" }
+priv fn app_with(flags: Vec<discord.ApplicationFlag>) -> str {
+    "{\"id\":\"1\",\"flags\":${discord.ApplicationFlags.of(flags)}}"
+}
 
 test "a variant that is named after an event takes only that event" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try discord.Events.read<Named>(f.message("hello"))) is .Ok(.Some(.MessageCreate(m))) && m.content == "hello"
-        let edited = discord.Event.from_json("MESSAGE_UPDATE", std.bytes.of_str(r#"{"id":"1","channel_id":"2","author":{"id":"3"}}"#))
+        let edited = discord.Event.from_json(
+            "MESSAGE_UPDATE", std.bytes.of_str(r#"{"id":"1","channel_id":"2","author":{"id":"3"}}"#),
+        )
         assert (try discord.Events.read<Named>(edited)) is .Ok(.None)
         assert (try discord.Events.read<Everything>(edited)) is .Ok(.Some(.Event(_)))
-        assert (try discord.Events.read<Named>(f.command("hi"))) is .Ok(.Some(.Command(.Hi)))
+        assert (try discord.Events.read<Named>(f.command("hi"))) is .Ok(.Some(.Command(.Hi(_))))
     }
     assert Named.wants() == ["MESSAGE_CREATE", "GUILD_MEMBER_ADD", "THREAD_MEMBERS_UPDATE"]
     assert Tool.wants().is_empty() && discord.Event.wants() == ["*"]
@@ -50,20 +59,30 @@ test "a variant that is named after an event takes only that event" {
 test "the intents are those of the events and of the cache" {
     provide { discord.Live } {
         let on = app_with([.GatewayGuildMembersLimited, .GatewayMessageContent])
-        assert asked<Named>(discord.Options {}, on)? == [.Guilds, .GuildMembers, .GuildExpressions, .GuildMessages, .DirectMessages, .MessageContent]
-        assert asked<Tool>(discord.Options { cache: [] }, "")?.is_empty()
+        assert asked<Named>(discord.Options {}, on)? == [
+            .Guilds, .GuildMembers, .GuildMessages, .DirectMessages, .MessageContent,
+        ]
+        // Without it, the list of servers would go stale.
+        assert asked<Tool>(discord.Options {}, "")? == [.Guilds]
         assert asked<Tool>(discord.Options { cache: [.Channels, .VoiceStates] }, "")? == [.Guilds, .GuildVoiceStates]
-        assert asked<Tool>(discord.Options { cache: [.Presences] }, app_with([.GatewayPresence]))? == [.GuildPresences]
+        let presences = asked<Tool>(discord.Options { cache: [.Presences] }, app_with([.GatewayPresence]))?
+        assert presences == [.Guilds, .GuildPresences]
     }
 }
 
 test "only ask for guild expressions when the cache keeps emojis or stickers" {
     provide { discord.Live } {
-        assert asked<Tool>(discord.Options {}, "")? == [.Guilds, .GuildExpressions]
-        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { only: [.Name] }] }, "")? == [.Guilds]
-        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { without: [.Emojis, .Stickers] }] }, "")? == [.Guilds]
-        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { only: [.Stickers] }] }, "")? == [.Guilds, .GuildExpressions]
-        assert asked<Tool>(discord.Options { cache_rules: [.Guilds { without: [.Stickers] }] }, "")? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(discord.Options { cache: [.Guilds] }, "")? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(discord.Options { cache: [.Guilds], cache_rules: [.Guilds { only: [.Name] }] }, "")? == [.Guilds]
+        assert asked<Tool>(
+            discord.Options { cache: [.Guilds], cache_rules: [.Guilds { without: [.Emojis, .Stickers] }] }, "",
+        )? == [.Guilds]
+        assert asked<Tool>(
+            discord.Options { cache: [.Guilds], cache_rules: [.Guilds { only: [.Stickers] }] }, "",
+        )? == [.Guilds, .GuildExpressions]
+        assert asked<Tool>(
+            discord.Options { cache: [.Guilds], cache_rules: [.Guilds { without: [.Stickers] }] }, "",
+        )? == [.Guilds, .GuildExpressions]
         assert asked<Tool>(discord.Options { intents: .Only([.Guilds]) }, "")? == [.Guilds]
     }
 }
@@ -73,7 +92,9 @@ test "a bot that takes every event gets those that nobody has to turn on" {
         let got = asked<Everything>(discord.Options {}, app_with([]))?
         assert got == [i for i in std.Variants.values<discord.Intent>() if !i.is_privileged()]
         // The text of messages is worth having if it is turned on. It brings no more events.
-        assert asked<Everything>(discord.Options {}, app_with([.GatewayMessageContent, .GatewayPresence]))?.len() == got.len() + 1
+        assert asked<Everything>(
+            discord.Options {}, app_with([.GatewayMessageContent, .GatewayPresence]),
+        )?.len() == got.len() + 1
     }
 }
 
@@ -85,17 +106,19 @@ test "a chosen list is taken as it is" {
 }
 
 test "an intent that has to be turned on is named" {
-    provide { discord.Live } {
+    provide { discord.Live, discord.heard.Heard.Memory } {
         let off = try asked<Named>(discord.Options {}, app_with([.GatewayMessageContent]))
-        assert off is .Err(e) && "$e".contains("Server Members Intent") && "$e".contains("GuildMemberAdd")
+        assert off is .Err(.IntentOff { intent: .GuildMembers, needed_by }) && needed_by.contains("GuildMemberAdd")
         let cached = try asked<Tool>(discord.Options { cache: [.Presences] }, app_with([]))
-        assert cached is .Err(e) && "$e".contains("Presence Intent") && "$e".contains("cache")
-        provide { std.sys.Stdio.Capture } {
+        assert cached is .Err(.IntentOff { intent: .GuildPresences, needed_by }) && needed_by.contains("cache")
+        provide { discord.heard.Listening } {
             assert !asked<Everything>(discord.Options {}, app_with([]))?.contains(.MessageContent)
-            assert std.sys.Stdio.Capture.stderr_text()?.contains("Message Content Intent")
+            assert discord.heard.Heard.all() == [.WithoutText]
         }
         // A fake has everything turned on, unless a test says otherwise.
-        assert asked<Named>(discord.Options {}, "")? == [.Guilds, .GuildMembers, .GuildExpressions, .GuildMessages, .DirectMessages, .MessageContent]
+        assert asked<Named>(discord.Options {}, "")? == [
+            .Guilds, .GuildMembers, .GuildMessages, .DirectMessages, .MessageContent,
+        ]
     }
 }
 

@@ -7,82 +7,80 @@ nav_order: 1
 
 # Several files
 
-When the list of commands gets long, give each topic a file of its own, with its own enum and function.
+When `main.blood` gets long, give each topic a file of its own. A command is a struct with its function, so you can move both together.
 
 **`music.blood`**:
 
 ```rust
 namespace club.music
 
-@derive(discord.Commands)
-pub enum Command {
-    /// Plays a song
-    Play {
-        /// Which song
-        song: str,
-    },
-    /// Stops the music
-    Stop,
+/// Plays a song
+@derive(discord.SlashCommand)
+pub struct Play {
+    /// Which song
+    song: str,
 }
 
-pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Play { song } => ctx.reply("Now playing: $song")?,
-        .Stop => ctx.reply("Silence.")?,
-    }
+pub fn Play.run(c: Play, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Now playing: ${c.song}")?
 }
+
+/// Stops the music
+@derive(discord.SlashCommand, Copy)
+pub struct Stop {}
+
+pub fn Stop.run(_: Stop, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply("Silence.")? }
 ```
 
-`games.blood` looks the same. **`main.blood`** puts them together:
+**`main.blood`** puts them together. `games.blood` isn't shown here, and looks like `music.blood`:
 
 ```rust
 namespace club
 
-@derive(discord.Commands)
-enum Slash {
-    @discord.Commands(flatten)
-    Music(club.music.Command),
-    @discord.Commands(flatten)
-    Games(club.games.Command),
+@derive(discord.Events)
+enum Bot {
+    Play(club.music.Play),
+    Stop(club.music.Stop),
+    Quiz(club.games.Quiz),
+    Other(discord.CommandData),
 }
 
-@derive(discord.Events)
-enum Action { Command(Slash), Other(discord.CommandData) }
-
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    if ctx.command() is .Some(name) { check(ctx, name)? }
-    match action {
-        .Command(.Music(command)) => club.music.on_command(ctx, command)?,
-        .Command(.Games(command)) => club.games.on_command(ctx, command)?,
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    if ctx.command() is .Some(name) && !is_open(ctx, name)? {
+        return ctx.reply("`/$name` is only in our own server for now.")?
+    }
+    match event {
+        .Play(c) => c.run(ctx)?,
+        .Stop(c) => c.run(ctx)?,
+        .Quiz(c) => c.run(ctx)?,
         .Other(data) => ctx.reply("Nobody has told me yet what /${data.name} does.")?,
     }
 }
 
 /// Runs before every command.
-fn check(ctx: discord.Context, name: str) fails { discord.Error } {
+fn is_open(ctx: discord.Context, name: str) -> bool fails { discord.Error } {
     let is_new = name == "quiz"
-    if is_new && ctx.guild_id()? != discord.GuildId.new(200) { fail .Refused("`/$name` is only in our own server for now.") }
+    !is_new || ctx.interaction()?.guild_id == .Some(discord.GuildId.new(200))
 }
 
 pub fn main() -> u8 {
     provide { discord.Live } {
-        discord.run { ctx, action => try on_action(ctx, action) }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     }
 }
 ```
 
-- `flatten` adds the commands of the other enum as they are. Without it, they would be subcommands: `/music play`.
-- If two files have a command with the same name, the bot doesn't compile, and the message names both.
-- Buttons and forms work the same way: give `Action` one variant for each enum.
+- The `namespace` is the name of your package, and then that of the file.
+- `pub` lets other files use the command.
+- Two commands can't have the same name. If they do, the bot stops when it starts, and says which.
+- If `Bot` gets too long, a file can have an enum with `@derive(discord.Events)` of its own. `Bot` then has one variant that holds it.
 
 ## Something before every command
 
-`check` in the example runs before every command and can say no. `ctx.command()` is the command as people type it, such as `note show`. Use it for rules of your own.
+`on_event` sees every event first, so rules of your own can go there. In the example, `is_open` lets `/quiz` run only in one server. `ctx.command()` is the command as typed, such as `note show`, or `.None` if the event isn't a command.
 
-## Commands that aren't in an enum
+## Commands that come while the bot runs
 
-A bot can add commands while it runs, for one server, with `ctx.client.rest().create_guild_command(..)`. `Other(discord.CommandData)` gets those. Put it after your enums. `data.get_string("name")` and the like read the options.
-
-When the bot starts, it leaves such commands alone.
+A bot can make commands while it runs, with `ctx.api().create_guild_command(..)`. They aren't in your enum, so `Other(discord.CommandData)` takes them. Put it after your own commands. `data.get_string("name")` and the like read the options.
 
 Next: [Registering and translating](registering.html)

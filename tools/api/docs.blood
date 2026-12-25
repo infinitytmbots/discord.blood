@@ -102,7 +102,9 @@ fn doc_flags(page: str, title: str) -> Vec<Numbered> fails { Problem } {
         // Some tables have the number first.
         for pair in [(0u64, 1u64), (1u64, 0u64)] {
             let name = row[pair.0].clone()
-            if shifted(row[pair.1]) is .Some(bit) && !name.contains("<<") { out.push(Numbered { name: bare(name), number: bit }) }
+            if shifted(row[pair.1]) is .Some(bit) && !name.contains("<<") {
+                out.push(Numbered { name: bare(name), number: bit })
+            }
         }
     }
     out
@@ -159,7 +161,9 @@ priv fn intent_head(line: str) -> Option<IntentRow> {
     if to == from || !line.matches_at(to, ")") { return .None }
     let stars = line.skip_bytes(to + 1, { b => std.text.is_ascii_space(b) })
     let marks = line.skip_bytes(stars, { b => b == '*' }) - stars
-    .Some(IntentRow { name: line[0..end].clone(), bit: line[from..to].parse_u64() ?? 0, privileged: marks >= 2, events: [] })
+    .Some(IntentRow {
+        name: line[0..end].clone(), bit: line[from..to].parse_u64() ?? 0, privileged: marks >= 2, events: [],
+    })
 }
 
 /// `  - GUILD_CREATE`.
@@ -170,13 +174,17 @@ priv fn intent_event(line: str) -> Option<str> {
     if end == dash + 2 { .None } else { .Some(line[dash + 2..end].clone()) }
 }
 
-priv fn capitals_end(line: str, from: u64) -> u64 { line.skip_bytes(from, { b => std.text.is_ascii_upper(b) || b == '_' }) }
+priv fn capitals_end(line: str, from: u64) -> u64 {
+    line.skip_bytes(from, { b => std.text.is_ascii_upper(b) || b == '_' })
+}
 
 /// The names of all events that are dispatched, such as `MESSAGE_CREATE`.
 fn doc_events(page: str) -> Vec<str> fails { Problem } {
     let out: Vec<str> = []
     for row in table(section(page, "Receive Events")?) {
-        if row[0].starts_with("[") && next(row[0], "]", 2) is .Some(end) { out.push(row[0][1..end].upper().replace(" ", "_")) }
+        if row[0].starts_with("[") && next(row[0], "]", 2) is .Some(end) {
+            out.push(row[0][1..end].upper().replace(" ", "_"))
+        }
     }
     if out.len() < 60 { fail Problem { text: "the docs' list of events looks different" } }
     out
@@ -191,7 +199,9 @@ fn event_type(page: str, name: str) -> Option<str> fails { Problem } {
     while next(text, start, at) is .Some(found) {
         at = found + start.len()
         for word in ["a ", "an ", "subset of the "] { if text.matches_at(at, word) { at += word.len() } }
-        if text.matches_at(at, "[") && next(text, "]", at + 2) is .Some(close) && anchor_at(text, close) is .Some(anchor) { return .Some(anchor) }
+        if text.matches_at(at, "[") && next(text, "]", at + 2) is .Some(close) && anchor_at(text, close) is .Some(anchor) {
+            return .Some(anchor)
+        }
     }
     .None
 }

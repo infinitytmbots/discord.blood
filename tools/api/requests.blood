@@ -32,7 +32,10 @@ fn Body.argument(body: Body) -> Option<Argument> {
 }
 
 struct Request {
+    /// Discord's name for it.
     operation: str
+    /// Ours, as the method has it.
+    called: str
     method: str
     name: str
     /// Those in the address.
@@ -65,8 +68,9 @@ fn Model.generated_requests(mut m: Model, given: Given) -> Vec<Request> fails { 
 priv fn Model.request(mut m: Model, given: Given, one: Operation) -> Request fails { Problem } {
     let r = Request {
         operation: one.id.clone(),
+        called: given.rules.request_names.get_cloned(one.id) ?? one.id.clone(),
         method: one.method.clone(),
-        name: pascal(one.id),
+        name: pascal(subject_of(given.rules.request_names.get_cloned(one.id) ?? one.id)),
         path: "",
         body: .Nothing,
         answer: .None,
@@ -75,7 +79,9 @@ priv fn Model.request(mut m: Model, given: Given, one: Operation) -> Request fai
         takes_bot: false,
     }
     r.place(given.rules, one.path)
-    for parameter in one.parameters() { if text_of(parameter, "in") is .Some("query") { r.query.push(m.asked(given, r.name, parameter)?) } }
+    for parameter in one.parameters() {
+        if text_of(parameter, "in") is .Some("query") { r.query.push(m.asked(given, r.name, parameter)?) }
+    }
     r.body = m.takes(given, r.name, one)?
     r.answer = m.gives(given, r.name, one.about)?
     r.maybe = r.answer.is_some() && can_be_empty(one.about)
@@ -84,6 +90,12 @@ priv fn Model.request(mut m: Model, given: Given, one: Operation) -> Request fai
         r.takes_bot = items(ways).any { way => way.get_view("BotToken").is_some() }
     }
     r
+}
+
+/// The name without its verb, for the names of its options.
+priv fn subject_of(called: str) -> str {
+    for verb in ["get_", "execute_"] { if called.starts_with(verb) { return drop_start(called, verb) } }
+    called.clone()
 }
 
 /// The path with Blood's names for what is in it.
@@ -109,7 +121,8 @@ priv fn argument_for(rules: Rules, owner: str, key: str) -> Argument {
     let digit = key.len() > 2 && std.text.is_ascii_digit(key.byte(key.len() - 1)) && key.byte(key.len() - 2) == '_'
     let end = if digit { key.len() - 2 } else { key.len() }
     if !key[0..end].ends_with("_id") { return Argument { name: key.clone(), ty: "str" } }
-    Argument { name: "${key[0..end - 3].clone()}${key[end..].clone()}", ty: rules.id_type(owner, key).qualified() }
+    let name = "${key[0..end - 3].clone()}${key[end..].clone()}"
+    Argument { name: rules.arguments.get_cloned(name) ?? name, ty: rules.id_type(owner, key).qualified() }
 }
 
 priv fn Model.asked(mut m: Model, given: Given, name: str, parameter: std.json.Value) -> Asked fails { Problem } {
@@ -130,7 +143,8 @@ priv fn Model.takes(mut m: Model, given: Given, name: str, one: Operation) -> Bo
     .Options(Ty.list(m.body_type(given, name, one.id, inner)?))
 }
 
-priv fn Model.body_type(mut m: Model, given: Given, name: str, operation: str, node: std.json.Value) -> Ty fails { Problem } {
+priv fn Model.body_type(mut m: Model, given: Given, name: str, operation: str, node: std.json.Value) -> Ty
+    fails { Problem } {
     if ref_of(node) is .Some(schema) { return m.named(given, schema)? }
     if !properties(node).is_empty() { return m.unnamed(operation) }
     m.resolve(given, name, "body", node)?.ty.clone()
@@ -157,10 +171,14 @@ fn answer_of(about: std.json.Value) -> Option<view std.json.Value> {
 
 priv fn can_be_empty(about: std.json.Value) -> bool {
     let .Some(answers) = about.get_view("responses") else { return true }
-    keys(answers).any { code => code.starts_with("2") && !(answers.get_view(code) is .Some(answer) && has_content(answer)) }
+    keys(answers).any { code =>
+        code.starts_with("2") && !(answers.get_view(code) is .Some(answer) && has_content(answer))
+    }
 }
 
-priv fn has_content(answer: std.json.Value) -> bool { answer.get_view("content") is .Some(content) && content.len() > 0 }
+priv fn has_content(answer: std.json.Value) -> bool {
+    answer.get_view("content") is .Some(content) && content.len() > 0
+}
 
 /// The type of something that can be left out.
 fn Asked.option(asked: Asked) -> str {
@@ -179,14 +197,14 @@ priv fn Request.query_struct(r: Request) -> str fails { Problem } {
     }
     let copied = r.query.all { one => !(one.ty is .List(_) | .Str) }
     let out: Vec<str> = [
-        "/// What [[Client.${r.operation}]] can be asked for.",
+        "/// What [[Client.${r.called}]] can be asked for.",
         "@derive(${if copied { "Copy, " } else { "" }}Eq, Show)",
         "pub struct $name {",
     ]
     out.append_move(fields)
-    out.append_move(["}", "", "priv fn ${snake(name)}(q: $name) -> str {", "    let out = \"\""])
+    out.append_move(["}", "", "priv fn ${snake(name)}(path: str, q: $name) -> str {", "    let out = \"\""])
     out.append_move(code)
-    out.append_move(["    if out.is_empty() { \"\" } else { \"?$${out[1..].clone()}\" }", "}"])
+    out.append_move(["    with_query(path, out)", "}"])
     std.text.join(out, "\n")
 }
 
@@ -205,7 +223,25 @@ priv fn Request.query_code(r: Request, one: Asked) -> str fails { Problem } {
 /// What the comment says. Discord's spec has no descriptions of requests.
 priv fn Request.text(r: Request, rules: Rules) -> str {
     let first = rules.request_texts.get_cloned(r.operation) ?? "Discord's `${r.operation}`."
-    if r.is_public { "$first Works without a bot." } else if r.takes_bot { first } else { "$first Needs a client made with [[Client.bearer]]." }
+    if r.is_public {
+        "$first Works without a bot."
+    } else if r.takes_bot {
+        first
+    } else {
+        "$first Needs a client made with [[Client.bearer]]."
+    }
+}
+
+/// The start of a method: on one line if it fits, or else with a line for each argument.
+priv fn method_start(name: str, arguments: Vec<str>, gives: str) -> Vec<str> {
+    let effects = "needs { Io } fails { discord.Error } {"
+    let start = "$name(${std.text.join(arguments, ", ")})$gives"
+    if start.len() + effects.len() < 120 { return ["$start $effects"] }
+    if start.len() <= 120 { return [start, "    $effects"] }
+    let out: Vec<str> = ["$name("]
+    for one in arguments { out.push("    $one,") }
+    out.push(")$gives $effects")
+    out
 }
 
 /// The method, and the struct for its options.
@@ -218,11 +254,15 @@ fn Request.write(r: Request, rules: Rules) -> str fails { Problem } {
     if !r.query.is_empty() {
         out.push("${r.query_struct()?}\n\n")
         arguments.push("query: ${r.name}Query = ${r.name}Query {}")
-        path = "\"${r.path}$${${snake(r.name)}_query(query)}\""
+        path = "${snake(r.name)}_query($path, query)"
     }
-    let gives = if r.answer is .Some(ty) { if r.maybe { " -> Option<${ty.qualified()}>" } else { " -> ${ty.qualified()}" } } else { "" }
+    let gives = if r.answer is .Some(ty) {
+        if r.maybe { " -> Option<${ty.qualified()}>" } else { " -> ${ty.qualified()}" }
+    } else {
+        ""
+    }
     let lines = wrapped(r.text(rules))
-    lines.push("pub fn Client.${r.operation}(${std.text.join(arguments, ", ")})$gives needs { Io } fails { discord.Error } {")
+    lines.append_move(method_start("pub fn Client.${r.called}", arguments, gives))
     for line in r.code(path) { lines.push("    $line") }
     lines.push("}")
     out.push(std.text.join(lines, "\n"))
@@ -231,36 +271,22 @@ fn Request.write(r: Request, rules: Rules) -> str fails { Problem } {
 
 /// What the method does.
 priv fn Request.code(r: Request, path: str) -> Vec<str> {
-    let route = "route_of(.${capitalized(r.method)}, $path)"
-    // A second `POST` can do the same thing twice, so it isn't repeated.
-    let safe = r.method != "post"
-    let json = match r.body {
-        .Json => "json",
-        .Options(_) => "std.json.encode(options)",
-        _ => "\"\"",
+    if r.method == "get" && r.answer.is_some() && !r.maybe && !r.is_public { return ["fetch(c, $path)?"] }
+    let parts: Vec<str> = ["c", "route_of(.${capitalized(r.method)}, $path)"]
+    match r.body {
+        .Json => parts.push("json: json.clone()"),
+        .Options(_) => parts.push("json: std.json.encode(options)"),
+        .File => parts.append_move(["files: [file.clone()]", "file_field: \"file\""]),
+        .Nothing => (),
     }
-    if r.body is .File {
-        let sent = "client_send(c, r, Payload { files: [file.clone()], file_field: \"file\" }, $safe)?"
-        return ["let r = $route", r.finish(sent)]
-    }
+    if r.is_public { parts.push("auth: .Public") }
     if r.maybe {
+        parts[1] = "r"
         return [
-            "let r = $route",
-            "let answer = client_send(c, r, Payload { json: $json }, $safe)?",
+            "let r = route_of(.${capitalized(r.method)}, $path)",
+            "let answer = client_send(${std.text.join(parts, ", ")})?",
             "if answer.body.is_empty() { .None } else { .Some(read(r, answer)?) }",
         ]
     }
-    if r.is_public {
-        let given = match r.body {
-            .Json => "json: json.clone(), ",
-            .Options(_) => "json: $json, ",
-            _ => "",
-        }
-        return ["let r = $route", r.finish("client_send(c, r, Payload { ${given}auth: .Public }, $safe)?")]
-    }
-    if r.method == "get" && r.answer.is_some() { return ["fetch(c, $path)?"] }
-    ["${if r.answer.is_some() { "change" } else { "tell" }}(c, $route, $json, \"\", $safe)?"]
+    ["${if r.answer.is_some() { "change" } else { "tell" }}(${std.text.join(parts, ", ")})?"]
 }
-
-/// Reads what `sent` returns, if the request has an answer.
-priv fn Request.finish(r: Request, sent: str) -> str { if r.answer.is_some() { "read(r, $sent)?" } else { "let _ = $sent" } }

@@ -1,36 +1,37 @@
 ---
 name: discord-blood
-description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.run`, `discord.Commands`, `discord.Components`, `discord.Modals`, `discord.Context` or `discord.Fake`.
+description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.cli.run`, `discord.SlashCommand`, `discord.Components`, `discord.Modals`, `discord.Context` or `discord.Fake`.
 ---
 
 # discord.blood
 
-A bot is enums and one function. The doc comments, variants and fields of an enum are the commands, buttons and forms that people see, and the compiler refuses what Discord would refuse. **You can run everything without a token**, so check your own work before you say that it's done.
+A command is a struct: its fields are the options, its `///` comments are the descriptions, and its `run` function is the handler. A bot with one command runs that command. With more, one enum, `Bot`, lists the commands, buttons, forms and events, and `on_event` hands each to its function. **You can run commands without a token**, so check your work before you say that it's done.
 
 ## The loop
 
 ```sh
-blood check                                # says what is wrong with the code and with the commands
+blood check                                # what is wrong with the code and the commands
 blood run -- try                           # lists the commands
-blood run -- try "/give role:7 who:500"    # uses one, and prints the answer with its buttons, embeds and files
-blood test                                 # commands, clicks and forms, against a pretend Discord
+blood run -- try "/unban who:500"          # uses one, and prints the answer with its buttons, embeds and files
+blood test                                 # commands, clicks and forms, against a fake Discord
 ```
 
-People, roles and channels are numbers in `try` and in tests, and exist. A changed command is only done when `try` shows what it should.
+In `try` and in tests, users, roles and channels are ids, and any id exists. `try` can't run a command that reads something from Discord, such as old messages, or one from a menu: write a test for those.
 
-The token belongs to the person. Don't ask for it, print it or write it into a file. `blood run -- check` tests the login, and `blood run` starts the bot. Both read `DISCORD_TOKEN`.
+The token belongs to the user. Don't ask for it, print it or write it into a file. `blood run -- check` tests the login, and `blood run` starts the bot. Both read `DISCORD_TOKEN`.
 
 ## Look things up
 
-In a project that has the library, this is exact and needs no network:
+In a project that has the library:
 
 ```sh
 blood map --sig 'discord.Context.*'        # what a handler can do
+blood map --sig 'discord.rest.Client.*'    # all requests, which ctx.api() has
 blood map --sig 'discord.*Embed*'          # search by name
 blood show --docs discord.MessageOptions   # one thing, with its comments
 ```
 
-Guides are at https://discord.bloodpkgs.org/llms.txt, one page for each topic. Don't load `llms-full.txt`: it is about 120,000 tokens. Blood itself comes with a skill: `blood guide list`, and `share/skill/SKILL.md` in the toolchain.
+The guides are listed at https://discord.bloodpkgs.org/llms.txt. Blood itself comes with a skill: `share/skill/SKILL.md` in the toolchain.
 
 ## A new bot
 
@@ -43,7 +44,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.3.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.4.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -61,64 +62,83 @@ This is all of `main.blood`:
 ```rust
 namespace mybot
 
-@derive(discord.Commands)
-enum Slash {
-    /// Shows since when someone has been on Discord
-    Since {
-        /// Whose account
-        who: discord.User,
-    },
+/// Shows since when someone has been on Discord
+@derive(discord.SlashCommand)
+struct Since {
+    /// Whose account
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Since { who } => ctx.reply("${who.display_name()} joined Discord on ${discord.time_mention(who.id.created_at(), .LongDate)}")?,
-    }
+fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("${c.who.display_name()} joined Discord on ${discord.time_mention(c.who.id.created_at(), .LongDate)}")?
 }
 
 pub fn main() -> u8 {
     provide { discord.Live } {
-        discord.run { ctx, command => try on_command(ctx, command) }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
     }
 }
 ```
 
+The bot tells Discord about its commands only with `register`: `.Global`, or `.Guild(id)` for one server. The default is `.No`.
+
 ## Buttons, forms and events
 
-One more enum takes several kinds of events. What a button or form must remember goes into its fields, so it works after a restart too.
+Buttons and forms are enums. What one must remember goes into its fields, so it still works after a restart.
 
 ```rust
 @derive(discord.Components, Copy)
 enum Click {
-    @discord.Components(permission: .ManageRoles)
-    Give { role: discord.RoleId, who: discord.UserId },
+    @discord.Components(permission: .BanMembers)
+    Unban { who: discord.UserId },
     Cancel,
 }
 
 @derive(discord.Events)
-enum Action { Command(Slash), Click(Click) }
+enum Bot { Unban(Unban), Click(Click) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Unban(c) => c.run(ctx)?,
+        .Click(c) => c.run(ctx)?,
+    }
+}
 ```
 
 ```rust
-            ctx.reply(discord.MessageOptions {
-                content: "Give ${role.name} to ${user.mention()}?"
-                components: [.buttons([
-                    discord.Button.new(.Success, Click.Give { role: role.id, who: user.id }, "Yes"),
-                    discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
-                ])]
-            })?
+fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Let ${c.who.mention()} come back?"
+        components: [.buttons([
+            discord.Button.new(.Success, Click.Unban { who: c.who.id }, "Yes"),
+            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+        ])]
+    })?
+}
 ```
+
+In `Click.run`, `ctx.update(..)` changes the message with the button. `main` calls `discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }`.
 
 | For | Write |
 |---|---|
-| a form | an enum with `@derive(discord.Modals)`, opened with `ctx.show_modal(Form.Feedback { .. })?` |
-| messages and joins | variants that are named after the event: `MessageCreate(discord.Message)`, `GuildMemberAdd(discord.GuildMember)`. The intents follow by themselves |
-| limits | `@discord.Commands(min: 1, max: 10)`, `max_length: 100` on an option |
-| who may use it | `@discord.Commands(permission: .BanMembers, guild_only, cooldown: 10)` on a command |
+| an optional option | `count: u64 = 1`, or `reason: Option<str>`, after the required ones |
+| limits | `@discord.SlashCommand(min: 1, max: 10)`, or `max_length: 100`, over an option |
 | fixed choices | an enum with `@derive(discord.Choices, Copy)` as the type of the option |
-| an answer for one person | `ctx.reply(discord.MessageOptions { content: "..", ephemeral: true })?` |
-| to say no | `fail .Refused("The queue is full.")`. The person reads it, and nothing is logged |
-| any other request | `ctx.client.rest()`: `blood map --sig 'discord.rest.Client.*'` |
+| suggestions while typing | `@discord.SlashCommand(autocomplete)` over the option, `Autocomplete(discord.Autocomplete)` in `Bot`, and `ctx.respond(list)?` |
+| subcommands | an enum with `@derive(discord.SlashCommand)` that holds structs: `enum Note { Show(ShowNote), List(ListNotes) }` |
+| a form | an enum with `@derive(discord.Modals)`, opened with `ctx.show_modal(Form.Feedback { .. })?` as the first answer |
+| messages and joins | variants that are called like the event: `MessageCreate(discord.Message)`, `GuildMemberAdd(discord.Member)`. The user must enable privileged intents in the Developer Portal |
+| who may use it | `@discord.SlashCommand(permission: .BanMembers)` or `guild_only` over a command. Discord checks it there, and a server's admins can change it. **Everyone who sees a button can click it**, so give it the same with `@discord.Components(..)`, and a form with `@discord.Modals(..)` |
+| an answer when a check doesn't hold | `Blocked(discord.Blocked)` in `Bot` |
+| an answer to what can't be read | `Invalid(discord.Invalid)` in `Bot`, such as `.NotAMember(user)`, or `.Outdated(name)` for an old button |
+| an ephemeral reply | `ctx.reply("..", ephemeral: true)?` |
+| anything on Discord that isn't an answer | `ctx.api()`, such as `ctx.api().create_message(channel, "Hi")?` |
+| making something | `ctx.api().create_channel(guild, .{ name: "x" })?`. See `discord.NewChannel`, `NewRole`, `NewThread` and so on |
+| changing something | `ctx.api().edit_channel(id, .{ topic: .Set("x") })?`. What is left out stays. `.Clear` removes a value, and what can't be empty takes `.Some(x)`. See `discord.ChannelEdit`, `RoleEdit` and so on |
+| a private channel | overwrites for `guild.everyone()`, the member **and the bot**, or it locks itself out: see the cheat sheet |
+| waiting for the next message | `ctx.client.wait_for(30_000) { event => .. }`. It blocks one of 32 handlers, so use buttons or forms for anything many users do at once |
+| what the bot keeps | nothing, unless the options say so, such as `cache: [.Messages]`. `ctx.before()` is then the state before a change |
+| a server the bot was added to | `GuildCreate(discord.GuildCreate)` with `is_new` |
 
 ## Tests
 
@@ -127,20 +147,27 @@ test "/since answers with a date" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.run("/since who:500") { ctx, command => try on_command(ctx, command) }?
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
         assert fake.reply().content.starts_with("user500 joined Discord on <t:")
     }
 }
 ```
 
-`fake.reply()` has the `content`, `embeds`, `components`, `files` and `ephemeral` of the last answer. `fake.handle(fake.click(Click.Cancel)) { .. }` clicks, `fake.submit(Form.Feedback { .. })` sends a form, and `fake.allow([.ManageRoles])` gives the person permissions. They have none at first.
+- `fake.reply()` is the last answer, with its `content`, `embeds`, `components`, `files` and `ephemeral`.
+- With a `Bot`, write `{ ctx, event => try on_event(ctx, event) }`. `fake.handle(fake.click(Click.Cancel)) { .. }` clicks, and `fake.handle(fake.submit(Form.Feedback { .. })) { .. }` sends a form.
+- The user has no permissions by default. Call `fake.allow([.BanMembers])` before a command that needs them.
+- Always check the result, such as `is .Handled`. A command that fails doesn't fail the test.
+- If the bot reads from Discord, give the answer: `fake.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"mybot"}"#))`.
 
-## What goes wrong
+## Common mistakes
 
-- Every command and option needs a `///` comment. Discord shows it to people.
-- Options with `Option` come after those that people must fill in.
-- Discord waits 3 seconds for the first answer. Call `ctx.defer_reply()?` before slow work, with `true` if only the person should see the answer.
-- Several events are handled at once. A service that handlers share must be a `shareable service`.
-- A closure can't be inside the one for `discord.run`. Move the work into a function.
+- Every command and option needs a `///` comment, except commands in menus.
+- Discord waits 3 seconds for the first answer. Call `ctx.defer_reply()?` before slow work or several requests. For an ephemeral answer, it's `ctx.defer_reply(ephemeral: true)?`.
+- If the function fails, the reason goes to standard error, and the user gets no response. To send one, wrap `on_event` and `catch` the error.
+- `permission` doesn't compare roles. Before a bot bans or edits a member, check that the invoking member has a higher role.
+- The bot needs permissions of its own, and a role above those it manages. Say which to choose under **Installation** in the Developer Portal.
+- The bot also gets its own messages: leave out those with `message.author.bot`.
+- Several events are handled at once, so a service of the bot must be a `shareable service`.
+- A closure can't be inside the one for `discord.cli.run`. Move the work into a function.
 - When you rename a variant of a button enum, keep `@discord.Components(name: "old")`, or buttons in old messages stop working.
 - A `match` without `_` over one of Discord's enums needs the arm `.Other(_)`.

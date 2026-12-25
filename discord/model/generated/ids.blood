@@ -17,7 +17,7 @@ pub fn ApplicationId.from_str(text: str) -> ApplicationId fails { std.Malformed 
 /// The id as a number.
 pub fn ApplicationId.get(x: ApplicationId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn ApplicationId.created_at(x: ApplicationId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ApplicationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -36,7 +36,7 @@ pub fn AttachmentId.from_str(text: str) -> AttachmentId fails { std.Malformed } 
 /// The id as a number.
 pub fn AttachmentId.get(x: AttachmentId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn AttachmentId.created_at(x: AttachmentId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AttachmentId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -55,7 +55,7 @@ pub fn AuditLogEntryId.from_str(text: str) -> AuditLogEntryId fails { std.Malfor
 /// The id as a number.
 pub fn AuditLogEntryId.get(x: AuditLogEntryId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn AuditLogEntryId.created_at(x: AuditLogEntryId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AuditLogEntryId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -74,7 +74,7 @@ pub fn AutoModerationRuleId.from_str(text: str) -> AutoModerationRuleId fails { 
 /// The id as a number.
 pub fn AutoModerationRuleId.get(x: AutoModerationRuleId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn AutoModerationRuleId.created_at(x: AutoModerationRuleId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AutoModerationRuleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -93,7 +93,7 @@ pub fn ChannelId.from_str(text: str) -> ChannelId fails { std.Malformed } { Chan
 /// The id as a number.
 pub fn ChannelId.get(x: ChannelId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn ChannelId.created_at(x: ChannelId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ChannelId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -112,7 +112,7 @@ pub fn CommandId.from_str(text: str) -> CommandId fails { std.Malformed } { Comm
 /// The id as a number.
 pub fn CommandId.get(x: CommandId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn CommandId.created_at(x: CommandId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for CommandId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -131,7 +131,7 @@ pub fn EmojiId.from_str(text: str) -> EmojiId fails { std.Malformed } { EmojiId 
 /// The id as a number.
 pub fn EmojiId.get(x: EmojiId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn EmojiId.created_at(x: EmojiId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for EmojiId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -150,7 +150,7 @@ pub fn EntitlementId.from_str(text: str) -> EntitlementId fails { std.Malformed 
 /// The id as a number.
 pub fn EntitlementId.get(x: EntitlementId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn EntitlementId.created_at(x: EntitlementId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for EntitlementId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -169,7 +169,7 @@ pub fn ForumTagId.from_str(text: str) -> ForumTagId fails { std.Malformed } { Fo
 /// The id as a number.
 pub fn ForumTagId.get(x: ForumTagId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn ForumTagId.created_at(x: ForumTagId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ForumTagId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -188,7 +188,7 @@ pub fn GuildId.from_str(text: str) -> GuildId fails { std.Malformed } { GuildId 
 /// The id as a number.
 pub fn GuildId.get(x: GuildId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn GuildId.created_at(x: GuildId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for GuildId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -207,7 +207,7 @@ pub fn IntegrationId.from_str(text: str) -> IntegrationId fails { std.Malformed 
 /// The id as a number.
 pub fn IntegrationId.get(x: IntegrationId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn IntegrationId.created_at(x: IntegrationId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for IntegrationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -226,7 +226,7 @@ pub fn InteractionId.from_str(text: str) -> InteractionId fails { std.Malformed 
 /// The id as a number.
 pub fn InteractionId.get(x: InteractionId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn InteractionId.created_at(x: InteractionId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for InteractionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -245,7 +245,7 @@ pub fn MessageId.from_str(text: str) -> MessageId fails { std.Malformed } { Mess
 /// The id as a number.
 pub fn MessageId.get(x: MessageId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn MessageId.created_at(x: MessageId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for MessageId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -264,7 +264,7 @@ pub fn RoleId.from_str(text: str) -> RoleId fails { std.Malformed } { RoleId { i
 /// The id as a number.
 pub fn RoleId.get(x: RoleId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn RoleId.created_at(x: RoleId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for RoleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -283,7 +283,7 @@ pub fn ScheduledEventId.from_str(text: str) -> ScheduledEventId fails { std.Malf
 /// The id as a number.
 pub fn ScheduledEventId.get(x: ScheduledEventId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn ScheduledEventId.created_at(x: ScheduledEventId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ScheduledEventId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -302,7 +302,7 @@ pub fn SkuId.from_str(text: str) -> SkuId fails { std.Malformed } { SkuId { id: 
 /// The id as a number.
 pub fn SkuId.get(x: SkuId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn SkuId.created_at(x: SkuId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SkuId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -321,7 +321,7 @@ pub fn SoundId.from_str(text: str) -> SoundId fails { std.Malformed } { SoundId 
 /// The id as a number.
 pub fn SoundId.get(x: SoundId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn SoundId.created_at(x: SoundId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SoundId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -340,7 +340,7 @@ pub fn StageInstanceId.from_str(text: str) -> StageInstanceId fails { std.Malfor
 /// The id as a number.
 pub fn StageInstanceId.get(x: StageInstanceId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn StageInstanceId.created_at(x: StageInstanceId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StageInstanceId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -359,7 +359,7 @@ pub fn StickerId.from_str(text: str) -> StickerId fails { std.Malformed } { Stic
 /// The id as a number.
 pub fn StickerId.get(x: StickerId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn StickerId.created_at(x: StickerId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StickerId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -378,7 +378,7 @@ pub fn StickerPackId.from_str(text: str) -> StickerPackId fails { std.Malformed 
 /// The id as a number.
 pub fn StickerPackId.get(x: StickerPackId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn StickerPackId.created_at(x: StickerPackId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StickerPackId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -397,7 +397,7 @@ pub fn SubscriptionId.from_str(text: str) -> SubscriptionId fails { std.Malforme
 /// The id as a number.
 pub fn SubscriptionId.get(x: SubscriptionId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn SubscriptionId.created_at(x: SubscriptionId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SubscriptionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -416,7 +416,7 @@ pub fn UserId.from_str(text: str) -> UserId fails { std.Malformed } { UserId { i
 /// The id as a number.
 pub fn UserId.get(x: UserId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn UserId.created_at(x: UserId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for UserId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -435,26 +435,7 @@ pub fn WebhookId.from_str(text: str) -> WebhookId fails { std.Malformed } { Webh
 /// The id as a number.
 pub fn WebhookId.get(x: WebhookId) -> u64 { x.id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn WebhookId.created_at(x: WebhookId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for WebhookId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
-
-/// The id of a lobby.
-@derive(Copy, Eq, Hash, std.Json)
-@std.Json(transparent)
-pub struct LobbyId { priv id: Snowflake }
-
-/// Makes the id from its number.
-pub fn LobbyId.new(raw: u64) -> LobbyId { LobbyId { id: Snowflake { raw } } }
-
-/// Reads decimal digits, as Discord writes ids.
-pub fn LobbyId.from_str(text: str) -> LobbyId fails { std.Malformed } { LobbyId { id: Snowflake.from_str(text)? } }
-
-/// The id as a number.
-pub fn LobbyId.get(x: LobbyId) -> u64 { x.id.raw }
-
-/// When the thing was made.
-pub fn LobbyId.created_at(x: LobbyId) -> std.time.Timestamp { x.id.created_at() }
-
-impl std.Show for LobbyId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }

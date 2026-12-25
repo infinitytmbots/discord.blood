@@ -4,7 +4,8 @@
 # Expects GH_TOKEN, and a checkout of main with the whole history.
 set -euo pipefail
 branch=discord-api
-number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+# A fork can have a branch with this name, too.
+number=$(gh pr list --head "$branch" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
 if [[ -z "$number" ]]; then exit 0; fi
 git fetch -q origin "$branch"
 changes=$(mktemp)

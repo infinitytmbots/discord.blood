@@ -1,6 +1,17 @@
 /// Stickers.
 namespace discord
 
+/// A sticker to upload.
+@derive(Eq, Show)
+pub struct NewSticker {
+    pub name: str,
+    /// Words that suggest it, with commas in between.
+    pub tags: str,
+    /// A PNG, animated PNG, GIF or Lottie file of at most 512 KiB.
+    pub file: File,
+    pub description: str = "",
+}
+
 priv fn sticker_url(id: StickerId, format: StickerFormatType) -> str {
     match format {
         .Lottie => "https://cdn.discordapp.com/stickers/$id.json",

@@ -63,10 +63,19 @@ fn version(root: str) -> str needs { std.sys.Fs } fails { Problem, Trouble } {
     found.keys_view()[0].clone()
 }
 
-/// `x.y.z` with one more `z`.
-fn version_after(old: str) -> str {
+/// The version after `old`, `x.y.z`, for a release of this kind. Before 1.0 a break raises `y`, and everything else
+/// `z`. From 1.0 on a break raises `x`, and an addition `y`.
+fn version_after(old: str, release: Release) -> str {
     let parts = old.split(".")
-    "${parts[0]}.${parts[1]}.${(parts[2].parse_u64() ?? 0) + 1}"
+    let x = parts[0].parse_u64() ?? 0
+    let y = parts[1].parse_u64() ?? 0
+    let z = parts[2].parse_u64() ?? 0
+    match release {
+        .Break if x == 0 => "0.${y + 1}.0",
+        .Break => "${x + 1}.0.0",
+        .Addition if x > 0 => "$x.${y + 1}.0",
+        _ => "$x.$y.${z + 1}",
+    }
 }
 
 /// Writes the new version everywhere, and `text` into the changelog.
@@ -78,5 +87,7 @@ fn bump(root: str, new: str, text: str) needs { std.sys.Fs } fails { Problem, Tr
     }
     let log = read(root, "CHANGELOG.md")?
     let .Some(before) = next(log, "\n## ", 0) else { fail Trouble { text: "CHANGELOG.md has no versions" } }
-    write(root, "CHANGELOG.md", "${log[0..before + 1].clone()}## $new\n\n${text.trim()}\n\n${log[before + 1..].clone()}")?
+    write(
+        root, "CHANGELOG.md", "${log[0..before + 1].clone()}## $new\n\n${text.trim()}\n\n${log[before + 1..].clone()}",
+    )?
 }

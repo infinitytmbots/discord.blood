@@ -1,24 +1,24 @@
 ---
-title: 10. Put it online
+title: 11. Put it online
 description: "Build a Discord bot written in Blood and keep it running on a Linux server."
-nav_order: 11
+nav_order: 12
 ---
 
 # Put it online
 
-So far the bot stops when you close the terminal. At the end of this page, it runs on a server and starts again by itself.
+At the end of this page, your bot runs on a server and starts again by itself.
 
-You need a computer that is always on, such as a small rented Linux server. The bot opens no ports.
+You need a computer that is always on, such as a small rented Linux server. The bot opens no ports. We have checked the first step on macOS. The others are the usual ones for Linux, and we haven't run them ourselves.
 
 ## 1. Build it
 
-Build on the kind of system that it will run on:
+Build on the kind of system that the bot will run on:
 
 ```sh
 blood build mybot.main -o mybot
 ```
 
-This makes one file, `mybot`. The server doesn't need Blood. If the server's processor is older than yours, build with `BLOOD_CPU=generic`.
+This makes one file, `mybot`. The server doesn't need Blood. If its processor is older than yours, set `BLOOD_CPU=generic` for the build.
 
 ## 2. Copy it to the server
 
@@ -30,13 +30,13 @@ ssh you@server 'sudo install -o root /tmp/mybot /usr/local/bin/mybot'
 
 ## 3. Keep the token in a file
 
-On the server, as `/etc/mybot.env`:
+On the server, write this into `/etc/mybot.env`:
 
 ```text
 DISCORD_TOKEN=paste-the-token-here
 ```
 
-Only the administrator should be able to read it:
+Then let only the administrator read it:
 
 ```sh
 sudo chmod 600 /etc/mybot.env
@@ -44,7 +44,7 @@ sudo chmod 600 /etc/mybot.env
 
 ## 4. Start it with the server
 
-On the server, as `/etc/systemd/system/mybot.service`:
+On the server, write this into `/etc/systemd/system/mybot.service`:
 
 ```ini
 [Unit]
@@ -68,10 +68,13 @@ sudo systemctl enable --now mybot
 journalctl -u mybot -f
 ```
 
-The last command shows what the bot prints. To bring a new version, build it, copy it, and run `sudo systemctl restart mybot`.
+The last command shows what the bot prints.
 
-The minute in `RestartSec` matters: Discord allows a bot about 1,000 logins a day.
+- `WorkingDirectory` is where files such as `points.db` go.
+- `Restart=on-failure` starts the bot again if it stops with an error, after the minute in `RestartSec`. Don't make that shorter: Discord allows a bot about 1,000 logins a day.
 
-We have checked building on macOS. The steps for the server are the usual ones for Linux, and we haven't run them ourselves.
+## A new version
 
-You have reached the end of the guide. [When you need more](more.html) has what comes after it.
+Build it, copy it as in step 2 without the first line, and run `sudo systemctl restart mybot`.
+
+This is the end of the guide. [When you need more](more.html) is about bigger bots.

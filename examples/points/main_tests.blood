@@ -4,8 +4,8 @@ test "thanks add up" {
     provide { discord.Live, Points.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.run("/thanks who:9") { ctx, command => try on_command(ctx, command) }?
-        fake.run("/thanks who:9") { ctx, command => try on_command(ctx, command) }?
+        assert fake.run("/thanks who:9") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.run("/thanks who:9") { ctx, event => try on_event(ctx, event) }? is .Handled
         assert fake.reply().content == "Thank you, <@9>! Points: 2"
     }
 }
@@ -16,7 +16,9 @@ test "the points are still there after a restart" {
         defer std.r#test.TempDir.close_quiet(move folder)
         let path = "${folder.path()}/points.db"
         for expected in [1i64, 2] {
-            provide { Points.Stored(path) } { assert Points.add(discord.UserId.new(9))? == expected && Points.count(discord.UserId.new(8))? == 0 }
+            provide { Points.Stored(path) } {
+                assert Points.add(discord.UserId.new(9))? == expected && Points.count(discord.UserId.new(8))? == 0
+            }
         }
     }
 }

@@ -9,29 +9,33 @@ nav_order: 2
 
 ## Registering
 
-Discord has to know the commands before people can use them. The bot tells Discord when it starts, and sends nothing if nothing has changed.
+Commands have to be registered with Discord before they can be used. **The bot registers them only if you set `register`** in the options:
 
-| `register` in the options | |
+| | |
 |---|---|
-| `.Global` | Everywhere. This is the default. |
-| `.Guild(discord.GuildId.new(123))` | Only in one server, for trying things out |
-| `.No` | Nowhere |
+| `register: .Global` | When the bot starts, for all servers and for direct messages |
+| `register: .Guild(discord.GuildId.new(123))` | When the bot starts, only in one server |
+| `register: .No` | Not at all. This is the default |
 
-If the commands are registered both everywhere and in your test server, you see them twice there.
+Only changes are sent.
 
-Commands that Discord has and your enum doesn't are left alone, and the bot prints their names. `remove_other_commands: true` deletes them.
+**During development**, use `.Guild` with a test server, so that unfinished commands aren't public. Commands that are also registered globally show up twice there.
 
-To do it without starting the bot, such as before you bring a new version:
+**If the bot runs in several processes**, let only one of them register, or none, and do it in a step of its own before you start a new version. Otherwise an old and a new version can undo each other's changes:
 
 ```rust
-let done = client.register(discord.commands<Slash>(), .Global)?
+let done = client.register(discord.commands<Bot>(), .Global)?
 ```
 
-`done.changed`, `done.removed` and `done.others` are names. `discord.commands<Slash>()` is a plain list, so you can also show it in a `/help`.
+`discord.commands<Bot>()` is a list of all commands, which you can also use for a `/help`.
+
+## Removing commands
+
+A command that you take out of `Bot` stays on Discord, because something else may have made it. To delete such commands, add `remove_other_commands: true` to the options.
 
 ## Other languages
 
-Discord shows names and descriptions in the reader's language if you have a translation. The keys are what people type:
+Names and descriptions can be localized. Translations are JSON. The keys are the commands as typed, and `.description` and `=` stand for the comment and a choice:
 
 ```json
 {
@@ -42,12 +46,16 @@ Discord shows names and descriptions in the reader's language if you have a tran
 }
 ```
 
+`german` is the text of that file:
+
 ```rust
 discord.Options {
     translations: [discord.Translation { locale: "de", commands: std.json.decode(german)? }]
 }
 ```
 
-A key that fits no command is an error, so you notice when you rename one. `words` in a `Translation` has what the bot [says by itself](errors.html#your-own-words).
+A key that fits no command is an error when the bot starts.
+
+To localize replies, use `ctx.interaction()?.locale`, the user's language, such as `de` or `en-US`.
 
 Next: [A moderation bot](examples.html)

@@ -14,7 +14,7 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.3.0
+    git -C "$work/repo" tag v0.4.0
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
@@ -30,7 +30,8 @@ if os.environ.get("GITHUB_REF_TYPE") == "tag" and sys.argv[2].startswith("https:
 Path("package.blood").write_text(code[1].replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
 Path("main.blood").write_text(code[0])
 P
-export BLOOD_PKG_CACHE="$work/cache"
+# Everything that Blood keeps goes away with the folder.
+export BLOOD_CACHE_DIR="$work/cache"
 blood pkg lock
 blood check
 status=0

@@ -24,17 +24,6 @@ pub fn Permissions.missing(set: Permissions, wanted: Permissions) -> Vec<Permiss
     [p for p in std.Variants.values<Permission>() if wanted.bits & ~set.bits & (1 << p.bit()) != 0]
 }
 
-/// The permission as Discord's settings write it, such as `Ban Members`.
-pub fn Permission.label(p: Permission) -> str {
-    let out = ""
-    let name = std.text.show(p).replace("Permission.", "")
-    for i in 0..name.len() {
-        if i > 0 && name.byte(i) >= 'A' && name.byte(i) <= 'Z' { out.push(" ") }
-        out.push(name[i..i + 1])
-    }
-    out
-}
-
 impl std.Show for Permissions { fn show(x: Self, mut out: str) { out.push_u64(x.bits) } }
 
 /// Discord sends permissions as a decimal string, because there may be more than 64 of them one
@@ -60,36 +49,44 @@ impl std.Json for Permissions {
 /// `member.user` is missing.
 ///
 /// Permissions that are of no use are left out: who can't see a channel can do nothing in it. Pass
-/// the time as `now` to count timeouts too. For a thread, pass the channel it is in, and look at
-/// `SendMessagesInThreads`.
+/// the time as `now` to count timeouts too. For a thread, pass the channel it is in, and `in_thread`:
+/// writing there needs `SendMessagesInThreads` instead of `SendMessages`.
 ///
 /// In an interaction you don't need this: `interaction.member` already has `permissions`.
-pub fn permissions_in(guild: Guild, channel: Channel, member: Member, now: Option<std.time.Timestamp> = .None) -> Permissions {
+pub fn permissions_in(
+    guild: Guild,
+    channel: Channel,
+    member: Member,
+    now: Option<std.time.Timestamp> = .None,
+    in_thread: bool = false,
+) -> Permissions {
     let .Some(user) = member.user else { return Permissions {} }
     let everything = Permissions { bits: std.u64.MAX }
     if user.id == guild.owner_id { return everything }
     // The @everyone role has the server's own id.
     let bits: u64 = 0
-    for role in guild.roles { if role.id.get() == guild.id.get() || member.roles.contains(role.id) { bits |= role.permissions.bits } }
+    for role in guild.roles {
+        if role.id == guild.id.everyone() || member.roles.contains(role.id) { bits |= role.permissions.bits }
+    }
     if (Permissions { bits }).contains(.Administrator) { return everything }
 
     let allow: u64 = 0
     let deny: u64 = 0
     for o in channel.permission_overwrites {
-        if o.kind is .Role && o.id.get() == guild.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
+        if o.who is .Role(id) && id == guild.id.everyone() { bits = (bits & ~o.deny.bits) | o.allow.bits }
     }
     for o in channel.permission_overwrites {
-        if o.kind is .Role && o.id.get() != guild.id.get() && member.roles.contains(RoleId { id: o.id }) {
+        if o.who is .Role(id) && id != guild.id.everyone() && member.roles.contains(id) {
             allow |= o.allow.bits
             deny |= o.deny.bits
         }
     }
     bits = (bits & ~deny) | allow
     for o in channel.permission_overwrites {
-        if o.kind is .Member && o.id.get() == user.id.get() { bits = (bits & ~o.deny.bits) | o.allow.bits }
+        if o.who is .Member(id) && id == user.id { bits = (bits & ~o.deny.bits) | o.allow.bits }
     }
     if now is .Some(t) && is_timed_out(member, t) { bits &= Permissions.of([.ViewChannel, .ReadMessageHistory]).bits }
-    usable(bits, channel.kind)
+    usable(bits, channel.kind, if in_thread { .SendMessagesInThreads } else { .SendMessages })
 }
 
 /// True if a moderator has silenced the member at time `now`.
@@ -99,13 +96,18 @@ pub fn is_timed_out(member: Member, now: std.time.Timestamp) -> bool {
 }
 
 /// Drops what the member can't use because something else is missing.
-priv fn usable(bits: u64, kind: ChannelType) -> Permissions {
+priv fn usable(bits: u64, kind: ChannelType, to_write: Permission) -> Permissions {
     let has = Permissions { bits }
     if !has.contains(.ViewChannel) { return Permissions {} }
     let useless: u64 = 0
-    if !has.contains(.SendMessages) { useless |= Permissions.of([.MentionEveryone, .SendTtsMessages, .AttachFiles, .EmbedLinks]).bits }
+    if !has.contains(to_write) {
+        useless |= Permissions.of([.MentionEveryone, .SendTtsMessages, .AttachFiles, .EmbedLinks]).bits
+    }
     if kind is .GuildVoice | .GuildStageVoice && !has.contains(.Connect) {
-        useless |= Permissions.of([.Speak, .Stream, .UseVad, .PrioritySpeaker, .MuteMembers, .DeafenMembers, .MoveMembers, .UseSoundboard, .UseExternalSounds, .ManageChannels]).bits
+        useless |= Permissions.of([
+            .Speak, .Stream, .UseVad, .PrioritySpeaker, .MuteMembers, .DeafenMembers, .MoveMembers, .UseSoundboard,
+            .UseExternalSounds, .ManageChannels,
+        ]).bits
     }
     Permissions { bits: bits & ~useless }
 }

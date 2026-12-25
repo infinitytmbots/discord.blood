@@ -133,25 +133,48 @@ test "an edit only mentions what changes" {
 
 test "components come back as they were sent" {
     let all: Vec<discord.Component> = [
-        .buttons([discord.Button.new(.Danger, "del", "Delete"), discord.Button.link("https://blood-lang.org", "Blood")]),
+        .buttons([
+            discord.Button.new(.Danger, "del", "Delete"), discord.Button.link("https://blood-lang.org", "Blood"),
+        ]),
         .ActionRow([.StringSelect(discord.StringSelect { custom_id: "s", options: [discord.SelectOption { label: "A", value: "a", selected: true }], max_values: 2 })]),
         .ActionRow([.EntitySelect(discord.EntitySelect { kind: .Channel, custom_id: "c" })]),
-        .Label { label: "Why", description: .Some("In short"), component: .TextInput(discord.TextInput { custom_id: "t", paragraph: true, max_length: .Some(100) }) },
+        .Label {
+            label: "Why", description: .Some("In short"),
+            component: .TextInput(discord.TextInput { custom_id: "t", paragraph: true, max_length: .Some(100) }),
+        },
         .Other { kind: 99, json: r#"{"type":99,"new":true}"# },
         .Container { accent_color: .Some(0xFF0000), components: [
             .TextDisplay("# Title"),
-            .Section { texts: ["a", "b"], accessory: .Thumbnail(discord.MediaItem { url: "https://x/a.png", description: .Some("A"), size: 4 }) },
+            .Section {
+                texts: ["a", "b"],
+                accessory: .Thumbnail(discord.MediaItem { url: "https://x/a.png", description: .Some("A"), size: 4 }),
+            },
             .Separator { divider: false, large: true },
             .MediaGallery([discord.MediaItem { url: "attachment://b.png", spoiler: true }]),
             .File { url: "attachment://c.txt" },
             .Collapsible([discord.CollapsibleItem { label: "More", components: [.TextDisplay("inside")], expanded: true }]),
         ] },
         .ActionRow([.OverflowMenu([discord.MenuGroup { label: "Edit", actions: [
-            discord.MenuAction { label: "Rename", custom_id: "rename" }, discord.MenuAction { label: "Delete", custom_id: "delete", danger: true },
+            discord.MenuAction { label: "Rename", custom_id: "rename" }, discord.MenuAction {
+                label: "Delete", custom_id: "delete", danger: true,
+            },
             discord.MenuAction { label: "Help", url: "https://x" }] }])]),
-        .Label { label: "Files", component: .FileUpload(discord.FileUpload { custom_id: "f", max_values: 3, file_types: ["image", ".pdf"] }) },
-        .Label { label: "One", component: .RadioGroup(discord.OptionGroup { custom_id: "r", options: [discord.SelectOption { label: "A", value: "a" }] }) },
-        .Label { label: "Some", component: .CheckboxGroup(discord.OptionGroup { custom_id: "g", options: [], min_values: .Some(0), max_values: .Some(2), required: false }) },
+        .Label {
+            label: "Files",
+            component: .FileUpload(discord.FileUpload { custom_id: "f", max_values: 3, file_types: ["image", ".pdf"] }),
+        },
+        .Label {
+            label: "One",
+            component: .RadioGroup(discord.OptionGroup {
+                custom_id: "r", options: [discord.SelectOption { label: "A", value: "a" }],
+            }),
+        },
+        .Label {
+            label: "Some",
+            component: .CheckboxGroup(discord.OptionGroup {
+                custom_id: "g", options: [], min_values: .Some(0), max_values: .Some(2), required: false,
+            }),
+        },
         .Label { label: "Yes", component: .Checkbox { custom_id: "c", selected: true } },
         .Label { label: "Color", component: .ColorPicker { custom_id: "p", selected: .Some(255) } },
     ]
@@ -180,22 +203,63 @@ test "Discord is told about layouts, and only about layouts" {
 test "forwards, polls, stickers and webhooks" {
     let forward = discord.MessageOptions { forward: .Some((discord.ChannelId.new(1), discord.MessageId.new(2))) }
     assert forward.to_body().contains(r#""message_reference":{"type":1,"message_id":"2","channel_id":"1"}"#)
-    let poll = discord.MessageOptions { poll: .Some(discord.NewPoll.new("Pizza?").with_answer("Yes")), sticker_ids: [discord.StickerId.new(3)] }
+    let poll = discord.MessageOptions {
+        poll: .Some(discord.NewPoll.new("Pizza?").with_answer("Yes")), sticker_ids: [discord.StickerId.new(3)],
+    }
     assert poll.to_body().contains(r#""poll":{"question":{"text":"Pizza?"},"answers":[{"poll_media":{"text":"Yes"}}],"duration":24,"allow_multiselect":false},"sticker_ids":["3"]"#)
-    let hook = discord.IntoMessage.into_message("x").to_webhook_body(discord.WebhookOptions { username: "CI", thread_name: "Builds" })
+    let hook = discord.IntoMessage.into_message("x").to_webhook_body(discord.WebhookOptions {
+        username: "CI", thread_name: "Builds",
+    })
     assert hook == r#"{"content":"x","allowed_mentions":{"parse":["users"],"replied_user":true},"username":"CI","thread_name":"Builds"}"#
 }
 
 test "an edit can drop attachments and keep others" {
-    let edit = discord.MessageEdit { attachments: .Some([discord.AttachmentId.new(77)]), files: [discord.File.new("n.txt", [1])], suppress_embeds: .Some(false) }
+    let edit = discord.MessageEdit {
+        attachments: .Some([discord.AttachmentId.new(77)]), files: [discord.File.new("n.txt", [1])],
+        suppress_embeds: .Some(false),
+    }
     assert edit.to_body().contains(r#""attachments":[{"id":"77"},{"id":"0","filename":"n.txt"}],"flags":0"#)
 }
 
-test "options say nothing, a value, or null" {
-    let c = discord.ChannelOptions { name: .Some("general"), topic: .Some(.None), parent_id: .Some(.Some(discord.ChannelId.new(5))) }
-    assert std.json.encode(c) == r#"{"name":"general","topic":null,"parent_id":"5"}"#
-    assert std.json.encode(discord.MemberEdit { channel_id: .Some(.None) }) == r#"{"channel_id":null}"#
-    assert std.json.encode(discord.RoleOptions {}) == "{}"
+test "a change leaves out what stays, sends null for what goes, and the value for what is set" {
+    assert std.json.encode(discord.ChannelEdit {}) == "{}"
+    assert std.json.encode(discord.ChannelEdit { topic: .Clear }) == r#"{"topic":null}"#
+    assert std.json.encode(discord.ChannelEdit { topic: .Set("") }) == r#"{"topic":""}"#
+    let moved = discord.ChannelEdit { name: .Some("general"), topic: .Set("hi"), parent_id: .Set(discord.ChannelId.new(5)) }
+    assert std.json.encode(moved) == r#"{"name":"general","topic":"hi","parent_id":"5"}"#
+    assert std.json.encode(discord.ChannelEdit { parent_id: .Clear }) == r#"{"parent_id":null}"#
+    assert std.json.encode(discord.RoleEdit {}) == "{}"
+}
+
+test "a timeout is a time, and clearing it ends it" {
+    let until = std.time.parse_rfc3339("2026-12-25T10:00:00Z")?
+    assert std.json.encode(discord.MemberEdit { communication_disabled_until: .Set(until) }) == r#"{"communication_disabled_until":"2026-12-25T10:00:00Z"}"#
+    assert std.json.encode(discord.MemberEdit { communication_disabled_until: .Clear }) == r#"{"communication_disabled_until":null}"#
+    assert std.json.encode(discord.MemberEdit { channel_id: .Clear }) == r#"{"channel_id":null}"#
+}
+
+test "a command's change sends only what changes" {
+    assert std.json.encode(discord.CommandEdit { description: .Set("Rolls two dice") }) == r#"{"description":"Rolls two dice"}"#
+    assert std.json.encode(discord.CommandEdit { options: .Some([]) }) == r#"{"options":[]}"#
+    assert std.json.encode(discord.CommandEdit { default_member_permissions: .Clear }) == r#"{"default_member_permissions":null}"#
+}
+
+test "what is made takes plain values, and leaves out the rest" {
+    let c = discord.NewChannel {
+        name: "ticket",
+        permission_overwrites: [discord.Overwrite {
+            who: .Member(discord.UserId.new(4)), allow: discord.Permissions.of([.ViewChannel]),
+        }],
+    }
+    assert std.json.encode(c) == r#"{"name":"ticket","type":0,"nsfw":false,"permission_overwrites":[{"id":"4","type":1,"allow":"1024","deny":"0"}]}"#
+    assert std.json.encode(discord.NewRole { name: "mods" }) == r#"{"name":"mods","hoist":false,"mentionable":false}"#
+}
+
+test "an overwrite says whom it is for, even if the kind is new" {
+    let all: Vec<discord.Overwrite> = std.json.decode(r#"[{"id":"1","type":0,"allow":"8","deny":"0"},{"id":"2","type":1},{"id":"3","type":7}]"#)?
+    assert all[0].who == .Role(discord.RoleId.new(1)) && all[0].allow.contains(.Administrator)
+    assert all[1].who == .Member(discord.UserId.new(2)) && all[2].who == .Other(discord.Snowflake.new(3), 7)
+    assert [o.id().get() for o in all] == [1, 2, 3] && std.json.encode(all[2]).contains(r#""type":7"#)
 }
 
 test "a webhook's address is read, and never repeated" {
@@ -204,7 +268,10 @@ test "a webhook's address is read, and never repeated" {
         assert id.get() == 12 && token.expose() == "tok-en" && "$token" == "<redacted>"
     }
     for bad in ["", "http://discord.com/api/webhooks/12/tok-en", "https://evil.example/api/webhooks/12/tok-en", "https://evildiscord.com/api/webhooks/12/tok-en", "https://discord.com/api/webhooks/x/tok-en", "https://discord.com/api/webhooks/12"] {
-        match (try discord.parse_webhook_url(bad)) { .Ok(_) => assert false, .Err(e) => assert !"$e".contains("tok-en") }
+        match (try discord.parse_webhook_url(bad)) {
+            .Ok(_) => assert false,
+            .Err(e) => assert !"$e".contains("tok-en"),
+        }
     }
     let hook: discord.Webhook = std.json.decode(r#"{"id":"1","type":1,"channel_id":"2","name":null,"avatar":null,"token":"very-secret","application_id":null}"#)?
     assert !"$hook".contains("very-secret") && hook.token.is_some()
@@ -219,7 +286,9 @@ test "text helpers" {
     assert discord.data_uri(std.bytes.of_str("RIFF1234WEBPVP8 ")).starts_with("data:image/webp;")
     assert discord.data_uri(std.bytes.of_str("RIFF1234WAVEfmt ")).starts_with("data:application/octet-stream;")
     assert discord.data_uri(std.bytes.of_str("RIFF")).starts_with("data:application/octet-stream;")
-    assert discord.invite_url(discord.ApplicationId.new(1), discord.Permissions.of([.SendMessages])) == "https://discord.com/oauth2/authorize?client_id=1&permissions=2048&scope=bot%20applications.commands"
+    assert discord.invite_url(
+        discord.ApplicationId.new(1), discord.Permissions.of([.SendMessages]),
+    ) == "https://discord.com/oauth2/authorize?client_id=1&permissions=2048&scope=bot%20applications.commands"
     let url = discord.authorization_url(discord.ApplicationId.new(1), "https://a.b/c?d=e&f", ["identify"], "s&t")
     assert url == "https://discord.com/oauth2/authorize?response_type=code&client_id=1&redirect_uri=https%3A%2F%2Fa.b%2Fc%3Fd%3De%26f&scope=identify&state=s%26t"
 }
@@ -227,7 +296,7 @@ test "text helpers" {
 test "a component of a new kind may use known names differently" {
     let c: discord.Component = std.json.decode(r#"{"type":77,"label":{"a":1},"components":5}"#)?
     assert c is .Other { kind: 77, .. }
-    let odd: discord.Component = std.json.decode(r#"{"type":2,"style":1,"label":null}"#)?
+    let odd: discord.Component = std.json.decode(r#"{"type":2,"style":1,"label":7}"#)?
     assert odd is .Other { kind: 2, .. }
     assert (try std.json.decode<discord.Component>(r#"{"label":"no type"}"#)) is .Err(_)
 }
@@ -256,7 +325,7 @@ test "an interaction says where it happened and what was bought" {
     let i = discord.Interaction.from_json(std.bytes.of_str(r#"{"id":"1","application_id":"2","type":2,"token":"t","data":{"id":"7","name":"x"},
         "guild_id":"3","guild_locale":"de","channel":{"id":"4","type":0,"name":"general"},"member":{"user":{"id":"5"},"permissions":"8"},"context":0,
         "authorizing_integration_owners":{"0":"3"},"attachment_size_limit":10485760,"entitlements":[{"id":"8","sku_id":"9","application_id":"2","type":8}]}"#))?
-    assert i.guild_locale == .Some("de") && i.channel is .Some(c) && c.name == .Some("general") && i.context == .Some(0)
+    assert i.guild_locale == .Some("de") && i.channel is .Some(c) && c.name == .Some("general") && i.context == .Some(.Guild)
     assert i.authorizing_integration_owners.lookup("0") == .Some("3") && i.entitlements[0].sku_id.get() == 9 && i.attachment_size_limit == 10_485_760
 }
 
@@ -335,7 +404,9 @@ test "message updates keep component previews and media flags without echoing th
             assert saved.embeds[0].kind == .Some("components")
             assert saved.embeds[0].components[0] == discord.Component.TextDisplay("preview")
             assert saved.embeds[0].components[1] is .Other { kind: 93, .. }
-            assert saved.embeds[1].audio == .Some(discord.EmbedAudio { url: .Some("https://x/sound"), content_type: .Some("audio/ogg") })
+            assert saved.embeds[1].audio == .Some(discord.EmbedAudio {
+                url: .Some("https://x/sound"), content_type: .Some("audio/ogg"),
+            })
             assert saved.embeds[2].flags == .Some(discord.EmbedFlags.of([.ContainsGoreContent]))
             let image = saved.embeds[2].image.clone() ?? discord.EmbedImage {}
             assert image.placeholder == .Some("thumb") && image.flags == .Some(discord.EmbedMediaFlags { bits: 1 })
@@ -363,4 +434,43 @@ test "a thumbnail keeps its display size without sending received media metadata
     }
     let body = discord.MessageOptions { components: [item] }.to_body()
     assert body.contains(r#""size":4"#) && body.contains(r#""media":{"url":"https://x/photo"}"#)
+}
+
+test "a null in a component counts as missing" {
+    let button: discord.Component = std.json.decode(r#"{"type":2,"style":1,"label":"Hi","custom_id":"hi","url":null}"#)?
+    assert button == .Button(discord.Button.new(.Primary, "hi", "Hi"))
+    let menu: discord.Component = std.json.decode(r#"{"type":5,"custom_id":"who","placeholder":null}"#)?
+    assert menu == .EntitySelect(discord.EntitySelect { kind: .User, custom_id: "who" })
+}
+
+test "a section with more than texts stays as it is" {
+    let json = r#"{"type":9,"components":[{"type":10,"content":"a"},{"type":99}],"accessory":{"type":2,"style":5,"label":"x","url":"https://x"}}"#
+    let section: discord.Component = std.json.decode(json)?
+    assert section is .Other { kind: 9, .. } && std.json.encode(section) == json
+}
+
+test "a message that becomes a layout loses its text and embeds" {
+    let edit = discord.MessageEdit { components: .Some([.TextDisplay("x")]) }
+    assert edit.to_body() == r#"{"content":null,"embeds":[],"components":[{"type":10,"content":"x"}],"flags":32768,"allowed_mentions":{"parse":["users"],"replied_user":true}}"#
+}
+
+test "in a thread, writing needs its own permission" {
+    let guild: discord.Guild = std.json.decode(r#"{"id":"1","owner_id":"9","roles":[{"id":"1","permissions":"274877957120"}]}"#)?
+    let parent: discord.Channel = std.json.decode(r#"{"id":"5","type":5}"#)?
+    let ada = discord.Member { user: .Some(discord.User { id: discord.UserId.new(6) }) }
+    // ViewChannel, EmbedLinks, AttachFiles and SendMessagesInThreads, but not SendMessages.
+    assert !discord.permissions_in(guild, parent, ada).contains(.AttachFiles)
+    let inside = discord.permissions_in(guild, parent, ada, .None, true)
+    assert inside.contains(.AttachFiles) && inside.contains(.EmbedLinks)
+}
+
+test "every kind of MP3 is one" {
+    for second in [251u8, 243, 242] { assert discord.data_uri([255u8, second, 0]).starts_with("data:audio/mpeg;") }
+}
+
+test "text and a layout together are sent as they were asked for, for Discord to refuse" {
+    let both = discord.MessageEdit { content: .Some("provided"), components: .Some([.TextDisplay("shown")]) }
+    assert both.to_body().contains(r#""content":"provided""#) && !both.to_body().contains(r#""content":null"#)
+    let with_embed = discord.MessageEdit { embeds: .Some([discord.Embed { title: .Some("t") }]), components: .Some([.TextDisplay("shown")]) }
+    assert with_embed.to_body().contains(r#""title":"t""#)
 }

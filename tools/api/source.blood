@@ -4,7 +4,7 @@ namespace api
 const SPEC: str = "discord/discord-api-spec"
 const DOCS: str = "discord/discord-api-docs"
 const PINS: str = "tools/api/pins.json"
-const CACHE: str = ".blood/discord-api"
+const CACHE: str = ".cache/discord-api"
 
 /// The pages with tables that the OpenAPI file has no counterpart for.
 fn page_paths() -> Vec<(str, str)> {
@@ -45,17 +45,29 @@ struct Source {
 /// Reads the OpenAPI file.
 fn Source.of(spec: std.json.Value) -> Source fails { Problem } {
     let source = Source { schemas: Map.new() }
-    let .Some(components) = spec.get_view("components") else { fail Problem { text: "Discord's spec has no components" } }
+    let .Some(components) = spec.get_view("components") else {
+        fail Problem { text: "Discord's spec has no components" }
+    }
     let .Some(schemas) = components.get_view("schemas") else { fail Problem { text: "Discord's spec has no schemas" } }
     let .Some(paths) = spec.get_view("paths") else { fail Problem { text: "Discord's spec has no paths" } }
-    for name in keys(schemas) { if schemas.get_view(name) is .Some(schema) { source.schemas.insert(name.clone(), schema.to_owned()) } }
+    for name in keys(schemas) {
+        if schemas.get_view(name) is .Some(schema) { source.schemas.insert(name.clone(), schema.to_owned()) }
+    }
     for path in keys(paths) {
         let .Some(item) = paths.get_view(path) else { continue }
         for method in ["get", "post", "put", "patch", "delete"] {
             let .Some(about) = item.get_view(method) else { continue }
-            let .Some(id) = text_of(about, "operationId") else { fail Problem { text: "$method $path has no operationId" } }
-            let common = if item.get_view("parameters") is .Some(given) { given.to_owned() } else { std.json.Value.Null }
-            source.operations.push(Operation { id, method: method.clone(), path: path.clone(), about: about.to_owned(), common })
+            let .Some(id) = text_of(about, "operationId") else {
+                fail Problem { text: "$method $path has no operationId" }
+            }
+            let common = if item.get_view("parameters") is .Some(given) {
+                given.to_owned()
+            } else {
+                std.json.Value.Null
+            }
+            source.operations.push(Operation {
+                id, method: method.clone(), path: path.clone(), about: about.to_owned(), common,
+            })
         }
     }
     source
@@ -67,7 +79,9 @@ fn Source.find_operation(source: Source, id: str) -> Option<view Operation> {
 }
 
 fn Source.operation(source: Source, id: str) -> view Operation fails { Problem } {
-    let .Some(found) = source.find_operation(id) else { fail Problem { text: "Discord's spec has no operation $id any more" } }
+    let .Some(found) = source.find_operation(id) else {
+        fail Problem { text: "Discord's spec has no operation $id any more" }
+    }
     found
 }
 
@@ -86,7 +100,9 @@ fn Operation.parameters(one: Operation) -> Vec<std.json.Value> {
 }
 
 fn Source.schema(source: Source, name: str) -> view std.json.Value fails { Problem } {
-    let .Some(found) = source.schemas.get_view(name) else { fail Problem { text: "Discord's spec has no $name any more" } }
+    let .Some(found) = source.schemas.get_view(name) else {
+        fail Problem { text: "Discord's spec has no $name any more" }
+    }
     found
 }
 
@@ -144,11 +160,15 @@ priv fn Checkout.fetch(at: Checkout, root: str, path: str) -> str needs { std.sy
     read(root, saved)?
 }
 
-priv fn download(url: str) -> str needs { http.Client } fails { http.ClientError } { http.Client.get(url)?.filter_status_ok()?.text()? }
+priv fn download(url: str) -> str needs { http.Client } fails { http.ClientError } {
+    http.Client.get(url)?.filter_status_ok()?.text()?
+}
 
 /// Discord's API as it was at these commits.
 fn Source.at(root: str, at: Pins) -> Source needs { std.sys.Fs, http.Client } fails { Problem, Trouble } {
-    let spec = std.json.Value.parse(Checkout { repository: SPEC, commit: at.spec.clone() }.fetch(root, "specs/openapi.json")?) catch { _ => fail Trouble { text: "openapi.json isn't JSON" } }
+    let spec = std.json.Value.parse(Checkout {
+        repository: SPEC, commit: at.spec.clone(),
+    }.fetch(root, "specs/openapi.json")?) catch { _ => fail Trouble { text: "openapi.json isn't JSON" } }
     let source = Source.of(spec)?
     let docs = Checkout { repository: DOCS, commit: at.docs.clone() }
     for page in page_paths() { source.pages.insert(page.0.clone(), docs.fetch(root, page.1)?) }

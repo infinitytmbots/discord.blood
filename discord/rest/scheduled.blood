@@ -1,88 +1,88 @@
-/// Scheduled events and stages.
+/// Scheduled events.
 namespace discord.rest
 
-priv fn stage_body(channel: discord.ChannelId, topic: str, notify: bool, event: Option<discord.ScheduledEventId>) -> str {
-    let more = match event { .Some(id) => ",\"guild_scheduled_event_id\":\"$id\"", .None => "" }
-    "{\"channel_id\":\"$channel\",\"topic\":${std.json.encode(topic)},\"send_start_notification\":$notify$more}"
-}
-
-/// Returns the scheduled events.
-pub fn Client.get_scheduled_events(c: Client, guild: discord.GuildId) -> Vec<discord.ScheduledEvent> needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/scheduled-events?with_user_count=true")?
-}
-
-/// Returns the scheduled event.
-pub fn Client.get_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId) -> discord.ScheduledEvent
-    needs { Io } fails { discord.Error } {
+/// The scheduled event.
+pub fn Client.get_scheduled_event(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+) -> discord.ScheduledEvent needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/scheduled-events/$event?with_user_count=true")?
 }
 
-/// Creates a scheduled event.
-pub fn Client.create_scheduled_event(c: Client, guild: discord.GuildId, options: discord.ScheduledEventOptions, reason: str = "") -> discord.ScheduledEvent
+/// The scheduled events.
+pub fn Client.get_scheduled_events(c: Client, guild: discord.GuildId) -> Vec<discord.ScheduledEvent>
     needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/guilds/$guild/scheduled-events"), std.json.encode(options), reason, false)?
+    fetch(c, "/guilds/$guild/scheduled-events?with_user_count=true")?
+}
+
+/// Creates a scheduled event.
+pub fn Client.create_scheduled_event(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewScheduledEvent,
+    reason: str = "",
+) -> discord.ScheduledEvent needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/scheduled-events"),
+        json: std.json.encode(options), reason: reason.clone())?
 }
 
 /// Also starts, ends or cancels the event, with `status`.
-pub fn Client.edit_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, options: discord.ScheduledEventOptions, reason: str = "") -> discord.ScheduledEvent
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/scheduled-events/$event"), std.json.encode(options), reason, true)?
+pub fn Client.edit_scheduled_event(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    edit: discord.ScheduledEventEdit,
+    reason: str = "",
+) -> discord.ScheduledEvent needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/scheduled-events/$event"),
+        json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Deletes the scheduled event.
-pub fn Client.delete_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/scheduled-events/$event"), "", "", true)?
+pub fn Client.delete_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/scheduled-events/$event"))?
 }
 
 /// Who is interested, up to 100 at a time.
-pub fn Client.get_scheduled_event_users(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, page: Page = Page {}) -> Vec<discord.ScheduledEventUser>
-    needs { Io } fails { discord.Error } {
+pub fn Client.get_scheduled_event_users(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    page: Page<discord.UserId> = first_page(),
+) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error } {
     fetch(c, paged("/guilds/$guild/scheduled-events/$event/users", page, "with_member=true"))?
 }
 
-/// Opens a stage. `notify` pings everyone in the server.
-pub fn Client.create_stage(c: Client, channel: discord.ChannelId, topic: str, notify: bool = false, event: Option<discord.ScheduledEventId> = .None, reason: str = "") -> discord.StageInstance
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/stage-instances"), stage_body(channel, topic, notify, event), reason, false)?
+/// Changes a single date of a repeating event.
+pub fn Client.create_scheduled_event_exception(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    options: discord.NewScheduledEventException,
+) -> discord.ScheduledEventException needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/scheduled-events/$event/exceptions"), json: std.json.encode(options))?
 }
 
-/// Returns the stage.
-pub fn Client.get_stage(c: Client, channel: discord.ChannelId) -> discord.StageInstance needs { Io } fails { discord.Error } {
-    fetch(c, "/stage-instances/$channel")?
+/// Changes a single date of a repeating event.
+pub fn Client.edit_scheduled_event_exception(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    exception: discord.Snowflake,
+    edit: discord.ScheduledEventExceptionEdit,
+) -> discord.ScheduledEventException needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/scheduled-events/$event/exceptions/$exception"),
+        json: std.json.encode(edit))?
 }
 
-/// Changes the stage.
-pub fn Client.edit_stage(c: Client, channel: discord.ChannelId, topic: str, reason: str = "") -> discord.StageInstance
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/stage-instances/$channel"), "{\"topic\":${std.json.encode(topic)}}", reason, true)?
-}
-
-/// Closes the stage. The channel stays.
-pub fn Client.delete_stage(c: Client, channel: discord.ChannelId, reason: str = "") needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/stage-instances/$channel"), "", reason, true)?
-}
-
-@derive(std.Json)
-priv struct NewException {
-    original_scheduled_start_time: str,
-    @std.Json(flatten)
-    options: discord.ScheduledEventExceptionOptions,
-}
-
-/// Changes one occurrence, identified by its original ISO 8601 start time.
-pub fn Client.create_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, original_start: str, options: discord.ScheduledEventExceptionOptions) -> discord.ScheduledEventException
-    needs { Io } fails { discord.Error } {
-    let body = NewException { original_scheduled_start_time: original_start.clone(), options: options.clone() }
-    change(c, route_of(.Post, "/guilds/$guild/scheduled-events/$event/exceptions"), std.json.encode(body), "", false)?
-}
-
-/// Changes the scheduled event exception.
-pub fn Client.edit_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake, options: discord.ScheduledEventExceptionOptions) -> discord.ScheduledEventException
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/scheduled-events/$event/exceptions/$exception"), std.json.encode(options), "", true)?
-}
-
-/// Deletes the scheduled event exception.
-pub fn Client.delete_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/scheduled-events/$event/exceptions/$exception"), "", "", true)?
+/// Makes a date like the others again.
+pub fn Client.delete_scheduled_event_exception(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    exception: discord.Snowflake,
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/scheduled-events/$event/exceptions/$exception"))?
 }

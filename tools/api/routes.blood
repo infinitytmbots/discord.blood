@@ -1,0 +1,60 @@
+/// Checks the routes that the tests expect against Discord's spec, which our code doesn't write.
+namespace api
+
+/// Routes that Discord documents in its guides, but not in its spec.
+priv const OUTSIDE_SPEC: [str; 2] = ["GET /applications/{}/skus", "POST /oauth2/token"]
+
+/// The routes in a file of tests, such as `GET /channels/2/messages?limit=3`: each text that starts with a method,
+/// or a line of one. The keys of rate limits, such as `/channels/:id`, aren't routes.
+priv fn routes_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+        for start in ["\"$method /", "\\n$method /"] {
+            let rest = text.clone()
+            while (try rest.find(start)) is .Ok(at) {
+                let after = rest[at + start.len() - method.len() - 2..].clone()
+                let end = after.skip_bytes(0, { b => b != '"' && b != '\\' })
+                let line = after[0..end].clone()
+                let words = line.split(" ")
+                if !words[1].contains(":") { out.push("${words[0]} ${words[1]}") }
+                rest = after[end..].clone()
+            }
+        }
+    }
+    out
+}
+
+/// Why Discord has no such route, or "" if it has. A number in the path stands for any id, and every name in the
+/// query must be one that Discord's route takes.
+priv fn route_problem(route: str, source: Source) -> str {
+    let space = route.find(" ") ?? 0
+    let method = route[0..space].lower()
+    let address = route[space + 1..].clone()
+    let parts = address.split("?")
+    let steps = parts[0].split("/")
+    for one in source.operations {
+        if one.method != method { continue }
+        let wanted = one.path.split("/")
+        if wanted.len() != steps.len() { continue }
+        let fits = true
+        for i in 0..steps.len() {
+            if !(wanted[i] == steps[i] || (wanted[i].starts_with("{") && !steps[i].is_empty())) { fits = false }
+        }
+        if !fits { continue }
+        let taken: Vec<str> = []
+        for given in one.parameters() {
+            if given.get_view("in") is .Some(.Str { value }) && value == "query" {
+                if given.get_view("name") is .Some(.Str { value: name }) { taken.push(name.clone()) }
+            }
+        }
+        let query = if parts.len() > 1 { parts[1].split("&") } else { [] }
+        for pair in query {
+            let name = pair.split("=")[0].clone()
+            if !taken.contains(name) { return "$route: Discord's route has no `$name`" }
+        }
+        return ""
+    }
+    let template = std.text.join(steps.map { step => if is_digits(step) { "{}" } else { step.clone() } }, "/")
+    if OUTSIDE_SPEC.any({ known => known == "${route[0..space]} $template" }) { return "" }
+    "$route: Discord has no such route"
+}

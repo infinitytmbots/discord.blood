@@ -66,7 +66,9 @@ priv struct Unpacker { decoder: std.compress.zstd.Decoder }
 /// Discord's window is much smaller. This is the largest that a decoder has to support.
 priv const MAX_WINDOW: u64 = 8_388_608
 
-priv fn unpacker() -> Unpacker { Unpacker { decoder: std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: std.u64.MAX, max_window: MAX_WINDOW }) } }
+priv fn unpacker() -> Unpacker {
+    Unpacker { decoder: std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions { max_out: std.u64.MAX, max_window: MAX_WINDOW }) }
+}
 
 @derive(Copy)
 priv struct BadPacking {}
@@ -121,6 +123,8 @@ pub linear struct Shard {
     priv failures: u64,
     /// Since when the store keeps the shard from logging in.
     priv store_failing_since: Option<u64>,
+    /// See [[Shard.take_store_error]].
+    priv store_error: Option<discord.store.Error>,
     priv reset_at: u64,
     priv started: bool,
     priv last_frame: u64,
@@ -136,17 +140,26 @@ pub fn Shard.new(token: std.Redacted<str>, config: Config) -> Shard fails { disc
     new_shard(token, config, .None)?
 }
 
-priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<Script>, desk: u64 = 0) -> Shard fails { discord.Error } {
+priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<Script>, desk: u64 = 0) -> Shard
+    fails { discord.Error } {
     let checked: Result<discord.UserId, discord.Error> = try {
-        if config.shards == 0 || config.shard >= config.shards { fail discord.Error.Config("shard ${config.shard} of ${config.shards} doesn't exist: they count from 0") }
+        if config.shards == 0 || config.shard >= config.shards {
+            fail discord.Error.Config("shard ${config.shard} of ${config.shards} doesn't exist: they count from 0")
+        }
         if !is_gateway_url(config.url) { fail discord.Error.Config("the gateway's address isn't one of Discord's") }
         .Ok(discord.bot_id_of(token)?)
     } catch { e => .Err(e) }
     match move checked {
         .Ok(id) => Shard {
-            config: config.clone(), token: std.Redacted.new(token.expose().to_owned()), prefix: "discord:$id", link: Link { wire: .Closed, unpacker: unpacker() },
-            session: Session { shard: config.shard, shards: config.shards, raw: config.raw, ignore_events: config.ignore_events.clone() },
-            connect_at: 0, failures: 0, store_failing_since: .None, reset_at: 0, started: false, last_frame: 0, compress: config.compress, script, desk,
+            config: config.clone(), token: std.Redacted.new(token.expose().to_owned()), prefix: "discord:$id",
+            link: Link { wire: .Closed, unpacker: unpacker() },
+            session: Session {
+                shard: config.shard, shards: config.shards, raw: config.raw,
+                ignore_events: config.ignore_events.clone(),
+            },
+            connect_at: 0, failures: 0, store_failing_since: .None, store_error: .None, reset_at: 0, started: false,
+            last_frame: 0,
+            compress: config.compress, script, desk,
         },
         .Err(e) => {
             drop_script(move script)
@@ -158,13 +171,14 @@ priv fn new_shard(token: std.Redacted<str>, config: Config, move script: Option<
 /// How often a waiting shard looks at the store and at its commands.
 priv const LOOK_NS: u64 = 250 * MS
 
-/// Waits for the next event, up to `wait_ms`. `.None` means nothing happened in that time.
+/// Waits for the next event, up to `wait_ms`. `.None` means nothing happened in that time. With 0 it only takes
+/// what is there.
 ///
 /// Broken connections aren't errors: they are reported as `Event.Disconnected`, and the shard
 /// connects again. This fails only if that can't help, such as when Discord refuses the token.
 /// After a failure the shard is of no more use.
 pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> needs { Io } fails { discord.Error } {
-    let until = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(MS))
+    let until = std.sys.Clock.now().saturating_add(std.num.max(wait_ms, 1).saturating_mul(MS))
     if !s.started {
         s.started = true
         s.reset_at = std.sys.Clock.now().saturating_add(s.config.reset_after_ms.saturating_mul(MS))
@@ -187,15 +201,30 @@ pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> nee
         if s.link.wire is .Closed { continue }
         if s.session.wants_identify && s.may_identify()? {
             s.session.wants_identify = false
-            let frame = identify(s.session, s.token, discord.intent_bits(s.config.intents), s.config.presence, s.config.large_threshold)
+            let frame = identify(
+                s.session, s.token, discord.intent_bits(s.config.intents), s.config.presence, s.config.large_threshold,
+            )
             if !s.link.write(frame) { return .Some(s.lost("the connection broke", false)) }
         }
         while session_command(mut s.session, now) is .Some(command) {
-            if !s.link.write(command) { return .Some(s.lost("the connection broke", false)) }
+            if !s.link.write(command) {
+                // For the next connection.
+                s.session.commands.push_front(command)
+                return .Some(s.lost("the connection broke", false))
+            }
+            // A heartbeat that is due goes first, so that a slow connection can't keep it waiting.
+            if s.session.interval > 0 && std.sys.Clock.now() >= s.session.next_beat { break }
         }
         if std.sys.Clock.now() >= until { return .None }
         let look_again = s.session.wants_identify || !s.session.commands.is_empty()
-        let wake = std.num.min(until, if s.session.interval > 0 { s.session.next_beat } else { std.u64.MAX })
+        let wake = std.num.min(
+            until,
+            if s.session.interval > 0 {
+                s.session.next_beat
+            } else {
+                (s.session.opened_at ?? until).saturating_add(GREETING_NS)
+            },
+        )
         match s.link.read(if look_again { std.num.min(wake, now + LOOK_NS) } else { wake }) {
             .Nothing => (),
             .Frame(text) => {
@@ -209,7 +238,7 @@ pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> nee
             },
             .Closed { code, reason } => {
                 let fatal = session_closed(mut s.session, code)
-                let event = s.lost(reason, false)
+                let event = s.lost(reason, false, code)
                 if fatal is .Some(e) {
                     s.session.saved = .None
                     if s.config.resume_after_restart { s.forget_session() }
@@ -252,49 +281,70 @@ pub struct MemberRequest {
 
 /// Check the request before enqueueing it on any shard.
 pub fn MemberRequest.validate(request: MemberRequest) fails { discord.Error } {
-    if request.nonce.len() > 32 { fail .Config("the member request nonce exceeds 32 bytes") }
-    if request.user_ids.len() > 100 || (!request.user_ids.is_empty() && !request.query.is_empty()) { fail .Config("use a query or up to 100 user IDs") }
-    if !request.query.is_empty() && (request.limit == 0 || request.limit > 100) { fail .Config("a member search needs a limit from 1 to 100") }
+    if request.nonce.len() > 32 { fail .Invalid("the member request nonce exceeds 32 bytes") }
+    if request.user_ids.len() > 100 || (!request.user_ids.is_empty() && !request.query.is_empty()) {
+        fail .Invalid("use a query or up to 100 user IDs")
+    }
+    if !request.query.is_empty() && (request.limit == 0 || request.limit > 100) {
+        fail .Invalid("a member search needs a limit from 1 to 100")
+    }
 }
 
 /// Asks for members of a server. The answers are `Event.GuildMembersChunk`.
-pub fn Shard.request_guild_members(mut s: Shard, guild: discord.GuildId, request: MemberRequest = MemberRequest {}) fails { discord.Error } {
+pub fn Shard.request_guild_members(mut s: Shard, guild: discord.GuildId, request: MemberRequest = MemberRequest {})
+    fails { discord.Error } {
     request.validate()?
-    s.send(guild_members_command(guild, request))?
+    s.send(discord.internal.guild_members_command(guild, request))?
 }
 
 /// The JSON behind [[Shard.request_guild_members]].
-pub fn guild_members_command(guild: discord.GuildId, request: MemberRequest) -> str {
-    let which = if request.user_ids.is_empty() { "\"query\":${std.json.encode(request.query)},\"limit\":${request.limit}" } else { "\"user_ids\":${std.json.encode(request.user_ids)}" }
+pub fn discord.internal.guild_members_command(guild: discord.GuildId, request: MemberRequest) -> str {
+    let which = if request.user_ids.is_empty() {
+        "\"query\":${std.json.encode(request.query)},\"limit\":${request.limit}"
+    } else {
+        "\"user_ids\":${std.json.encode(request.user_ids)}"
+    }
     let presences = if request.presences { ",\"presences\":true" } else { "" }
     let nonce = if request.nonce.is_empty() { "" } else { ",\"nonce\":${std.json.encode(request.nonce)}" }
     "{\"op\":8,\"d\":{\"guild_id\":\"$guild\",$which$presences$nonce}}"
 }
 
 /// Asks for the soundboard sounds of servers. The answers are `Event.SoundboardSounds`.
-pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.GuildId>) fails { discord.Error } { s.send(soundboard_sounds_command(guilds))? }
+pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.GuildId>) fails { discord.Error } {
+    s.send(discord.internal.soundboard_sounds_command(guilds))?
+}
 
 /// The JSON behind [[Shard.request_soundboard_sounds]].
-pub fn soundboard_sounds_command(guilds: Vec<discord.GuildId>) -> str { "{\"op\":31,\"d\":{\"guild_ids\":${std.json.encode(guilds)}}}" }
+pub fn discord.internal.soundboard_sounds_command(guilds: Vec<discord.GuildId>) -> str {
+    "{\"op\":31,\"d\":{\"guild_ids\":${std.json.encode(guilds)}}}"
+}
 
 /// Asks for the status of a server's voice channels, and since when they are in use. The answer is
 /// `Event.ChannelInfo`.
-pub fn Shard.request_channel_info(mut s: Shard, guild: discord.GuildId) fails { discord.Error } { s.send(channel_info_command(guild))? }
+pub fn Shard.request_channel_info(mut s: Shard, guild: discord.GuildId) fails { discord.Error } {
+    s.send(discord.internal.channel_info_command(guild))?
+}
 
 /// The JSON behind [[Shard.request_channel_info]].
-pub fn channel_info_command(guild: discord.GuildId) -> str { "{\"op\":43,\"d\":{\"guild_id\":\"$guild\",\"fields\":[\"status\",\"voice_start_time\"]}}" }
+pub fn discord.internal.channel_info_command(guild: discord.GuildId) -> str {
+    "{\"op\":43,\"d\":{\"guild_id\":\"$guild\",\"fields\":[\"status\",\"voice_start_time\"]}}"
+}
 
 /// Changes what people see next to the bot's name.
-pub fn Shard.set_presence(mut s: Shard, presence: discord.Presence) fails { discord.Error } { s.send(presence_command(presence))? }
+pub fn Shard.set_presence(mut s: Shard, presence: discord.Presence) fails { discord.Error } {
+    s.send(discord.internal.presence_command(presence))?
+    // A new session starts with this one.
+    s.config.presence = .Some(presence.clone())
+}
 
 /// The JSON behind [[Shard.set_presence]].
-pub fn presence_command(presence: discord.Presence) -> str { "{\"op\":3,\"d\":${presence.to_body()}}" }
+pub fn discord.internal.presence_command(presence: discord.Presence) -> str { "{\"op\":3,\"d\":${presence.to_body()}}" }
 
 /// Queues a gateway command, as JSON. It goes out during [[Shard.next_event]], no faster than
 /// Discord allows.
 pub fn Shard.send(mut s: Shard, json: str) fails { discord.Error } {
-    if json.len() > MAX_COMMAND { fail .Config("a gateway command has at most $MAX_COMMAND bytes") }
-    if s.session.commands.len() >= MAX_WAITING { fail .Config("too many gateway commands are waiting") }
+    if json.len() > MAX_COMMAND { fail .NotSent(.TooLarge) }
+    if s.session.commands.len() >= MAX_WAITING { fail .NotSent(.QueueFull) }
     s.session.commands.push_back(json.clone())
 }
 
@@ -304,11 +354,26 @@ pub const MAX_WAITING: u64 = 1000
 /// Number of additional commands that fit in this shard's queue.
 pub fn Shard.command_space(s: Shard) -> u64 { MAX_WAITING - s.session.commands.len() }
 
+/// Takes back the commands that haven't been sent yet, to send them on another shard.
+pub fn Shard.take_waiting(mut s: Shard) -> Vec<str> {
+    let out: Vec<str> = []
+    while s.session.commands.pop_front() is .Some(command) { out.push(command) }
+    out
+}
+
+/// How the store last failed since the previous call, if it did. Without it, the shard can't take its turn to
+/// log in, and doesn't keep its session for a restart.
+pub fn Shard.take_store_error(mut s: Shard) -> Option<discord.store.Error> {
+    std.mem.replace(mut s.store_error, .None)
+}
+
 /// Size in bytes of the most recent uncompressed gateway frame, for queue budgeting.
 pub fn Shard.last_frame_bytes(s: Shard) -> u64 { s.last_frame }
 
 /// How long Discord took to acknowledge the last heartbeat, in milliseconds.
-pub fn Shard.latency_ms(s: Shard) -> Option<u64> { match s.session.latency { .Some(ns) => .Some(ns / MS), .None => .None } }
+pub fn Shard.latency_ms(s: Shard) -> Option<u64> {
+    match s.session.latency { .Some(ns) => .Some(ns / MS), .None => .None }
+}
 
 /// True between Ready or Resumed and the next disconnect.
 pub fn Shard.is_ready(s: Shard) -> bool { s.session.ready_at.is_some() }
@@ -342,7 +407,7 @@ priv fn Shard.follow(mut s: Shard, move step: Step) -> Option<discord.Event> nee
 
 /// Drops the connection and plans the next one. Waits longer after each failure in a row, so that
 /// a bot in trouble doesn't use up its logins.
-priv fn Shard.lost(mut s: Shard, reason: str, pause: bool) -> discord.Event needs { Io } {
+priv fn Shard.lost(mut s: Shard, reason: str, pause: bool, code: Option<u64> = .None) -> discord.Event needs { Io } {
     let now = std.sys.Clock.now()
     s.last_frame = 0
     if s.config.resume_after_restart && s.session.saved.is_none() { s.forget_session() }
@@ -350,22 +415,36 @@ priv fn Shard.lost(mut s: Shard, reason: str, pause: bool) -> discord.Event need
     s.hang_up(RESUMABLE)
     session_opened(mut s.session)
     if held { s.failures = 0 }
-    let base: u64 = if s.failures == 0 && !pause { 0 } else { std.num.min(SECOND << std.num.min(s.failures, 6), 60 * SECOND) }
+    let base: u64 = if s.failures == 0 && !pause {
+        0
+    } else {
+        std.num.min(SECOND << std.num.min(s.failures, 6), 60 * SECOND)
+    }
     // Discord asks for a random pause, so that not all bots come back at once.
     s.connect_at = now + base + (if base == 0 { 0 } else { discord.internal.random_u64() % (base + SECOND) })
     s.failures += 1
-    .Disconnected { shard: s.config.shard, reason: reason.clone() }
+    .Disconnected { shard: s.config.shard, code, reason: reason.clone() }
 }
 
 priv struct Unreached { text: str }
 
 priv fn Shard.connect(mut s: Shard) needs { Io } fails { Unreached } {
     session_opened(mut s.session)
-    let place = match s.session.saved { .Some(saved) if !saved.url.is_empty() => saved.url.clone(), _ => s.config.url.clone() }
-    let opened: Result<Wire, Unreached> = if s.script is .Some(script) { try dial_fake(script, s.desk) } else { try dial(place, s.compress) }
+    let place = match s.session.saved {
+        .Some(saved) if !saved.url.is_empty() => saved.url.clone(),
+        _ => s.config.url.clone(),
+    }
+    let opened: Result<Wire, Unreached> = if s.script is .Some(script) {
+        try dial_fake(script, s.desk)
+    } else {
+        try dial(place, s.compress)
+    }
     s.link.unpacker = unpacker()
     match move opened {
-        .Ok(w) => close_wire(std.mem.replace(mut s.link.wire, move w), RESUMABLE),
+        .Ok(w) => {
+            close_wire(std.mem.replace(mut s.link.wire, move w), RESUMABLE)
+            s.session.opened_at = .Some(std.sys.Clock.now())
+        },
         .Err(e) => {
             // The address for resuming may be gone although the session isn't.
             if s.session.saved is .Some(old) { s.session.saved = .Some(Saved { url: "", ..old.clone() }) }
@@ -380,8 +459,12 @@ priv fn address(place: str, compress: bool) -> str {
 }
 
 priv fn dial(place: str, compress: bool) -> Wire needs { Io } fails { Unreached } {
-    let config = http.WsDialConfig { client: http.WsClientConfig { max_frame_bytes: MAX_FRAME, max_message_bytes: MAX_FRAME } }
-    let ws = http.WsConn.connect(address(place, compress), [], .None, config) catch { e => fail Unreached { text: "$e" } }
+    let config = http.WsDialConfig { client: http.WsClientConfig {
+        max_frame_bytes: MAX_FRAME, max_message_bytes: MAX_FRAME,
+    } }
+    let ws = http.WsConn.connect(
+        address(place, compress), [], .None, config,
+    ) catch { e => fail Unreached { text: "$e" } }
     .Live(ws)
 }
 
@@ -430,7 +513,9 @@ priv fn read_live(mut ws: http.WsConn, mut u: Unpacker, deadline: u64) -> Got ne
         match (try ws.next_event(deadline)) {
             .Ok(.Some(.Message(.Text(text)))) => return .Frame(text),
             .Ok(.Some(.Message(.Binary(packed)))) => return unpacked(mut u, packed),
-            .Ok(.Some(.Closed(.Clean(.Status { code, reason })))) => return .Closed { code: .Some(code.to_u64()), reason: if reason.is_empty() { "closed with code $code" } else { reason } },
+            .Ok(.Some(.Closed(.Clean(.Status { code, reason })))) => return .Closed {
+                code: .Some(code.to_u64()), reason: if reason.is_empty() { "closed with code $code" } else { reason },
+            },
             .Ok(.Some(.Closed(_))) | .Ok(.None) => return .Closed { code: .None, reason: "the connection ended" },
             .Ok(.Some(_)) => (),
             .Err(.Transport(.Timeout {})) => return .Nothing,
@@ -439,9 +524,13 @@ priv fn read_live(mut ws: http.WsConn, mut u: Unpacker, deadline: u64) -> Got ne
     }
 }
 
-priv fn unpacked(mut u: Unpacker, packed: [u8]) -> Got { match (try unpack(mut u, packed)) { .Ok(text) => .Frame(text), .Err(_) => .Garbled } }
+priv fn unpacked(mut u: Unpacker, packed: [u8]) -> Got {
+    match (try unpack(mut u, packed)) { .Ok(text) => .Frame(text), .Err(_) => .Garbled }
+}
 
-priv fn Shard.hang_up(mut s: Shard, code: u16) needs { Io } { close_wire(std.mem.replace(mut s.link.wire, .Closed), code) }
+priv fn Shard.hang_up(mut s: Shard, code: u16) needs { Io } {
+    close_wire(std.mem.replace(mut s.link.wire, .Closed), code)
+}
 
 priv fn close_wire(move wire: Wire, code: u16) needs { Io } {
     match move wire {
@@ -462,7 +551,7 @@ priv fn Shard.may_identify(mut s: Shard) -> bool needs { discord.store.Store, st
             let first_window = now < s.reset_at
             let ttl = if first_window { (s.reset_at - now - 1) / MS + 1 } else { 86_400_000u64 }
             let floor = if first_window { s.config.used_logins } else { 0u64 }
-            let used = discord.store.Store.increment_from("${s.prefix}:identifies", ttl, floor)?
+            let used = discord.store.Store.increment("${s.prefix}:identifies", ttl, floor)?
             if used > s.config.daily_logins { fail discord.Error.SessionLimit { reset_after_ms: ttl } }
             .Ok(true)
         }
@@ -477,6 +566,7 @@ priv fn Shard.may_identify(mut s: Shard) -> bool needs { discord.store.Store, st
         },
         .Err(e) => {
             // Without the store nobody can tell whose turn it is.
+            s.store_error = .Some(e.clone())
             let since = s.store_failing_since ?? now
             s.store_failing_since = .Some(since)
             if now.saturating_sub(since) > 60 * SECOND { fail .Store(e.reason) }
@@ -490,16 +580,30 @@ priv fn Shard.session_key(s: Shard) -> str { "${s.prefix}:session:${s.config.sha
 /// Discord keeps sessions for a few minutes.
 priv const SESSION_TTL_MS: u64 = 600_000
 
-priv fn Shard.save_session(s: Shard) needs { discord.store.Store } {
-    if s.session.saved is .Some(saved) { discord.store.Store.set(s.session_key(), std.json.encode(saved), SESSION_TTL_MS) ?? () }
+priv fn Shard.save_session(mut s: Shard) needs { discord.store.Store } {
+    if s.session.saved is .Some(saved) {
+        discord.store.Store.set(
+            s.session_key(), std.json.encode(Saved { intents: discord.intent_bits(s.config.intents), ..saved.clone() }),
+            SESSION_TTL_MS,
+        ) catch { e => s.store_error = .Some(e) }
+    }
 }
 
-priv fn Shard.forget_session(s: Shard) needs { discord.store.Store } { discord.store.Store.delete(s.session_key()) ?? () }
+priv fn Shard.forget_session(mut s: Shard) needs { discord.store.Store } {
+    discord.store.Store.delete(s.session_key()) catch { e => s.store_error = .Some(e) }
+}
 
 priv fn Shard.load_session(mut s: Shard) needs { discord.store.Store } {
-    let found: Option<str> = discord.store.Store.get(s.session_key()) ?? Option<str>.None
+    let found = discord.store.Store.get(s.session_key()) catch {
+        e => {
+            s.store_error = .Some(e)
+            return
+        },
+    }
     let .Some(json) = found else { return }
-    if (try std.json.decode<Saved>(json)) is .Ok(saved) {
-        s.session.saved = .Some(Saved { url: if is_gateway_url(saved.url) { saved.url.clone() } else { "" }, ..saved.clone() })
+    if (try std.json.decode<Saved>(json)) is .Ok(saved) && saved.intents == discord.intent_bits(s.config.intents) {
+        s.session.saved = .Some(Saved {
+            url: if is_gateway_url(saved.url) { saved.url.clone() } else { "" }, ..saved.clone(),
+        })
     }
 }

@@ -2,7 +2,8 @@
 namespace discord.model_tests
 
 /// Copies a value. The member number `at`, counted through all objects inside, becomes `null` or is left out.
-priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, at: u64, leave_out: bool) fails { std.json.Bad } {
+priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, at: u64, leave_out: bool)
+    fails { std.json.Bad } {
     let rest = value
     let first = true
     match value.kind()? {
@@ -46,7 +47,9 @@ priv fn members(json: str) -> u64 fails { std.json.Bad } {
     seen
 }
 
-priv fn read<T: std.Json>(json: str) -> T fails { std.json.Bad } { discord.internal.lenient(std.bytes.of_str(json)) { j => try std.json.decode_bytes<T>(j) }? }
+priv fn read<T: std.Json>(json: str) -> T fails { std.json.Bad } {
+    discord.internal.lenient(std.bytes.of_str(json)) { j => try std.json.decode_bytes<T>(j) }?
+}
 
 /// Puts a `null` in each place of `json`, one after the other. Where the type has no use for one, the result is
 /// as if the key weren't there, and everything else stays.
@@ -81,7 +84,9 @@ test "a null in the wrong place doesn't cost any event that can do without the v
         for i in 0..members(e.1)? {
             let without = discord.Event.from_json(e.0, std.bytes.of_str(changed(e.1, i, true)?))
             let with_null = discord.Event.from_json(e.0, std.bytes.of_str(changed(e.1, i, false)?))
-            if !(without is .Malformed { .. }) && with_null is .Malformed { reason, .. } { let _ = dbg("${e.0}: $reason") }
+            if !(without is .Malformed { .. }) && with_null is .Malformed { reason, .. } {
+                let _ = dbg("${e.0}: $reason")
+            }
             assert without is .Malformed { .. } || !(with_null is .Malformed { .. })
         }
     }
@@ -90,6 +95,25 @@ test "a null in the wrong place doesn't cost any event that can do without the v
 test "a null in a list or a map costs only itself" {
     let m: discord.Message = read(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"mentions":[null,{"id":"4"}],"content":"hi"}"#)?
     assert m.mentions.len() == 1 && m.mentions[0].id.get() == 4 && m.content == "hi"
-    let l: discord.Lobby = read(r#"{"id":"1","application_id":"2","metadata":{"a":null,"b":"x"}}"#)?
-    assert l.metadata is .Some(map) && map.len() == 1 && map.lookup("b") == .Some("x")
+    let c: discord.Command = read(r#"{"id":"1","name":"ping","description":"","name_localizations":{"de":null,"fr":"x"}}"#)?
+    assert c.name_localizations is .Some(map) && map.len() == 1 && map.lookup("fr") == .Some("x")
+}
+
+@derive(std.Json)
+priv struct Audited {
+    status: str = "",
+    @std.Json(raw: true)
+    payload: str,
+}
+
+test "only the null that can't be read goes, and not one with the same name elsewhere" {
+    let data = r#"{"status":null,"payload":{"status":null,"id":5}}"#
+    let audited = discord.internal.lenient(std.bytes.of_str(data)) { j => try std.json.decode_bytes<Audited>(j) }?
+    assert audited.payload == r#"{"status":null,"id":5}"# && audited.status == ""
+    // With spaces, as another server might send it.
+    let spaced = r#"{ "payload" : { "status" : null } , "status" :  null }"#
+    let again = discord.internal.lenient(std.bytes.of_str(spaced)) { j => try std.json.decode_bytes<Audited>(j) }?
+    assert again.payload == r#"{"status":null}"#
+    let m: discord.Message = read(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"mentions":[{"id":"4"},null,null],"content":null}"#)?
+    assert m.mentions.len() == 1 && m.content == ""
 }

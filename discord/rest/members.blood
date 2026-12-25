@@ -1,0 +1,93 @@
+/// The members of a server.
+namespace discord.rest
+
+/// The member.
+pub fn Client.get_member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/members/$user")?
+}
+
+/// Up to 1000 members, in the order of their ids. For the next ones pass the last user as `after`. Needs the
+/// privileged `GuildMembers` intent to be on in the Developer Portal.
+pub fn Client.get_members(c: Client, guild: discord.GuildId, page: UserPage = UserPage {}) -> Vec<discord.Member>
+    needs { Io } fails { discord.Error } {
+    fetch(c, user_page("/guilds/$guild/members", page, 1000))?
+}
+
+/// Members whose name or nickname starts with `query`.
+pub fn Client.search_members(c: Client, guild: discord.GuildId, query: str, limit: u64 = 100) -> Vec<discord.Member>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/members/search?query=${encoded(query)}&limit=$limit")?
+}
+
+/// Adds a user who has allowed it.
+pub fn Client.add_member(c: Client, guild: discord.GuildId, user: discord.UserId, options: discord.NewMember)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/guilds/$guild/members/$user"), json: std.json.encode(options))?
+}
+
+/// Changes nickname, roles, timeout or voice channel in one go.
+pub fn Client.edit_member(
+    c: Client,
+    guild: discord.GuildId,
+    user: discord.UserId,
+    edit: discord.MemberEdit,
+    reason: str = "",
+) -> discord.Member needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/members/$user"),
+        json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// Needs the `guilds.members.read` scope.
+pub fn Client.get_current_member(c: Client, guild: discord.GuildId) -> discord.Member
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/users/@me/guilds/$guild/member")?
+}
+
+/// Changes the bot's own profile in a server.
+pub fn Client.edit_current_member(
+    c: Client,
+    guild: discord.GuildId,
+    edit: discord.CurrentMemberEdit,
+    reason: str = "",
+) -> discord.Member needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/members/@me"),
+        json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// Gives a role to a member.
+pub fn Client.add_member_role(
+    c: Client,
+    guild: discord.GuildId,
+    user: discord.UserId,
+    role: discord.RoleId,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/guilds/$guild/members/$user/roles/$role"), reason: reason.clone())?
+}
+
+/// Takes a role from a member.
+pub fn Client.remove_member_role(
+    c: Client,
+    guild: discord.GuildId,
+    user: discord.UserId,
+    role: discord.RoleId,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/members/$user/roles/$role"), reason: reason.clone())?
+}
+
+/// What a member may do in the server, worked out by Discord.
+pub fn Client.get_guild_member_permissions(
+    c: Client,
+    guild: discord.GuildId,
+    user: discord.UserId,
+) -> discord.Permissions needs { Io } fails { discord.Error } {
+    fetch<WirePermissions>(c, "/guilds/$guild/permissions/member/$user")?.permissions
+}
+
+/// Removes a member, who can join again.
+pub fn Client.kick_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "")
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/members/$user"), reason: reason.clone())?
+}

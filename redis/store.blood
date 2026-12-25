@@ -34,22 +34,33 @@ pub layer Live(url: str): discord.store.Store
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { discord.store.Error } {
         !(ask(line, .Set { key: key.clone(), value: value.clone(), ttl_ms, only_new: true })? is .Nothing)
     }
-    fn increment(key: str, ttl_ms: u64) -> u64 fails { discord.store.Error } {
-        increment_count(line, key, ttl_ms, 0)?
-    }
-    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { discord.store.Error } {
+    fn increment(key: str, ttl_ms: u64, used: u64) -> u64 fails { discord.store.Error } {
         increment_count(line, key, ttl_ms, used)?
     }
     fn delete(key: str) fails { discord.store.Error } { let _ = ask(line, .Delete(key.clone()))? }
-    fn delete_many(keys: Vec<str>) fails { discord.store.Error } { if !keys.is_empty() { let _ = ask(batches, .DeleteMany(keys.clone()))? } }
+    fn delete_many(keys: Vec<str>) fails { discord.store.Error } {
+        if !keys.is_empty() { let _ = ask(batches, .DeleteMany(keys.clone()))? }
+    }
 }
 
-priv fn increment_count(line: std.sync.Mutex<Line>, key: str, ttl_ms: u64, used: u64) -> u64 needs { Io } fails { discord.store.Error } {
-    match ask(line, .Increment { key: key.clone(), ttl_ms, used })? { .Count(n) => n, _ => fail discord.store.Error { reason: "Redis didn't return a count" } }
+priv fn increment_count(line: std.sync.Mutex<Line>, key: str, ttl_ms: u64, used: u64) -> u64
+    needs { Io } fails { discord.store.Error } {
+    match ask(line, .Increment { key: key.clone(), ttl_ms, used })? {
+        .Count(n) => n,
+        _ => fail discord.store.Error { reason: "Redis didn't return a count" },
+    }
 }
 
 /// The connection, if there is one. Tasks take turns using it.
-priv struct Line { url: str, client: Option<redis.Client> }
+priv struct Line {
+    url: str,
+    client: Option<redis.Client>,
+    /// After Redis was too slow, nobody asks again before this. Otherwise all who wait for the connection would wait
+    /// for Redis one after the other, and the bot's shards with them.
+    rest_until: u64 = 0,
+}
+
+priv const REST_NS: u64 = 5_000_000_000
 
 priv fn new_line(url: str) -> std.sync.Mutex<Line> { std.sync.Mutex.new(Line { url: url.clone(), client: .None }) }
 
@@ -68,7 +79,7 @@ priv enum Reply { Nothing, Text(str), Count(u64), Value(redis.Value) }
 
 /// Counts and sets the time limit in one step, so that a crash in between can't leave a count that
 /// never ends.
-priv const INCREMENT: str = "local k = KEYS[1] local floor = tonumber(ARGV[2]) local n = redis.call('INCR', k) if n == 1 then redis.call('PEXPIRE', k, ARGV[1]) end if n <= floor then return redis.call('INCRBY', k, floor + 1 - n) end return n"
+priv const INCREMENT: str = "local k = KEYS[1] local floor = tonumber(ARGV[2]) local n = redis.call('INCR', k) if redis.call('PTTL', k) < 0 then redis.call('PEXPIRE', k, ARGV[1]) end if n <= floor then return redis.call('INCRBY', k, floor + 1 - n) end return n"
 
 /// How long Redis may take for one answer.
 priv const TIMEOUT_MS: u64 = 5000
@@ -98,12 +109,15 @@ priv fn ask(line: std.sync.Mutex<Line>, q: Question) -> Reply needs { Io } fails
 
 /// Asks once more over a new connection if the old one broke, as it does when Redis restarts.
 ///
-/// A count can then be one too high, and a lock can be refused to its owner. Both only make the bot
-/// more careful.
+/// A count can then be one too high, which only makes the bot more careful. A lock can be refused to its owner, who
+/// has to look whose it is if that matters.
 priv fn ask_twice(mut l: Line, q: Question) -> Result<Reply, redis.Error> needs { Io } {
+    if std.sys.Clock.now() < l.rest_until { return .Err(.Timeout("it was too slow a moment ago")) }
     let was_open = l.client.is_some()
     let first = ask_once(mut l, q)
-    if first is .Err(e) && was_open && is_broken(e) { ask_once(mut l, q) } else { first }
+    let answer = if first is .Err(e) && was_open && is_broken(e) { ask_once(mut l, q) } else { first }
+    if answer is .Err(.Timeout(_)) { l.rest_until = std.sys.Clock.now().saturating_add(REST_NS) }
+    answer
 }
 
 priv fn ask_once(mut l: Line, q: Question) -> Result<Reply, redis.Error> needs { Io } {
@@ -130,16 +144,22 @@ priv fn open(url: str) -> redis.Client needs { Io } fails { redis.Error } {
     redis.Client.connect(config)?
 }
 
-priv fn put_question(mut c: redis.Client, q: Question) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { redis.Error } {
+priv fn put_question(mut c: redis.Client, q: Question) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { redis.Error } {
     match q {
         .Get(key) => match c.get_str(key)? { .Some(value) => .Text(value), .None => .Nothing },
         .Set { key, value, ttl_ms, only_new } => {
-            let done = c.set_with(key, std.bytes.of_str(value), redis.SetOptions { px_millis: .Some(std.num.max(ttl_ms, 1)), nx: only_new })?
+            let done = c.set_with(
+                key, std.bytes.of_str(value),
+                redis.SetOptions { px_millis: .Some(std.num.max(ttl_ms, 1)), nx: only_new },
+            )?
             if done is .Null { .Nothing } else { .Text("") }
         },
         .SetMany { entries, ttl_ms } => {
             let batch = redis.Pipeline.new()
-            for entry in entries { batch.cmd_strs(["SET", entry.0.clone(), entry.1.clone(), "PX", "${std.num.max(ttl_ms, 1)}"]) }
+            for entry in entries {
+                batch.cmd_strs(["SET", entry.0.clone(), entry.1.clone(), "PX", "${std.num.max(ttl_ms, 1)}"])
+            }
             c.exec_pipeline_ok(move batch)?
             .Nothing
         },
@@ -161,8 +181,14 @@ priv fn put_question(mut c: redis.Client, q: Question) -> Reply needs { std.sys.
     }
 }
 
-/// True if the connection can't be used any more.
-priv fn is_broken(e: redis.Error) -> bool { !(e is .Server(_) | .TypeMismatch { .. } | .Config(_)) }
+/// True if the connection can't be used any more, also because the server at its end isn't in charge any more.
+priv fn is_broken(e: redis.Error) -> bool {
+    match e {
+        .Server(s) => s.code() == "READONLY" || s.code() == "LOADING" || s.code() == "MASTERDOWN",
+        .TypeMismatch { .. } | .Config(_) => false,
+        _ => true,
+    }
+}
 
 /// The reason, without the address, which can contain a password.
 priv fn reason_of(e: redis.Error) -> str {

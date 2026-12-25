@@ -9,7 +9,11 @@ pub struct EntitlementQuery {
     pub sku_ids: Vec<discord.SkuId> = [],
     /// Leaves out those that are over.
     pub exclude_ended: bool = false,
-    pub page: Page = Page {},
+    /// 1 to 100. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.EntitlementId> = .None,
+    pub after: Option<discord.EntitlementId> = .None,
 }
 
 priv fn entitlement_query(path: str, q: EntitlementQuery) -> str {
@@ -17,51 +21,78 @@ priv fn entitlement_query(path: str, q: EntitlementQuery) -> str {
     if q.user_id is .Some(id) { more.push("&user_id=$id") }
     if q.guild_id is .Some(id) { more.push("&guild_id=$id") }
     if !q.sku_ids.is_empty() { more.push("&sku_ids=${std.text.join(["$s" for s in q.sku_ids], ",")}") }
-    paged(path, q.page, more)
+    if q.limit is .Some(n) { more.push("&limit=$n") }
+    if q.before is .Some(id) { more.push("&before=$id") }
+    if q.after is .Some(id) { more.push("&after=$id") }
+    with_query(path, more)
 }
 
-/// Returns the SKUs.
+/// The SKUs.
 pub fn Client.get_skus(c: Client, app: discord.ApplicationId) -> Vec<discord.Sku> needs { Io } fails { discord.Error } {
     fetch(c, "/applications/$app/skus")?
 }
 
-/// Returns the entitlements.
-pub fn Client.get_entitlements(c: Client, app: discord.ApplicationId, query: EntitlementQuery = EntitlementQuery {}) -> Vec<discord.Entitlement>
-    needs { Io } fails { discord.Error } {
+/// The entitlements.
+pub fn Client.get_entitlements(
+    c: Client,
+    app: discord.ApplicationId,
+    query: EntitlementQuery = EntitlementQuery {},
+) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error } {
     fetch(c, entitlement_query("/applications/$app/entitlements", query))?
 }
 
-/// Returns the entitlement.
-pub fn Client.get_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId) -> discord.Entitlement
-    needs { Io } fails { discord.Error } {
+/// The entitlement.
+pub fn Client.get_entitlement(
+    c: Client,
+    app: discord.ApplicationId,
+    entitlement: discord.EntitlementId,
+) -> discord.Entitlement needs { Io } fails { discord.Error } {
     fetch(c, "/applications/$app/entitlements/$entitlement")?
 }
 
 /// Marks something that can be used up as used.
-pub fn Client.consume_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/applications/$app/entitlements/$entitlement/consume"), "", "", true)?
+pub fn Client.consume_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/applications/$app/entitlements/$entitlement/consume"), repeats: .Some(true))?
 }
 
+/// Who gets a [[Client.create_test_entitlement]].
+@derive(Copy, Eq, Show)
+pub enum EntitlementOwner { Guild(discord.GuildId), User(discord.UserId) }
+
 /// Gives a user or server something for free, to try out what you sell.
-pub fn Client.create_test_entitlement(c: Client, app: discord.ApplicationId, sku: discord.SkuId, owner: discord.Snowflake, is_guild: bool) -> discord.Entitlement
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/applications/$app/entitlements"), "{\"sku_id\":\"$sku\",\"owner_id\":\"$owner\",\"owner_type\":${if is_guild { "1" } else { "2" }}}", "", false)?
+pub fn Client.create_test_entitlement(
+    c: Client,
+    app: discord.ApplicationId,
+    sku: discord.SkuId,
+    owner: EntitlementOwner,
+) -> discord.Entitlement needs { Io } fails { discord.Error } {
+    let (id, kind) = match owner { .Guild(id) => ("$id", 1u64), .User(id) => ("$id", 2u64) }
+    change(c, route_of(.Post, "/applications/$app/entitlements"),
+        json: "{\"sku_id\":\"$sku\",\"owner_id\":\"$id\",\"owner_type\":$kind}")?
 }
 
 /// Deletes the test entitlement.
 pub fn Client.delete_test_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId)
     needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/applications/$app/entitlements/$entitlement"), "", "", true)?
+    tell(c, route_of(.Delete, "/applications/$app/entitlements/$entitlement"))?
 }
 
-/// Returns the SKU's subscriptions.
-pub fn Client.get_sku_subscriptions(c: Client, sku: discord.SkuId, user: discord.UserId, page: Page = Page {}) -> Vec<discord.Subscription>
-    needs { Io } fails { discord.Error } {
+/// The SKU's subscriptions.
+pub fn Client.get_sku_subscriptions(
+    c: Client,
+    sku: discord.SkuId,
+    user: discord.UserId,
+    page: Page<discord.SubscriptionId> = first_page(),
+) -> Vec<discord.Subscription> needs { Io } fails { discord.Error } {
     fetch(c, paged("/skus/$sku/subscriptions", page, "user_id=$user"))?
 }
 
-/// Returns the SKU's subscription.
-pub fn Client.get_sku_subscription(c: Client, sku: discord.SkuId, subscription: discord.SubscriptionId) -> discord.Subscription
-    needs { Io } fails { discord.Error } {
+/// The SKU's subscription.
+pub fn Client.get_sku_subscription(
+    c: Client,
+    sku: discord.SkuId,
+    subscription: discord.SubscriptionId,
+) -> discord.Subscription needs { Io } fails { discord.Error } {
     fetch(c, "/skus/$sku/subscriptions/$subscription")?
 }

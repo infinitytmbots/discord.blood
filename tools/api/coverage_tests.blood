@@ -23,3 +23,40 @@ test "every request is sent in a test" {
         assert std.text.join(untested, ", ") == ""
     }
 }
+
+test "the fake answers every change by itself" {
+    provide { std.sys.Host } {
+        let root = find_root()?
+        let edits = read(root, "discord/rest/edits_tests.blood")?
+        let start = "pub fn Client.edit_"
+        let missing: Vec<str> = []
+        for path in blood_files(root, "discord/rest")? {
+            if path.ends_with("_tests.blood") { continue }
+            for line in read(root, path)?.split("\n") {
+                if !line.starts_with(start) { continue }
+                let name = line["pub fn Client.".len()..word_end(line, "pub fn Client.".len())].clone()
+                if !edits.contains("c.$name(") { missing.push(name) }
+            }
+        }
+        assert std.text.join(missing, ", ") == ""
+    }
+}
+
+test "every route that a test of requests expects is one of Discord's" {
+    provide { http.Client.Host } {
+        let root = find_root()?
+        let source = Source.at(root, pins(root)?)?
+        let problems: Vec<str> = []
+        let checked: u64 = 0
+        for path in blood_files(root, "discord/rest")? {
+            if !path.ends_with("_tests.blood") { continue }
+            for route in routes_in(read(root, path)?) {
+                checked += 1
+                let problem = route_problem(route, source)
+                if !problem.is_empty() { problems.push("$path: $problem") }
+            }
+        }
+        assert checked > 300
+        assert dbg(std.text.join(problems, "\n")) == ""
+    }
+}

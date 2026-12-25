@@ -13,7 +13,6 @@ struct Rules {
     permission_fields: Vec<str>
     secret_fields: Vec<str>
     not_events: Vec<str>
-    clears: Vec<str>
     copy: Vec<str>
     ids: Map<str, str>
     types: Map<str, str>
@@ -30,6 +29,8 @@ struct Rules {
     events: Map<str, str>
     requests: RequestRules
     left_out: Map<str, str>
+    request_names: Map<str, str>
+    arguments: Map<str, str>
     request_texts: Map<str, str>
     cached: Map<str, str>
     style: Map<str, str>
@@ -63,7 +64,9 @@ fn Rules.parse(text: str) -> Rules fails { Trouble } {
 /// The comments in a JSON file. The words for a type itself have no name there.
 fn comments_of(text: str) -> Map<str, Comment> fails { Trouble } {
     let out: Map<str, Comment> = Map.new()
-    let given: Map<str, std.json.Value> = std.json.decode(text) catch { _ => fail Trouble { text: "comments.json isn't an object" } }
+    let given: Map<str, std.json.Value> = std.json.decode(text) catch { _ =>
+        fail Trouble { text: "comments.json isn't an object" }
+    }
     for name in given.keys_view() {
         let one = Comment {}
         if given.get_view(name) is .Some(about) {

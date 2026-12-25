@@ -9,6 +9,10 @@ priv struct Log {
     first: u64 = 0,
     /// The number of the next event that each collector will look at.
     places: Map<u64, u64> = Map.new(),
+    /// The numbers of clicks, forms and the like that a filter looks at right now, and how many do.
+    looking: Map<u64, u64> = Map.new(),
+    /// The numbers of the latest ones that a filter has accepted.
+    taken: std.VecDeque<u64> = std.VecDeque.new(),
     /// A fetch owns its response so the handler need not drain its own event queue.
     fetches: Map<str, MemberFetch> = Map.new(),
     last_id: u64 = 0,
@@ -44,26 +48,72 @@ pub fn Client.collector(c: Client) -> Collector {
 
 /// Waits up to `timeout_ms` for an event that `filter` accepts, and skips the others. `.None` if
 /// there was none, or if the client has stopped. The filter runs outside the shared lock.
-pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event> needs { std.sys.Clock } {
+pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event>
+    needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now().saturating_add(timeout_ms.saturating_mul(1_000_000))
     loop {
-        let (found, ended) = std.sync.Shared.with_mutex(k.log) { mut log =>
+        let (found, at, ended) = std.sync.Shared.with_mutex(k.log) { mut log =>
             let at = std.num.max(log.places.lookup(k.id) ?? log.first, log.first)
             let end = log.first + log.events.len()
-            if at >= end { return (Option<discord.Event>.None, log.ended) }
+            if at >= end { return (Option<discord.Event>.None, at, log.ended) }
             let event = log.events.get(at - log.first)
-            let copy = if event is .Some(e) { Option<discord.Event>.Some(e.event.clone()) } else { Option<discord.Event>.None }
+            let copy = if event is .Some(e) {
+                Option<discord.Event>.Some(e.event.clone())
+            } else {
+                Option<discord.Event>.None
+            }
             log.places.insert(k.id, at + 1)
-            (copy, log.ended)
+            if copy is .Some(.InteractionCreate(_)) { log.looking.insert(at, (log.looking.lookup(at) ?? 0) + 1) }
+            (copy, at, log.ended)
         }
         if found is .Some(event) {
-            if filter(event) { return found }
+            let accepted = filter(event)
+            if event is .InteractionCreate(_) {
+                std.sync.Shared.with_mutex(k.log) { mut log => looked(mut log, at, accepted) }
+            }
+            if accepted { return found }
             if timeout_ms > 0 && std.sys.Clock.now() >= deadline { return .None }
             continue
         }
         if ended { return .None }
         let now = std.sys.Clock.now()
         if now >= deadline { return .None }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, COLLECT_NS)))
+    }
+}
+
+/// Notes what a filter has said about the interaction with this number.
+priv fn looked(mut log: Log, at: u64, accepted: bool) {
+    let others = (log.looking.remove(at) ?? 1) - 1
+    if others > 0 { log.looking.insert(at, others) }
+    if !accepted { return }
+    // A handler asks right after the event, so the oldest can go.
+    if log.taken.len() >= MAX_TAKEN { let _ = log.taken.pop_front() }
+    log.taken.push_back(at)
+}
+
+priv const MAX_TAKEN: u64 = 1024
+
+/// How long a handler waits for collectors to look at an interaction. One in `next` looks every [[COLLECT_NS]],
+/// and one that does something else meanwhile mustn't keep the handler.
+priv const TAKEN_NS: u64 = 250_000_000
+
+/// Whether a collector has accepted the interaction that is `number` in the log.
+priv fn is_taken(c: Client, number: u64) -> bool needs { std.sys.Clock } {
+    if number == 0 { return false }
+    let at = number - 1
+    let deadline = std.sys.Clock.now().saturating_add(TAKEN_NS)
+    loop {
+        let (taken, is_open) = std.sync.Shared.with_mutex(c.log) { mut log =>
+            let is_open = log.looking.contains(at)
+            for place in log.places.values() { if place <= at { is_open = true } }
+            let taken = false
+            for i in 0..log.taken.len() { if log.taken.get(i) is .Some(n) && n == at { taken = true } }
+            (taken, is_open)
+        }
+        if taken || !is_open { return taken }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return false }
         std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, COLLECT_NS)))
     }
 }
@@ -86,9 +136,14 @@ pub fn Collector.close(move k: Collector) {
 /// ```
 ///
 /// Events from before the call don't count. If something could happen between two calls, use
-/// [[Client.collector]]. Inside [[Client.run]] this works too, but the bot does nothing else until
-/// it returns.
-pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event> needs { std.sys.Clock } {
+/// [[Client.collector]].
+///
+/// In a handler this works too, but the handler keeps one of the [[Options.concurrency]] places while it waits.
+/// When as many people as there are places are being asked something, the bot handles nothing else until one
+/// of them answers. For questions to many people, describe the buttons with [[Components]] instead: their ids
+/// remember what they are about, so nothing has to wait.
+pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event>
+    needs { std.sys.Clock } {
     let k = c.collector()
     let found = k.next(timeout_ms, filter)
     k.close()
@@ -107,20 +162,41 @@ priv fn trim(mut log: Log) {
     }
 }
 
+priv fn next_number(log: Log) -> u64 { log.first + log.events.len() + 1 }
+
+priv fn enter(mut log: Log, item: Queued) {
+    log.events.push_back(item.clone())
+    log.bytes += item.bytes
+    if log.events.len() % 64 == 0 || log.bytes > QUEUE_BYTES { trim(mut log) }
+}
+
+/// Queues an event for a handler and shows it to the collectors, or neither if the queue is full. The handler
+/// gets its number with it, and can only ask about that once the collectors have it.
+priv fn publish(c: Client, mut item: Queued) -> bool {
+    std.sync.Shared.with_mutex(c.log) { mut log =>
+        let is_collecting = !log.places.is_empty()
+        if is_collecting { item.number = next_number(log) }
+        if try_give(c, item.clone()) is .Some(_) { return false }
+        if is_collecting { enter(mut log, item) }
+        true
+    }
+}
+
 /// Returns whether a collector is active and whether the event belongs to a fetch.
-priv fn collect(c: Client, item: Queued) -> (bool, bool) {
+priv fn collect(c: Client, mut item: Queued) -> (bool, bool) {
     std.sync.Shared.with_mutex(c.log) { mut log =>
         let claimed = !log.fetches.is_empty() && accept_chunk(mut log, item.event)
         if !log.places.is_empty() {
-            log.events.push_back(item.clone())
-            log.bytes += item.bytes
-            if log.events.len() % 64 == 0 || log.bytes > QUEUE_BYTES { trim(mut log) }
+            item.number = next_number(log)
+            enter(mut log, item)
         }
         (!log.places.is_empty() || !log.fetches.is_empty(), claimed)
     }
 }
 
-priv fn is_collecting(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.places.is_empty() || !log.fetches.is_empty() } }
+priv fn is_collecting(c: Client) -> bool {
+    std.sync.Shared.with_mutex(c.log) { mut log => !log.places.is_empty() || !log.fetches.is_empty() }
+}
 
 priv fn is_fetching(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.fetches.is_empty() } }
 
@@ -169,22 +245,27 @@ priv fn forget_fetch(c: Client, nonce: str) {
 /// the `GuildMembers` intent, and which Discord allows once in 30 seconds for each server.
 ///
 /// The client must be connected, and run the server's shard. `timeout_ms` is for each part of up to
-/// 1000 members. See `discord.rest` for `search_members` and `list_members`, which work without a
-/// connection. Matching chunks go to the caller and any active collectors. To receive
+/// 1000 members. `get_members` and `search_members` of `ctx.api()` work without a connection. Matching chunks go to the caller and any active collectors. To receive
 /// chunks in the ordinary event loop instead, use [[Client.request_guild_members]].
-pub fn Client.fetch_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}, timeout_ms: u64 = 30_000) -> Vec<discord.Member>
-    needs { std.sys.Clock } fails { discord.Error } {
+pub fn Client.fetch_members(
+    c: Client,
+    guild: discord.GuildId,
+    request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {},
+    timeout_ms: u64 = 30_000,
+) -> Vec<discord.Member> needs { std.sys.Clock } fails { discord.Error } {
     if c.options.raw { fail .Config("a client with `raw` can't read the answer") }
-    if c.options.ignore_events.contains("GUILD_MEMBERS_CHUNK") { fail .Config("member chunks are disabled by ignore_events") }
+    if c.options.ignore_events.contains("GUILD_MEMBERS_CHUNK") {
+        fail .Config("member chunks are disabled by ignore_events")
+    }
     let (nonce, here) = c.state.with { mut s =>
         s.last_nonce += 1
         let shard = shard_of(guild, s.total_shards)
         ("m${s.last_nonce}", s.running.contains(shard))
     }
-    if !here { fail .Config("the shard of server $guild isn't running in this process") }
+    if !here { fail .NotSent(.NoShard) }
     std.sync.Shared.with_mutex(c.log) { mut log => log.fetches.insert(nonce.clone(), MemberFetch { guild }) }
     defer forget_fetch(c, nonce)
-    if !c.request_guild_members(guild, discord.gateway.MemberRequest { nonce: nonce.clone(), ..request.clone() }) { fail .Config("member request too large or gateway queue full") }
+    c.request_guild_members(guild, discord.gateway.MemberRequest { nonce: nonce.clone(), ..request.clone() })?
     let wait = timeout_ms.saturating_mul(1_000_000)
     let deadline = std.sys.Clock.now().saturating_add(wait)
     let received: u64 = 0

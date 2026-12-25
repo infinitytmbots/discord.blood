@@ -7,7 +7,6 @@ priv const RULES: str = """
     permission_fields = ["permissions"]
     secret_fields = ["token"]
     not_events = []
-    clears = []
     copy = []
     [ids]
     UserId = "A user."
@@ -28,6 +27,8 @@ priv const RULES: str = """
     by_hand = ""
     raw = ""
     [left_out]
+    [request_names]
+    [arguments]
     [request_texts]
     [cached]
     [style]
@@ -43,7 +44,11 @@ priv fn source_of(schemas: str, move more: Vec<Operation> = []) -> Source fails 
     let given = std.json.Value.parse(schemas)?
     for name in keys(given) {
         if given.get_view(name) is .Some(schema) { source.schemas.insert(name.clone(), schema.to_owned()) }
-        if name.ends_with("Response") { source.operations.push(operation("get_${snake(name)}", "get", "/$name", "{\"responses\": {\"200\": ${answer(name)}}}")?) }
+        if name.ends_with("Response") {
+            source.operations.push(operation(
+                "get_${snake(name)}", "get", "/$name", "{\"responses\": {\"200\": ${answer(name)}}}",
+            )?)
+        }
     }
     source.operations.append_move(more)
     source
@@ -55,7 +60,10 @@ priv fn answer(name: str) -> str { "{\"content\": {\"application/json\": {\"sche
 priv fn refers_to(name: str) -> str { "{\"$$ref\": \"#/components/schemas/$name\"}" }
 
 priv fn operation(id: str, method: str, path: str, about: str, common: str = "[]") -> Operation fails { std.json.Bad } {
-    Operation { id: id.clone(), method: method.clone(), path: path.clone(), about: std.json.Value.parse(about)?, common: std.json.Value.parse(common)? }
+    Operation {
+        id: id.clone(), method: method.clone(), path: path.clone(), about: std.json.Value.parse(about)?,
+        common: std.json.Value.parse(common)?,
+    }
 }
 
 /// An object with an id and these properties.

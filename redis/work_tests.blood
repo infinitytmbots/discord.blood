@@ -1,21 +1,24 @@
 /// The same handler behind Redis.
 namespace discord.redis_tests
 
-@derive(discord.Commands, Copy)
-enum Slash {
-    /// Replies with Pong!
-    Ping,
-    /// Ends the worker
-    Stop,
-}
+/// Replies with Pong!
+@derive(discord.SlashCommand, Copy)
+struct Ping {}
+
+/// Ends the worker
+@derive(discord.SlashCommand, Copy)
+struct Stop {}
+
+@derive(discord.Events, Copy)
+enum Slash { Ping(Ping), Stop(Stop) }
 
 @derive(discord.Events)
 enum Action { Command(Slash), Event(discord.Event) }
 
 fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
     match action {
-        .Command(.Ping) => ctx.reply("Pong!")?,
-        .Command(.Stop) => {
+        .Command(.Ping(_)) => ctx.reply("Pong!")?,
+        .Command(.Stop(_)) => {
             ctx.reply("Bye")?
             ctx.client.stop()
         },
@@ -24,7 +27,9 @@ fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { 
     }
 }
 
-fn used(id: u64, name: str) -> str { "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}" }
+fn used(id: u64, name: str) -> str {
+    "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}"
+}
 
 test "commands go from the gateway through Redis to workers, and each is answered once" {
     provide { std.sys.Host } {
@@ -40,11 +45,15 @@ test "commands go from the gateway through Redis to workers, and each is answere
             for n in 0..20 { front.gateway().emit("INTERACTION_CREATE", used(base + n, "ping")) }
             // Discord can send one again after a reconnect.
             front.gateway().emit("INTERACTION_CREATE", used(base, "ping"))
-            front.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)
+            front.gateway().emit(
+                "MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#,
+            )
             front.gateway().emit("INTERACTION_CREATE", used(base + 99, "stop"))
             let back = discord.Fake.new(discord.Options { concurrency: 4 })?
             defer back.close()
-            let events = discord.redis.Subscriber.new(url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() })
+            let events = discord.redis.Subscriber.new(
+                url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() },
+            )
             defer events.close()
             scope {
                 let gateway = fork { out.forward(front.client())? }
@@ -53,11 +62,13 @@ test "commands go from the gateway through Redis to workers, and each is answere
                 assert gateway.join() is .Ok(_) && worked is .Ok(_)
             }
             let answers = [s.route.clone() for s in back.sent() if s.body.contains("\"content\":\"Pong!\"")]
-            // Told Discord about the commands, once, before the first answer.
-            assert back.sent()[2].route == "PUT /applications/1/commands"
+            // A worker leaves the commands to the step that registers them.
+            assert [s.route.clone() for s in back.sent() if s.route.starts_with("PUT ")].is_empty()
             assert answers.len() == 21 && [r.clone() for r in answers if r == "POST /channels/2/messages"].len() == 1
             // Everything was acknowledged.
-            let other = discord.redis.Subscriber.new(url, "worker-2", discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 1 })
+            let other = discord.redis.Subscriber.new(
+                url, "worker-2", discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 1 },
+            )
             defer other.close()
             assert other.next(300)? is .None
         }
@@ -71,5 +82,141 @@ test "only a client that passes events on unread can be forwarded" {
         let out = discord.redis.Publisher.new("redis://localhost:1")
         defer out.close()
         assert (try out.forward(f.client())) is .Err(.Config(_))
+    }
+}
+
+test "Redis: after a crash, a message is handled again and a command isn't, and the observer hears of both" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:crash:${std.sys.Clock.now()}"
+        provide { discord.Host, discord.redis.Live(url), Heard.Memory } {
+            defer discord.store.Store.delete(stream) ?? ()
+            let base = std.sys.Clock.now()
+            let out = discord.redis.Publisher.new(url, stream)
+            defer out.close()
+            // The first worker crashes before it handles this command,
+            out.publish("INTERACTION_CREATE", used(base, "ping"))?
+            // after it answered this message,
+            out.publish("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)?
+            // and after it answered this command, before it said that it was done.
+            out.publish("INTERACTION_CREATE", used(base + 1, "ping"))?
+            let options = discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 200 }
+            let first = discord.Fake.new()?
+            defer first.close()
+            provide { discord.Observer.Quiet } {
+                // It goes away without saying that anything is done.
+                let crashed = discord.redis.Subscriber.new(url, "a", options)
+                defer crashed.close()
+                for step in 0..3 {
+                    let .Some(d) = crashed.next(1000)? else { assert false; return }
+                    let event = discord.Event.from_json(d.name, std.bytes.of_str(d.json))
+                    assert first.client().claim(event)?
+                    if step > 0 { let _ = first.client().handle(event) { ctx, action => try on_action(ctx, action) } }
+                }
+            }
+            assert first.sent().len() == 2
+            pause(std.time.nanos(250_000_000))
+            // A new event comes after each old one, so the bot is told to stop after the third.
+            for _ in 0..2 { out.publish("RESUMED", "{}")? }
+            out.publish("INTERACTION_CREATE", used(base + 99, "stop"))?
+            let second = discord.Fake.new(discord.Options { concurrency: 1 })?
+            defer second.close()
+            let worker = discord.redis.Subscriber.new(url, "b", options)
+            defer worker.close()
+            provide { Listening } { worker.work(second.client()) { ctx, action => try on_action(ctx, action) }? }
+            assert Heard.all() == [
+                discord.Notice.Repeated { event: "/ping", tries: 2, handled: false },
+                discord.Notice.Repeated { event: "message_create", tries: 2, handled: true },
+                discord.Notice.Repeated { event: "/ping", tries: 2, handled: false },
+            ]
+            // The message got a second answer. The commands got one each, or none.
+            let routes = [s.route.clone() for s in second.sent()]
+            assert routes.clone() == ["POST /channels/2/messages", "POST /interactions/${base + 99}/t${base + 99}/callback"]
+            // Nothing is left.
+            let other = discord.redis.Subscriber.new(
+                url, "c", discord.redis.SubscriberOptions { stream: stream.clone(), retry_after_ms: 1 },
+            )
+            defer other.close()
+            provide { discord.Observer.Quiet } { assert other.next(300)? is .None }
+        }
+    }
+}
+
+/// Counts the claims that [[NoClaims]] refused.
+shareable service Claims { fn add(); fn refused() -> u64; }
+
+layer Claims.Memory: Claims {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn add() { let _ = n.fetch_add(1, .SeqCst) }
+    fn refused() -> u64 { n.load(.SeqCst) }
+}
+
+/// A store that is there, except for claims.
+layer NoClaims: discord.store.Store needs { Claims } {
+    fn get(_key: str) -> Option<str> { .None }
+    fn set(_key: str, _value: str, _ttl_ms: u64) {}
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
+    fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } {
+        Claims.add()
+        fail discord.store.Error { reason: "down" }
+    }
+    fn increment(_key: str, _ttl_ms: u64, used: u64) -> u64 { used + 1 }
+    fn delete(_key: str) {}
+    fn delete_many(_keys: Vec<str>) {}
+}
+
+test "Redis: a worker that can't claim slows down, and leaves the events for later" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:claims:${std.sys.Clock.now()}"
+        provide { discord.Host, Claims.Memory } {
+            provide { NoClaims, discord.Observer.Quiet } {
+                let out = discord.redis.Publisher.new(url, stream)
+                defer out.close()
+                for n in 1..50 { out.publish("INTERACTION_CREATE", used(n, "ping"))? }
+                let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+                defer back.close()
+                let events = discord.redis.Subscriber.new(url, "w", discord.redis.SubscriberOptions { stream: stream.clone() })
+                defer events.close()
+                scope {
+                    let worker = fork { events.work(back.client()) { ctx, action => try on_action(ctx, action) }? }
+                    pause(std.time.nanos(1_500_000_000))
+                    back.client().stop()
+                    assert worker.join() is .Ok(_)
+                }
+                assert Claims.refused() >= 1 && Claims.refused() <= 3 && back.sent().is_empty()
+            }
+        }
+        clean_up(url, stream)
+    }
+}
+
+test "Redis: the three seconds for an answer count from when the event was published" {
+    provide { std.sys.Host, Heard.Memory } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        let stream = "discord:test:late:${std.sys.Clock.now()}"
+        provide { discord.Host, discord.redis.Live(url) } {
+            provide { Listening } {
+                let out = discord.redis.Publisher.new(url, stream)
+                defer out.close()
+                let base = std.sys.Clock.now()
+                out.publish("INTERACTION_CREATE", used(base, "ping"))?
+                pause(std.time.nanos(3_100_000_000))
+                let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+                defer back.close()
+                let events = discord.redis.Subscriber.new(url, "w", discord.redis.SubscriberOptions { stream: stream.clone() })
+                defer events.close()
+                scope {
+                    let worker = fork { events.work(back.client()) { ctx, action => try on_action(ctx, action) }? }
+                    pause(std.time.nanos(500_000_000))
+                    back.client().stop()
+                    assert worker.join() is .Ok(_)
+                }
+                assert back.sent().is_empty()
+                let heard = Heard.all()
+                assert heard.len() == 1 && heard[0] is .Dispatched { outcome: .Failed { answer: .Waiting, .. }, .. }
+            }
+        }
+        clean_up(url, stream)
     }
 }

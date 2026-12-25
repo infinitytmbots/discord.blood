@@ -18,5 +18,7 @@ layer Warnings.Memory: Warnings {
             count
         }
     }
-    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str> { lists.with { mut all => all.lookup("$guild/$user") ?? [] } }
+    fn of(guild: discord.GuildId, user: discord.UserId) -> Vec<str> {
+        lists.with { mut all => all.lookup("$guild/$user") ?? [] }
+    }
 }

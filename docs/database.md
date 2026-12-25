@@ -1,20 +1,24 @@
 ---
-title: 8. A database
+title: 9. A database
 description: "Let a Discord bot in Blood remember things in a SQLite file."
-nav_order: 9
+nav_order: 10
 ---
 
 # A database
 
-At the end of this page, `/thanks` gives someone a point, and the bot still knows it after a restart. The points are in a SQLite file, so you need no server.
+At the end of this page, `/thanks` gives a user a point, persisted in a SQLite file.
 
-**`package.blood`**: add this line to `deps`, under the one for `discord`. Then run `blood pkg lock`.
+## Add the package
+
+Add this line to `deps` in **`package.blood`**, under the one for `discord`. Then run `blood pkg lock`.
 
 ```rust
 Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
 ```
 
-**`points.blood`** is a new file next to `main.blood`:
+## Store the points
+
+**`points.blood`** is a new file next to `main.blood`. Use the namespace of your package, `mybot` in this guide, in place of `points`.
 
 ```rust
 namespace points
@@ -60,7 +64,9 @@ fn open(path: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fail
     std.sync.Mutex.new(db)
 }
 
-fn close(move db: std.sync.Mutex<bsqlite.Database>) needs { std.sys.Fs } { bsqlite.Database.close(std.sync.Mutex.into_inner(move db)) }
+fn close(move db: std.sync.Mutex<bsqlite.Database>) needs { std.sys.Fs } {
+    bsqlite.Database.close(std.sync.Mutex.into_inner(move db))
+}
 
 /// The number in the first row, or 0 if there is none.
 fn first(found: Result<bsqlite.RowSet, bsqlite.Error>) -> i64 fails { discord.Error } {
@@ -71,44 +77,59 @@ fn first(found: Result<bsqlite.RowSet, bsqlite.Error>) -> i64 fails { discord.Er
 }
 ```
 
-Write `namespace mybot` in the first line, as in your other files.
+- A **service** is an interface, here with `add` and `count`. A **layer** implements it: `Points.Stored` for the bot, and `Points.Memory` for tests.
+- Handlers run concurrently. `shareable` allows a service to be used from several of them, and the `Mutex` serializes access to the file.
+- `defer` closes the file when the program ends, and `errdefer` only if `open` fails halfway.
+- The `?` in the SQL is a bound parameter. **Never interpolate user input into SQL**, or you open the bot to SQL injection.
 
-A `service` says what can be done, and a `layer` does it. So the bot can use the file, and a test can use the one in memory. `shareable` is needed because several commands can run at once. The `Mutex` lets one after the other at the file.
+## Use it
 
-**`main.blood`** has two changes. `on_command` says that it `needs` the points, and `main` provides them:
+In **`main.blood`**, functions that use the points say so in `needs`, and `main` provides them:
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Gives someone a point
-    @discord.Commands(guild_only)
-    Thanks {
-        /// Who helped you
-        who: discord.User,
-    },
-    /// Shows how many points someone has
-    Points {
-        /// Whose points
-        who: discord.User,
-    },
+/// Gives someone a point
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+struct Thanks {
+    /// Who helped you
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io, Points } fails { discord.Error } {
-    match command {
-        .Thanks { who } => {
-            if who.id == ctx.user()?.id { fail .Refused("You can't thank yourself.") }
-            ctx.reply("Thank you, ${who.mention()}! Points: ${Points.add(who.id)?}")?
-        },
-        .Points { who } => ctx.reply("Points of ${who.display_name()}: ${Points.count(who.id)?}")?,
+fn Thanks.run(c: Thanks, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    if c.who.id == ctx.user()?.id { return ctx.reply("You can't thank yourself.")? }
+    ctx.reply("Thank you, ${c.who.mention()}! Points: ${Points.add(c.who.id)?}")?
+}
+
+/// Shows how many points someone has
+@derive(discord.SlashCommand)
+@discord.SlashCommand(name: "points")
+struct ShowPoints {
+    /// Whose points
+    who: discord.User,
+}
+
+fn ShowPoints.run(c: ShowPoints, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    ctx.reply("Points of ${c.who.display_name()}: ${Points.count(c.who.id)?}")?
+}
+
+@derive(discord.Events)
+enum Bot { Thanks(Thanks), ShowPoints(ShowPoints) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Points } fails { discord.Error } {
+    match event {
+        .Thanks(c) => c.run(ctx)?,
+        .ShowPoints(c) => c.run(ctx)?,
     }
 }
 
-pub fn main() -> u8 fails { discord.Error } {
+pub fn main() -> u8 needs { std.sys.Stdio } {
     provide { discord.Live, Points.Stored("points.db") } {
-        discord.run { ctx, command => try on_command(ctx, command) }
-    }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    } catch { e => discord.cli.exit_code(.Err(e)) }
 }
 ```
+
+If the file can't be opened, `catch` prints the reason and stops the bot. `main` needs `std.sys.Stdio`, the terminal, for that.
 
 Try it twice, and the points go up:
 
@@ -116,8 +137,10 @@ Try it twice, and the points go up:
 blood run -- try /thanks who:7
 ```
 
-The `?` in the SQL stands for a value. Never put what people typed into the SQL text itself.
+`try` only fakes Discord. The points are written to the real file.
 
-Another database works the same way: write a layer that uses it. Blood has packages for [PostgreSQL and Redis](https://github.com/anomalyco/blood/tree/HEAD/pkg).
+Other state goes into a service as well. For a cooldown, store when each user last ran the command. An in-memory layer such as `Points.Memory` is enough.
+
+For another database, write a layer that uses it. Blood has packages for [PostgreSQL and Redis](https://github.com/anomalyco/blood/tree/HEAD/pkg).
 
 Next: [Tests](testing.html)

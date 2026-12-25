@@ -42,6 +42,8 @@ priv struct Limiter {
     buckets: Map<str, Bucket> = Map.new(),
     /// Nothing may be sent before this.
     global_until: u64 = 0,
+    /// The same after too many invalid requests, which is also for answers to interactions.
+    invalid_until: u64 = 0,
     requests: u64 = 0,
     request_reset: u64 = 0,
     invalid: std.VecDeque<u64> = std.VecDeque.new(),
@@ -49,11 +51,15 @@ priv struct Limiter {
     gone: Set<str> = Set.new(),
 }
 
-/// Remembers that a webhook doesn't exist.
+/// Remembers that a webhook doesn't exist. Only a webhook's own address names one.
 priv fn remember_gone(mut l: Limiter, r: Route) {
+    if !is_webhook(r) { return }
     if l.gone.len() >= MAX_BUCKETS { l.gone = Set.new() }
     let _ = l.gone.insert(r.major.clone())
 }
+
+/// Whether `r` is for a webhook that its id and token name, such as `/webhooks/5/abc/messages/1`.
+priv fn is_webhook(r: Route) -> bool { r.path.starts_with("/webhooks/") && r.major.contains("/") }
 
 /// Limits to remember. Idle ones are dropped beyond this.
 priv const MAX_BUCKETS: u64 = 4096
@@ -74,7 +80,8 @@ priv fn bucket_key(l: Limiter, r: Route) -> str {
 /// many. After that as many go out as Discord said remain.
 priv fn admit(mut l: Limiter, r: Route, now: u64) -> Verdict {
     if r.exempt { return .Go }
-    if now < l.global_until { return .Wait(l.global_until - now) }
+    let until = if r.answers { l.invalid_until } else { std.num.max(l.global_until, l.invalid_until) }
+    if now < until { return .Wait(until - now) }
     if l.buckets.len() >= MAX_BUCKETS { l.forget_idle(now) }
     let key = bucket_key(l, r)
     let b = l.buckets.lookup(key) ?? Bucket {}
@@ -104,8 +111,13 @@ priv fn finish(mut l: Limiter, r: Route, was: str, seen: Option<Seen>, answered:
     let key = "${s.bucket}|${r.major}"
     if key != was {
         // The limit has a name now. Requests still out under the old one report back to it.
-        if b.in_flight == 0 { let _ = l.buckets.remove(was) } else { l.buckets.insert(was.clone(), b) }
-        l.names.insert(r.key.clone(), s.bucket.clone())
+        // Some routes have two limits, such as for old and new messages. The one that is used up counts.
+        let is_used_up = b.limit.is_some() && b.remaining == 0 && now < b.reset_at
+        if b.in_flight == 0 && !is_used_up { let _ = l.buckets.remove(was) } else { l.buckets.insert(was.clone(), b) }
+        let current = l.buckets.lookup(bucket_key(l, r)) ?? Bucket {}
+        if !(current.limit.is_some() && current.remaining == 0 && now < current.reset_at) {
+            l.names.insert(r.key.clone(), s.bucket.clone())
+        }
         b = l.buckets.lookup(key) ?? Bucket {}
     }
     let reset_at = now.saturating_add(std.num.min(s.reset_after_ns, MAX_WAIT_NS))

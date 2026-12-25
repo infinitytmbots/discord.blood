@@ -1,0 +1,47 @@
+/// The bot's app, and where it connects.
+namespace discord.rest
+
+/// The bot's app.
+pub fn Client.get_current_application(c: Client) -> discord.Application needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/@me")?
+}
+
+/// Changes the bot's app.
+pub fn Client.edit_current_application(c: Client, edit: discord.ApplicationEdit) -> discord.Application
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/applications/@me"), json: std.json.encode(edit))?
+}
+
+/// Who is in a running activity. Checks that `instance` is real.
+pub fn Client.get_activity_instance(c: Client, app: discord.ApplicationId, instance: str) -> discord.ActivityInstance
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/activity-instances/${encoded(instance)}")?
+}
+
+/// What servers can ask of members for a linked role.
+pub fn Client.get_role_connection_metadata(c: Client, app: discord.ApplicationId) -> Vec<discord.RoleConnectionMetadata>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/applications/$app/role-connections/metadata")?
+}
+
+/// What servers can ask of members for a linked role, at most five things.
+pub fn Client.set_role_connection_metadata(
+    c: Client,
+    app: discord.ApplicationId,
+    records: Vec<discord.RoleConnectionMetadata>,
+) -> Vec<discord.RoleConnectionMetadata> needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/applications/$app/role-connections/metadata"), json: std.json.encode(records))?
+}
+
+@derive(std.Json)
+priv struct WireGateway { url: str }
+
+/// Where the gateway is. Works without a token.
+pub fn Client.get_gateway(c: Client) -> str needs { Io } fails { discord.Error } {
+    fetch<WireGateway>(c, "/gateway")?.url
+}
+
+/// Where to connect, with how many shards, and how often.
+pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fails { discord.Error } {
+    fetch(c, "/gateway/bot")?
+}

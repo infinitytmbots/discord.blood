@@ -583,58 +583,6 @@ impl std.Json for AuditLogAction {
     fn absent() -> Self fails { std.json.Bad } { AuditLogAction.from_code(std.Json.absent()?) }
 }
 
-/// What kind of login another service gives out.
-@derive(Eq, Show)
-pub enum AuthType {
-    Oidc,
-    EpicOnlineServicesAccessToken,
-    EpicOnlineServicesIdToken,
-    SteamSessionTicket,
-    UnityServicesIdToken,
-    DiscordBotIssuedAccessToken,
-    AppleIdToken,
-    PlaystationNetworkIdToken,
-    /// One this version doesn't know.
-    Other(str),
-}
-
-/// How Discord writes it.
-pub fn AuthType.code(x: AuthType) -> str {
-    match x {
-        .Oidc => "OIDC",
-        .EpicOnlineServicesAccessToken => "EPIC_ONLINE_SERVICES_ACCESS_TOKEN",
-        .EpicOnlineServicesIdToken => "EPIC_ONLINE_SERVICES_ID_TOKEN",
-        .SteamSessionTicket => "STEAM_SESSION_TICKET",
-        .UnityServicesIdToken => "UNITY_SERVICES_ID_TOKEN",
-        .DiscordBotIssuedAccessToken => "DISCORD_BOT_ISSUED_ACCESS_TOKEN",
-        .AppleIdToken => "APPLE_ID_TOKEN",
-        .PlaystationNetworkIdToken => "PLAYSTATION_NETWORK_ID_TOKEN",
-        .Other(other) => other.clone(),
-    }
-}
-
-/// Reads what Discord writes.
-pub fn AuthType.from_code(x: str) -> AuthType {
-    match x {
-        "OIDC" => .Oidc,
-        "EPIC_ONLINE_SERVICES_ACCESS_TOKEN" => .EpicOnlineServicesAccessToken,
-        "EPIC_ONLINE_SERVICES_ID_TOKEN" => .EpicOnlineServicesIdToken,
-        "STEAM_SESSION_TICKET" => .SteamSessionTicket,
-        "UNITY_SERVICES_ID_TOKEN" => .UnityServicesIdToken,
-        "DISCORD_BOT_ISSUED_ACCESS_TOKEN" => .DiscordBotIssuedAccessToken,
-        "APPLE_ID_TOKEN" => .AppleIdToken,
-        "PLAYSTATION_NETWORK_ID_TOKEN" => .PlaystationNetworkIdToken,
-        _ => .Other(x.clone()),
-    }
-}
-
-impl std.Json for AuthType {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
-    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AuthType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
-    fn absent() -> Self fails { std.json.Bad } { AuthType.from_code(std.Json.absent()?) }
-}
-
 /// What a rule does.
 @derive(Copy, Eq, Show)
 pub enum AutoModerationActionType {
@@ -887,6 +835,54 @@ impl std.Json for BoostLevel {
     fn absent() -> Self fails { std.json.Bad } { BoostLevel.from_code(std.Json.absent()?) }
 }
 
+/// The look of a button.
+@derive(Copy, Eq, Show)
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
+    /// Opens an address instead of telling the bot.
+    Link,
+    /// Sells something, see `Button.sku_id`.
+    Premium,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ButtonStyle.code(x: ButtonStyle) -> u64 {
+    match x {
+        .Primary => 1,
+        .Secondary => 2,
+        .Success => 3,
+        .Danger => 4,
+        .Link => 5,
+        .Premium => 6,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ButtonStyle.from_code(x: u64) -> ButtonStyle {
+    match x {
+        1 => .Primary,
+        2 => .Secondary,
+        3 => .Success,
+        4 => .Danger,
+        5 => .Link,
+        6 => .Premium,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ButtonStyle {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ButtonStyle.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ButtonStyle.from_code(std.Json.absent()?) }
+}
+
 /// What sort of channel it is.
 @derive(Copy, Eq, Show)
 pub enum ChannelType {
@@ -1073,6 +1069,130 @@ impl std.Json for CommandType {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CommandType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
     fn absent() -> Self fails { std.json.Bad } { CommandType.from_code(std.Json.absent()?) }
+}
+
+/// What sort of component it is, such as a button or a kind of menu.
+@derive(Copy, Eq, Show)
+pub enum ComponentType {
+    /// Container for other components.
+    ActionRow,
+    /// Button object.
+    Button,
+    /// Select menu for picking from defined text options.
+    StringSelect,
+    /// Text input object.
+    TextInput,
+    /// Select menu for users.
+    UserSelect,
+    /// Select menu for roles.
+    RoleSelect,
+    /// Select menu for mentionables (users and roles).
+    MentionableSelect,
+    /// Select menu for channels.
+    ChannelSelect,
+    /// Section component.
+    Section,
+    /// Text component.
+    TextDisplay,
+    /// Thumbnail component.
+    Thumbnail,
+    /// Media gallery component.
+    MediaGallery,
+    /// File component.
+    File,
+    /// Separator component.
+    Separator,
+    /// Container component.
+    Container,
+    /// Label component.
+    Label,
+    /// File upload component.
+    FileUpload,
+    /// Radio group component.
+    RadioGroup,
+    /// Checkbox group component.
+    CheckboxGroup,
+    /// Checkbox component.
+    Checkbox,
+    /// Collapsible component.
+    Collapsible,
+    /// Overflow menu component.
+    OverflowMenu,
+    /// Menu action item component.
+    MenuActionItem,
+    /// Color picker component.
+    ColorPicker,
+    /// One this version doesn't know.
+    Other(u64),
+}
+
+/// How Discord writes it.
+pub fn ComponentType.code(x: ComponentType) -> u64 {
+    match x {
+        .ActionRow => 1,
+        .Button => 2,
+        .StringSelect => 3,
+        .TextInput => 4,
+        .UserSelect => 5,
+        .RoleSelect => 6,
+        .MentionableSelect => 7,
+        .ChannelSelect => 8,
+        .Section => 9,
+        .TextDisplay => 10,
+        .Thumbnail => 11,
+        .MediaGallery => 12,
+        .File => 13,
+        .Separator => 14,
+        .Container => 17,
+        .Label => 18,
+        .FileUpload => 19,
+        .RadioGroup => 21,
+        .CheckboxGroup => 22,
+        .Checkbox => 23,
+        .Collapsible => 24,
+        .OverflowMenu => 25,
+        .MenuActionItem => 26,
+        .ColorPicker => 28,
+        .Other(other) => other,
+    }
+}
+
+/// Reads what Discord writes.
+pub fn ComponentType.from_code(x: u64) -> ComponentType {
+    match x {
+        1 => .ActionRow,
+        2 => .Button,
+        3 => .StringSelect,
+        4 => .TextInput,
+        5 => .UserSelect,
+        6 => .RoleSelect,
+        7 => .MentionableSelect,
+        8 => .ChannelSelect,
+        9 => .Section,
+        10 => .TextDisplay,
+        11 => .Thumbnail,
+        12 => .MediaGallery,
+        13 => .File,
+        14 => .Separator,
+        17 => .Container,
+        18 => .Label,
+        19 => .FileUpload,
+        21 => .RadioGroup,
+        22 => .CheckboxGroup,
+        23 => .Checkbox,
+        24 => .Collapsible,
+        25 => .OverflowMenu,
+        26 => .MenuActionItem,
+        28 => .ColorPicker,
+        _ => .Other(x),
+    }
+}
+
+impl std.Json for ComponentType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ComponentType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { ComponentType.from_code(std.Json.absent()?) }
 }
 
 /// A service that can be linked to an account.
@@ -2891,40 +3011,6 @@ impl std.Json for OptionType {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OptionType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
     fn absent() -> Self fails { std.json.Bad } { OptionType.from_code(std.Json.absent()?) }
-}
-
-/// Whom an [[Overwrite]] is for.
-@derive(Copy, Eq, Show)
-pub enum OverwriteType {
-    Role,
-    Member,
-    /// One this version doesn't know.
-    Other(u64),
-}
-
-/// How Discord writes it.
-pub fn OverwriteType.code(x: OverwriteType) -> u64 {
-    match x {
-        .Role => 0,
-        .Member => 1,
-        .Other(other) => other,
-    }
-}
-
-/// Reads what Discord writes.
-pub fn OverwriteType.from_code(x: u64) -> OverwriteType {
-    match x {
-        0 => .Role,
-        1 => .Member,
-        _ => .Other(x),
-    }
-}
-
-impl std.Json for OverwriteType {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.code().to_json(mut out, mut at) }
-    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OverwriteType.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }
-    fn absent() -> Self fails { std.json.Bad } { OverwriteType.from_code(std.Json.absent()?) }
 }
 
 /// How a poll looks.

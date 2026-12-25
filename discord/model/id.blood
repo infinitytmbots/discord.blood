@@ -30,7 +30,7 @@ pub fn Snowflake.from_str(text: str) -> Snowflake fails { std.Malformed } {
 /// The id as a number.
 pub fn Snowflake.get(id: Snowflake) -> u64 { id.raw }
 
-/// When the thing was made.
+/// When it was created, as encoded in the id.
 pub fn Snowflake.created_at(id: Snowflake) -> std.time.Timestamp {
     std.time.Timestamp { ns: (((id.raw >> 22) + EPOCH_MS) * 1_000_000).to_i64() }
 }
@@ -46,11 +46,17 @@ impl std.Json for Snowflake {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         let start = at
         // Discord writes a few ids as numbers, such as those of its own sounds.
-        if at < bytes.len() && is_digit(bytes[at]) { return Snowflake { raw: std.Json.from_json_at(bytes, mut at, depth)? } }
+        if at < bytes.len() && is_digit(bytes[at]) {
+            return Snowflake { raw: std.Json.from_json_at(bytes, mut at, depth)? }
+        }
         let text: str = std.Json.from_json_at(bytes, mut at, depth)?
-        Snowflake.from_str(text) catch { std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a Discord id", found: .Str } }
+        Snowflake.from_str(text) catch {
+            std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a Discord id", found: .Str }
+        }
     }
-    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a Discord id", found: .Missing } }
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a Discord id", found: .Missing }
+    }
 }
 
 /// Text that pings a user.
@@ -93,11 +99,13 @@ pub fn time_mention(at: std.time.Timestamp, style: TimeStyle) -> str {
 }
 
 /// `text` with a backslash before everything that Discord would format, so that it shows as written.
-/// Mentions still work: see `AllowedMentions` for who they ping.
+/// Mentions in it no longer work.
 pub fn escape_markdown(text: str) -> str {
     let out = std.text.with_capacity(text.len() + 8)
     for c in text.chars() {
-        if c == '\\' || c == '*' || c == '_' || c == '~' || c == '`' || c == '|' || c == '>' || c == '#' || c == '-' || c == '[' || c == ']' || c == '(' || c == ')' { out.push("\\") }
+        if c == '\\' || c == '*' || c == '_' || c == '~' || c == '`' || c == '|' || c == '>' || c == '#' || c == '-' || c == '[' || c == ']' || c == '(' || c == ')' {
+            out.push("\\")
+        }
         std.text.push_scalar(mut out, c)
     }
     out
@@ -111,7 +119,7 @@ pub fn data_uri(bytes: [u8]) -> str {
         else if starts_with(bytes, [71, 73, 70, 56]) { "image/gif" }
         else if starts_with(bytes, [82, 73, 70, 70]) && bytes.len() >= 12 && starts_with(bytes[8..], [87, 69, 66, 80]) { "image/webp" }
         else if starts_with(bytes, [79, 103, 103, 83]) { "audio/ogg" }
-        else if starts_with(bytes, [73, 68, 51]) || starts_with(bytes, [255, 251]) { "audio/mpeg" }
+        else if starts_with(bytes, [73, 68, 51]) || starts_with(bytes, [255, 251]) || starts_with(bytes, [255, 243]) || starts_with(bytes, [255, 242]) { "audio/mpeg" }
         else { "application/octet-stream" }
     "data:$kind;base64,${std.enc.base64_str(bytes, .Standard)}"
 }
@@ -133,7 +141,9 @@ pub fn Token.is_plain(t: Token) -> bool {
     if text.is_empty() || text.starts_with(".") || text.contains("..") { return false }
     for i in 0..text.len() {
         let c = text.byte(i)
-        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') { return false }
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+            return false
+        }
     }
     true
 }

@@ -17,20 +17,21 @@ A Discord bot library.
 
 Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
 
-- [`run`](#run) starts a bot and hands events to your function.
-- [`Commands`](#commands), [`Components`](#components) and [`Modals`](#modals) describe commands, buttons and forms with enums.
-- [`Context`](#context) answers them.
+- `cli.run` starts a bot and hands events to your function.
+- [`SlashCommand`](#slashcommand) makes a struct a command. [`Components`](#components) and [`Modals`](#modals) describe buttons and forms.
+- [`Events`](#events) makes an enum the list of everything the bot handles.
+- [`Context`](#context) answers, and [`Context.api`](#context-api) does everything else on Discord.
 - [`Fake`](#fake) stands in for Discord, to test bots without a network.
 
 The parts can be used alone: `discord.rest` is the HTTP API, and `discord.gateway` one event
 connection.
 
-**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Intents`](#intents), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#shard-of), [`Repliable`](#repliable), [`ReplyTarget`](#replytarget), [`IntoEmoji`](#intoemoji), [`CacheRule`](#cacherule), [`CacheItem`](#cacheitem), [`CacheFilter`](#cachefilter), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#options), [`Collector`](#collector), [`CommandsAttrs`](#commandsattrs), [`Menu`](#menu), [`Commands`](#commands), [`Events`](#events), [`commands`](#commands), [`Rules`](#rules), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`CustomId`](#customid), [`custom_id`](#custom-id), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Autocomplete`](#autocomplete), [`command_path`](#command-path), [`Context`](#context), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`IntoModal`](#intomodal), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#translate), [`Reshard`](#reshard), [`Refusal`](#refusal), [`Words`](#words), [`Failure`](#failure), [`run`](#run), [`exit_code`](#exit-code), [`token_from_env`](#token-from-env), [`Endpoint`](#endpoint), [`serve`](#serve), [`Web`](#web), [`try_out`](#try-out)
+**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Intents`](#intents), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#fn-shard_of), [`CacheRule`](#cacherule), [`CacheItem`](#cacheitem), [`CacheFilter`](#cachefilter), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#fn-options), [`Collector`](#collector), [`SlashCommandAttrs`](#slashcommandattrs), [`Menu`](#menu), [`SlashCommand`](#slashcommand), [`Events`](#events), [`commands`](#fn-commands), [`Rules`](#rules), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`CustomId`](#customid), [`custom_id`](#fn-custom_id), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Autocomplete`](#autocomplete), [`command_path`](#fn-command_path), [`Context`](#context), [`Answer`](#answer), [`ReplyOptions`](#replyoptions), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`IntoModal`](#intomodal), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`Outcome`](#outcome), [`Blocked`](#blocked), [`Invalid`](#invalid), [`Observer`](#observer), [`Unresharded`](#unresharded), [`Notice`](#notice), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#fn-translate), [`Reshard`](#reshard), [`Endpoint`](#endpoint), [`Web`](#web), [`discord`](#discord-cli-run)
 
 <h2 id="io">Io</h2>
 
 ```rust
-pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter }
+pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter, Observer }
 ```
 
 Everything a bot may use: Discord, the clock, random numbers and standard error. Write
@@ -39,7 +40,7 @@ Everything a bot may use: Discord, the clock, random numbers and standard error.
 <h2 id="live">Live</h2>
 
 ```rust
-pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll }
+pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll, Observer.Log }
 ```
 
 The real thing, for `provide` in `main`. What the bot remembers is kept in memory.
@@ -47,7 +48,7 @@ The real thing, for `provide` in `main`. What the bot remembers is kept in memor
 <h2 id="host">Host</h2>
 
 ```rust
-pub bundle Host = { http.Client.Host, CacheFilter.KeepAll }
+pub bundle Host = { http.Client.Host, CacheFilter.KeepAll, Observer.Log }
 ```
 
 [`Live`](#live) without a store, for use with another one, such as `discord.redis.Live(url)`.
@@ -58,31 +59,29 @@ pub bundle Host = { http.Client.Host, CacheFilter.KeepAll }
 pub struct Options {
     /// Which events to get.
     pub intents: Intents = .Auto,
-    /// How many events are handled at once. They start in the order in which they arrive, and may
-    /// end in any. With 1, each waits for the one before it.
+    /// How many events are handled at once. They are taken in the order in which they arrive, but one
+    /// taken later can start or end first. With 1, each waits for the one before it.
     ///
     /// Each takes a thread for as long as your function runs, and Blood gives a process about 256, of
     /// which every shard takes one too.
     pub concurrency: u64 = 32,
-    /// Where to tell Discord about the commands when the bot starts. Only changes are sent.
-    pub register: Register = .Global,
+    /// Where to tell Discord about the commands when the bot starts. Only changes are sent. Give this to one
+    /// process of the bot only, or to none and call Client.register in a step of your own: two versions
+    /// that both register undo each other's commands.
+    pub register: Register = .No,
     /// When registering, also deletes the commands that Discord has and the bot doesn't.
     pub remove_other_commands: bool = false,
-    /// What the bot says by itself, such as for a cooldown.
-    pub words: Words = Words {},
-    /// Commands and the bot's own words in other languages.
+    /// The commands in other languages.
     pub translations: Vec<Translation> = [],
-    /// Who may use what is `owner_only`, besides the app's owner, or the admins and developers of the
-    /// team that owns it.
-    pub owners: Vec<UserId> = [],
     pub shards: Shards = .Auto,
     /// How the bot adds shards while it runs.
     pub reshard: Reshard = Reshard {},
     /// What to show next to the bot's name from the start.
     pub presence: Option<discord.Presence> = .None,
-    /// What to keep in the store, so that `guild`, `channel` and the like rarely ask Discord. Each kind
-    /// needs an intent, which Intents.Auto adds: see Cached.
-    pub cache: Vec<Cached> = [.Guilds, .Channels],
+    /// What to keep in the store, so that `guild`, `channel` and the like rarely ask Discord. Nothing, unless
+    /// you say: then they ask Discord each time. Each kind needs an intent, which Intents.Auto adds: see
+    /// Cached.
+    pub cache: Vec<Cached> = [],
     /// How to keep a kind, if it shouldn't be whole or for a day. To decide about each item, provide a
     /// CacheFilter.
     pub cache_rules: Vec<CacheRule> = [],
@@ -173,12 +172,12 @@ pub struct Client {
 }
 ```
 
-A bot. [`run`](#run) makes one for you. Make it yourself if something else needs it, too:
+A bot. `cli.run` makes one for you. Make it yourself if something else needs it, too:
 
 ```rust
 let client = discord.Client.new(token, discord.Options { register: .Global })?
 defer client.close()
-client.run { ctx, command => try on_command(ctx, command) }?
+client.run { ctx, event => try on_event(ctx, event) }?
 ```
 
 Tasks can share one client.
@@ -199,7 +198,7 @@ pub fn Client.close(move c: Client)
 
 Frees the client. Write `defer client.close()` right after making it.
 
-<h3 id="client-for-each-event">Client.for_each_event</h3>
+<h3 id="client-for_each_event">Client.for_each_event</h3>
 
 ```rust
 pub fn Client.for_each_event(c: Client, on: Event -> ()) needs { Io } fails { Error }
@@ -221,11 +220,11 @@ pub fn Client.connect(c: Client) needs { Io } fails { discord.Error }
 ```
 
 Runs the shards until [`Client.stop`](#client-stop), or until one fails for good. Events are fetched with
-[`Client.next_event`](#client-next-event), by as many tasks as you like.
+[`Client.next_event`](#client-next_event), by as many tasks as you like.
 
 [`Client.run`](#client-run) does both. A client connects once. Make a new one to connect again.
 
-<h3 id="client-next-event">Client.next_event</h3>
+<h3 id="client-next_event">Client.next_event</h3>
 
 ```rust
 pub fn Client.next_event(c: Client) -> Option<discord.Event>
@@ -241,7 +240,7 @@ pub fn Client.stop(c: Client)
 
 Makes [`Client.run`](#client-run) return, after handling the events that are already waiting. The bot goes offline.
 
-<h3 id="client-is-stopping">Client.is_stopping</h3>
+<h3 id="client-is_stopping">Client.is_stopping</h3>
 
 ```rust
 pub fn Client.is_stopping(c: Client) -> bool
@@ -265,7 +264,7 @@ pub fn Client.user(c: Client) -> Option<discord.User>
 
 The bot itself, once it has connected.
 
-<h3 id="client-latency-ms">Client.latency_ms</h3>
+<h3 id="client-latency_ms">Client.latency_ms</h3>
 
 ```rust
 pub fn Client.latency_ms(c: Client) -> Option<u64>
@@ -274,181 +273,15 @@ pub fn Client.latency_ms(c: Client) -> Option<u64>
 The time Discord takes to answer a heartbeat, on average over the shards. `.None` in the first
 minute.
 
-<h3 id="client-rest">Client.rest</h3>
+<h3 id="client-api">Client.api</h3>
 
 ```rust
-pub fn Client.rest(c: Client) -> view discord.rest.Client from { c }
+pub fn Client.api(c: Client) -> view discord.rest.Client from { c }
 ```
 
-The HTTP API, for everything the client has no method for.
+Everything a bot can ask of Discord, under the names that Discord's documentation has.
 
-<h3 id="client-set-presence">Client.set_presence</h3>
-
-```rust
-pub fn Client.set_presence(c: Client, presence: discord.Presence) -> bool
-```
-
-Changes what people see next to the bot's name. As with the request methods,
-false means a shard isn't running, the command is too large or a queue is full.
-
-<h3 id="client-request-guild-members">Client.request_guild_members</h3>
-
-```rust
-pub fn Client.request_guild_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}) -> bool
-```
-
-Asks for members of a server. They arrive as `Event.GuildMembersChunk`. See
-[`Client.fetch_members`](#client-fetch-members) to wait for them.
-
-<h3 id="client-request-soundboard-sounds">Client.request_soundboard_sounds</h3>
-
-```rust
-pub fn Client.request_soundboard_sounds(c: Client, guild: discord.GuildId) -> bool
-```
-
-Asks for a server's soundboard sounds. They arrive as `Event.SoundboardSounds`.
-
-<h3 id="client-request-channel-info">Client.request_channel_info</h3>
-
-```rust
-pub fn Client.request_channel_info(c: Client, guild: discord.GuildId) -> bool
-```
-
-Asks for the status of a server's voice channels. It arrives as `Event.ChannelInfo`.
-
-<h3 id="client-guild-ids">Client.guild_ids</h3>
-
-```rust
-pub fn Client.guild_ids(c: Client) -> Vec<discord.GuildId>
-```
-
-The servers that the bot is in, on the shards of this process.
-
-<h3 id="client-send">Client.send</h3>
-
-```rust
-pub fn Client.send<M: discord.IntoMessage>(c: Client, channel: discord.ChannelId, message: M) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Sends a message to a channel: text, a `discord.Embed` or `discord.MessageOptions`.
-
-<h3 id="client-reply">Client.reply</h3>
-
-```rust
-pub fn Client.reply<R: Repliable, M: discord.IntoMessage>(c: Client, to: R, message: M) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Replies to a message, or answers a command or click.
-
-An interaction must be answered within 3 seconds, and only once. If the work takes longer, call
-[`Client.defer_reply`](#client-defer-reply) first and [`Client.edit_reply`](#client-edit-reply) when it is done.
-
-<h3 id="client-edit">Client.edit</h3>
-
-```rust
-pub fn Client.edit<M: discord.IntoEdit>(c: Client, message: discord.Message, edit: M) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Changes one of the bot's messages.
-
-<h3 id="client-delete">Client.delete</h3>
-
-```rust
-pub fn Client.delete(c: Client, message: discord.Message) needs { Io } fails { discord.Error }
-```
-
-Deletes a message.
-
-<h3 id="client-react">Client.react</h3>
-
-```rust
-pub fn Client.react<E: IntoEmoji>(c: Client, message: discord.Message, emoji: E) needs { Io } fails { discord.Error }
-```
-
-Reacts to a message.
-
-<h3 id="client-defer-reply">Client.defer_reply</h3>
-
-```rust
-pub fn Client.defer_reply(c: Client, i: discord.Interaction, ephemeral: bool = false) needs { Io } fails { discord.Error }
-```
-
-Shows "thinking…", and gives you 15 minutes for [`Client.edit_reply`](#client-edit-reply). If the final answer
-should only be visible to the user, `ephemeral` must be true here.
-
-<h3 id="client-edit-reply">Client.edit_reply</h3>
-
-```rust
-pub fn Client.edit_reply<M: discord.IntoEdit>(c: Client, i: discord.Interaction, edit: M) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Changes the reply to an interaction, or fills in a deferred one.
-
-<h3 id="client-delete-reply">Client.delete_reply</h3>
-
-```rust
-pub fn Client.delete_reply(c: Client, i: discord.Interaction) needs { Io } fails { discord.Error }
-```
-
-Deletes the answer to an interaction.
-
-<h3 id="client-follow-up">Client.follow_up</h3>
-
-```rust
-pub fn Client.follow_up<M: discord.IntoMessage>(c: Client, i: discord.Interaction, message: M) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Sends another message after the reply.
-
-<h3 id="client-update">Client.update</h3>
-
-```rust
-pub fn Client.update<M: discord.IntoEdit>(c: Client, i: discord.Interaction, edit: M) needs { Io } fails { discord.Error }
-```
-
-Answers a click by changing the message it was in.
-
-<h3 id="client-defer-update">Client.defer_update</h3>
-
-```rust
-pub fn Client.defer_update(c: Client, i: discord.Interaction) needs { Io } fails { discord.Error }
-```
-
-Accepts a click without a visible answer.
-
-<h3 id="client-show-modal">Client.show_modal</h3>
-
-```rust
-pub fn Client.show_modal(c: Client, i: discord.Interaction, modal: discord.Modal) needs { Io } fails { discord.Error }
-```
-
-Answers a command or click with a form.
-
-<h3 id="client-respond">Client.respond</h3>
-
-```rust
-pub fn Client.respond(c: Client, i: discord.Interaction, choices: Vec<discord.Choice>) needs { Io } fails { discord.Error }
-```
-
-Answers an autocomplete interaction with up to 25 suggestions.
-
-<h3 id="client-set-commands">Client.set_commands</h3>
-
-```rust
-pub fn Client.set_commands(c: Client, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-Replaces the bot's commands with these, everywhere.
-
-<h3 id="client-set-guild-commands">Client.set_guild_commands</h3>
-
-```rust
-pub fn Client.set_guild_commands(c: Client, guild: discord.GuildId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-Replaces the bot's commands in one server with these. Handy while you develop.
-
-<h3 id="client-application-id">Client.application_id</h3>
+<h3 id="client-application_id">Client.application_id</h3>
 
 ```rust
 pub fn Client.application_id(c: Client) -> discord.ApplicationId needs { Io } fails { discord.Error }
@@ -456,16 +289,49 @@ pub fn Client.application_id(c: Client) -> discord.ApplicationId needs { Io } fa
 
 The bot's application id. Asks Discord if the bot isn't connected yet.
 
-<h3 id="client-can-ban-member">Client.can_ban_member</h3>
+<h3 id="client-set_presence">Client.set_presence</h3>
 
 ```rust
-pub fn Client.can_ban_member(c: Client, i: discord.Interaction, target: discord.UserId) -> bool needs { Io } fails { discord.Error }
+pub fn Client.set_presence(c: Client, presence: discord.Presence) fails { discord.Error }
 ```
 
-Checks a guild interaction against current REST data before a ban. Defer the reply first.
-Only a confirmed Unknown Member skips the target rank check. Both actors still need
-Ban Members. A missing role or a tied rank denies the action.
-Discord makes the final decision when the ban is submitted.
+Changes what people see next to the bot's name, on every shard of this process. A change that hasn't gone
+out yet is replaced by a newer one. Fails with `Error.NotSent` if no shard is running or the
+command is too large.
+
+<h3 id="client-request_guild_members">Client.request_guild_members</h3>
+
+```rust
+pub fn Client.request_guild_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}) fails { discord.Error }
+```
+
+Asks for members of a server. They arrive as `Event.GuildMembersChunk`. See [`Client.fetch_members`](#client-fetch_members)
+to wait for them. Fails with `Error.Invalid` for a request that Discord would refuse, and with
+`Error.NotSent` if the server's shard isn't running here or has too many commands waiting.
+
+<h3 id="client-request_soundboard_sounds">Client.request_soundboard_sounds</h3>
+
+```rust
+pub fn Client.request_soundboard_sounds(c: Client, guild: discord.GuildId) fails { discord.Error }
+```
+
+Asks for a server's soundboard sounds. They arrive as `Event.SoundboardSounds`.
+
+<h3 id="client-request_channel_info">Client.request_channel_info</h3>
+
+```rust
+pub fn Client.request_channel_info(c: Client, guild: discord.GuildId) fails { discord.Error }
+```
+
+Asks for the status of a server's voice channels. It arrives as `Event.ChannelInfo`.
+
+<h3 id="client-guild_ids">Client.guild_ids</h3>
+
+```rust
+pub fn Client.guild_ids(c: Client) -> Vec<discord.GuildId>
+```
+
+The servers that the bot is in, on the shards of this process.
 
 <h3 id="client-guild">Client.guild</h3>
 
@@ -473,7 +339,8 @@ Discord makes the final decision when the ban is submitted.
 pub fn Client.guild(c: Client, id: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error }
 ```
 
-A server, from the cache or else from Discord.
+A server, from the cache or else from Discord. Both have the same parts: what a [`CacheRule`](#cacherule) leaves
+out of the cache is also left out of what Discord sends.
 
 <h3 id="client-channel">Client.channel</h3>
 
@@ -481,7 +348,7 @@ A server, from the cache or else from Discord.
 pub fn Client.channel(c: Client, id: discord.ChannelId) -> discord.Channel needs { Io } fails { discord.Error }
 ```
 
-A channel or thread, from the cache or else from Discord.
+A channel or thread, from the cache or else from Discord, with the same parts either way.
 
 <h3 id="client-member">Client.member</h3>
 
@@ -489,7 +356,7 @@ A channel or thread, from the cache or else from Discord.
 pub fn Client.member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error }
 ```
 
-A member of a server, from the cache or else from Discord.
+A member of a server, from the cache or else from Discord, with the same parts either way.
 
 <h3 id="client-message">Client.message</h3>
 
@@ -497,24 +364,31 @@ A member of a server, from the cache or else from Discord.
 pub fn Client.message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-A message, from the cache or else from Discord.
+A message as it is now, from the cache or else from Discord, with the same parts either way. The cache
+doesn't count reactions. For one that was deleted, see [`Client.deleted_message`](#client-deleted_message).
 
-The cache also has messages that were deleted in the last hour, so that a bot can say what was in
-them. It doesn't count reactions.
+<h3 id="client-deleted_message">Client.deleted_message</h3>
 
-<h3 id="client-voice-state">Client.voice_state</h3>
+```rust
+pub fn Client.deleted_message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> Option<discord.Message> needs { Io }
+```
+
+What a message said that was deleted while it was in the cache, for an hour unless a [`CacheRule`](#cacherule) says
+otherwise. Discord doesn't keep it.
+
+<h3 id="client-voice_state">Client.voice_state</h3>
 
 ```rust
 pub fn Client.voice_state(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.VoiceState needs { Io } fails { discord.Error }
 ```
 
-In which voice channel a user is, from the cache or else from Discord. Fails with `is_not_found`
-if they are in none.
+In which voice channel a user is, from the cache or else from Discord, with the same parts either way.
+Fails with `is_not_found` if they are in none.
 
 <h3 id="client-presence">Client.presence</h3>
 
 ```rust
-pub fn Client.presence(c: Client, guild: discord.GuildId, user: discord.UserId) -> Option<discord.PresenceUpdate> needs { discord.store.Store }
+pub fn Client.presence(c: Client, guild: discord.GuildId, user: discord.UserId) -> Option<discord.PresenceUpdate> needs { Io }
 ```
 
 Whether a user is online, and what they are doing. Only from the cache, because Discord can't be
@@ -526,9 +400,9 @@ asked. `.None` usually means offline.
 pub fn Client.collector(c: Client) -> Collector
 ```
 
-Starts to collect events. They still reach [`Client.run`](#client-run) and [`Client.next_event`](#client-next-event) too.
+Starts to collect events. They still reach [`Client.run`](#client-run) and [`Client.next_event`](#client-next_event) too.
 
-<h3 id="client-wait-for">Client.wait_for</h3>
+<h3 id="client-wait_for">Client.wait_for</h3>
 
 ```rust
 pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event> needs { std.sys.Clock }
@@ -542,10 +416,14 @@ let answer = client.wait_for(60_000) { event => is_from(event, user) }
 ```
 
 Events from before the call don't count. If something could happen between two calls, use
-[`Client.collector`](#client-collector). Inside [`Client.run`](#client-run) this works too, but the bot does nothing else until
-it returns.
+[`Client.collector`](#client-collector).
 
-<h3 id="client-fetch-members">Client.fetch_members</h3>
+In a handler this works too, but the handler keeps one of the `Options.concurrency` places while it waits.
+When as many people as there are places are being asked something, the bot handles nothing else until one
+of them answers. For questions to many people, describe the buttons with [`Components`](#components) instead: their ids
+remember what they are about, so nothing has to wait.
+
+<h3 id="client-fetch_members">Client.fetch_members</h3>
 
 ```rust
 pub fn Client.fetch_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}, timeout_ms: u64 = 30_000) -> Vec<discord.Member> needs { std.sys.Clock } fails { discord.Error }
@@ -555,9 +433,8 @@ Asks for members of a server and waits for them. Without a `request` it is every
 the `GuildMembers` intent, and which Discord allows once in 30 seconds for each server.
 
 The client must be connected, and run the server's shard. `timeout_ms` is for each part of up to
-1000 members. See `discord.rest` for `search_members` and `list_members`, which work without a
-connection. Matching chunks go to the caller and any active collectors. To receive
-chunks in the ordinary event loop instead, use [`Client.request_guild_members`](#client-request-guild-members).
+1000 members. `get_members` and `search_members` of `ctx.api()` work without a connection. Matching chunks go to the caller and any active collectors. To receive
+chunks in the ordinary event loop instead, use [`Client.request_guild_members`](#client-request_guild_members).
 
 <h3 id="client-context">Client.context</h3>
 
@@ -584,13 +461,13 @@ pub fn Client.register(c: Client, commands: Vec<Command>, place: Register, remov
 Tells Discord about the bot's commands, but only if something differs from what it has.
 
 ```rust
-let _ = client.register(discord.commands<Slash>(), .Global)?
+let _ = client.register(discord.commands<Bot>(), .Global)?
 ```
 
 Commands that aren't in the list stay, unless `remove_others` is true. People see a change at once,
 though their app may have to be restarted.
 
-<h3 id="client-shard-count">Client.shard_count</h3>
+<h3 id="client-shard_count">Client.shard_count</h3>
 
 ```rust
 pub fn Client.shard_count(c: Client) -> u64
@@ -601,15 +478,18 @@ How many shards the bot has, over all of its processes.
 <h3 id="client-run">Client.run</h3>
 
 ```rust
-pub fn Client.run<A: Events, E: Failure + std.Show>(c: Client, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error }
+pub fn Client.run<A: Events, E: std.Show>(c: Client, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error }
 ```
 
-[`run`](#run) with a client of your own.
+Connects to Discord and calls your function for every event until [`Client.stop`](#client-stop). `cli.run` does
+this for a program of its own. Up to `Options.concurrency` events are handled at once: they are
+taken in the order in which they arrive, and a slow one doesn't hold up the others. Services of your own
+that your function uses must be `shareable`.
 
 <h3 id="client-work">Client.work</h3>
 
 ```rust
-pub fn Client.work<A: Events, E: Failure + std.Show>(c: Client, on: (Context, A) -> Result<(), E>) needs { Io }
+pub fn Client.work<A: Events, E: std.Show>(c: Client, on: (Context, A) -> Result<(), E>) needs { Io }
 ```
 
 Handles waiting events until the client stops, as many at once as `Options.concurrency` says.
@@ -621,42 +501,40 @@ Handles waiting events until the client stops, as many at once as `Options.concu
 pub fn Client.prepare<A: Events>(c: Client) needs { Io } fails { Error }
 ```
 
-Checks that `A` can work, and registers its commands if the options say so. [`Client.run`](#client-run) and
-[`Client.serve`](#client-serve) do this first.
+Checks that `A` and the options can work, and only then registers the commands if the options say so.
+The [`Observer`](#observer) hears what changed. [`Client.run`](#client-run) and [`Client.serve`](#client-serve) do this first.
 
 <h3 id="client-handle">Client.handle</h3>
 
 ```rust
-pub fn Client.handle<A: Events, E: Failure + std.Show>(c: Client, event: Event, on: (Context, A) -> Result<(), E>) needs { Io }
+pub fn Client.handle<A: Events, E: std.Show>(c: Client, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io }
 ```
 
-Handles one event: reads it as `A`, checks its rules and calls `on`. [`run`](#run) does this for every
-event. Call it yourself for events that arrive some other way.
+Handles one event: reads it as `A`, checks its [`Rules`](#rules) and calls `on`. [`Client.work`](#client-work) does this for
+every event. Call it yourself for events that arrive some other way.
 
-This never fails. If `on` does, the person is told, and unless it was a refusal, the error goes to
-standard error. To log elsewhere, catch the error in your own function.
-
-<h3 id="client-owners">Client.owners</h3>
-
-```rust
-pub fn Client.owners(c: Client) -> Vec<UserId> needs { Io } fails { Error }
-```
-
-Who may use what is `owner_only`: the app's owner, or the owner, admins and developers of its team,
-and those in [`Options`](#options). Asks Discord once.
+It never answers by itself. What became of the event is the result, and the [`Observer`](#observer) hears about
+all that wasn't handled. If a rule doesn't hold, or the event can't be read, `on` gets the
+`Blocked` or `Invalid` variant of `A` if it has one, with the same context.
 
 <h3 id="client-serve">Client.serve</h3>
 
 ```rust
-pub fn Client.serve<A: Events, E: Failure + std.Show>(c: Client, endpoint: Endpoint, on: (Context, A) -> Result<(), E>) needs { Io, std.sys.Net, std.sys.Poll } fails { Error }
+pub fn Client.serve<A: Events, E: std.Show>(c: Client, endpoint: Endpoint, on: (Context, A) -> Result<(), E>) needs { Io, std.sys.Net, std.sys.Poll } fails { Error }
 ```
 
-[`serve`](#serve) with a client of your own. It returns after [`Client.stop`](#client-stop).
+Gets commands, clicks and forms over HTTP instead of the gateway, and calls your function for each until
+[`Client.stop`](#client-stop). The bot gets no other events. Set the address, such as `https://example.com/interactions`,
+as **Interactions Endpoint URL** in the Developer Portal. Discord needs `https://`, so put a server with
+a certificate in front.
+
+Requests that Discord didn't sign are refused, and so is one that comes again. If several processes
+share the work, give them a store that they share. `cli.serve` does this for a program of its own.
 
 <h3 id="client-claim">Client.claim</h3>
 
 ```rust
-pub fn Client.claim(c: Client, event: Event) -> bool needs { discord.store.Store } fails { Error }
+pub fn Client.claim(c: Client, event: Event) -> bool needs { discord.store.Store, std.sys.Clock, std.sys.Random } fails { Error }
 ```
 
 Marks an interaction as taken. False if it was already, in any process that shares the store. Other
@@ -665,59 +543,19 @@ events can't be told apart, and are always new.
 <h3 id="client-receive">Client.receive</h3>
 
 ```rust
-pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Response needs { discord.store.Store, std.sys.Clock }
+pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Response needs { discord.store.Store, std.sys.Clock, std.sys.Random, Observer }
 ```
 
 Checks a request with an interaction, and puts it into the queue for [`Client.work`](#client-work). The answer goes to
 Discord on its own, so the request gets status 202 at once.
 
-<h3 id="client-check-login">Client.check_login</h3>
-
-```rust
-pub fn Client.check_login<A: Events>(c: Client) needs { Io } fails { Error }
-```
-
-Checks the token, the intents and the connection, and prints what it finds. It changes nothing on
-Discord, and uses up one of the bot's daily logins for each shard. [`run`](#run) does this if the program is
-started with `check`:
-
-```sh
-blood run -- check
-```
-
-A client connects once, so make a new one afterwards.
-
-<h2 id="shard-of">shard_of</h2>
+<h2 id="fn-shard_of">shard_of</h2>
 
 ```rust
 pub fn shard_of(guild: discord.GuildId, total: u64) -> u64
 ```
 
 The shard that gets a server's events.
-
-<h2 id="repliable">Repliable</h2>
-
-```rust
-pub trait Repliable { fn reply_target(x: Self) -> ReplyTarget; }
-```
-
-What can be replied to: a `discord.Message` or a `discord.Interaction`.
-
-<h2 id="replytarget">ReplyTarget</h2>
-
-```rust
-pub enum ReplyTarget { Message { channel: discord.ChannelId, message: discord.MessageId }, Interaction(discord.Interaction) }
-```
-
-Where a reply goes.
-
-<h2 id="intoemoji">IntoEmoji</h2>
-
-```rust
-pub trait IntoEmoji { fn into_emoji(x: Self) -> discord.Emoji; }
-```
-
-An emoji: a character such as `"👍"`, or a `discord.Emoji`.
 
 <h2 id="cacherule">CacheRule</h2>
 
@@ -784,7 +622,7 @@ layer OnlyVoice: discord.CacheFilter {
 }
 ```
 
-Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.run { .. } } }`.
+Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
 Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
 The client asks Discord for what the cache doesn't have.
 
@@ -805,6 +643,8 @@ pub struct ChoicesAttrs {
     /// What Discord sends back, and what is kept in the ids of buttons, if it isn't the variant's
     /// name in lower case.
     pub value: str = "",
+    /// Sends a number instead. Then all variants need one, and the option is a whole number for Discord.
+    pub number: i64 = 0,
 }
 ```
 
@@ -830,7 +670,7 @@ variants.
 enum Unit { Minutes, Hours, @discord.Choices(name: "Whole days") Days }
 ```
 
-<h2 id="options">options</h2>
+<h2 id="fn-options">options</h2>
 
 ```rust
 pub fn options<T: Choices>() -> Vec<SelectOption>
@@ -852,7 +692,7 @@ defer votes.close()
 while votes.next(60_000) { event => is_vote(event, poll) } is .Some(vote) { .. }
 ```
 
-Look at [`Client.wait_for`](#client-wait-for) if one event is enough.
+Look at [`Client.wait_for`](#client-wait_for) if one event is enough.
 
 <h3 id="collector-next">Collector.next</h3>
 
@@ -871,40 +711,30 @@ pub fn Collector.close(move k: Collector)
 
 Stops collecting. Write `defer votes.close()` right after making it.
 
-<h2 id="commandsattrs">CommandsAttrs</h2>
+<h2 id="slashcommandattrs">SlashCommandAttrs</h2>
 
 ```rust
-pub struct CommandsAttrs {
-    /// What people type, if it isn't the variant's or field's name in lower case.
+pub struct SlashCommandAttrs {
+    /// What people type, if it isn't the name of the struct or field in lower case.
     pub name: str = "",
 
-    /// Who may use the command. Discord hides it from the others, and the bot checks again, so that
-    /// a server's admins can't open it to more people. Implies `guild_only`.
+    /// Who can use the command at first. Discord hides it from the others, and a server's admins can change
+    /// that for a role, a person or a channel. Discord knows no such rule for a subcommand, so over the struct
+    /// of one it is the bot that checks. Implies `guild_only`.
     pub permission: Permission = .Administrator,
     /// Like `permission`, for several: `"BanMembers | KickMembers"`.
     pub permissions: str = "",
-    /// What the bot must be allowed to do in the channel.
-    pub bot_permission: Permission = .Administrator,
-    /// Like `bot_permission`, for several.
-    pub bot_permissions: str = "",
     /// Only in servers.
     pub guild_only: bool = false,
     /// Only in direct messages with the bot.
     pub dm_only: bool = false,
-    /// Only for the owner of the app, or the admins and developers of the team that owns it.
-    pub owner_only: bool = false,
-    /// How many seconds a person has to wait before using it again.
-    pub cooldown: i64 = 0,
     /// Only for adults, in channels marked as such.
     pub nsfw: bool = false,
     /// People can also install the app for themselves, and use the command anywhere.
     pub user_install: bool = false,
-    /// Puts the command in the menu of users or messages. The variant has one field for what it was
+    /// Puts the command in the menu of users or messages. The struct has one field for what it was
     /// used on: a User, Member or Message.
     pub menu: Menu = .User,
-    /// Adds the commands of the enum in this variant to those of this one, instead of making them
-    /// subcommands. So each file of a bot can have an enum of its own.
-    pub flatten: bool = false,
 
     /// The least and the greatest number.
     pub min: i64 = 0,
@@ -922,7 +752,8 @@ pub struct CommandsAttrs {
 }
 ```
 
-What `@discord.Commands(..)` can say about a command, on its variant, or about an option, on its field.
+What `@discord.SlashCommand(..)` can say about a command, over its struct or enum, or about an option, over its
+field.
 
 Everything is optional. The compiler refuses what Discord would refuse, and what makes no sense
 for the type of the option.
@@ -935,44 +766,52 @@ pub enum Menu { User, Message }
 
 Where a command shows up, if it isn't a slash command.
 
-<h2 id="commands">Commands</h2>
+<h2 id="slashcommand">SlashCommand</h2>
 
 ```rust
-pub trait Commands {
+pub trait SlashCommand {
     /// What to register with Discord.
-    fn commands() -> Vec<Command>;
-    /// The command someone used, or `.None` if it isn't in the enum. `level` is 0, or 1 and 2 for
-    /// what is inside a command.
-    fn read(data: CommandData, level: u64) -> Option<Self> fails { Error };
-    fn rules(x: Self) -> Rules;
+    fn command() -> Command;
+    /// The options that someone has filled in, or `.None` if they used a subcommand that isn't in the enum.
+    /// `level` is 0 for a command, and 1 or 2 for what is inside one.
+    fn read(data: CommandData, level: u64) -> Option<Self> fails { Invalid };
+    /// What the bot checks, which leaves out the permissions of a whole command: see SlashCommandAttrs.permission.
+    fn rules(x: Self, level: u64) -> Rules;
+    /// The rules while someone is typing, when not all options are there yet.
+    fn typing(data: CommandData, level: u64) -> Rules;
 }
 ```
 
-Makes an enum the bot's slash commands. Each variant is a command, its fields are the options, and
-their comments are what people read:
+Makes a struct a slash command. Its fields are the options, and the comments are what people read:
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Replies with Pong!
-    Ping,
-    /// Bans someone
-    @discord.Commands(permission: .BanMembers)
-    Ban {
-        /// Who to ban
-        who: discord.User,
-        /// Shown in the audit log
-        reason: Option<str>,
-    },
+/// Bans someone
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Ban {
+    /// Who to ban
+    who: discord.User,
+    /// How many days of messages to delete
+    @discord.SlashCommand(max: 7)
+    days: u64 = 0,
+    /// Shown in the audit log
+    reason: Option<str>,
 }
 ```
 
 An option is a `str`, `i64`, `u64`, `f64`, `bool`, `User`, `Member`, `Role`, `Channel`,
-`Attachment`, [`Mentionable`](#mentionable), an id such as `UserId`, or an enum with [`Choices`](#choices). With
-`Option<..>` people can leave it out.
+`Attachment`, [`Mentionable`](#mentionable), an id such as `UserId`, or an enum with [`Choices`](#choices). People can leave out
+those with a default or with `Option<..>`.
 
-A variant that holds another such enum, as in `Tag(Tag)`, is a command with subcommands. Do that
-once more for a group. [`CommandsAttrs`](#commandsattrs) lists what else can be said.
+An enum that holds such structs is a command with subcommands, which are called like its variants:
+
+```rust
+/// Notes of this server
+@derive(discord.SlashCommand)
+enum Note { Show(ShowNote), Write(WriteNote) }
+```
+
+A variant can hold another such enum, for a group. [`SlashCommandAttrs`](#slashcommandattrs) lists what else can be said.
 
 <h2 id="events">Events</h2>
 
@@ -989,33 +828,38 @@ pub trait Events {
     /// Access checks while typing, before all required options are present.
     fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
-    fn read(event: Event) -> Option<Self> fails { Error };
+    fn read(event: Event) -> Option<Self> fails { Invalid };
     fn rules(x: Self) -> Rules;
+    /// The variant that holds a Blocked, if there is one.
+    fn blocked(_why: Blocked) -> Option<Self> { .None }
+    /// The variant that holds an Invalid, if there is one.
+    fn invalid(_why: Invalid) -> Option<Self> { .None }
 }
 ```
 
-What a bot handles: an enum with [`Commands`](#commands), [`Components`](#components) or [`Modals`](#modals), or one that holds
-several of them.
+What a bot handles: an enum that lists its commands, which are types with [`SlashCommand`](#slashcommand), its
+[`Components`](#components) and [`Modals`](#modals), and the events it wants.
 
 ```rust
 @derive(discord.Events)
-enum Action {
-    Command(Slash),
+enum Bot {
+    Ban(Ban),
+    Note(Note),
     Click(Click),
     Form(Form),
     Autocomplete(discord.Autocomplete),
     MessageCreate(discord.Message),
-    GuildMemberAdd(discord.GuildMember),
+    GuildMemberAdd(discord.Member),
 }
 ```
 
 A variant with the name of an `Event` takes that event. The client asks Discord for what they need:
 see [`Intents`](#intents). `Event(discord.Event)` at the end takes everything else.
 
-[`run`](#run) reads each event as this type and hands it to your function. The variants are tried from the
+`cli.run` reads each event as this type and hands it to your function. The variants are tried from the
 top, and what fits none of them is left out.
 
-<h2 id="commands">commands</h2>
+<h2 id="fn-commands">commands</h2>
 
 ```rust
 pub fn commands<A: Events>() -> Vec<Command>
@@ -1029,17 +873,13 @@ The commands that an enum describes, to register them or to list them in a `/hel
 pub struct Rules {
     pub guild_only: bool = false,
     pub dm_only: bool = false,
-    pub owner_only: bool = false,
     /// What the person needs.
     pub permissions: Permissions = Permissions {},
-    /// What the bot needs.
-    pub bot_permissions: Permissions = Permissions {},
-    /// How many seconds a person waits between uses.
-    pub cooldown_s: u64 = 0,
 }
 ```
 
-What must hold before an interaction is handled. It comes from the attributes on the variant.
+What must hold before an interaction is handled. It comes from the attributes, and has only what the bot
+checks: see [`Blocked`](#blocked).
 
 <h2 id="mentionable">Mentionable</h2>
 
@@ -1057,16 +897,17 @@ pub trait FromOption {
     /// The only values to pick from, or none if any will do.
     fn choices() -> Vec<Choice>;
     /// The value of option `name`, which was given.
-    fn from_option(data: CommandData, name: str) -> Self fails { Error };
+    fn from_option(data: CommandData, name: str) -> Self fails { Invalid };
 }
 ```
 
-A type that an option can have. Implement it to read your own, such as a duration from a text.
+A type that an option can have. Implement it to read your own, such as a duration from a text, and fail
+with `Invalid.Refused` for a value that won't do.
 
 <h2 id="fromtarget">FromTarget</h2>
 
 ```rust
-pub trait FromTarget { fn from_target(data: CommandData) -> Self fails { Error }; }
+pub trait FromTarget { fn from_target(data: CommandData) -> Self fails { Invalid }; }
 ```
 
 What a menu command can be used on: a `User`, `Member` or `Message`.
@@ -1080,23 +921,20 @@ pub struct ComponentsAttrs {
     pub name: str = "",
     pub permission: Permission = .Administrator,
     pub permissions: str = "",
-    pub bot_permission: Permission = .Administrator,
-    pub bot_permissions: str = "",
     pub guild_only: bool = false,
     pub dm_only: bool = false,
-    pub owner_only: bool = false,
-    pub cooldown: i64 = 0,
 }
 ```
 
-What `@discord.Components(..)` can say about a variant. See [`CommandsAttrs`](#commandsattrs) for the rules.
+What `@discord.Components(..)` can say about a variant. See [`SlashCommandAttrs`](#slashcommandattrs) for the rules.
 
 <h2 id="components">Components</h2>
 
 ```rust
 pub trait Components {
-    /// The click. Fails if its id isn't one of the enum's.
-    fn read(data: ComponentData) -> Self fails { std.NotFound };
+    /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with Invalid if it is,
+    /// but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
+    fn read(data: ComponentData) -> Self fails { std.NotFound, Invalid };
     fn rules(x: Self) -> Rules;
 }
 ```
@@ -1130,7 +968,7 @@ pub trait CustomId { fn custom_id(x: Self) -> str; }
 
 What a button or menu can have as its id: a text, or an enum with [`Components`](#components).
 
-<h2 id="custom-id">custom_id</h2>
+<h2 id="fn-custom_id">custom_id</h2>
 
 ```rust
 pub fn custom_id<I: CustomId>(x: I) -> str
@@ -1146,6 +984,7 @@ discord.StringSelect { custom_id: discord.custom_id(Click.PickColor { picked: []
 
 ```rust
 pub trait InCustomId {
+    /// Without a `:`, which separates the parts.
     fn to_part(x: Self) -> str;
     /// `.None` if `to_part` can't have written this.
     fn from_part(move text: str) -> Option<Self>;
@@ -1157,7 +996,10 @@ A type that can be kept in a `custom_id`.
 <h2 id="picked">Picked</h2>
 
 ```rust
-pub trait Picked { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> from {}; }
+pub trait Picked {
+    /// What `values` stand for. `name` is the menu's, for Invalid.Outdated.
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> from {} fails { Invalid };
+}
 ```
 
 What people can pick in a menu of a message.
@@ -1180,7 +1022,7 @@ pub struct Autocomplete {
 Someone is typing in an option with `autocomplete`. Put it into your enum of [`Events`](#events) and
 answer with `ctx.respond`.
 
-<h2 id="command-path">command_path</h2>
+<h2 id="fn-command_path">command_path</h2>
 
 ```rust
 pub fn command_path(data: CommandData) -> str
@@ -1201,20 +1043,26 @@ pub struct Context {
 What happened, and the way to answer it.
 
 ```rust
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Ping => ctx.reply("Pong!")?,
-        .Report => {
-            ctx.defer_reply()?
-            ctx.reply(write_report()?)?
-        },
-    }
+fn Report.run(_: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply()?
+    ctx.reply(write_report())?
 }
 ```
 
+The context answers the person. [`Context.api`](#context-api) does everything else on Discord.
+
 Discord wants the first answer to a command or click within 3 seconds, and only one. The context
-remembers whether there was one, so that [`Context.reply`](#context-reply) always does the right thing. Its methods
-return nothing. Those of `Context.client` with the same names return the message.
+remembers whether there was one, so that [`Context.reply`](#context-reply) always does the right thing, and refuses
+what Discord would refuse before anything is sent. [`Context.answer`](#context-answer) says what Discord has been told,
+and [`Context.sent`](#context-sent) the message that the bot sent or changed. Only one task at a time should use it.
+
+<h3 id="context-api">Context.api</h3>
+
+```rust
+pub fn Context.api(ctx: Context) -> view discord.rest.Client from { ctx }
+```
+
+Everything a bot can ask of Discord besides answering, such as `ctx.api().ban_member(guild, user)?`.
 
 <h3 id="context-interaction">Context.interaction</h3>
 
@@ -1230,15 +1078,34 @@ The command, click or form. Fails for other events.
 pub fn Context.user(ctx: Context) -> view User from { ctx } fails { Error }
 ```
 
-Who used the command, clicked, or wrote the message. Fails for events without a person.
+Who used the command, clicked, wrote the message, joined or left. Fails for events without a person.
 
-<h3 id="context-guild-id">Context.guild_id</h3>
+<h3 id="context-guild_id">Context.guild_id</h3>
 
 ```rust
 pub fn Context.guild_id(ctx: Context) -> GuildId fails { Error }
 ```
 
-The server. Outside of one, the person is told that this only works there.
+The server. Fails outside of one: put `guild_only` on the command, or ask the event itself.
+
+<h3 id="context-before">Context.before</h3>
+
+```rust
+pub fn Context.before(ctx: Context) -> Option<CacheItem>
+```
+
+What the cache had of the server, channel, member, message, voice state or presence that this event has
+changed or taken away:
+
+```rust
+.MessageUpdate(now) => if ctx.before() is .Some(.Message(old)) {
+    log("${old.content} is now ${now.content}")
+},
+```
+
+After a change to a role, an emoji or a sticker it is the whole server. `.None` if the cache had nothing, if
+`Options.cache` doesn't have the kind, and in a process that gets its events from Redis. The cache itself
+can't tell: when your function runs, it knows this change and maybe later ones.
 
 <h3 id="context-command">Context.command</h3>
 
@@ -1248,7 +1115,7 @@ pub fn Context.command(ctx: Context) -> Option<str>
 
 The command as people type it, such as `ban` or `tag show`. `.None` for other events.
 
-<h3 id="context-channel-id">Context.channel_id</h3>
+<h3 id="context-channel_id">Context.channel_id</h3>
 
 ```rust
 pub fn Context.channel_id(ctx: Context) -> ChannelId fails { Error }
@@ -1256,27 +1123,46 @@ pub fn Context.channel_id(ctx: Context) -> ChannelId fails { Error }
 
 The channel. Fails for events that aren't a command, click, form or message.
 
+<h3 id="context-answer">Context.answer</h3>
+
+```rust
+pub fn Context.answer(ctx: Context) -> Answer
+```
+
+What Discord has been told so far.
+
+<h3 id="context-sent">Context.sent</h3>
+
+```rust
+pub fn Context.sent(ctx: Context) -> Option<MessageId>
+```
+
+The id of the message that the latest [`Context.reply`](#context-reply), [`Context.edit_reply`](#context-edit_reply) or [`Context.update`](#context-update)
+sent or changed, if Discord said which. It costs no request of its own:
+`ctx.api().get_response(ctx.interaction()?)?` asks for the first answer.
+
 <h3 id="context-reply">Context.reply</h3>
 
 ```rust
-pub fn Context.reply<M: IntoMessage>(ctx: Context, message: M) needs { Io } fails { Error }
+pub fn Context.reply<M: IntoMessage>(ctx: Context, message: M, options: ReplyOptions = ReplyOptions {}) needs { Io } fails { Error }
 ```
 
 Answers a command, click or form with a message, or replies to a message.
 
-After [`Context.defer_reply`](#context-defer-reply) this fills in the answer, and after an answer it adds another message.
-The message is a text, an `Embed` or `MessageOptions`.
+After [`Context.defer_reply`](#context-defer_reply) this fills in the answer, and after an answer it adds another message.
+The message is a text, an `Embed` or `MessageOptions`. Whether only the person sees it is
+`ephemeral`, or the same bit in `MessageOptions.flags`.
 
-<h3 id="context-defer-reply">Context.defer_reply</h3>
+<h3 id="context-defer_reply">Context.defer_reply</h3>
 
 ```rust
-pub fn Context.defer_reply(ctx: Context, ephemeral: bool = false) needs { Io } fails { Error }
+pub fn Context.defer_reply(ctx: Context, options: ReplyOptions = ReplyOptions {}) needs { Io } fails { Error }
 ```
 
 Shows "thinking…", and gives you 15 minutes for [`Context.reply`](#context-reply). Call it first if the work may
 take longer than 3 seconds. If only the person should see the answer, `ephemeral` must be true here.
 
-<h3 id="context-edit-reply">Context.edit_reply</h3>
+<h3 id="context-edit_reply">Context.edit_reply</h3>
 
 ```rust
 pub fn Context.edit_reply<M: IntoEdit>(ctx: Context, edit: M) needs { Io } fails { Error }
@@ -1284,7 +1170,7 @@ pub fn Context.edit_reply<M: IntoEdit>(ctx: Context, edit: M) needs { Io } fails
 
 Changes the answer.
 
-<h3 id="context-delete-reply">Context.delete_reply</h3>
+<h3 id="context-delete_reply">Context.delete_reply</h3>
 
 ```rust
 pub fn Context.delete_reply(ctx: Context) needs { Io } fails { Error }
@@ -1292,23 +1178,17 @@ pub fn Context.delete_reply(ctx: Context) needs { Io } fails { Error }
 
 Deletes the answer.
 
-<h3 id="context-follow-up">Context.follow_up</h3>
-
-```rust
-pub fn Context.follow_up<M: IntoMessage>(ctx: Context, message: M) needs { Io } fails { Error }
-```
-
-Sends another message after the answer.
-
 <h3 id="context-update">Context.update</h3>
 
 ```rust
 pub fn Context.update<M: IntoEdit>(ctx: Context, edit: M) needs { Io } fails { Error }
 ```
 
-Changes the message with the button or menu that was used.
+Changes the message with the button or menu that was used. Do this before [`Context.reply`](#context-reply), or call
+[`Context.defer_update`](#context-defer_update) first: once the bot has answered with a message of its own, Discord only lets it change
+that one.
 
-<h3 id="context-defer-update">Context.defer_update</h3>
+<h3 id="context-defer_update">Context.defer_update</h3>
 
 ```rust
 pub fn Context.defer_update(ctx: Context) needs { Io } fails { Error }
@@ -1316,7 +1196,7 @@ pub fn Context.defer_update(ctx: Context) needs { Io } fails { Error }
 
 Accepts a click without a visible answer, and gives you 15 minutes for [`Context.update`](#context-update).
 
-<h3 id="context-show-modal">Context.show_modal</h3>
+<h3 id="context-show_modal">Context.show_modal</h3>
 
 ```rust
 pub fn Context.show_modal<M: IntoModal>(ctx: Context, form: M) needs { Io } fails { Error }
@@ -1330,8 +1210,42 @@ Opens a form: a `Modal`, or an enum with [`Modals`](#modals). It must be the fir
 pub fn Context.respond<C: IntoChoice>(ctx: Context, choices: [C]) needs { Io } fails { Error }
 ```
 
-Answers an [`Autocomplete`](#autocomplete) with up to 25 suggestions: texts, or `Choice`s with a value that differs
-from what people read.
+Answers an [`Autocomplete`](#autocomplete) with up to 25 suggestions of up to 100 characters: texts, or `Choice`s with a
+value that differs from what people read. Discord refuses more.
+
+<h2 id="answer">Answer</h2>
+
+```rust
+pub enum Answer {
+    /// Nothing yet. Discord waits 3 seconds for the first answer.
+    Waiting,
+    /// "Thinking…", for everyone or only for the person.
+    Deferred { ephemeral: bool },
+    /// A message, and maybe more after it.
+    Replied,
+    /// A click was accepted, and its message may still change.
+    DeferredUpdate,
+    /// The message with the button or menu has changed.
+    Updated,
+    /// A form was opened. Nothing else can follow.
+    Modal,
+    /// Suggestions were sent. Nothing else can follow.
+    Suggestions,
+}
+```
+
+What Discord has been told about an interaction so far. See [`Context.answer`](#context-answer).
+
+<h2 id="replyoptions">ReplyOptions</h2>
+
+```rust
+pub struct ReplyOptions {
+    /// Only the person who used the command sees the answer.
+    pub ephemeral: bool = false,
+}
+```
+
+How to answer, as in `ctx.reply("Only for you", ephemeral: true)?`.
 
 <h2 id="intochoice">IntoChoice</h2>
 
@@ -1356,12 +1270,12 @@ Commands are plain values, so a test can hand one to your function and look at t
 ```rust
 let fake = discord.Fake.new()?
 defer fake.close()
-on_command(fake.context(), .Ping)?
+Ping {}.run(fake.context())?
 assert fake.reply().content == "Pong!"
 ```
 
-[`Fake.run`](#fake-run) types the command instead, and goes the whole way: reading the options, checking the
-rules, and telling the person about errors.
+[`Fake.run`](#fake-run) types the command instead, and goes the whole way: it reads the options, checks the rules, and calls
+your function.
 
 Rate limits, retries and reconnects run the same code as in production. `api` and `gateway` make
 things go wrong, and `sent` has every request.
@@ -1369,10 +1283,10 @@ things go wrong, and `sent` has every request.
 <h3 id="fake-new">Fake.new</h3>
 
 ```rust
-pub fn Fake.new(options: Options = Options {}, strict: bool = false) -> Fake fails { discord.Error }
+pub fn Fake.new(options: Options = Options {}) -> Fake fails { discord.Error }
 ```
 
-Makes a fake. With `strict`, a second first answer to one interaction fails with code 40060, as on Discord.
+Makes a fake.
 
 <h3 id="fake-close">Fake.close</h3>
 
@@ -1420,7 +1334,8 @@ Every request the client made, oldest first.
 pub fn Fake.message(f: Fake, content: str) -> discord.Event
 ```
 
-The event of a person writing `content` in channel 100 of server 200.
+The event of a person writing `content` in channel 100 of server 200, or in direct messages after
+[`Fake.leave_server`](#fake-leave_server).
 
 <h3 id="fake-command">Fake.command</h3>
 
@@ -1456,7 +1371,7 @@ pub fn Fake.allow(f: Fake, list: Vec<Permission>)
 
 Gives the person these permissions, and no others. They have none at first.
 
-<h3 id="fake-allow-bot">Fake.allow_bot</h3>
+<h3 id="fake-allow_bot">Fake.allow_bot</h3>
 
 ```rust
 pub fn Fake.allow_bot(f: Fake, list: Vec<Permission>)
@@ -1464,7 +1379,7 @@ pub fn Fake.allow_bot(f: Fake, list: Vec<Permission>)
 
 Gives the bot these permissions, and no others. It has all at first.
 
-<h3 id="fake-leave-server">Fake.leave_server</h3>
+<h3 id="fake-leave_server">Fake.leave_server</h3>
 
 ```rust
 pub fn Fake.leave_server(f: Fake)
@@ -1478,33 +1393,35 @@ Moves the person into direct messages with the bot.
 pub fn Fake.context(f: Fake) -> Context from { f }
 ```
 
-A context to call your own function with, as if that person had used a command.
+A context to call your own function with, as if that person had just used a command. It knows about
+[`Fake.leave_server`](#fake-leave_server), but not about [`Fake.allow`](#fake-allow): [`Fake.run`](#fake-run) does.
 
 <h3 id="fake-handle">Fake.handle</h3>
 
 ```rust
-pub fn Fake.handle<A: Events, E: Failure + std.Show>(f: Fake, event: Event, on: (Context, A) -> Result<(), E>) needs { Io }
+pub fn Fake.handle<A: Events, E: std.Show>(f: Fake, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io }
 ```
 
-Lets the bot handle an event, as [`Client.handle`](#client-handle) does.
+Lets the bot handle an event, as [`Client.handle`](#client-handle) does, and returns what became of it.
 
 <h3 id="fake-run">Fake.run</h3>
 
 ```rust
-pub fn Fake.run<A: Events, E: Failure + std.Show>(f: Fake, typed: str, on: (Context, A) -> Result<(), E>) needs { Io } fails { Error }
+pub fn Fake.run<A: Events, E: std.Show>(f: Fake, typed: str, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io } fails { Error }
 ```
 
-Types a command and lets the bot handle it, from reading its options to telling the person about
-errors:
+Types a command and lets the bot handle it, from reading its options to the answer:
 
 ```rust
 fake.allow([.BanMembers])
-fake.run("/ban who:@500 reason:spam") { ctx, command => try on_command(ctx, command) }?
+fake.run("/ban who:@500 reason:spam") { ctx, event => try on_event(ctx, event) }?
 assert fake.reply().content == "Banned user500."
 ```
 
-Users, roles, channels and files are given by an id, and exist. This fails if Discord wouldn't let the
-person send the command, or if [`run`](#run) would refuse to start.
+Users, roles, channels and files are given by an id, and exist. The result says what became of the
+command, as with [`Client.handle`](#client-handle): check `is .Handled` to see that your function didn't fail. This
+fails if Discord wouldn't let the person send the command, for example because [`Fake.allow`](#fake-allow) hasn't given
+them its permission, or if [`Client.run`](#client-run) would refuse to start.
 
 <h3 id="fake-typing">Fake.typing</h3>
 
@@ -1520,7 +1437,8 @@ The event of that person typing in the last option of a command, for [`Autocompl
 pub fn Fake.reply(f: Fake) -> Said
 ```
 
-What the bot said last, or an empty text if it said nothing.
+What the bot said last in the latest run, handle or context, or an empty text if it said nothing
+there. Only what the fake took counts: a message that Discord would refuse isn't said.
 
 <h3 id="fake-form">Fake.form</h3>
 
@@ -1528,7 +1446,7 @@ What the bot said last, or an empty text if it said nothing.
 pub fn Fake.form(f: Fake) -> Option<Modal>
 ```
 
-The form that the bot opened last.
+The form that the bot opened in the latest run, handle or context, if the fake took it.
 
 <h3 id="fake-suggestions">Fake.suggestions</h3>
 
@@ -1536,7 +1454,7 @@ The form that the bot opened last.
 pub fn Fake.suggestions(f: Fake) -> Vec<str>
 ```
 
-The names that the bot suggested last.
+The names that the bot suggested in the latest run, handle or context, if the fake took them.
 
 <h2 id="said">Said</h2>
 
@@ -1564,12 +1482,8 @@ pub struct ModalsAttrs {
     pub title: str = "",
     pub permission: Permission = .Administrator,
     pub permissions: str = "",
-    pub bot_permission: Permission = .Administrator,
-    pub bot_permissions: str = "",
     pub guild_only: bool = false,
     pub dm_only: bool = false,
-    pub owner_only: bool = false,
-    pub cooldown: i64 = 0,
 
     /// Keeps the field in the form's `custom_id` instead of asking for it. The person can read it.
     pub state: bool = false,
@@ -1596,14 +1510,14 @@ pub struct ModalsAttrs {
 ```
 
 What `@discord.Modals(..)` can say about a form, on its variant, or about an input, on its field.
-See [`CommandsAttrs`](#commandsattrs) for the rules.
+See [`SlashCommandAttrs`](#slashcommandattrs) for the rules.
 
 <h2 id="modals">Modals</h2>
 
 ```rust
 pub trait Modals {
     /// The form that was sent. Fails with `std.NotFound` if its id isn't one of the enum's.
-    fn read(data: ModalData) -> Self fails { std.NotFound, Error };
+    fn read(data: ModalData) -> Self fails { std.NotFound, Invalid };
     fn rules(x: Self) -> Rules;
 }
 ```
@@ -1663,12 +1577,188 @@ What the attributes of an input say.
 ```rust
 pub trait FormInput {
     fn input(now: Vec<Self>, options: InputOptions) -> Component;
-    fn sent(data: ModalData, custom_id: str) -> Vec<Self>;
+    fn sent(data: ModalData, custom_id: str) -> Vec<Self> fails { Invalid };
 }
 ```
 
 A type that a form can ask for. It always handles a list, which has one value at most unless the
 field is a `Vec`.
+
+<h2 id="outcome">Outcome</h2>
+
+```rust
+pub enum Outcome<E> {
+    /// The bot's function ran and didn't fail. Saying nothing is fine. Also a click or form that
+    /// Client.wait_for or a Collector took.
+    Handled,
+    /// Nothing in the bot takes this event, and Discord doesn't wait for an answer to it.
+    Ignored,
+    /// A command, click or form that nothing in the bot takes, such as a command that was registered by
+    /// another version of the bot. Discord shows the person that it failed.
+    Unknown,
+    /// It can't be read as the bot's types.
+    Invalid(Invalid),
+    /// A rule of the command, button or form doesn't hold.
+    Blocked(Blocked),
+    /// The bot's function failed with `error`. `answer` is what Discord had been told by then.
+    Failed { error: E, answer: Answer },
+}
+```
+
+What became of an event that [`Client.handle`](#client-handle) was given. `E` is the error type of the bot's function.
+
+The library says nothing to the person in any of these cases. To answer when a rule doesn't hold or
+a button is too old, put `Blocked(discord.Blocked)` or `Invalid(discord.Invalid)` into the bot's enum.
+
+<h2 id="blocked">Blocked</h2>
+
+```rust
+pub enum Blocked {
+    /// The command only works in a server, and was used in direct messages.
+    GuildOnly,
+    /// The command only works in direct messages, and was used in a server.
+    DmOnly,
+    /// The person lacks these permissions.
+    MissingPermissions(Vec<Permission>),
+}
+```
+
+A rule that doesn't hold, so the bot's function isn't called with the command, click or form. The bot
+checks what Discord can't: the permissions for a subcommand, button or form. Those for a whole command are
+Discord's to check, because a server's admins can change them.
+
+With a variant such as `Blocked(discord.Blocked)` in the bot's enum, the bot gets this instead, with
+the same context:
+
+```rust
+.Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permissions.", ephemeral: true)?,
+.Blocked(_) => (),
+```
+
+<h2 id="invalid">Invalid</h2>
+
+```rust
+pub enum Invalid {
+    /// This user was picked for a Member, and isn't in the server. That can always happen, for example
+    /// with someone who has left. A User takes everyone.
+    NotAMember(UserId),
+    /// The option, input, button or menu with this name isn't as this version of the bot expects it. The
+    /// message with the button may be old, or the commands were registered by another version.
+    Outdated(str),
+    /// A type of your own doesn't take the value, for the reason you gave: see FromOption.
+    Refused(str),
+    /// Discord sent an event that isn't as documented. Only an Outcome has this, because nobody can
+    /// answer such an event.
+    Malformed(str),
+}
+```
+
+Why a command, click or form can't be read as the bot's types. With a variant such as
+`Invalid(discord.Invalid)` in the bot's enum, the bot gets this instead, with the same context:
+
+```rust
+.Invalid(.NotAMember(user)) => ctx.reply("<@$user> isn't in this server.", ephemeral: true)?,
+.Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
+```
+
+<h2 id="observer">Observer</h2>
+
+```rust
+pub shareable service Observer { fn observe(notice: Notice) }
+```
+
+Hears what the bot does without a word to anyone: events that weren't handled, events that waited
+long, and work that was given up. [`Live`](#live) has [`Observer.Log`](#observer-log). Provide your own inside it, to count
+or to log elsewhere:
+
+```rust
+layer Noted: discord.Observer needs { std.sys.Stdio } {
+    fn observe(notice: discord.Notice) { std.sys.Stdio.eprintln("noticed: $notice") }
+}
+```
+
+<h3 id="observer-log">Observer.Log</h3>
+
+```rust
+pub layer Observer.Log: Observer needs { std.sys.Stdio }
+```
+
+Writes what it hears to standard error, as lines for the bot's developer.
+
+<h3 id="observer-quiet">Observer.Quiet</h3>
+
+```rust
+pub layer Observer.Quiet: Observer
+```
+
+Hears nothing.
+
+<h2 id="unresharded">Unresharded</h2>
+
+```rust
+pub enum Unresharded {
+    /// The bot runs a Shards.Range, so all of its processes must be restarted with a larger total.
+    NeedsRestart,
+    /// They would be too many for one process.
+    TooMany,
+    /// The bot has only `left` logins today. It tries again later.
+    NoLogins { left: u64 },
+    /// The new shards took too long to log in. The old ones go on, and it tries again later.
+    TookTooLong,
+    /// The new shards couldn't log in. The old ones go on, and it tries again later.
+    Failed(Error),
+}
+```
+
+Why the bot doesn't run the shards that Discord recommends.
+
+<h2 id="notice">Notice</h2>
+
+```rust
+pub enum Notice {
+    /// An event that wasn't Outcome.Handled or Outcome.Ignored. `event` names it, such as `/ban`
+    /// or `click on vote`, without the state in an id. A failure is shown as text.
+    Dispatched { event: str, outcome: Outcome<str> },
+    /// An event waited this long for a handler, because all were busy. Only waits of a second or more are
+    /// told.
+    Waited { event: str, waited_ms: u64 },
+    /// A shard lost its connection, or couldn't connect. It tries again by itself, so one of these is nothing to
+    /// worry about, and one after the other means that the bot is offline. `code` is Discord's, if it sent one.
+    Disconnected { shard: u64, code: Option<u64>, reason: str },
+    /// A gateway command that was accepted, and then couldn't be sent.
+    Dropped { command: str, reason: NotSent },
+    /// Client.register has told Discord about the bot's commands, when it started.
+    Registered(Registration),
+    /// A request is sent again, because the connection broke (`status` 0) or Discord had trouble. `attempt`
+    /// counts from 1.
+    Retried { route: str, attempt: u64, status: u64 },
+    /// Discord refused a request for its rate limit, so it waits before it tries again.
+    RateLimited { route: str, wait_ms: u64 },
+    /// The bot runs this many shards now.
+    Resharded { shards: u64 },
+    /// The bot should run this many shards, and can't yet. `reason` says why, for the log.
+    NotResharded { shards: u64, why: Unresharded },
+    /// Events that the bot handles that the intents leave out, so that Discord never sends them.
+    Unreachable { events: Vec<str> },
+    /// Most messages arrive without their text, because the Message Content intent is turned off.
+    WithoutText,
+    /// An event that another process handed on came again: `tries` counts how often a worker got it. The
+    /// worker before may have crashed, or the event was published twice. If `handled`, your function got
+    /// it again, so what it does must be safe to repeat. A command, click or form that a worker had taken
+    /// isn't handled again, because Discord takes only one first answer, so it may stay unanswered.
+    Repeated { event: str, tries: u64, handled: bool },
+    /// No worker finished this event in `tries` tries, so it is dropped.
+    GaveUp { event: str, tries: u64 },
+    /// An event couldn't be handed on to other processes, and is lost.
+    NotPublished { event: str, error: discord.store.Error },
+    /// The store failed, and the bot goes on without it. It asks Discord for what it can't find in the cache, and
+    /// doesn't know the requests of its other processes. What the cache couldn't be told stays as it was until it
+    /// expires. Events that go through the store wait, or come again. You hear of this once a minute at most.
+    StoreFailed(discord.store.Error),
+}
+```
+
+What an [`Observer`](#observer) hears.
 
 <h2 id="register">Register</h2>
 
@@ -1694,12 +1784,10 @@ pub struct Translation {
     pub locale: str,
     /// The names and descriptions of commands: see translate.
     pub commands: Map<str, str> = Map.new(),
-    /// What the bot says by itself.
-    pub words: Words = Words {},
 }
 ```
 
-The bot in another language.
+The bot's commands in another language.
 
 <h2 id="registration">Registration</h2>
 
@@ -1715,7 +1803,7 @@ pub struct Registration {
 
 What [`Client.register`](#client-register) did, by the names of the commands.
 
-<h2 id="translate">translate</h2>
+<h2 id="fn-translate">translate</h2>
 
 ```rust
 pub fn translate(mut commands: Vec<Command>, t: Translation) fails { Error }
@@ -1751,114 +1839,6 @@ at once. An event that arrives in that moment can be missed, or come twice.
 If the process has too few threads for both, which is the case from about 70 shards, the old ones stop
 first, and the bot misses what happens until the new ones are connected.
 
-<h2 id="refusal">Refusal</h2>
-
-```rust
-pub enum Refusal {
-    GuildOnly,
-    DmOnly,
-    OwnerOnly,
-    /// What the person lacks.
-    MissingPermissions(Vec<Permission>),
-    /// What the bot lacks.
-    BotMissingPermissions(Vec<Permission>),
-    Cooldown { until: std.time.Timestamp },
-    /// Discord still shows a command that the bot doesn't have.
-    UnknownCommand,
-    /// The handler failed. The reason is in the log, and not for everyone.
-    Failed,
-}
-```
-
-Why the bot itself says no.
-
-<h2 id="words">Words</h2>
-
-```rust
-pub struct Words {
-    pub guild_only: str = "This only works in a server.",
-    pub dm_only: str = "This only works in direct messages.",
-    pub owner_only: str = "Only the bot's owner can do this.",
-    pub missing_permissions: str = "You need the permission {}.",
-    pub bot_missing_permissions: str = "I need the permission {}.",
-    pub cooldown: str = "Try again {}.",
-    pub unknown_command: str = "This command isn't available any more.",
-    pub failed: str = "Something went wrong.",
-}
-```
-
-What the bot says when it refuses. `{}` is where the permissions or the time go.
-
-<h3 id="words-say">Words.say</h3>
-
-```rust
-pub fn Words.say(w: Words, r: Refusal) -> str
-```
-
-The words for a refusal.
-
-<h2 id="failure">Failure</h2>
-
-```rust
-pub trait Failure {
-    /// What to tell the person, if nothing went wrong and the bot just says no. `.None` is a fault:
-    /// it is logged, and the person reads that something went wrong.
-    fn refusal(e: Self) -> Option<str>;
-}
-```
-
-What a handler fails with. `Error` is one, and your own type can be, too:
-
-```rust
-impl discord.Failure for MyError {
-    fn refusal(e: Self) -> Option<str> { match e { .Discord(d) => discord.Failure.refusal(d), _ => .None } }
-}
-```
-
-<h2 id="run">run</h2>
-
-```rust
-pub fn run<A: Events, E: Failure + std.Show>(options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8 needs { Io, std.sys.Env }
-```
-
-Runs a bot. It logs in with the token in the environment variable `DISCORD_TOKEN`, tells Discord about
-your commands, and calls your function whenever someone uses one:
-
-```rust
-pub fn main() -> u8 {
-    provide { discord.Live } {
-        discord.run { ctx, command => try on_command(ctx, command) }
-    }
-}
-```
-
-The result is the program's exit status: 0 after [`Client.stop`](#client-stop), or 1 if going on is impossible, with
-the reason on standard error. [`Options`](#options) go in front of your function:
-`discord.run(discord.Options { .. }) { .. }`.
-
-Up to `Options.concurrency` events are handled at once: they start in the order in which they arrive,
-and a slow one doesn't hold up the others. Services of your own that your function uses must be
-`shareable`.
-
-A program that uses this can also be started with `try`, to use a command without Discord, or with
-`check`, to test the login: see [`try_out`](#try-out) and [`Client.check_login`](#client-check-login).
-
-<h2 id="exit-code">exit_code</h2>
-
-```rust
-pub fn exit_code(result: Result<(), Error>) -> u8 needs { std.sys.Stdio }
-```
-
-Turns a result into an exit status for `main`, and prints the error if there is one.
-
-<h2 id="token-from-env">token_from_env</h2>
-
-```rust
-pub fn token_from_env() -> std.Redacted<str> needs { std.sys.Env } fails { Error }
-```
-
-The token in the environment variable `DISCORD_TOKEN`.
-
 <h2 id="endpoint">Endpoint</h2>
 
 ```rust
@@ -1875,48 +1855,100 @@ pub struct Endpoint {
 
 Where Discord sends interactions.
 
-<h2 id="serve">serve</h2>
-
-```rust
-pub fn serve<A: Events, E: Failure + std.Show>(endpoint: Endpoint, options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8 needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll }
-```
-
-Runs a bot that gets its commands, clicks and forms over HTTP. It needs no connection to Discord's
-gateway, and gets no other events. Everything else is as with [`run`](#run):
-
-```rust
-discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
-```
-
-Then set the address, such as `https://example.com/interactions`, as **Interactions Endpoint URL** in
-the Developer Portal. Discord needs `https://`, so put a server with a certificate in front.
-
-Requests that Discord didn't sign are refused, and so is one that comes again. If several processes
-share the work, give them a store that they share.
-
 <h2 id="web">Web</h2>
 
 ```rust
-pub layer Web(client: view Client, key: Verifier, move path: str): http.App needs { discord.store.Store, std.sys.Clock }
+pub layer Web(client: view Client, key: Verifier, move path: str): http.App needs { discord.store.Store, std.sys.Clock, std.sys.Random, Observer }
 ```
 
 The endpoint as a part of your own web server. It puts what Discord sends into the client's queue, and
 [`Client.work`](#client-work) handles it. See [`Client.receive`](#client-receive) to do the same in a route of your own.
 
-<h2 id="try-out">try_out</h2>
+<h3 id="discord-cli-run">discord.cli.run</h3>
 
 ```rust
-pub fn try_out<A: Events, E: Failure + std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>) -> u8 needs { Io }
+pub fn discord.cli.run<A: Events, E: std.Show>(options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8 needs { Io, std.sys.Env }
 ```
 
-Uses one command without Discord and without a token, and prints what the bot says. [`run`](#run) does this
-if the program is started with `try`:
+Runs a bot. It logs in with the token in the environment variable `DISCORD_TOKEN`, and calls your
+function for every event until [`Client.stop`](#client-stop):
+
+```rust
+pub fn main() -> u8 {
+    provide { discord.Live } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    }
+}
+```
+
+The program can also be started with `try`, to use a command without Discord, or with `check`, to
+test the login: see `cli.try_out` and `cli.check`. The result is the program's exit status: 0 after
+[`Client.stop`](#client-stop), or 1, with the reason and what to do about it on standard error.
+
+A bot that is part of a bigger program, which has arguments of its own, uses [`Client.run`](#client-run) instead.
+
+<h3 id="discord-cli-serve">discord.cli.serve</h3>
+
+```rust
+pub fn discord.cli.serve<A: Events, E: std.Show>(endpoint: Endpoint, options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8 needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll }
+```
+
+Runs a bot that gets its commands, clicks and forms over HTTP: see [`Client.serve`](#client-serve). Started with `try`,
+it uses a command without Discord, as `cli.run` does.
+
+```rust
+discord.cli.serve(discord.Endpoint { public_key }) { ctx, event => try on_event(ctx, event) }
+```
+
+<h3 id="discord-cli-exit_code">discord.cli.exit_code</h3>
+
+```rust
+pub fn discord.cli.exit_code(result: Result<(), Error>) -> u8 needs { std.sys.Stdio }
+```
+
+Turns a result into an exit status for `main`. An error is printed, with what to do about it if that
+is known.
+
+<h3 id="discord-cli-token">discord.cli.token</h3>
+
+```rust
+pub fn discord.cli.token() -> std.Redacted<str> needs { std.sys.Env } fails { Error }
+```
+
+The token in the environment variable `DISCORD_TOKEN`.
+
+<h3 id="discord-cli-try_out">discord.cli.try_out</h3>
+
+```rust
+pub fn discord.cli.try_out<A: Events, E: std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>) -> u8 needs { Io }
+```
+
+Uses one command without Discord and without a token, and prints what the bot says. `cli.run` does
+this if the program is started with `try`:
 
 ```sh
 blood run -- try "/roll sides:20"
 ```
 
-The person has all permissions. Without a command, this lists them all. Everything else your function
-does is real, such as writing to your database.
+The person has all permissions, unlike in a new [`Fake`](#fake), where they have none. Without a command, this
+lists them all. Everything else your function does is real, such as writing to your database.
+
+The result is 0 if the command was handled, and 1 if it failed, was blocked or doesn't exist.
+
+<h3 id="discord-cli-check">discord.cli.check</h3>
+
+```rust
+pub fn discord.cli.check<A: Events>(c: Client) needs { Io } fails { Error }
+```
+
+Checks the token, the intents and the connection, and prints what it finds. It changes nothing on
+Discord, and uses up one of the bot's daily logins for each shard. `cli.run` does this if the program
+is started with `check`:
+
+```sh
+blood run -- check
+```
+
+A client connects once, so make a new one afterwards.
 
 {% endraw %}

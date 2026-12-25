@@ -1,60 +1,74 @@
 ---
 title: Coming from another library
-description: "How discord.js, discord.py and poise tasks look with discord for Blood."
-nav_order: 14
+description: "How tasks from discord.js, discord.py and poise look in discord.blood."
+nav_order: 15
 ---
 
 # Coming from another library
 
-The names are close to what you know. The main difference: commands are one enum, and one `match` answers them.
+A command is a struct with its options, and a function that answers. One enum lists what the bot handles. Most names are close to what you know.
 
 ## discord.js
 
 | discord.js | Here |
 |---|---|
-| `new SlashCommandBuilder().setName(..).setDescription(..)` | a variant with a `///` comment |
+| `new SlashCommandBuilder().setName(..).setDescription(..)` | a struct with `@derive(discord.SlashCommand)` and a `///` comment |
 | `.addUserOption(o => o.setName("who").setRequired(true))` | `who: discord.User` |
-| `client.on(Events.InteractionCreate, ..)` | `on_command`, or `on_action` for clicks and forms, too |
-| `interaction.options.getUser("who")` | the field `who` |
+| `.addIntegerOption(o => o.setName("count"))` | `count: Option<i64>`, or `count: i64 = 1` |
+| `async execute(interaction)` | `fn Ban.run(c: Ban, ctx: discord.Context)` |
+| `client.commands`, a file for each command | `enum Bot`, and [files](modules.html) as you like |
+| `client.on(Events.MessageCreate, ..)` | `MessageCreate(discord.Message)` in `Bot`, and its line in `match` |
+| `interaction.options.getUser("who")` | `c.who` |
 | `interaction.reply("Hi")` | `ctx.reply("Hi")?` |
-| `flags: MessageFlags.Ephemeral` | `ephemeral: true` |
+| `interaction.reply({ content: "Hi", flags: MessageFlags.Ephemeral })` | `ctx.reply("Hi", ephemeral: true)?` |
 | `interaction.deferReply()`, `editReply(..)` | `ctx.defer_reply()?`, `ctx.reply(..)?` |
 | `interaction.update(..)` | `ctx.update(..)?` |
 | `new ModalBuilder()`, `fields.getTextInputValue(..)` | [an enum of forms](forms.html) |
-| `customId: "give:" + id`, `customId.split(":")` | `Click.Give { who }` |
-| `rest.put(Routes.applicationCommands(..))` | happens when the bot starts |
-| `new Client({ intents: [..] })` | happens by itself, or `discord.Options { intents: .Only([..]) }` |
-| `client.channels.cache.get(id)` | `ctx.client.channel(id)?` |
+| `customId: "unban:" + id`, `customId.split(":")` | `Click.Unban { who }` |
+| `rest.put(Routes.applicationCommands(..))` | `register: .Global` in the options, or [`client.register(..)`](registering.html) in a script of its own |
+| `.setDefaultMemberPermissions(..)` | `permission: .BanMembers` over the command |
+| `channel.send("Hi")` | `ctx.api().create_message(channel.id, "Hi")?` |
+| `guild.members.ban(user)` | `ctx.api().ban_member(guild, user.id)?` |
+| `guild.channels.create({ name: "x" })` | `ctx.api().create_channel(guild, .{ name: "x" })?` |
+| `channel.edit({ topic: "y" })`, `{ topic: null }` | `ctx.api().edit_channel(id, .{ topic: .Set("y") })?`, `.Clear` |
+| `new Client({ intents: [..] })` | nothing: the library asks for what `Bot` needs. Or `intents: .Only([..])` in the options |
+| `client.channels.cache.get(id)` | `ctx.client.channel(id)?`, which asks Discord unless you turn on [the cache](scaling.html#the-cache) |
+| `guild.members.fetch()` | `ctx.client.fetch_members(guild)?`, which needs the `GuildMembers` [intent](events.html#intents) |
+| `client.on(Events.MessageUpdate, (old, now) => ..)` | `MessageUpdate(discord.Message)`, and [`ctx.before()`](events.html#the-state-before-a-change) for the old one |
+| `awaitMessages(..)`, `awaitMessageComponent(..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |
+| `new EmbedBuilder().setTitle(..)` | `discord.Embed.new().with_title(..)` |
+| `time(date, TimestampStyles.RelativeTime)` | `discord.time_mention(time, .Relative)` |
 
 ## discord.py
 
 | discord.py | Here |
 |---|---|
-| `@tree.command()` on a function | a variant of `Slash`, and a line in `match` |
+| `@tree.command()` on a function | a struct with a `run` function, and a line in `match` |
 | `interaction.response.send_message("Hi")` | `ctx.reply("Hi")?` |
 | `interaction.response.defer()`, `followup.send(..)` | `ctx.defer_reply()?`, `ctx.reply(..)?` |
 | `@app_commands.describe(who="..")` | a `///` comment above `who` |
 | `app_commands.Choice`, `Literal` | an enum with `@derive(discord.Choices)` |
-| `app_commands.Range[int, 1, 10]` | `@discord.Commands(min: 1, max: 10)` |
-| `@app_commands.checks.has_permissions(..)` | `permission: .BanMembers` |
-| `@app_commands.checks.cooldown(1, 10)` | `cooldown: 10` |
+| `app_commands.Range[int, 1, 10]` | `@discord.SlashCommand(min: 1, max: 10)` |
+| `@app_commands.default_permissions(..)` | `permission: .BanMembers` over the command |
+| `@app_commands.checks.has_permissions(..)` | a look at `ctx.interaction()?.member` in your function |
 | `discord.ui.View`, `DynamicItem` | [an enum of buttons](components.html) |
 | `discord.ui.Modal` | [an enum of forms](forms.html) |
-| `await tree.sync()` | happens when the bot starts |
-| a cog | [an enum in a file of its own](modules.html) |
+| `await tree.sync()` | `register: .Global` in the options |
+| `await bot.wait_for("message", ..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |
+| a cog | [a file of its own](modules.html) |
 
 ## poise
 
 | poise | Here |
 |---|---|
-| `#[poise::command(slash_command)]` on a function | a variant of `Slash`, and a line in `match` |
+| `#[poise::command(slash_command)]` on a function | a struct with a `run` function, and a line in `match` |
 | `ctx.say("Hi").await?` | `ctx.reply("Hi")?` |
 | `#[description = ".."]` | a `///` comment |
 | `Option<serenity::User>` | `Option<discord.User>` |
 | `#[derive(poise::ChoiceParameter)]` | `@derive(discord.Choices)` |
-| `required_permissions = ".."` | `permission: .BanMembers` |
-| `user_cooldown = 10` | `cooldown: 10` |
+| `default_member_permissions = ".."` | `permission: .BanMembers` over the command |
+| `required_permissions = ".."` | a look at `ctx.interaction()?.member` in your function |
 | `Data` | [a service](database.html) |
 | `event_handler` | `MessageCreate(discord.Message)` and the like in [the enum](events.html) |
-| `on_error` | [a function around yours](errors.html#one-place-for-all-errors) |
-| `register_globally` | happens when the bot starts |
+| `on_error` | [a function around yours](errors.html#a-global-error-handler) |
+| `register_globally` | `register: .Global` in the options |

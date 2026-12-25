@@ -1,0 +1,80 @@
+/// Voice channels and stages.
+namespace discord.rest
+
+/// The voice regions.
+pub fn Client.get_voice_regions(c: Client) -> Vec<discord.VoiceRegion> needs { Io } fails { discord.Error } {
+    fetch(c, "/voice/regions")?
+}
+
+/// The server's voice regions.
+pub fn Client.get_guild_voice_regions(c: Client, guild: discord.GuildId) -> Vec<discord.VoiceRegion>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/regions")?
+}
+
+/// Fails with `is_not_found` if the user isn't in a voice channel.
+pub fn Client.get_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.VoiceState
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/voice-states/$user")?
+}
+
+/// The bot's own.
+pub fn Client.get_current_voice_state(c: Client, guild: discord.GuildId) -> discord.VoiceState
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/voice-states/@me")?
+}
+
+/// Moves someone between a stage's speakers and its audience.
+pub fn Client.edit_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId, edit: discord.VoiceStateEdit)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/voice-states/$user"), json: std.json.encode(edit))?
+}
+
+/// Moves the bot between a stage's speakers and its audience, or raises its hand.
+pub fn Client.edit_current_voice_state(c: Client, guild: discord.GuildId, edit: discord.CurrentVoiceStateEdit)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/voice-states/@me"), json: std.json.encode(edit))?
+}
+
+/// Plays a sound in the voice channel the bot is in. `source` is the server of the sound, if it is another one.
+pub fn Client.send_sound(
+    c: Client,
+    channel: discord.ChannelId,
+    sound: discord.SoundId,
+    source: Option<discord.GuildId> = .None,
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/channels/$channel/send-soundboard-sound"),
+        json: match source { .Some(g) => "{\"sound_id\":\"$sound\",\"source_guild_id\":\"$g\"}", .None => "{\"sound_id\":\"$sound\"}" })?
+}
+
+/// The stage.
+pub fn Client.get_stage_instance(c: Client, channel: discord.ChannelId) -> discord.StageInstance
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/stage-instances/$channel")?
+}
+
+/// Opens a stage.
+pub fn Client.create_stage_instance(
+    c: Client,
+    options: discord.NewStageInstance,
+    reason: str = "",
+) -> discord.StageInstance needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/stage-instances"), json: std.json.encode(options), reason: reason.clone())?
+}
+
+/// Changes a stage.
+pub fn Client.edit_stage_instance(
+    c: Client,
+    channel: discord.ChannelId,
+    edit: discord.StageInstanceEdit,
+    reason: str = "",
+) -> discord.StageInstance needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/stage-instances/$channel"),
+        json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// Closes the stage. The channel stays.
+pub fn Client.delete_stage_instance(c: Client, channel: discord.ChannelId, reason: str = "")
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/stage-instances/$channel"), reason: reason.clone())?
+}

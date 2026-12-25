@@ -1,32 +1,42 @@
 namespace points
 
-@derive(discord.Commands)
-enum Slash {
-    /// Gives someone a point
-    @discord.Commands(guild_only)
-    Thanks {
-        /// Who helped you
-        who: discord.User,
-    },
-    /// Shows how many points someone has
-    Points {
-        /// Whose points
-        who: discord.User,
-    },
+/// Gives someone a point
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+struct Thanks {
+    /// Who helped you
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io, Points } fails { discord.Error } {
-    match command {
-        .Thanks { who } => {
-            if who.id == ctx.user()?.id { fail .Refused("You can't thank yourself.") }
-            ctx.reply("Thank you, ${who.mention()}! Points: ${Points.add(who.id)?}")?
-        },
-        .Points { who } => ctx.reply("Points of ${who.display_name()}: ${Points.count(who.id)?}")?,
+fn Thanks.run(c: Thanks, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    if c.who.id == ctx.user()?.id { return ctx.reply("You can't thank yourself.")? }
+    ctx.reply("Thank you, ${c.who.mention()}! Points: ${Points.add(c.who.id)?}")?
+}
+
+/// Shows how many points someone has
+@derive(discord.SlashCommand)
+@discord.SlashCommand(name: "points")
+struct ShowPoints {
+    /// Whose points
+    who: discord.User,
+}
+
+fn ShowPoints.run(c: ShowPoints, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    ctx.reply("Points of ${c.who.display_name()}: ${Points.count(c.who.id)?}")?
+}
+
+@derive(discord.Events)
+enum Bot { Thanks(Thanks), ShowPoints(ShowPoints) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Points } fails { discord.Error } {
+    match event {
+        .Thanks(c) => c.run(ctx)?,
+        .ShowPoints(c) => c.run(ctx)?,
     }
 }
 
-pub fn main() -> u8 fails { discord.Error } {
+pub fn main() -> u8 needs { std.sys.Stdio } {
     provide { discord.Live, Points.Stored("points.db") } {
-        discord.run { ctx, command => try on_command(ctx, command) }
-    }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    } catch { e => discord.cli.exit_code(.Err(e)) }
 }

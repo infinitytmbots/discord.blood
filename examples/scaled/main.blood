@@ -1,18 +1,29 @@
-/// One program for every form: `blood run scaled.main -- one`, or `web`, `gateway` or `worker`.
+/// One program for every form: `blood run scaled.main -- one`, or `register`, `web`, `gateway` or `worker`.
 namespace scaled
 
-/// Everything in one process.
-fn one() -> u8 needs { discord.Io, std.sys.Env } { discord.run { ctx, command => try on_command(ctx, command) } }
+/// Everything in one process, which also registers the commands.
+fn one() -> u8 needs { discord.Io, std.sys.Env } {
+    discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+}
+
+/// Tells Discord about the commands of this version. Run it once when you deploy, before the other
+/// processes start: they don't register, so two versions in a rollout don't undo each other's commands.
+fn register() needs { discord.Io, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.cli.token()?, discord.Options {})?
+    defer client.close()
+    let done = client.register(discord.commands<Bot>(), .Global)?
+    std.sys.Stdio.eprintln("Registered: ${std.text.join(done.changed, ", ")}")
+}
 
 /// Commands arrive over HTTP, without a connection to the gateway.
 fn web() -> u8 needs { discord.Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
     let public_key = std.sys.Env.var("DISCORD_PUBLIC_KEY") ?? ""
-    discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
+    discord.cli.serve(discord.Endpoint { public_key }) { ctx, event => try on_event(ctx, event) }
 }
 
 /// Keeps the connection to the gateway, and passes events on to the workers.
 fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
-    let client = discord.Client.new(discord.token_from_env()?, discord.Options { raw: true })?
+    let client = discord.Client.new(discord.cli.token()?, discord.Options { raw: true })?
     defer client.close()
     let events = discord.redis.Publisher.new(url)
     defer events.close()
@@ -21,22 +32,26 @@ fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails {
 
 /// Handles events. There can be many of these, each with a name of its own.
 fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
-    let client = discord.Client.new(discord.token_from_env()?, discord.Options {})?
+    let client = discord.Client.new(discord.cli.token()?, discord.Options {})?
     defer client.close()
     let events = discord.redis.Subscriber.new(url, name)
     defer events.close()
-    events.work(client) { ctx, command => try on_command(ctx, command) }?
+    events.work(client) { ctx, event => try on_event(ctx, event) }?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let url = std.sys.Env.var("REDIS_URL") ?? "redis://localhost:6379"
     match std.sys.Env.arg(0) ?? "one" {
-        "one" => provide { discord.Live } { one() },
+        // `try` and `check` are for `discord.cli.run`.
+        "one" | "try" | "check" => provide { discord.Live } { one() },
+        "register" => provide { discord.Live } { discord.cli.exit_code(try register()) },
         "web" => provide { discord.Live } { web() },
-        "gateway" => provide { discord.Host, discord.redis.Live(url) } { discord.exit_code(try gateway(url)) },
-        "worker" => provide { discord.Host, discord.redis.Live(url) } { discord.exit_code(try worker(url, std.sys.Env.var("WORKER") ?? "worker-1")) },
+        "gateway" => provide { discord.Host, discord.redis.Live(url) } { discord.cli.exit_code(try gateway(url)) },
+        "worker" => provide { discord.Host, discord.redis.Live(url) } {
+            discord.cli.exit_code(try worker(url, std.sys.Env.var("WORKER") ?? "worker-1"))
+        },
         other => {
-            std.sys.Stdio.eprintln("`$other` isn't one of `one`, `web`, `gateway` and `worker`.")
+            std.sys.Stdio.eprintln("`$other` isn't one of `one`, `register`, `web`, `gateway` and `worker`.")
             1
         },
     }

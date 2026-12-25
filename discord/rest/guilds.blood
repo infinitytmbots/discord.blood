@@ -1,87 +1,172 @@
-/// Servers, members, roles and users.
+/// Servers and their settings.
 namespace discord.rest
 
-/// Returns the server.
-pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild?with_counts=true")? }
+@derive(std.Json)
+priv struct WireVanity { code: Option<str> = .None }
 
-/// The server's channels, without threads.
-pub fn Client.get_guild_channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild/channels")? }
-
-/// Returns the server's roles.
-pub fn Client.get_guild_roles(c: Client, guild: discord.GuildId) -> Vec<discord.Role> needs { Io } fails { discord.Error } { fetch(c, "/guilds/$guild/roles")? }
-
-/// Returns the member.
-pub fn Client.get_member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/members/$user")?
+/// The server.
+pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild?with_counts=true")?
 }
 
-/// Up to 1000 members, in the order of their ids. For the next ones pass the last id as `after`.
-/// Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
-pub fn Client.list_members(c: Client, guild: discord.GuildId, limit: u64 = 1000, after: discord.UserId = discord.UserId.new(0)) -> Vec<discord.Member>
+/// Changes the server.
+pub fn Client.edit_guild(c: Client, guild: discord.GuildId, edit: discord.GuildEdit, reason: str = "") -> discord.Guild
     needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/members?limit=$limit&after=$after")?
+    change(c, route_of(.Patch, "/guilds/$guild"), json: std.json.encode(edit), reason: reason.clone())?
 }
 
-/// Gives a role to a member.
-pub fn Client.add_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Put, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
+/// Also works for servers the bot isn't in, if they can be discovered.
+pub fn Client.get_guild_preview(c: Client, guild: discord.GuildId) -> discord.GuildPreview
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/preview")?
 }
 
-/// Takes a role from a member.
-pub fn Client.remove_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user/roles/$role"), Payload { reason: reason.clone() }, true)?
-}
-
-/// Sets a member's nickname. An empty one removes it.
-pub fn Client.set_nickname(c: Client, guild: discord.GuildId, user: discord.UserId, nick: str, reason: str = "") needs { Io } fails { discord.Error } {
-    let json = "{\"nick\":${std.json.encode(nick)}}"
-    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json, reason: reason.clone() }, true)?
-}
-
-/// Keeps a member from talking until a time, at most 28 days ahead. `.None` ends a timeout.
-pub fn Client.timeout_member(c: Client, guild: discord.GuildId, user: discord.UserId, until: Option<std.time.Timestamp>, reason: str = "") needs { Io } fails { discord.Error } {
-    let when = match until { .Some(t) => std.json.encode(std.time.format_rfc3339(t)), .None => "null" }
-    let _ = client_send(c, route_of(.Patch, "/guilds/$guild/members/$user"), Payload { json: "{\"communication_disabled_until\":$when}", reason: reason.clone() }, true)?
-}
-
-/// Removes a member, who can join again.
-pub fn Client.kick_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/members/$user"), Payload { reason: reason.clone() }, true)?
-}
-
-/// Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
-pub fn Client.ban_member(c: Client, guild: discord.GuildId, user: discord.UserId, delete_message_seconds: u64 = 0, reason: str = "") needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Put, "/guilds/$guild/bans/$user"), Payload { json: "{\"delete_message_seconds\":$delete_message_seconds}", reason: reason.clone() }, true)?
-}
-
-/// Lifts a ban.
-pub fn Client.unban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Delete, "/guilds/$guild/bans/$user"), Payload { reason: reason.clone() }, true)?
-}
-
-/// Returns the user.
-pub fn Client.get_user(c: Client, user: discord.UserId) -> discord.User needs { Io } fails { discord.Error } { fetch(c, "/users/$user")? }
-
-/// The bot itself.
-pub fn Client.get_current_user(c: Client) -> discord.User needs { Io } fails { discord.Error } { fetch(c, "/users/@me")? }
-
-/// Where to connect, with how many shards, and how often.
-pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fails { discord.Error } { fetch(c, "/gateway/bot")? }
-
-/// Lists applications to join the server. For pending applications use `SUBMITTED`.
-pub fn Client.get_guild_join_requests(c: Client, guild: discord.GuildId, status: str = "SUBMITTED", page: Page = Page {}) -> discord.GuildJoinRequests needs { Io } fails { discord.Error } {
-    fetch(c, paged("/guilds/$guild/requests", page, "status=${encoded(status)}"))?
-}
-
-/// What to do with a request to join.
+/// Which servers [[Client.get_current_user_guilds]] returns.
 @derive(Eq, Show)
-pub enum JoinDecision { Approve, Reject(str) }
+pub struct GuildQuery {
+    /// Up to 200. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.GuildId> = .None,
+    pub after: Option<discord.GuildId> = .None,
+    /// Discord makes the largest bots ask for each shard by itself, from 0 to one less than `max_concurrency`.
+    pub shard: Option<u64> = .None,
+    /// Whether each server comes with about how many members it has, and how many are online.
+    pub with_counts: bool = true,
+}
 
-/// Reviews one application. A rejection can include a reason.
-pub fn Client.review_guild_join_request(c: Client, guild: discord.GuildId, request: discord.Snowflake, decision: JoinDecision) -> discord.GuildJoinRequest needs { Io } fails { discord.Error } {
-    let body = match decision {
-        .Approve => r#"{"action":"APPROVED"}"#,
-        .Reject(reason) => "{\"action\":\"REJECTED\",\"rejection_reason\":${std.json.encode(reason)}}",
-    }
-    change(c, route_of(.Patch, "/guilds/$guild/requests/$request"), body, "", false)?
+/// The servers the bot is in, with few details.
+pub fn Client.get_current_user_guilds(c: Client, query: GuildQuery = GuildQuery {}) -> Vec<discord.Guild>
+    needs { Io } fails { discord.Error } {
+    let more = "with_counts=${query.with_counts}"
+    if query.shard is .Some(n) { more.push("&shard=$n") }
+    fetch(c, paged("/users/@me/guilds", Page { limit: query.limit, before: query.before, after: query.after }, more))?
+}
+
+/// Makes the bot leave a server.
+pub fn Client.leave_guild(c: Client, guild: discord.GuildId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/users/@me/guilds/$guild"))?
+}
+
+/// The server's invites.
+pub fn Client.get_guild_invites(c: Client, guild: discord.GuildId) -> Vec<discord.Invite>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/invites")?
+}
+
+/// The code of the server's own invite, if it has one.
+pub fn Client.get_vanity_url(c: Client, guild: discord.GuildId) -> Option<str> needs { Io } fails { discord.Error } {
+    fetch<WireVanity>(c, "/guilds/$guild/vanity-url")?.code
+}
+
+/// The server's integrations.
+pub fn Client.get_integrations(c: Client, guild: discord.GuildId) -> Vec<discord.Integration>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/integrations")?
+}
+
+/// Removes an integration, with its webhooks and its bot.
+pub fn Client.delete_integration(
+    c: Client,
+    guild: discord.GuildId,
+    integration: discord.IntegrationId,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/integrations/$integration"), reason: reason.clone())?
+}
+
+/// The widget.
+pub fn Client.get_widget(c: Client, guild: discord.GuildId) -> discord.Widget needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/widget.json")?
+}
+
+/// The widget settings.
+pub fn Client.get_widget_settings(c: Client, guild: discord.GuildId) -> discord.WidgetSettings
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/widget")?
+}
+
+/// Changes the widget.
+pub fn Client.edit_widget_settings(
+    c: Client,
+    guild: discord.GuildId,
+    edit: discord.WidgetSettingsEdit,
+    reason: str = "",
+) -> discord.WidgetSettings needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/widget"),
+        json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// The welcome screen.
+pub fn Client.get_welcome_screen(c: Client, guild: discord.GuildId) -> discord.WelcomeScreen
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/welcome-screen")?
+}
+
+/// Changes the welcome screen.
+pub fn Client.edit_welcome_screen(
+    c: Client,
+    guild: discord.GuildId,
+    edit: discord.WelcomeScreenEdit,
+    reason: str = "",
+) -> discord.WelcomeScreen needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/welcome-screen"),
+        json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// The onboarding.
+pub fn Client.get_onboarding(c: Client, guild: discord.GuildId) -> discord.Onboarding
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/onboarding")?
+}
+
+/// Replaces the questions that new members answer.
+pub fn Client.set_onboarding(
+    c: Client,
+    guild: discord.GuildId,
+    onboarding: discord.Onboarding,
+    reason: str = "",
+) -> discord.Onboarding needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/onboarding"), json: onboarding.to_body(), reason: reason.clone())?
+}
+
+/// The template.
+pub fn Client.get_guild_template(c: Client, code: str) -> discord.GuildTemplate needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/templates/${encoded(code)}")?
+}
+
+/// The server's templates.
+pub fn Client.get_guild_templates(c: Client, guild: discord.GuildId) -> Vec<discord.GuildTemplate>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/templates")?
+}
+
+/// Makes a template from the server.
+pub fn Client.create_guild_template(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewGuildTemplate,
+) -> discord.GuildTemplate needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/templates"), json: std.json.encode(options))?
+}
+
+/// Takes over what has changed in the server.
+pub fn Client.sync_guild_template(c: Client, guild: discord.GuildId, code: str) -> discord.GuildTemplate
+    needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/templates/${encoded(code)}"))?
+}
+
+/// Changes a template.
+pub fn Client.edit_guild_template(
+    c: Client,
+    guild: discord.GuildId,
+    code: str,
+    edit: discord.GuildTemplateEdit,
+) -> discord.GuildTemplate needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/templates/${encoded(code)}"), json: std.json.encode(edit))?
+}
+
+/// Deletes the server's template.
+pub fn Client.delete_guild_template(c: Client, guild: discord.GuildId, code: str) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/templates/${encoded(code)}"))?
 }

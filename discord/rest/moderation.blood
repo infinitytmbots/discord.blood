@@ -1,22 +1,5 @@
-/// Bans, auto moderation and the audit log.
+/// Bans, requests to join, auto moderation and the audit log.
 namespace discord.rest
-
-/// Which entries [[Client.get_audit_log]] returns.
-@derive(Eq, Show)
-pub struct AuditLogQuery {
-    /// Only changes by this user.
-    pub user_id: Option<discord.UserId> = .None,
-    pub action_type: Option<discord.AuditLogAction> = .None,
-    /// 1 to 100. `before` and `after` are ids of entries.
-    pub page: Page = Page {},
-}
-
-priv fn audit_query(path: str, q: AuditLogQuery) -> str {
-    let more = ""
-    if q.user_id is .Some(id) { more.push("&user_id=$id") }
-    if q.action_type is .Some(a) { more.push("&action_type=${std.json.encode(a)}") }
-    paged(path, q.page, more)
-}
 
 @derive(Copy, std.Json)
 priv struct WirePruned { pruned: Option<u64> = .None }
@@ -27,66 +10,198 @@ priv fn prune_path(path: str, days: u64, roles: Vec<discord.RoleId>) -> str {
     out
 }
 
-/// Needs the `ViewAuditLog` permission.
-pub fn Client.get_audit_log(c: Client, guild: discord.GuildId, query: AuditLogQuery = AuditLogQuery {}) -> discord.AuditLog
-    needs { Io } fails { discord.Error } {
-    fetch(c, audit_query("/guilds/$guild/audit-logs", query))?
-}
-
-/// Up to 1000 bans, in the order of the users' ids.
-pub fn Client.get_bans(c: Client, guild: discord.GuildId, page: Page = Page {}) -> Vec<discord.Ban> needs { Io } fails { discord.Error } {
-    fetch(c, paged("/guilds/$guild/bans", page))?
-}
-
 /// Fails with `is_not_found` if the user isn't banned.
-pub fn Client.get_ban(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Ban needs { Io } fails { discord.Error } {
+pub fn Client.get_ban(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Ban
+    needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/bans/$user")?
 }
 
-/// Bans up to 200 users at once.
-pub fn Client.bulk_ban(c: Client, guild: discord.GuildId, users: Vec<discord.UserId>, delete_message_seconds: u64 = 0, reason: str = "") -> discord.BulkBan
+/// Up to 1000 bans, in the order of the users' ids.
+pub fn Client.get_bans(c: Client, guild: discord.GuildId, page: Page<discord.UserId> = first_page()) -> Vec<discord.Ban>
     needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/guilds/$guild/bulk-ban"), "{\"user_ids\":${std.json.encode(users)},\"delete_message_seconds\":$delete_message_seconds}", reason, true)?
+    fetch(c, paged("/guilds/$guild/bans", page))?
+}
+
+/// Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
+pub fn Client.ban_member(
+    c: Client,
+    guild: discord.GuildId,
+    user: discord.UserId,
+    reason: str = "",
+    delete_message_seconds: u64 = 0,
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/guilds/$guild/bans/$user"),
+        json: "{\"delete_message_seconds\":$delete_message_seconds}", reason: reason.clone())?
+}
+
+/// Lifts a ban.
+pub fn Client.unban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "")
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/bans/$user"), reason: reason.clone())?
+}
+
+/// Bans up to 200 users at once, and deletes their messages of the last `delete_message_seconds`, up to a week.
+/// It isn't sent again when a try gets no answer, because a second try would report those already banned
+/// as failed: check [[Error.is_outcome_unknown]].
+pub fn Client.bulk_ban_members(
+    c: Client,
+    guild: discord.GuildId,
+    users: Vec<discord.UserId>,
+    reason: str = "",
+    delete_message_seconds: u64 = 0,
+) -> discord.BulkBan needs { Io } fails { discord.Error } {
+    let json = "{\"user_ids\":${std.json.encode(users)},\"delete_message_seconds\":$delete_message_seconds}"
+    change(c, route_of(.Post, "/guilds/$guild/bulk-ban"), json: json, reason: reason.clone())?
 }
 
 /// How many members [[Client.begin_prune]] would remove.
-pub fn Client.get_prune_count(c: Client, guild: discord.GuildId, days: u64 = 7, roles: Vec<discord.RoleId> = []) -> Option<u64>
-    needs { Io } fails { discord.Error } {
+pub fn Client.get_prune_count(
+    c: Client,
+    guild: discord.GuildId,
+    days: u64 = 7,
+    roles: Vec<discord.RoleId> = [],
+) -> Option<u64> needs { Io } fails { discord.Error } {
     fetch<WirePruned>(c, prune_path("/guilds/$guild/prune", days, roles))?.pruned
 }
 
 /// Removes members who haven't been online for `days`, 1 to 30, and have no roles but these.
-pub fn Client.begin_prune(c: Client, guild: discord.GuildId, days: u64 = 7, roles: Vec<discord.RoleId> = [], reason: str = "")
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/guilds/$guild/prune"), "{\"days\":$days,\"compute_prune_count\":false,\"include_roles\":${std.json.encode(roles)}}", reason, true)?
+pub fn Client.begin_prune(
+    c: Client,
+    guild: discord.GuildId,
+    days: u64 = 7,
+    roles: Vec<discord.RoleId> = [],
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/guilds/$guild/prune"),
+        json: "{\"days\":$days,\"compute_prune_count\":false,\"include_roles\":${std.json.encode(roles)}}",
+        reason: reason.clone(), repeats: .Some(true))?
 }
 
-/// Returns the auto moderation rules.
+/// Which applications [[Client.get_guild_join_requests]] returns.
+@derive(Eq, Show)
+pub struct JoinRequestQuery {
+    /// Those that wait for a decision, unless you choose others.
+    pub status: discord.JoinRequestStatus = .Submitted,
+    /// How many at most. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.Snowflake> = .None,
+    pub after: Option<discord.Snowflake> = .None,
+}
+
+/// Lists applications to join the server.
+pub fn Client.get_guild_join_requests(
+    c: Client,
+    guild: discord.GuildId,
+    query: JoinRequestQuery = JoinRequestQuery {},
+) -> discord.GuildJoinRequests needs { Io } fails { discord.Error } {
+    let page = Page { limit: query.limit, before: query.before, after: query.after }
+    fetch(c, paged("/guilds/$guild/requests", page, "status=${encoded(query.status.code())}"))?
+}
+
+/// What to do with a request to join.
+@derive(Eq, Show)
+pub enum JoinDecision { Approve, Reject(str) }
+
+/// Reviews one application. A rejection can include a reason.
+pub fn Client.review_guild_join_request(
+    c: Client,
+    guild: discord.GuildId,
+    request: discord.Snowflake,
+    decision: JoinDecision,
+) -> discord.GuildJoinRequest needs { Io } fails { discord.Error } {
+    let body = match decision {
+        .Approve => r#"{"action":"APPROVED"}"#,
+        .Reject(reason) => "{\"action\":\"REJECTED\",\"rejection_reason\":${std.json.encode(reason)}}",
+    }
+    change(c, route_of(.Patch, "/guilds/$guild/requests/$request"), json: body, repeats: .Some(false))?
+}
+
+/// Stops invites or direct messages for a while, against a raid.
+pub fn Client.edit_incident_actions(
+    c: Client,
+    guild: discord.GuildId,
+    edit: discord.IncidentActionsEdit,
+) -> discord.IncidentActions needs { Io } fails { discord.Error } {
+    change(c, route_of(.Put, "/guilds/$guild/incident-actions"), json: std.json.encode(edit))?
+}
+
+/// Which entries [[Client.get_audit_log]] returns.
+@derive(Eq, Show)
+pub struct AuditLogQuery {
+    /// Only changes by this user.
+    pub user_id: Option<discord.UserId> = .None,
+    pub action_type: Option<discord.AuditLogAction> = .None,
+    /// 1 to 100. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.AuditLogEntryId> = .None,
+    pub after: Option<discord.AuditLogEntryId> = .None,
+}
+
+priv fn audit_query(path: str, q: AuditLogQuery) -> str {
+    let more = ""
+    if q.user_id is .Some(id) { more.push("&user_id=$id") }
+    if q.action_type is .Some(a) { more.push("&action_type=${std.json.encode(a)}") }
+    if q.limit is .Some(n) { more.push("&limit=$n") }
+    if q.before is .Some(id) { more.push("&before=$id") }
+    if q.after is .Some(id) { more.push("&after=$id") }
+    with_query(path, more)
+}
+
+/// Needs the `ViewAuditLog` permission.
+pub fn Client.get_audit_log(
+    c: Client,
+    guild: discord.GuildId,
+    query: AuditLogQuery = AuditLogQuery {},
+) -> discord.AuditLog needs { Io } fails { discord.Error } {
+    fetch(c, audit_query("/guilds/$guild/audit-logs", query))?
+}
+
+/// The auto moderation rules.
 pub fn Client.get_auto_moderation_rules(c: Client, guild: discord.GuildId) -> Vec<discord.AutoModerationRule>
     needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/auto-moderation/rules")?
 }
 
-/// Returns the auto moderation rule.
-pub fn Client.get_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId) -> discord.AutoModerationRule
-    needs { Io } fails { discord.Error } {
+/// The auto moderation rule.
+pub fn Client.get_auto_moderation_rule(
+    c: Client,
+    guild: discord.GuildId,
+    rule: discord.AutoModerationRuleId,
+) -> discord.AutoModerationRule needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/auto-moderation/rules/$rule")?
 }
 
 /// Creates an auto moderation rule.
-pub fn Client.create_auto_moderation_rule(c: Client, guild: discord.GuildId, options: discord.AutoModerationRuleOptions, reason: str = "") -> discord.AutoModerationRule
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/guilds/$guild/auto-moderation/rules"), std.json.encode(options), reason, false)?
+pub fn Client.create_auto_moderation_rule(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewAutoModerationRule,
+    reason: str = "",
+) -> discord.AutoModerationRule needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/auto-moderation/rules"),
+        json: std.json.encode(options), reason: reason.clone())?
 }
 
 /// Changes the auto moderation rule.
-pub fn Client.edit_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId, options: discord.AutoModerationRuleOptions, reason: str = "") -> discord.AutoModerationRule
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/auto-moderation/rules/$rule"), std.json.encode(options), reason, true)?
+pub fn Client.edit_auto_moderation_rule(
+    c: Client,
+    guild: discord.GuildId,
+    rule: discord.AutoModerationRuleId,
+    edit: discord.AutoModerationRuleEdit,
+    reason: str = "",
+) -> discord.AutoModerationRule needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/auto-moderation/rules/$rule"),
+        json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Deletes the auto moderation rule.
-pub fn Client.delete_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId, reason: str = "")
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/auto-moderation/rules/$rule"), "", reason, true)?
+pub fn Client.delete_auto_moderation_rule(
+    c: Client,
+    guild: discord.GuildId,
+    rule: discord.AutoModerationRuleId,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/guilds/$guild/auto-moderation/rules/$rule"), reason: reason.clone())?
 }

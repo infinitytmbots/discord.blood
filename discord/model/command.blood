@@ -2,7 +2,9 @@
 namespace discord
 
 /// A slash command.
-pub fn Command.new(name: str, description: str) -> Command { Command { name: name.clone(), description: description.clone() } }
+pub fn Command.new(name: str, description: str) -> Command {
+    Command { name: name.clone(), description: description.clone() }
+}
 
 /// Adds an option. Required options come before the others.
 pub fn Command.with_option(move c: Command, option: CommandOption) -> Command { c.options.push(option.clone()); c }
@@ -28,7 +30,9 @@ pub fn CommandOption.with_choice(move o: CommandOption, name: str, value: Choice
 }
 
 /// Adds an option to a subcommand, or a subcommand to a group.
-pub fn CommandOption.with_option(move o: CommandOption, inner: CommandOption) -> CommandOption { o.options.push(inner.clone()); o }
+pub fn CommandOption.with_option(move o: CommandOption, inner: CommandOption) -> CommandOption {
+    o.options.push(inner.clone()); o
+}
 
 /// What a choice stands for.
 @derive(Eq, Show)
@@ -51,9 +55,3 @@ impl std.Json for ChoiceValue {
     }
     fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a value", found: .Missing } }
 }
-
-/// A command in the menu of users.
-pub fn Command.for_user(name: str) -> Command { Command { name: name.clone(), kind: .User } }
-
-/// A command in the menu of messages.
-pub fn Command.for_message(name: str) -> Command { Command { name: name.clone(), kind: .Message } }

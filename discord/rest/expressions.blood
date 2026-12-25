@@ -10,78 +10,100 @@ priv struct WireSounds { items: Vec<discord.Sound> = [] }
 @derive(std.Json)
 priv struct WirePacks { sticker_packs: Vec<discord.StickerPack> = [] }
 
-priv fn emoji_body(name: str, image: str, roles: Vec<discord.RoleId>) -> str {
-    "{\"name\":${std.json.encode(name)},\"image\":${std.json.encode(image)},\"roles\":${std.json.encode(roles)}}"
+/// Uploads a sticker.
+pub fn Client.create_guild_sticker(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewSticker,
+    reason: str = "",
+) -> discord.Sticker needs { Io } fails { discord.Error } {
+    let form: Vec<(str, str)> = [
+        ("name", options.name.clone()), ("description", options.description.clone()), ("tags", options.tags.clone()),
+    ]
+    change(c, route_of(.Post, "/guilds/$guild/stickers"),
+        files: [options.file.clone()], form: form, file_field: "file", reason: reason.clone())?
 }
 
-/// Uploads a sticker: a PNG, animated PNG, GIF or Lottie file of at most 512 KiB. `tags` are words
-/// that suggest it.
-pub fn Client.create_guild_sticker(c: Client, guild: discord.GuildId, name: str, tags: str, file: discord.File, description: str = "", reason: str = "") -> discord.Sticker
+/// The server's emojis.
+pub fn Client.get_guild_emojis(c: Client, guild: discord.GuildId) -> Vec<discord.Emoji>
     needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/guilds/$guild/stickers")
-    let form: Vec<(str, str)> = [("name", name.clone()), ("description", description.clone()), ("tags", tags.clone())]
-    read(r, client_send(c, r, Payload { files: [file.clone()], form, file_field: "file", reason: reason.clone() }, false)?)?
-}
-
-/// Returns the server's emojis.
-pub fn Client.get_guild_emojis(c: Client, guild: discord.GuildId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/emojis")?
 }
 
-/// Returns the server's emoji.
+/// The server's emoji.
 pub fn Client.get_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId) -> discord.Emoji
     needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/emojis/$emoji")?
 }
 
-/// Uploads an emoji of at most 256 KiB. `image` is from `discord.data_uri`.
-pub fn Client.create_guild_emoji(c: Client, guild: discord.GuildId, name: str, image: str, roles: Vec<discord.RoleId> = [], reason: str = "") -> discord.Emoji
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/guilds/$guild/emojis"), emoji_body(name, image, roles), reason, false)?
+/// Uploads an emoji.
+pub fn Client.create_guild_emoji(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewEmoji,
+    reason: str = "",
+) -> discord.Emoji needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/emojis"), json: std.json.encode(options), reason: reason.clone())?
 }
 
-/// Without `roles` everyone may use it.
-pub fn Client.edit_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, name: str, roles: Vec<discord.RoleId> = [], reason: str = "") -> discord.Emoji
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/emojis/$emoji"), "{\"name\":${std.json.encode(name)},\"roles\":${std.json.encode(roles)}}", reason, true)?
+/// Changes one of the server's emojis.
+pub fn Client.edit_guild_emoji(
+    c: Client,
+    guild: discord.GuildId,
+    emoji: discord.EmojiId,
+    edit: discord.EmojiEdit,
+    reason: str = "",
+) -> discord.Emoji needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/emojis/$emoji"),
+        json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Deletes the server's emoji.
 pub fn Client.delete_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, reason: str = "")
     needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/emojis/$emoji"), "", reason, true)?
+    tell(c, route_of(.Delete, "/guilds/$guild/emojis/$emoji"), reason: reason.clone())?
 }
 
 /// The app's own emojis, which it can use everywhere.
-pub fn Client.get_application_emojis(c: Client, app: discord.ApplicationId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error } {
+pub fn Client.get_application_emojis(c: Client, app: discord.ApplicationId) -> Vec<discord.Emoji>
+    needs { Io } fails { discord.Error } {
     fetch<WireEmojis>(c, "/applications/$app/emojis")?.items
 }
 
-/// Returns the application emoji.
+/// The application emoji.
 pub fn Client.get_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) -> discord.Emoji
     needs { Io } fails { discord.Error } {
     fetch(c, "/applications/$app/emojis/$emoji")?
 }
 
-/// Creates an application emoji.
-pub fn Client.create_application_emoji(c: Client, app: discord.ApplicationId, name: str, image: str) -> discord.Emoji
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/applications/$app/emojis"), emoji_body(name, image, []), "", false)?
+/// Uploads an emoji of the app's own, which can't have `roles`.
+pub fn Client.create_application_emoji(
+    c: Client,
+    app: discord.ApplicationId,
+    options: discord.NewEmoji,
+) -> discord.Emoji needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/applications/$app/emojis"), json: std.json.encode(options))?
 }
 
-/// Changes the application emoji.
-pub fn Client.edit_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId, name: str) -> discord.Emoji
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/applications/$app/emojis/$emoji"), "{\"name\":${std.json.encode(name)}}", "", true)?
+/// Changes the name of one of the app's emojis.
+pub fn Client.edit_application_emoji(
+    c: Client,
+    app: discord.ApplicationId,
+    emoji: discord.EmojiId,
+    edit: discord.EmojiEdit,
+) -> discord.Emoji needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/applications/$app/emojis/$emoji"), json: std.json.encode(edit))?
 }
 
 /// Deletes the application emoji.
-pub fn Client.delete_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/applications/$app/emojis/$emoji"), "", "", true)?
+pub fn Client.delete_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/applications/$app/emojis/$emoji"))?
 }
 
-/// Returns the sticker.
-pub fn Client.get_sticker(c: Client, sticker: discord.StickerId) -> discord.Sticker needs { Io } fails { discord.Error } {
+/// The sticker.
+pub fn Client.get_sticker(c: Client, sticker: discord.StickerId) -> discord.Sticker
+    needs { Io } fails { discord.Error } {
     fetch(c, "/stickers/$sticker")?
 }
 
@@ -90,62 +112,84 @@ pub fn Client.get_sticker_packs(c: Client) -> Vec<discord.StickerPack> needs { I
     fetch<WirePacks>(c, "/sticker-packs")?.sticker_packs
 }
 
-/// Returns the sticker pack.
-pub fn Client.get_sticker_pack(c: Client, pack: discord.StickerPackId) -> discord.StickerPack needs { Io } fails { discord.Error } {
+/// The sticker pack.
+pub fn Client.get_sticker_pack(c: Client, pack: discord.StickerPackId) -> discord.StickerPack
+    needs { Io } fails { discord.Error } {
     fetch(c, "/sticker-packs/$pack")?
 }
 
-/// Returns the server's stickers.
-pub fn Client.get_guild_stickers(c: Client, guild: discord.GuildId) -> Vec<discord.Sticker> needs { Io } fails { discord.Error } {
+/// The server's stickers.
+pub fn Client.get_guild_stickers(c: Client, guild: discord.GuildId) -> Vec<discord.Sticker>
+    needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/stickers")?
 }
 
-/// Returns the server's sticker.
+/// The server's sticker.
 pub fn Client.get_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId) -> discord.Sticker
     needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/stickers/$sticker")?
 }
 
 /// Changes the server's sticker.
-pub fn Client.edit_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, options: discord.StickerEdit, reason: str = "") -> discord.Sticker
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/stickers/$sticker"), std.json.encode(options), reason, true)?
+pub fn Client.edit_guild_sticker(
+    c: Client,
+    guild: discord.GuildId,
+    sticker: discord.StickerId,
+    edit: discord.StickerEdit,
+    reason: str = "",
+) -> discord.Sticker needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/stickers/$sticker"),
+        json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Deletes the server's sticker.
 pub fn Client.delete_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, reason: str = "")
     needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/stickers/$sticker"), "", reason, true)?
+    tell(c, route_of(.Delete, "/guilds/$guild/stickers/$sticker"), reason: reason.clone())?
 }
 
 /// Discord's own sounds.
-pub fn Client.get_default_sounds(c: Client) -> Vec<discord.Sound> needs { Io } fails { discord.Error } { fetch(c, "/soundboard-default-sounds")? }
+pub fn Client.get_default_sounds(c: Client) -> Vec<discord.Sound> needs { Io } fails { discord.Error } {
+    fetch(c, "/soundboard-default-sounds")?
+}
 
-/// Returns the server's sounds.
-pub fn Client.get_guild_sounds(c: Client, guild: discord.GuildId) -> Vec<discord.Sound> needs { Io } fails { discord.Error } {
+/// The server's sounds.
+pub fn Client.get_guild_sounds(c: Client, guild: discord.GuildId) -> Vec<discord.Sound>
+    needs { Io } fails { discord.Error } {
     fetch<WireSounds>(c, "/guilds/$guild/soundboard-sounds")?.items
 }
 
-/// Returns the server's sound.
+/// The server's sound.
 pub fn Client.get_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId) -> discord.Sound
     needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/soundboard-sounds/$sound")?
 }
 
 /// Uploads a sound of at most 512 KB and 5.2 seconds.
-pub fn Client.create_guild_sound(c: Client, guild: discord.GuildId, options: discord.NewSound, reason: str = "") -> discord.Sound
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/guilds/$guild/soundboard-sounds"), std.json.encode(options), reason, false)?
+pub fn Client.create_guild_sound(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewSound,
+    reason: str = "",
+) -> discord.Sound needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/soundboard-sounds"),
+        json: std.json.encode(options), reason: reason.clone())?
 }
 
 /// Changes the server's sound.
-pub fn Client.edit_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, options: discord.SoundEdit, reason: str = "") -> discord.Sound
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/guilds/$guild/soundboard-sounds/$sound"), std.json.encode(options), reason, true)?
+pub fn Client.edit_guild_sound(
+    c: Client,
+    guild: discord.GuildId,
+    sound: discord.SoundId,
+    edit: discord.SoundEdit,
+    reason: str = "",
+) -> discord.Sound needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/guilds/$guild/soundboard-sounds/$sound"),
+        json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Deletes the server's sound.
 pub fn Client.delete_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, reason: str = "")
     needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/guilds/$guild/soundboard-sounds/$sound"), "", reason, true)?
+    tell(c, route_of(.Delete, "/guilds/$guild/soundboard-sounds/$sound"), reason: reason.clone())?
 }

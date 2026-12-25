@@ -20,7 +20,7 @@ unsigned = [
     "event_webhooks_status", "expire_behavior", "expire_grace_period", "expires_at_s", "expires_in", "explicit_content_filter",
     "flags", "format_type", "frequency", "gradient_angle", "handler", "height",
     "id", "integration_types", "interval", "max_age", "max_concurrency", "max_length",
-    "max_members", "max_participants", "max_presences", "max_stage_video_channel_users", "max_uses", "max_video_channel_users",
+    "max_members", "max_presences", "max_stage_video_channel_users", "max_uses", "max_video_channel_users",
     "member_count", "membership_state", "mention_total_limit", "message_count", "mfa_level", "min_length",
     "mode", "n", "normal", "nsfw_level", "offset", "opcode",
     "placeholder_version", "premium_subscription_count", "premium_tier", "premium_type", "presence_count", "presets",
@@ -41,16 +41,12 @@ secret_fields = ["token", "access_token", "refresh_token", "id_token", "client_s
 # Events that the gateway client handles itself.
 not_events = ["HELLO", "RESUMED", "RECONNECT", "INVALID_SESSION"]
 
-# Besides types called `..Edit`, these can remove a part again, with `.Some(.None)`.
-clears = ["ChannelOptions", "RoleOptions", "AutoModerationRuleOptions", "ScheduledEventOptions", "ScheduledEventExceptionOptions"]
-
 # Small types that can be copied. Taking one out breaks code that relies on it.
 copy = [
-    "LobbyLink",
-    "ActivityTimestamps", "ChannelPosition", "CommandPermission", "ContentScanMetadata", "FollowedChannel", "GuildRoleDelete",
-    "IntegrationDelete", "MessageDelete", "MessageReactionRemoveAll", "NthWeekday", "OnlyGuild", "Overwrite",
+    "ActivityTimestamps", "ChannelPosition", "CommandPermission", "ContentScanMetadata", "FollowedChannel",
+    "GuildRoleDelete", "IncidentActionsEdit", "IntegrationDelete", "MessageDelete", "MessageReactionRemoveAll", "NthWeekday", "OnlyGuild",
     "PollAnswerCount", "PollVote", "ReactionCounts", "RoleColors", "RolePosition", "ScheduledEventInterest",
-    "SessionStartLimit", "SoundDelete", "WebhooksUpdate", "WidgetSettings",
+    "SessionStartLimit", "SoundDelete", "VoiceStateEdit", "WebhooksUpdate", "WidgetSettings", "WidgetSettingsEdit",
 ]
 
 # The types of ids, with their comments.
@@ -78,30 +74,22 @@ StickerPackId = "The id of a pack of stickers."
 SubscriptionId = "The id of a subscription."
 UserId = "The id of a user, bots included."
 WebhookId = "The id of a webhook."
-LobbyId = "The id of a lobby."
 
 # Our type = Discord's schemas, tables as `page: Title`, or what a request takes as `body: operation`.
 # Several become one type.
 [types]
-AuthToken = "body: partner_sdk_token"
-AuthUnmerge = "body: partner_sdk_unmerge_provisional_account"
-PlayerToken = "body: bot_partner_sdk_token"
-PlayerUnmerge = "body: bot_partner_sdk_unmerge_provisional_account"
+CurrentVoiceStateEdit = "UpdateSelfVoiceStateRequestPartial"
+EmojiEdit = "body: update_guild_emoji, body: update_application_emoji"
+GuildTemplateEdit = "body: update_guild_template"
+NewEmoji = "body: create_guild_emoji, body: create_application_emoji"
+NewGuildTemplate = "body: create_guild_template"
+NewMember = "BotAddGuildMemberRequest"
+NewScheduledEventException = "GuildScheduledEventExceptionCreateRequest"
+NewStageInstance = "body: create_stage_instance"
+NewWebhook = "body: create_webhook"
 OAuth2Keys = "OAuth2GetKeys"
 OpenIdUser = "OAuth2GetOpenIDConnectUserInfoResponse"
 NewAttachment = "MessageAttachmentRequest"
-AddLobbyMember = "body: add_lobby_member"
-LobbyEdit = "body: edit_lobby"
-LobbyMember = "LobbyMemberResponse"
-LobbyMemberOptions = "LobbyMemberRequest"
-LobbyMemberUpdate = "BulkLobbyMemberRequest"
-LobbyMessage = "LobbyMessageResponse"
-LobbyInvite = "LobbyGuildInviteResponse"
-LobbyJoin = "body: create_or_join_lobby"
-LobbyLink = "body: edit_lobby_channel_link"
-NewLobby = "body: create_lobby"
-NewLobbyMessage = "SDKMessageRequest"
-ProvisionalToken = "ProvisionalTokenResponse"
 ServerGuide = "GuildHomeSettingsResponse"
 ScheduledEventUserCount = "ScheduledEventUserCountResponse"
 Activity = "events: Activity Structure"
@@ -124,21 +112,24 @@ AutoModerationActionOptions = "BlockMessageActionMetadata FlagToChannelActionMet
 AutoModerationExecution = "events: Auto Moderation Action Execution Event Fields"
 AutoModerationFilter = "DefaultKeywordListTriggerMetadata KeywordTriggerMetadata MLSpamTriggerMetadata MentionSpamTriggerMetadata UserProfileMetadata DefaultKeywordListTriggerMetadataResponse KeywordTriggerMetadataResponse MLSpamTriggerMetadataResponse MentionSpamTriggerMetadataResponse UserProfileMetadataResponse"
 AutoModerationRule = "DefaultKeywordRuleResponse KeywordRuleResponse MLSpamRuleResponse MentionSpamRuleResponse UserProfileRuleResponse"
-AutoModerationRuleOptions = "DefaultKeywordListUpsertRequest KeywordUpsertRequest MLSpamUpsertRequest MentionSpamUpsertRequest UserProfileUpsertRequest DefaultKeywordListUpsertRequestPartial KeywordUpsertRequestPartial MLSpamUpsertRequestPartial MentionSpamUpsertRequestPartial UserProfileUpsertRequestPartial"
+NewAutoModerationRule = "DefaultKeywordListUpsertRequest KeywordUpsertRequest MLSpamUpsertRequest MentionSpamUpsertRequest UserProfileUpsertRequest"
+AutoModerationRuleEdit = "DefaultKeywordListUpsertRequestPartial KeywordUpsertRequestPartial MLSpamUpsertRequestPartial MentionSpamUpsertRequestPartial UserProfileUpsertRequestPartial"
 AvatarDecoration = "UserAvatarDecorationResponse"
 Ban = "GuildBanResponse"
 BulkBan = "BulkBanUsersResponse"
 Channel = "GuildChannelResponse PrivateChannelResponse PrivateGroupChannelResponse ThreadResponse CreatedThreadResponse InviteChannelResponse"
 ChannelInfo = "events: Channel Info Structure"
 ChannelMention = "MessageMentionChannelResponse"
-ChannelOptions = "CreateGuildChannelRequest UpdateGuildChannelRequestPartial UpdateThreadRequestPartial UpdateDMRequestPartial UpdateGroupDMRequestPartial"
+NewChannel = "CreateGuildChannelRequest"
+ChannelEdit = "UpdateGuildChannelRequestPartial UpdateThreadRequestPartial UpdateDMRequestPartial UpdateGroupDMRequestPartial"
 ChannelPosition = "body: bulk_update_guild_channels"
 ChannelPins = "events: Channel Pins Update Event Fields"
 Choice = "ApplicationCommandOptionIntegerChoice ApplicationCommandOptionNumberChoice ApplicationCommandOptionStringChoice ApplicationCommandOptionIntegerChoiceResponse ApplicationCommandOptionNumberChoiceResponse ApplicationCommandOptionStringChoiceResponse"
 ClientStatus = "events: Client Status Object"
 ClientTheme = "CustomClientThemeResponse CustomClientThemeShareRequest"
 Collectibles = "UserCollectiblesResponse"
-Command = "ApplicationCommandResponse ApplicationCommandCreateRequest ApplicationCommandUpdateRequest ApplicationCommandPatchRequestPartial"
+Command = "ApplicationCommandResponse ApplicationCommandCreateRequest ApplicationCommandUpdateRequest"
+CommandEdit = "ApplicationCommandPatchRequestPartial"
 CommandOption = "ApplicationCommandAttachmentOption ApplicationCommandBooleanOption ApplicationCommandChannelOption ApplicationCommandIntegerOption ApplicationCommandMentionableOption ApplicationCommandNumberOption ApplicationCommandRoleOption ApplicationCommandStringOption ApplicationCommandSubcommandGroupOption ApplicationCommandSubcommandOption ApplicationCommandUserOption ApplicationCommandAttachmentOptionResponse ApplicationCommandBooleanOptionResponse ApplicationCommandChannelOptionResponse ApplicationCommandIntegerOptionResponse ApplicationCommandMentionableOptionResponse ApplicationCommandNumberOptionResponse ApplicationCommandRoleOptionResponse ApplicationCommandStringOptionResponse ApplicationCommandSubcommandGroupOptionResponse ApplicationCommandSubcommandOptionResponse ApplicationCommandUserOptionResponse"
 CommandPermission = "CommandPermissionResponse ApplicationCommandPermission"
 CommandPermissions = "CommandPermissionsResponse"
@@ -177,7 +168,8 @@ GuildSounds = "events: Guild Soundboard Sounds Update Event Fields, events: Soun
 GuildStickers = "events: Guild Stickers Update Event Fields"
 GuildTemplate = "GuildTemplateResponse"
 GuildUser = "events: Guild Ban Add Event Fields, events: Guild Ban Remove Event Fields, events: Guild Member Remove Event Fields"
-IncidentActions = "GuildIncidentsDataResponse GuildIncidentActionsRequest"
+IncidentActions = "GuildIncidentsDataResponse"
+IncidentActionsEdit = "GuildIncidentActionsRequest"
 InstallParams = "ApplicationOAuth2InstallParams ApplicationOAuth2InstallParamsResponse"
 Integration = "DiscordIntegrationResponse ExternalConnectionIntegrationResponse GuildSubscriptionIntegrationResponse PartialDiscordIntegrationResponse PartialExternalConnectionIntegrationResponse PartialGuildSubscriptionIntegrationResponse ConnectedAccountIntegrationResponse"
 IntegrationAccount = "AccountResponse"
@@ -211,7 +203,6 @@ Onboarding = "GuildOnboardingResponse UserGuildOnboardingResponse"
 OnboardingOption = "OnboardingPromptOptionResponse"
 OnboardingPrompt = "OnboardingPromptResponse"
 OnlyGuild = "events: Guild Integrations Update Event Fields"
-Overwrite = "ChannelPermissionOverwriteResponse ChannelPermissionOverwriteRequest"
 Pin = "PinnedMessageResponse"
 Pins = "PinnedMessagesResponse"
 Poll = "PollResponse"
@@ -232,14 +223,16 @@ Role = "GuildRoleResponse InviteGuildRoleResponse"
 RoleColors = "GuildRoleColorsResponse RoleColors"
 RoleConnection = "ApplicationUserRoleConnectionResponse UpdateApplicationUserRoleConnectionRequest"
 RoleConnectionMetadata = "ApplicationRoleConnectionsMetadataItemResponse ApplicationRoleConnectionsMetadataItemRequest"
-RoleOptions = "CreateRoleRequest UpdateRoleRequestPartial"
+NewRole = "CreateRoleRequest"
+RoleEdit = "UpdateRoleRequestPartial"
 RolePosition = "UpdateRolePositionsRequest"
 RoleSubscriptionData = "MessageRoleSubscriptionDataResponse"
 ScheduledEvent = "ExternalScheduledEventResponse StageScheduledEventResponse VoiceScheduledEventResponse ScheduledEventResponse"
 ScheduledEventException = "GuildScheduledEventExceptionResponse"
-ScheduledEventExceptionOptions = "GuildScheduledEventExceptionPatchRequestPartial"
+ScheduledEventExceptionEdit = "GuildScheduledEventExceptionPatchRequestPartial"
 ScheduledEventInterest = "events: Guild Scheduled Event User Add Event Fields, events: Guild Scheduled Event User Remove Event Fields"
-ScheduledEventOptions = "ExternalScheduledEventCreateRequest StageScheduledEventCreateRequest VoiceScheduledEventCreateRequest ExternalScheduledEventPatchRequestPartial StageScheduledEventPatchRequestPartial VoiceScheduledEventPatchRequestPartial"
+NewScheduledEvent = "ExternalScheduledEventCreateRequest StageScheduledEventCreateRequest VoiceScheduledEventCreateRequest"
+ScheduledEventEdit = "ExternalScheduledEventPatchRequestPartial StageScheduledEventPatchRequestPartial VoiceScheduledEventPatchRequestPartial"
 ScheduledEventPlace = "EntityMetadataExternal EntityMetadataStageInstance EntityMetadataVoice EntityMetadataExternalResponse EntityMetadataStageInstanceResponse EntityMetadataVoiceResponse"
 ScheduledEventUser = "ScheduledEventUserResponse"
 SessionStartLimit = "GatewayBotSessionStartLimitResponse"
@@ -250,6 +243,7 @@ SoundEdit = "SoundboardPatchRequestPartial"
 SourceChannel = "WebhookSourceChannelResponse"
 SourceGuild = "WebhookSourceGuildResponse"
 StageInstance = "StageInstanceResponse"
+StageInstanceEdit = "body: update_stage_instance"
 Sticker = "GuildStickerResponse StandardStickerResponse"
 StickerEdit = "body: update_guild_sticker"
 StickerItem = "MessageStickerItemResponse"
@@ -270,6 +264,7 @@ VoiceChannelInfo = "events: Channel Info Channel Structure"
 VoiceRegion = "VoiceRegionResponse"
 VoiceServerUpdate = "events: Voice Server Update Event Fields"
 VoiceState = "VoiceStateResponse"
+VoiceStateEdit = "UpdateVoiceStateRequestPartial"
 Webhook = "ApplicationIncomingWebhookResponse ChannelFollowerWebhookResponse GuildIncomingWebhookResponse"
 WebhookEdit = "body: update_webhook"
 WebhooksUpdate = "events: Webhooks Update Event Fields"
@@ -280,6 +275,7 @@ Widget = "WidgetResponse"
 WidgetChannel = "WidgetChannel"
 WidgetMember = "WidgetMember"
 WidgetSettings = "WidgetSettingsResponse"
+WidgetSettingsEdit = "body: update_guild_widget_settings"
 
 # Types that are written by hand, and what they stand for.
 [hand]
@@ -289,9 +285,10 @@ SelectOption = "StringSelectOptionResponse StringSelectOptionForRequest"
 MessageOptions = "MessageCreateRequest BaseCreateMessageCreateRequest IncomingWebhookRequestPartial"
 MessageEdit = "MessageEditRequestPartial IncomingWebhookUpdateRequestPartial"
 ModalData = "ModalInteractionCallbackRequestData"
+Overwrite = "ChannelPermissionOverwriteResponse ChannelPermissionOverwriteRequest"
 
+# Our names for Discord's enums. Each of these is made, also if no type has it.
 [enums]
-ApplicationIdentityProviderAuthType = "AuthType"
 GuildMemberVerificationFormFieldType = "FormFieldType"
 ActionTypes = "WebhookEventType"
 ActivityActionTypes = "MessageActivityType"
@@ -309,7 +306,6 @@ AutomodEventType = "AutoModerationEvent"
 AutomodKeywordPresetType = "AutoModerationPreset"
 AutomodTriggerType = "AutoModerationTrigger"
 ButtonStyleTypes = "ButtonStyle"
-ChannelPermissionOverwrites = "OverwriteType"
 ConnectedAccountProviders = "ConnectionType"
 ConnectedAccountVisibility = "ConnectionVisibility"
 EmbeddedActivityLocationKind = "ActivityLocationKind"
@@ -414,7 +410,6 @@ ContentScanFlag = { table = "components: Content Scan Metadata Flags", set = "Co
 EmbedFlag = { table = "message: Embed Flags", set = "EmbedFlags" }
 EmbedMediaFlag = { table = "message: Embed Media Flags", set = "EmbedMediaFlags" }
 InviteFlag = { table = "invite: Guild Invite Flags", set = "InviteFlags" }
-LobbyMemberFlag = { table = "lobby: Lobby Member Flags", set = "LobbyMemberFlags" }
 MediaFlag = { table = "components: Unfurled Media Item Flags", set = "MediaFlags" }
 MemberFlag = { table = "guild: Guild Member Flags", set = "MemberFlags" }
 MessageFlag = { table = "message: Message Flags", set = "MessageFlags" }
@@ -434,32 +429,23 @@ flags_new = "ApplicationFlags"
 "ApplicationEdit.flags" = "ApplicationFlags"
 "Attachment.flags" = "AttachmentFlags"
 "Channel.flags" = "ChannelFlags"
-"ChannelOptions.flags" = "ChannelFlags"
+"ChannelEdit.flags" = "ChannelFlags"
+"NewChannel.flags" = "ChannelFlags"
 "ContentScanMetadata.flags" = "ContentScanFlags"
 "Embed.flags" = "EmbedFlags"
 "EmbedImage.flags" = "EmbedMediaFlags"
 "Invite.flags" = "InviteFlags"
-"AddLobbyMember.flags" = "LobbyMemberFlags"
 "NewAttachment.flags" = "AttachmentFlags"
-"LobbyMember.flags" = "LobbyMemberFlags"
-"LobbyMemberOptions.flags" = "LobbyMemberFlags"
-"LobbyMemberUpdate.flags" = "LobbyMemberFlags"
-"LobbyMessage.flags" = "MessageFlags"
 "Member.flags" = "MemberFlags"
 "MemberEdit.flags" = "MemberFlags"
 "Message.flags" = "MessageFlags"
 "ForwardedMessage.flags" = "MessageFlags"
-"NewLobbyMessage.flags" = "MessageFlags"
 "Role.flags" = "RoleFlags"
 "Sku.flags" = "SkuFlags"
 "User.flags" = "UserFlags"
 
 # Type = the id's type. Without an entry it is `TypeId`, or `Snowflake` if there is no such id.
 [id_of]
-LobbyMember = "UserId"
-LobbyMemberOptions = "UserId"
-LobbyMemberUpdate = "UserId"
-LobbyMessage = "MessageId"
 ChannelMention = "ChannelId"
 ChannelPosition = "ChannelId"
 CommandPermission = "Snowflake"
@@ -472,7 +458,6 @@ InteractionMetadata = "InteractionId"
 MessageDelete = "MessageId"
 OnboardingOption = "Snowflake"
 OnboardingPrompt = "Snowflake"
-Overwrite = "Snowflake"
 RolePosition = "RoleId"
 SourceChannel = "ChannelId"
 SourceGuild = "GuildId"
@@ -592,8 +577,8 @@ MESSAGE_REACTION_REMOVE = "MessageReaction"
 MESSAGE_REACTION_REMOVE_ALL = "MessageReactionRemoveAll"
 INTERACTION_CREATE = "Interaction"
 GUILD_CREATE = "GuildCreate"
-GUILD_MEMBER_ADD = "GuildMember"
-GUILD_MEMBER_UPDATE = "GuildMember"
+GUILD_MEMBER_ADD = "Member"
+GUILD_MEMBER_UPDATE = "Member"
 GUILD_MEMBER_REMOVE = "GuildUser"
 GUILD_BAN_ADD = "GuildUser"
 GUILD_BAN_REMOVE = "GuildUser"
@@ -701,45 +686,62 @@ get_webhook_message delete_webhook_message update_webhook_message
 raw = "execute_github_compatible_webhook execute_slack_compatible_webhook"
 
 [left_out]
+get_my_oauth2_application = "`get_current_application` does it."
 deprecated_list_pins = "`get_pins` replaces it."
 deprecated_create_pin = "`pin_message` replaces it."
 deprecated_delete_pin = "`unpin_message` replaces it."
 get_guild_widget_png = "A picture. `discord.widget_image_url` has its address."
+get_application = "`get_current_application` does it: a bot can only ask for its own."
+update_application = "`edit_current_application` does it: a bot can only change its own."
+create_or_join_lobby = "Games with the Social SDK need it, not bots."
+create_lobby = "Games with the Social SDK need it, not bots."
+get_lobby = "Games with the Social SDK need it, not bots."
+delete_lobby = "Games with the Social SDK need it, not bots."
+edit_lobby = "Games with the Social SDK need it, not bots."
+edit_lobby_channel_link = "Games with the Social SDK need it, not bots."
+leave_lobby = "Games with the Social SDK need it, not bots."
+add_lobby_member = "Games with the Social SDK need it, not bots."
+delete_lobby_member = "Games with the Social SDK need it, not bots."
+bulk_update_lobby_members = "Games with the Social SDK need it, not bots."
+create_linked_lobby_guild_invite_for_self = "Games with the Social SDK need it, not bots."
+create_linked_lobby_guild_invite_for_user = "Games with the Social SDK need it, not bots."
+get_lobby_messages = "Games with the Social SDK need it, not bots."
+create_lobby_message = "Games with the Social SDK need it, not bots."
+update_lobby_message_external_moderation_metadata = "Games with the Social SDK need it, not bots."
+partner_sdk_token = "Games with the Social SDK need it, not bots."
+bot_partner_sdk_token = "Games with the Social SDK need it, not bots."
+partner_sdk_unmerge_provisional_account = "Games with the Social SDK need it, not bots."
+bot_partner_sdk_unmerge_provisional_account = "Games with the Social SDK need it, not bots."
+update_user_message_external_moderation_metadata = "Games with the Social SDK need it, not bots."
+
+# Our names for generated methods.
+[request_names]
+get_guild_new_member_welcome = "get_server_guide"
+count_guild_scheduled_event_users = "get_scheduled_event_user_counts"
+list_guild_scheduled_event_exception_users = "get_scheduled_event_exception_users"
+get_public_keys = "get_oauth2_keys"
+get_openid_connect_userinfo = "get_openid_user"
+get_current_user_application_entitlements = "get_current_user_entitlements"
+execute_github_compatible_webhook = "execute_github_webhook"
+execute_slack_compatible_webhook = "execute_slack_webhook"
+
+# Our names for ids in the address of a generated method.
+[arguments]
+application = "app"
+guild_scheduled_event = "event"
+guild_scheduled_event_exception = "exception"
 
 # What a generated method does, if its name doesn't say enough.
 [request_texts]
-get_application = "Returns the app. A bot can only ask for its own."
-update_application = "Changes the app. A bot can only change its own."
 upload_application_attachment = "Uploads a picture for the invitation to an activity."
 get_guild_new_member_welcome = "What new members see in the server's guide."
 count_guild_scheduled_event_users = "How many people are interested in a scheduled event, also for its single dates."
 list_guild_scheduled_event_exception_users = "Who is interested in one date of a repeating event."
-get_my_oauth2_application = "The app that the token belongs to."
 get_public_keys = "The keys that Discord signs OpenID Connect tokens with."
 get_openid_connect_userinfo = "The user, as OpenID Connect describes people."
 get_current_user_application_entitlements = "What the user has bought from an app."
 execute_github_compatible_webhook = "Posts one of GitHub's webhook events, as GitHub sends it."
 execute_slack_compatible_webhook = "Posts a message in the format of Slack's webhooks."
-create_or_join_lobby = "Joins the lobby with this secret, and makes it first if there is none."
-create_lobby = "Makes a lobby for players."
-get_lobby = "Returns the lobby."
-delete_lobby = "Deletes the lobby."
-edit_lobby = "Changes the lobby."
-edit_lobby_channel_link = "Links the lobby to a text channel, or takes the link away."
-leave_lobby = "Takes the user out of the lobby."
-add_lobby_member = "Adds a user to the lobby, or changes their membership."
-delete_lobby_member = "Takes a user out of the lobby."
-bulk_update_lobby_members = "Adds, changes and removes up to 25 members at once."
-create_linked_lobby_guild_invite_for_self = "Makes an invite to the server of the linked channel, for the user."
-create_linked_lobby_guild_invite_for_user = "Makes an invite to the server of the linked channel, for a member of the lobby."
-get_lobby_messages = "Returns the newest messages of the lobby."
-create_lobby_message = "Sends a message to the lobby."
-update_lobby_message_external_moderation_metadata = "Attaches the result of your own moderation to a message in a lobby."
-update_user_message_external_moderation_metadata = "Attaches the result of your own moderation to a direct message between two players."
-partner_sdk_token = "Trades a login of another service for a provisional account."
-bot_partner_sdk_token = "Makes a provisional account for one of your players."
-partner_sdk_unmerge_provisional_account = "Separates a provisional account from a Discord account again."
-bot_partner_sdk_unmerge_provisional_account = "Separates one of your players' provisional accounts from their Discord account again."
 
 # Types that the client caches, with the name of the enum of their fields.
 [cached]
@@ -759,6 +761,7 @@ PresenceField = "PresenceUpdate"
 
 # Keys that are left out: `Type = ["key"]`.
 [skip]
+NewMember = ["flags", "mute", "deaf"] # `edit_member` changes them.
 Ready = ["v", "session_id", "resume_gateway_url"] # Only the shard needs them.
 
 # Fields that aren't as the generator would make them, or that Discord's sources leave out.
@@ -789,16 +792,10 @@ verify_key = 'str = ""'
 
 [fields.ApplicationEdit]
 description = "@omit Option<str> = .None"
-interactions_endpoint_url = "@omit Option<str> = .None"
-tags = "@omit Option<Vec<str>> = .None"
-custom_install_url = "@omit Option<str> = .None"
-role_connections_verification_url = "@omit Option<str> = .None"
 install_params = "@omit Option<InstallParams> = .None"
 integration_types_config = "@omit Option<Map<str, IntegrationTypeConfig>> = .None"
 flags = "@omit Option<ApplicationFlags> = .None"
-event_webhooks_url = "@omit Option<str> = .None"
 event_webhooks_status = "@omit Option<EventWebhooksStatus> = .None"
-event_webhooks_types = "@omit Option<Vec<WebhookEventType>> = .None"
 
 [fields.Attachment]
 flags = "AttachmentFlags = AttachmentFlags {}"
@@ -824,36 +821,24 @@ allow_list = "@omit Vec<str> = []"
 [fields.AutoModerationRule]
 event_type = "AutoModerationEvent = .MessageSend"
 
-[fields.AutoModerationRuleOptions]
+[fields.AutoModerationRuleEdit]
 trigger_metadata = "@omit Option<AutoModerationFilter> = .None"
-actions = "@omit Option<Vec<AutoModerationAction>> = .None"
-enabled = "@omit Option<bool> = .None"
-exempt_roles = "@omit Option<Vec<RoleId>> = .None"
-exempt_channels = "@omit Option<Vec<ChannelId>> = .None"
 
 [fields.Channel]
 flags = "ChannelFlags = ChannelFlags {}"
 app_permissions = "Option<Permissions> = .None"
 
-[fields.ChannelOptions]
-name = "@omit Option<str> = .None"
+[fields.ChannelEdit]
 type = "@omit Option<ChannelType> = .None"
-nsfw = "@omit Option<bool> = .None"
 position = "@omit Option<u64> = .None"
-permission_overwrites = "@omit Option<Vec<Overwrite>> = .None"
 rate_limit_per_user = "@omit Option<u64> = .None"
 bitrate = "@omit Option<u64> = .None"
 user_limit = "@omit Option<u64> = .None"
-available_tags = "@omit Option<Vec<ForumTag>> = .None"
 default_auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
 default_sort_order = "@omit Option<ForumSort> = .None"
 default_forum_layout = "@omit Option<ForumLayout> = .None"
 flags = "@omit Option<ChannelFlags> = .None"
-archived = "@omit Option<bool> = .None"
 auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
-locked = "@omit Option<bool> = .None"
-invitable = "@omit Option<bool> = .None"
-applied_tags = "@omit Option<Vec<ForumTagId>> = .None"
 video_quality_mode = "@omit Option<VideoQuality> = .None"
 default_thread_rate_limit_per_user = "@omit Option<u64> = .None"
 
@@ -891,8 +876,8 @@ permission = "bool"
 [fields.Connection]
 name = 'str = ""'
 
-[fields.CurrentUserEdit]
-username = "@omit Option<str> = .None"
+[fields.CurrentVoiceStateEdit]
+channel_id = "@omit Option<ChannelId> = .None"
 
 [fields.DefaultReaction]
 emoji_id = "Option<EmojiId> = .None"
@@ -966,9 +951,6 @@ default_message_notifications = "@omit Option<NotificationLevel> = .None"
 explicit_content_filter = "@omit Option<ContentFilter> = .None"
 afk_timeout = "@omit Option<AfkTimeout> = .None"
 system_channel_flags = "@omit Option<SystemChannelFlags> = .None"
-preferred_locale = "@omit Option<str> = .None"
-features = "@omit Option<Vec<str>> = .None"
-premium_progress_bar_enabled = "@omit Option<bool> = .None"
 
 [fields.GuildEmojis]
 emojis = "Vec<Emoji> = []"
@@ -1024,17 +1006,19 @@ target_type = "Option<InviteTargetType> = .None"
 status = "TargetJobStatus"
 
 [fields.Member]
+guild_id = "Option<GuildId> = .None"
 joined_at = "Option<str> = .None"
 deaf = "Option<bool> = .None"
 mute = "Option<bool> = .None"
 pending = "Option<bool> = .None"
 
+[fields.IncidentActionsEdit]
+invites_disabled_until = "Patch<std.time.Timestamp> = .Keep"
+dms_disabled_until = "Patch<std.time.Timestamp> = .Keep"
+
 [fields.MemberEdit]
-nick = "@omit Option<str> = .None"
-roles = "@omit Option<Vec<RoleId>> = .None"
-mute = "@omit Option<bool> = .None"
-deaf = "@omit Option<bool> = .None"
 flags = "@omit Option<MemberFlags> = .None"
+communication_disabled_until = "Patch<std.time.Timestamp> = .Keep"
 
 [fields.Message]
 guild_id = "Option<GuildId> = .None"
@@ -1046,32 +1030,40 @@ nonce = '@raw str = "null"'
 [fields.MessageReaction]
 type = "ReactionType = .Normal"
 
+[fields.NewAutoModerationRule]
+actions = "Vec<AutoModerationAction>"
+enabled = "bool = false"
+
+[fields.NewChannel]
+type = "ChannelType = .GuildText"
+nsfw = "bool = false"
+
 [fields.NewInvite]
 max_age = "u64 = 86_400"
 max_uses = "u64 = 0"
 temporary = "bool = false"
 unique = "bool = false"
-role_ids = "@omit Vec<RoleId> = []"
-target_user_ids = "@omit Vec<UserId> = []"
-target_type = "@omit Option<InviteTargetType> = .None"
-target_user_id = "@omit Option<UserId> = .None"
-target_application_id = "@omit Option<ApplicationId> = .None"
 
 [fields.NewPoll]
 answers = "Vec<NewPollAnswer> = []"
 duration = "u64 = 24"
 allow_multiselect = "bool = false"
 
+[fields.NewRole]
+hoist = "bool = false"
+mentionable = "bool = false"
+
+[fields.NewScheduledEvent]
+privacy_level = "ScheduledEventPrivacy = .GuildOnly"
+
+[fields.NewScheduledEventException]
+is_canceled = "bool = false"
+
 [fields.NewSound]
-volume = "@omit Option<f64> = .None"
-emoji_id = "@omit Option<EmojiId> = .None"
 emoji_name = "@omit Option<str> = .None"
 
-[fields.NewThread]
-type = "@omit Option<ChannelType> = .None"
-auto_archive_duration = "@omit Option<ArchiveAfter> = .None"
-rate_limit_per_user = "@omit Option<u64> = .None"
-invitable = "@omit Option<bool> = .None"
+[fields.NewStageInstance]
+send_start_notification = "bool = false"
 
 [fields.NthWeekday]
 n = "u64"
@@ -1086,11 +1078,6 @@ emoji = "@omit Option<Emoji> = .None"
 
 [fields.OnboardingPrompt]
 in_onboarding = "bool = true"
-
-[fields.Overwrite]
-type = "OverwriteType = .Role"
-allow = "Permissions = Permissions {}"
-deny = "Permissions = Permissions {}"
 
 [fields.Poll]
 expiry = "Option<str> = .None"
@@ -1138,30 +1125,18 @@ key = "str"
 name = "str"
 description = "str"
 
-[fields.RoleOptions]
-name = "@omit Option<str> = .None"
+[fields.RoleEdit]
 permissions = "@omit Option<Permissions> = .None"
 colors = "@omit Option<RoleColors> = .None"
-hoist = "@omit Option<bool> = .None"
-mentionable = "@omit Option<bool> = .None"
 
 [fields.RolePosition]
 id = "RoleId"
 position = "u64"
 
-[fields.ScheduledEventExceptionOptions]
-scheduled_start_time = "@omit Option<str> = .None"
-scheduled_end_time = "@omit Option<str> = .None"
-is_canceled = "@omit Option<bool> = .None"
-
-[fields.ScheduledEventOptions]
-description = "@omit Option<str> = .None"
-scheduled_end_time = "@omit Option<str> = .None"
+[fields.ScheduledEventEdit]
 entity_type = "@omit Option<ScheduledEventType> = .None"
 entity_metadata = "@omit Option<ScheduledEventPlace> = .None"
 status = "@omit Option<ScheduledEventStatus> = .None"
-image = "@omit Option<str> = .None"
-privacy_level = "ScheduledEventPrivacy = .GuildOnly"
 
 [fields.SessionStartLimit]
 max_concurrency = "u64 = 1"
@@ -1175,16 +1150,11 @@ available = "bool = true"
 
 [fields.SoundEdit]
 volume = "@omit Option<f64> = .None"
-emoji_id = "@omit Option<EmojiId> = .None"
-emoji_name = "@omit Option<str> = .None"
 
 [fields.Sticker]
 type = "StickerType = .Guild"
 format_type = "StickerFormatType = .Png"
 available = "bool = true"
-
-[fields.StickerEdit]
-description = "@omit Option<str> = .None"
 
 [fields.StickerItem]
 format_type = "StickerFormatType = .Png"
@@ -1227,6 +1197,9 @@ token = "Token"
 [fields.VoiceState]
 self_stream = "bool = false"
 
+[fields.VoiceStateEdit]
+channel_id = "@omit Option<ChannelId> = .None"
+
 [fields.Webhook]
 name = "Option<str> = .None"
 url = "Option<Token> = .None"
@@ -1238,7 +1211,3 @@ channel_id = "@omit Option<ChannelId> = .None"
 emoji_id = "Option<EmojiId> = .None"
 emoji_name = "Option<str> = .None"
 
-[fields.WelcomeScreenEdit]
-enabled = "@omit Option<bool> = .None"
-description = "@omit Option<str> = .None"
-welcome_channels = "@omit Option<Vec<WelcomeChannel>> = .None"

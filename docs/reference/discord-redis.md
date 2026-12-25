@@ -76,7 +76,8 @@ pub fn Publisher.forward(p: Publisher, client: discord.Client) needs { discord.I
 Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`.
 
 If Redis can't be reached, this waits for it, up to a minute for each event. Meanwhile the connection
-stays open and events queue up. An event that is given up is named on standard error.
+stays open and events queue up. After `stop`, each event that is left gets one try. The observer hears
+of an event that is given up, as `discord.Notice.NotPublished`.
 
 <h3 id="publisher-close">Publisher.close</h3>
 
@@ -97,7 +98,7 @@ pub struct SubscriberOptions {
     /// have crashed. Longer than handling an event ever takes.
     pub retry_after_ms: u64 = 30_000,
     /// How often an event is handed out before it is dropped, so that one that crashes every worker
-    /// doesn't come back forever.
+    /// doesn't come back forever. The observer hears of it, as `discord.Notice.GaveUp`.
     pub max_tries: u64 = 3,
     /// Stop fetching until this worker acknowledges or releases some of its deliveries.
     pub max_open: u64 = 1024,
@@ -115,6 +116,9 @@ pub struct Delivery {
     /// Such as `MESSAGE_CREATE`.
     pub name: str,
     pub json: str,
+    /// How often a worker got it, this time included. More than 1 means that a worker had it before, and
+    /// may have done some or all of it.
+    pub tries: u64 = 1,
 }
 ```
 
@@ -137,7 +141,7 @@ events.work(client) { ctx, command => try on_command(ctx, command) }?
 ```
 
 [`Subscriber.next`](#subscriber-next) and [`Subscriber.ack`](#subscriber-ack) do the same step by step. An event can come twice, after a
-crash or a broken connection. Tasks can share a subscriber.
+crash or a broken connection: `Delivery.tries` says so. Tasks can share a subscriber.
 
 <h3 id="subscriber-new">Subscriber.new</h3>
 
@@ -159,21 +163,25 @@ Closes the connections. Events that weren't acknowledged go to other workers lat
 <h3 id="subscriber-work">Subscriber.work</h3>
 
 ```rust
-pub fn Subscriber.work<A: discord.Events, E: discord.Failure + std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>) needs { discord.Io, Io } fails { discord.Error }
+pub fn Subscriber.work<A: discord.Events, E: std.Show>(s: Subscriber, client: discord.Client, on: (discord.Context, A) -> Result<(), E>) needs { discord.Io, Io } fails { discord.Error }
 ```
 
-Handles events with your function, as `discord.run` does, until `discord.Client.stop`. The client only
+Handles events with your function, as `discord.cli.run` does, until `discord.Client.stop`. The client only
 sends requests, and never connects.
 
 Up to `discord.Options.concurrency` events are handled at once. An event is acknowledged when your
-function has returned, also if it failed, because doing it again could post something twice. If the
-worker crashes in between, another one gets the event. A command, click or form is only ever handled
-once: when it could come again, Discord doesn't take an answer any more.
+function has returned, also if it failed, because doing it again could post something twice.
+
+If the worker crashes before that, another one gets the event after
+`SubscriberOptions.retry_after_ms` and handles it again, so what your function does must be safe to
+repeat. A command, click or form is the exception: it is handled by the first worker that takes it,
+because Discord takes one first answer only, so it stays unanswered if that worker crashed first.
+The observer hears of every event that comes again, as `discord.Notice.Repeated`.
 
 <h3 id="subscriber-next">Subscriber.next</h3>
 
 ```rust
-pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery> needs { Io } fails { discord.store.Error }
+pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery> needs { Io, discord.Observer } fails { discord.store.Error }
 ```
 
 Waits up to `wait_ms` for an event. Call [`Subscriber.ack`](#subscriber-ack) when it is done.
@@ -185,14 +193,6 @@ pub fn Subscriber.ack(s: Subscriber, d: Delivery) needs { Io } fails { discord.s
 ```
 
 Says that an event is done, so that no other worker gets it.
-
-<h3 id="subscriber-dropped">Subscriber.dropped</h3>
-
-```rust
-pub fn Subscriber.dropped(s: Subscriber) -> u64
-```
-
-How many exhausted deliveries this subscriber has retired.
 
 <h3 id="subscriber-retry">Subscriber.retry</h3>
 

@@ -14,7 +14,7 @@ pub enum Event {
     /// A shard is back after a broken connection, and has caught up on what it missed.
     Resumed { shard: u64 },
     /// A shard lost its connection. It reconnects by itself, and resumes if it can.
-    Disconnected { shard: u64, reason: str },
+    Disconnected { shard: u64, code: Option<u64>, reason: str },
     /// Discord ignored a gateway command because there were too many.
     RateLimited(GatewayRateLimit),
     ApplicationCommandPermissionsUpdate(CommandPermissions),
@@ -52,9 +52,9 @@ pub enum Event {
     GuildEmojisUpdate(GuildEmojis),
     GuildStickersUpdate(GuildStickers),
     GuildIntegrationsUpdate(OnlyGuild),
-    GuildMemberAdd(GuildMember),
+    GuildMemberAdd(Member),
     GuildMemberRemove(GuildUser),
-    GuildMemberUpdate(GuildMember),
+    GuildMemberUpdate(Member),
     GuildMembersChunk(GuildMembersChunk),
     GuildRoleCreate(GuildRole),
     GuildRoleUpdate(GuildRole),
@@ -314,9 +314,9 @@ priv fn event_called(variant: str) -> Option<(str, str)> {
         "GuildEmojisUpdate" => .Some(("GUILD_EMOJIS_UPDATE", "discord.GuildEmojis")),
         "GuildStickersUpdate" => .Some(("GUILD_STICKERS_UPDATE", "discord.GuildStickers")),
         "GuildIntegrationsUpdate" => .Some(("GUILD_INTEGRATIONS_UPDATE", "discord.OnlyGuild")),
-        "GuildMemberAdd" => .Some(("GUILD_MEMBER_ADD", "discord.GuildMember")),
+        "GuildMemberAdd" => .Some(("GUILD_MEMBER_ADD", "discord.Member")),
         "GuildMemberRemove" => .Some(("GUILD_MEMBER_REMOVE", "discord.GuildUser")),
-        "GuildMemberUpdate" => .Some(("GUILD_MEMBER_UPDATE", "discord.GuildMember")),
+        "GuildMemberUpdate" => .Some(("GUILD_MEMBER_UPDATE", "discord.Member")),
         "GuildMembersChunk" => .Some(("GUILD_MEMBERS_CHUNK", "discord.GuildMembersChunk")),
         "GuildRoleCreate" => .Some(("GUILD_ROLE_CREATE", "discord.GuildRole")),
         "GuildRoleUpdate" => .Some(("GUILD_ROLE_UPDATE", "discord.GuildRole")),
@@ -381,7 +381,6 @@ priv fn is_payload(path: str) -> bool {
         "discord.Guild" => true,
         "discord.GuildCreate" => true,
         "discord.GuildEmojis" => true,
-        "discord.GuildMember" => true,
         "discord.GuildMembersChunk" => true,
         "discord.GuildRole" => true,
         "discord.GuildRoleDelete" => true,
@@ -393,6 +392,7 @@ priv fn is_payload(path: str) -> bool {
         "discord.Interaction" => true,
         "discord.InviteCreate" => true,
         "discord.InviteDelete" => true,
+        "discord.Member" => true,
         "discord.Message" => true,
         "discord.MessageDelete" => true,
         "discord.MessageDeleteBulk" => true,
@@ -547,16 +547,6 @@ impl discord.internal.Payload for GuildEmojis {
     }
 }
 
-impl discord.internal.Payload for GuildMember {
-    fn take(event: Event, name: str) -> Option<Self> {
-        match event {
-            .GuildMemberAdd(x) if name == "GUILD_MEMBER_ADD" => .Some(x.clone()),
-            .GuildMemberUpdate(x) if name == "GUILD_MEMBER_UPDATE" => .Some(x.clone()),
-            _ => .None,
-        }
-    }
-}
-
 impl discord.internal.Payload for GuildMembersChunk {
     fn take(event: Event, name: str) -> Option<Self> {
         match event {
@@ -656,6 +646,16 @@ impl discord.internal.Payload for InviteDelete {
     fn take(event: Event, name: str) -> Option<Self> {
         match event {
             .InviteDelete(x) if name == "INVITE_DELETE" => .Some(x.clone()),
+            _ => .None,
+        }
+    }
+}
+
+impl discord.internal.Payload for Member {
+    fn take(event: Event, name: str) -> Option<Self> {
+        match event {
+            .GuildMemberAdd(x) if name == "GUILD_MEMBER_ADD" => .Some(x.clone()),
+            .GuildMemberUpdate(x) if name == "GUILD_MEMBER_UPDATE" => .Some(x.clone()),
             _ => .None,
         }
     }

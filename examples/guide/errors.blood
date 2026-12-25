@@ -1,31 +1,35 @@
 namespace guide.errors
 
-@derive(discord.Commands)
-enum Slash {
-    /// Fetches the last message
-    Last {
-        /// From where
-        channel: discord.Channel,
-    },
+/// Fetches the last message
+@derive(discord.SlashCommand)
+struct Last {
+    /// From where
+    channel: discord.Channel,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Last { channel } => {
-            let messages = ctx.client.rest().get_messages(channel.id, discord.rest.MessageQuery { limit: 1 })?
-            if messages.is_empty() { fail .Refused("It is quiet there.") }
-            ctx.reply(messages[0].content)?
-        },
-    }
+fn Last.run(c: Last, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let messages = ctx.api().get_messages(c.channel.id, discord.rest.MessageQuery { limit: 1 })?
+    if messages.is_empty() || messages[0].content.is_empty() { return ctx.reply("There is nothing to read.")? }
+    ctx.reply(messages[0].content)?
 }
 
-/// Catches what goes wrong in `on_command`, for example to send it to a log of your own.
-fn handle(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    on_command(ctx, command) catch {
-        discord.Error.Refused(why) => fail .Refused(why),
+@derive(discord.Events)
+enum Bot { Last(Last) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event { .Last(c) => c.run(ctx)? }
+}
+
+/// Catches what goes wrong in `on_event`, for example to send it to a log of your own.
+fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    on_event(ctx, event) catch {
         e => {
             std.sys.Stdio.eprintln("for my log: $e")
-            fail .Refused("That didn't work, and we know about it.")
+            ctx.reply("That didn't work, and we know about it.")?
         },
     }
+}
+
+layer Noted: discord.Observer needs { std.sys.Stdio } {
+    fn observe(notice: discord.Notice) { std.sys.Stdio.eprintln("noticed: $notice") }
 }

@@ -4,9 +4,11 @@ namespace discord
 /// The id and token in a webhook's address, as Discord's settings show it. Fails without repeating
 /// the address, because it is as good as a password.
 pub fn parse_webhook_url(url: str) -> (WebhookId, Token) fails { Error } {
-    let wrong = Error.Config("that isn't the address of a webhook")
+    let wrong = Error.Invalid("that isn't the address of a webhook")
     let u = std.url.parse(url) catch { std.Malformed { .. } => fail wrong }
-    if u.scheme != "https" || !(u.host == "discord.com" || u.host.ends_with(".discord.com") || u.host == "discordapp.com") { fail wrong }
+    if u.scheme != "https" || !(u.host == "discord.com" || u.host.ends_with(".discord.com") || u.host == "discordapp.com") {
+        fail wrong
+    }
     let parts = u.path.split("/")
     // `/api/webhooks/ID/TOKEN`, or with a version such as `/api/v10/webhooks/ID/TOKEN`.
     for i in 0..parts.len() {

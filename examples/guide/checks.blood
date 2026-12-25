@@ -1,27 +1,45 @@
 namespace guide.checks
 
-@derive(discord.Commands)
-enum Slash {
-    /// Removes messages from this channel
-    @discord.Commands(permission: .ManageMessages, bot_permission: .ManageMessages, cooldown: 10)
-    Clear {
-        /// How many
-        @discord.Commands(min: 2, max: 100)
-        count: u64,
-        /// Shown in the audit log
-        reason: Option<str>,
-    },
+/// Removes messages from this channel
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageMessages)
+struct Clear {
+    /// How many
+    @discord.SlashCommand(min: 2, max: 100)
+    count: u64 = 10,
+    /// Shown in the audit log
+    reason: Option<str>,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Clear { count, reason } => {
-            ctx.defer_reply(true)?
-            let channel = ctx.channel_id()?
-            let messages = ctx.client.rest().get_messages(channel, discord.rest.MessageQuery { limit: count })?
-            if messages.len() < 2 { fail .Refused("There is nothing to remove.") }
-            ctx.client.rest().bulk_delete_messages(channel, [m.id for m in messages], reason ?? "")?
-            ctx.reply("Removed ${messages.len()} messages.")?
-        },
+fn Clear.run(c: Clear, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    let channel = ctx.channel_id()?
+    let messages = ctx.api().get_messages(channel, discord.rest.MessageQuery { limit: c.count })?
+    // Discord removes many at once only if none is older than two weeks.
+    let oldest = std.sys.Clock.wall().ns - 14 * 86_400_000_000_000
+    let recent = [m.id for m in messages if m.id.created_at().ns > oldest]
+    if recent.len() < 2 { return ctx.reply("There is nothing to remove.")? }
+    ctx.api().bulk_delete_messages(channel, recent, c.reason ?? "")?
+    ctx.reply("Removed ${recent.len()} messages.")?
+}
+
+@derive(discord.Components, Copy)
+enum Click {
+    @discord.Components(permission: .ManageMessages)
+    CloseReport,
+}
+
+@derive(discord.Events)
+enum Bot { Clear(Clear), Click(Click), Blocked(discord.Blocked), Invalid(discord.Invalid) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Clear(c) => c.run(ctx)?,
+        .Click(.CloseReport) => ctx.update("This report is closed.")?,
+        .Blocked(.MissingPermissions(_)) => ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
+        .Blocked(.GuildOnly) => ctx.reply("This works only in a server.", ephemeral: true)?,
+        .Blocked(.DmOnly) => ctx.reply("This works only in direct messages.", ephemeral: true)?,
+        .Invalid(.NotAMember(_)) => ctx.reply("They aren't in this server.", ephemeral: true)?,
+        .Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
     }
 }

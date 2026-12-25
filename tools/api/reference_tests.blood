@@ -6,7 +6,7 @@ priv fn codes(text: str) -> str { std.text.join(items_of(text).map { item => "${
 
 test "a function has its signature without the body" {
     assert codes("pub fn a(x: { b: u64 }) -> u64 needs { Io } fails { E } { x }") == "a: pub fn a(x: { b: u64 }) -> u64 needs { Io } fails { E }"
-    assert codes("pub fn a(\n    x: u64,\n) {\n    x\n}") == "a: pub fn a( x: u64, )"
+    assert codes("pub fn a(\n    x: u64,\n) {\n    x\n}") == "a: pub fn a(x: u64)"
 }
 
 test "private things are left out" {
@@ -25,5 +25,47 @@ test "a comment stays with its item" {
 test "names become links on their own page" {
     let names: Set<str> = Set.new()
     let _ = names.insert("Client.new")
-    assert prose("[[Client.new]], [[Other]] and [[not a name]]", names) == "[`Client.new`](#client-new), `Other` and [[not a name]]"
+    assert prose(
+        "[[Client.new]], [[Other]] and [[not a name]]", names,
+    ) == "[`Client.new`](#client-new), `Other` and [[not a name]]"
+}
+
+test "names that differ only in case or in `_` and `.` have their own addresses" {
+    let names = ["Options", "options", "invite_url", "Invite.url", "user_mention", "User.mention", "Client.wait_for"]
+    let seen: Set<str> = Set.new()
+    for name in names { assert seen.insert(address(name)) }
+    assert address("Client.new") == "client-new" && address("MessageOptions") == "messageoptions"
+}
+
+test "a link to a page or a heading that isn't there is found" {
+    let pages: Map<str, str> = Map.new()
+    pages.insert("docs/setup.md", "## 2. Make a project\n\n## `ctx.reply`\n\n## Notes\n\n## Notes\n")
+    let errors: Vec<str> = [
+        "[a](setup.html#2-make-a-project) [b](setup.html#notes-1) [c](setup.html#gone) [d](nowhere.html)",
+        "```", "[e](inside.html)", "```",
+        "[f](https://example.com) [g](#here) [h](setup.html#ctxreply)",
+        "<h2 id=\"here\">Here</h2>",
+    ]
+    pages.insert("docs/errors.md", std.text.join(errors, "\n"))
+    pages.insert("docs/reference/discord.md", "[i](../setup.html#notes) [j](../errors.html#here) [k](#fn-x)")
+    let dead: Vec<str> = ["docs/errors.md: setup.html#gone", "docs/errors.md: nowhere.html", "docs/reference/discord.md: #fn-x"]
+    assert dead_links(pages) == dead
+}
+
+test "a name goes to the part that it ends with, or else to the one that names more of it" {
+    let parts: Vec<Part> = [
+        Part { title: "Servers", starts: ["Integration"] },
+        Part { title: "Apps", starts: ["IntegrationType"] },
+        Part { title: "Ids", starts: [], ends: ["Id"] },
+    ]
+    assert part_of("IntegrationTypeConfig", parts) == 1
+    assert part_of("Integration", parts) == 0
+    assert part_of("IntegrationId", parts) == 2
+    assert part_of("Patch", parts) == 3
+}
+
+test "the list of symbols names each item once, without code" {
+    assert full_name("discord", "discord.cli.run") == "discord.cli.run" && full_name("discord", "Client.run") == "discord.Client.run"
+    assert first_sentence(["Types a command, from its options", "to the answer:", "", "```blood", "fake.run(..)", "```"]) == "Types a command, from its options to the answer:"
+    assert first_sentence(["See [[Client]]. More."]) == "See `Client`"
 }

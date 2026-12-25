@@ -10,24 +10,24 @@ At the end of this page, your bot answers `/since` in your own server.
 
 ## 1. Install Blood
 
-[Blood](https://blood-lang.org/) is the language the bot is written in. You also need the C compiler Clang, version 16 or newer.
+[Blood](https://blood-lang.org/) is the language the bot is written in. It needs the C compiler Clang, version 16 or newer.
 
 **macOS** (15 or newer, Apple silicon) **and Linux** (x86-64 or arm64):
 
 ```sh
 xcode-select --install       # only on macOS
-sudo apt install clang curl  # only on Debian and Ubuntu
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh
-sh install.sh --version 0.0.22
+sudo apt install clang curl  # only on Debian 13, Ubuntu 24.04 and newer
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
+sh install.sh --version 0.0.23
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line should print `blood 0.0.22`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too.
+The last line should print `blood 0.0.23`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
 
-**Windows**: Blood has an experimental version for Windows. See [its instructions](https://github.com/anomalyco/blood#install).
+**Windows**: Blood has an experimental version. See [its instructions](https://github.com/anomalyco/blood#install).
 
-We have run this library on macOS. Its tests also run on Ubuntu when the code changes. We haven't tried it on Windows.
+We have run this library on macOS, and its tests also run on Ubuntu. We haven't tried it on Windows.
 
 ## 2. Make a project
 
@@ -36,36 +36,30 @@ blood new mybot
 cd mybot
 ```
 
-This makes a folder with a few files. Two of them matter.
-
-**`main.blood`** is the bot. Replace what is in it:
+**`main.blood`** is the bot. Replace what is in it. The [end of this page](#what-the-code-means) explains it.
 
 ```rust
 namespace mybot
 
-@derive(discord.Commands)
-enum Slash {
-    /// Shows since when someone has been on Discord
-    Since {
-        /// Whose account
-        who: discord.User,
-    },
+/// Shows since when someone has been on Discord
+@derive(discord.SlashCommand)
+struct Since {
+    /// Whose account
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Since { who } => ctx.reply("${who.display_name()} joined Discord on ${discord.time_mention(who.id.created_at(), .LongDate)}")?,
-    }
+fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("${c.who.display_name()} joined Discord on ${discord.time_mention(c.who.id.created_at(), .LongDate)}")?
 }
 
 pub fn main() -> u8 {
     provide { discord.Live } {
-        discord.run { ctx, command => try on_command(ctx, command) }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
     }
 }
 ```
 
-**`package.blood`** says what the bot is built from. Replace what is in it:
+**`package.blood`** says what the bot is built from. Replace what is in it, too:
 
 ```rust
 Package {
@@ -74,7 +68,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.3.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.4.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -87,9 +81,9 @@ Package {
 }
 ```
 
-`caps` and `grants` list what the library and the parts inside it may use, such as the network (`.Net`). Blood asks for this, so that no library can do something behind your back. You won't have to touch it again.
+`caps` and `grants` list what the library and the packages inside it may use, such as the network (`.Net`).
 
-Then let Blood download the library. This writes `package.lock`, which pins the exact versions.
+Now let Blood download the library. This also writes `package.lock`, which has the exact versions:
 
 ```sh
 blood pkg lock
@@ -101,26 +95,25 @@ blood pkg lock
 blood run -- try /since who:500
 ```
 
-You should see:
-
 ```text
 user500 joined Discord on <t:1420070400:D>
 ```
 
-There is no user 500. `try` makes one up, so that you can test commands before the bot is on Discord. It can't look up real things, such as old messages. Discord shows `<t:..>` as a date in the reader's language. `blood run -- try` lists all commands.
+`try` runs the handler against a fake Discord, so any id works. In Discord, `<t:..>` shows up as a date in the reader's language.
 
 ## 4. Create the app on Discord
 
 1. Open the [Developer Portal](https://discord.com/developers/applications) and click **New Application**.
-2. Under **Installation**, find **Default Install Settings** for **Guild Install**, and add the scope `bot`. A *guild* is Discord's word for a server.
-3. Copy the **Install Link** on that page, open it, and add the bot to a server of yours.
-4. On the **Bot** page, click **Reset Token** and copy the token.
+2. Under **Installation**, find **Default Install Settings**. For **Guild Install**, add the scope `bot`. A *guild* is Discord's word for a server.
+3. Under **Permissions**, select what the bot itself is allowed to do. `/since` needs none. A bot that bans people needs **Ban Members**.
+4. Copy the **Install Link** on the same page, open it, and add the bot to a server of yours. You need the permission **Manage Server** there.
+5. On the **Bot** page, click **Reset Token** and copy the token.
 
-**The token is the bot's password.** Whoever has it controls your bot. Never put it in your code, a chat or a screenshot. If it gets out, click **Reset Token** again.
+**The token is the bot's password.** Whoever has it controls your bot. Never put it into your code, a chat or a screenshot. If it gets out, click **Reset Token** again: the old one stops working.
 
 ## 5. Start the bot
 
-Tell the terminal the token. These commands wait for you to paste it, and don't show it.
+The bot reads the token from the environment variable `DISCORD_TOKEN`. These commands wait for you to paste it, and don't show it. The terminal forgets it when you close it.
 
 macOS and Linux:
 
@@ -134,7 +127,7 @@ Windows, in PowerShell 7:
 $env:DISCORD_TOKEN = Read-Host "Token" -MaskInput
 ```
 
-Check that everything fits together. This changes nothing on Discord:
+Test it. This changes nothing on Discord:
 
 ```sh
 blood run -- check
@@ -142,27 +135,30 @@ blood run -- check
 
 ```text
 The token is right: this is mybot.
-Not registered yet, or changed: since. This happens when the bot starts.
+Not registered yet: since.
+They are registered when the bot starts.
 Connected. The bot is in one server.
 ```
 
-Start it:
+*Registering* means telling Discord which commands the bot has. The bot does that when you start it:
 
 ```sh
 blood run
 ```
 
-It prints `registered: since`. Go to your server, type `/since`, and pick someone. If the command doesn't show up, restart the Discord app.
+It prints `registered since`. Go to your server, type `/since`, and pick someone. If the command isn't there, restart the Discord app.
 
-The bot runs until you press Ctrl+C. The token is forgotten when you close the terminal.
+The bot runs until you press Ctrl+C.
 
 ## What the code means
 
-- `enum Slash` lists the commands. `Since` becomes `/since`. `@derive(discord.Commands)` turns the list into something Discord understands.
-- `who: discord.User` is an *option*, something people fill in. Discord shows a list of users for it.
-- The `///` comments are what people read in Discord. Without them, the bot doesn't compile.
-- `on_command` is called when someone uses a command. `ctx` is short for context: who did what, and the way to answer. `match` picks the command, and Blood checks that you have thought of all of them.
-- `needs { discord.Io }` says that the function talks to Discord. `fails { discord.Error }` says that this can go wrong. `?` means: if this went wrong, stop here and pass the error on.
-- `main` is where the program starts. `provide { discord.Live }` gives it the real Discord. In [tests](testing.html), a pretend one takes its place.
+- `struct Since` is the command `/since`. `@derive(discord.SlashCommand)` makes the compiler write what Discord needs to know about it.
+- `who` is an *option*, an argument of the command.
+- The `///` comments are the descriptions that Discord shows. They are required: without them, the bot doesn't compile.
+- In `Since.run`, `c` holds the parsed options. `ctx`, the context, has the interaction and the methods to respond.
+- `needs { discord.Io }` says that the function talks to Discord. `fails { discord.Error }` says that this can go wrong. The `?` after `ctx.reply(..)` means: if it did, stop here and pass the error on.
+- `main` is where the program starts. `provide { discord.Live }` injects the real Discord client. [Tests](testing.html) use a fake one.
+- `discord.cli.run` calls what is in the last braces for every command. If the command fails, it prints the reason, and the bot goes on.
+- `register: .Global` registers the commands for all servers when the bot starts. Without it, the bot registers nothing.
 
-Next: [Options](commands.html)
+Next: [Commands](commands.html)

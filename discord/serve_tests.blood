@@ -3,18 +3,21 @@ namespace discord.serve_tests
 
 const SEED: [u8; 32] = [7u8; 32]
 
-@derive(discord.Commands, Copy)
-enum Slash {
-    /// Replies with Pong!
-    Ping,
-    /// Ends the bot
-    Stop,
-}
+/// Replies with Pong!
+@derive(discord.SlashCommand, Copy)
+struct Ping {}
+
+/// Ends the bot
+@derive(discord.SlashCommand, Copy)
+struct Stop {}
+
+@derive(discord.Events, Copy)
+enum Slash { Ping(Ping), Stop(Stop) }
 
 fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
     match command {
-        .Ping => ctx.reply("Pong!")?,
-        .Stop => {
+        .Ping(_) => ctx.reply("Pong!")?,
+        .Stop(_) => {
             ctx.reply("Bye")?
             ctx.client.stop()
         },
@@ -23,7 +26,9 @@ fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails {
 
 fn endpoint() -> discord.Endpoint { discord.Endpoint { public_key: std.enc.hex_str(std.crypto.ed25519_public(SEED)) } }
 
-fn use_command(id: u64, name: str) -> str { "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}" }
+fn use_command(id: u64, name: str) -> str {
+    "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}"
+}
 
 fn headers(body: str) -> str needs { std.sys.Clock } {
     let now = "${std.sys.Clock.wall().ns / 1_000_000_000}"
@@ -81,7 +86,11 @@ test "a whole bot over HTTP" {
         defer f.close()
         let port: u16 = 38771
         scope {
-            let bot = fork { f.client().serve(discord.Endpoint { port, ..endpoint() }) { ctx, command => try on_command(ctx, command) }? }
+            let bot = fork {
+                f.client().serve(discord.Endpoint { port, ..endpoint() }) { ctx, command =>
+                    try on_command(ctx, command)
+                }?
+            }
             for (id, name) in [(21u64, "ping"), (22u64, "stop")] {
                 let body = use_command(id, name)
                 let now = "${std.sys.Clock.wall().ns / 1_000_000_000}"
@@ -99,7 +108,10 @@ test "a whole bot over HTTP" {
 /// A request to this machine, without the client that refuses such addresses.
 fn post(port: u16, signature: str, now: str, body: str) -> u64 needs { std.sys.Net, std.sys.Clock } {
     for _ in 0..100 {
-        let sent = try send(port, "POST /interactions HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Signature-Ed25519: $signature\r\nX-Signature-Timestamp: $now\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+        let sent = try send(
+            port,
+            "POST /interactions HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Signature-Ed25519: $signature\r\nX-Signature-Timestamp: $now\r\nContent-Length: ${body.len()}\r\n\r\n$body",
+        )
         if sent is .Ok(answer) && answer.len() > 12 { return std.num.parse_u64(answer[9..12]) ?? 0 }
         std.sys.Clock.sleep(std.time.nanos(20_000_000))
     }
@@ -113,4 +125,84 @@ fn send(port: u16, request: str) -> str needs { std.sys.Net } fails { std.sys.Io
     let answer = std.bytes.Bytes.new()
     while std.sys.Net.recv(fd, mut answer)? > 0 {}
     std.text.from_utf8_lossy(answer.view_of())
+}
+
+test "a handler can wait for a click that comes over HTTP" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let key = discord.Verifier.new(endpoint().public_key)?
+        let clicks = c.collector()
+        defer clicks.close()
+        let click = r#"{"id":"7","application_id":"1","type":3,"token":"t","user":{"id":"5"},"data":{"custom_id":"yes","component_type":2}}"#
+        provide { discord.Web(c, key, "/interactions") } {
+            assert http.call(.Post, "/interactions", headers(click), click).status == 202
+        }
+        assert clicks.next(0) { _ => true } is .Some(.InteractionCreate(_)) && c.next_event().is_some()
+        c.stop()
+        let start = std.sys.Clock.now()
+        assert clicks.next(5000) { _ => true } is .None && std.sys.Clock.now() - start < 1_000_000_000
+    }
+}
+
+/// Takes the first claim, but says that it was too late, as when Redis's answer gets lost and the question is asked
+/// again.
+layer Forgetful: discord.store.Store {
+    let kept: std.sync.Mutex<Map<str, str>> = std.sync.Mutex.new(Map.new())
+    fn get(key: str) -> Option<str> { kept.with { mut m => m.lookup(key) } }
+    fn set(key: str, value: str, _ttl_ms: u64) { kept.with { mut m => m.insert(key.clone(), value.clone()) } }
+    fn set_if_absent(key: str, value: str, _ttl_ms: u64) -> bool {
+        kept.with { mut m => if !m.contains(key) { m.insert(key.clone(), value.clone()) } }
+        false
+    }
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
+    fn increment(_key: str, _ttl_ms: u64, used: u64) -> u64 { used + 1 }
+    fn delete(key: str) { kept.with { mut m => let _ = m.remove(key) } }
+    fn delete_many(_keys: Vec<str>) {}
+}
+
+test "a claim whose answer got lost still counts, but only for the one who made it" {
+    provide { discord.Live } {
+        provide { Forgetful } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            let event = f.command("ping")
+            assert f.client().claim(event)? && !f.client().claim(event)?
+        }
+    }
+}
+
+test "an endpoint that can't work changes nothing on Discord" {
+    provide { discord.Live } {
+        for bad in [discord.Endpoint { public_key: "" }, discord.Endpoint { path: "interactions", ..endpoint() }] {
+            let f = discord.Fake.new(discord.Options { register: .Global, concurrency: 1 })?
+            defer f.close()
+            assert (try f.client().serve(bad) { ctx, c: Slash => try on_command(ctx, c) }) is .Err(.Config(_))
+            assert f.sent().is_empty()
+        }
+    }
+}
+
+test "a collector gets only what was accepted, and once" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let key = discord.Verifier.new(endpoint().public_key)?
+        provide { discord.Web(f.client(), key, "/interactions") } {
+            for id in 1..1025 {
+                let body = use_command(id, "ping")
+                assert http.call(.Post, "/interactions", headers(body), body).status == 202
+            }
+            let k = f.client().collector()
+            defer k.close()
+            let body = use_command(1025, "ping")
+            assert http.call(.Post, "/interactions", headers(body), body).status == 503
+            assert k.next(0) { _ => true } is .None
+            assert f.client().next_event().is_some()
+            assert http.call(.Post, "/interactions", headers(body), body).status == 202
+            assert k.next(0) { _ => true } is .Some(.InteractionCreate(i)) && i.id.get() == 1025
+            assert k.next(0) { _ => true } is .None
+        }
+    }
 }

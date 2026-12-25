@@ -1,0 +1,67 @@
+/// What becomes of an event that somebody waits for.
+namespace discord
+
+@derive(discord.Components, Copy)
+enum KnownClick { Ok }
+
+@derive(discord.Events)
+enum SmallBot { Click(KnownClick), MessageCreate(discord.Message) }
+
+priv fn clicked(id: u64, button: str) -> str {
+    "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":3,\"token\":\"t$id\",\"channel_id\":\"100\",\"user\":{\"id\":\"4\"},\"message\":{\"id\":\"3\",\"channel_id\":\"100\",\"author\":{\"id\":\"1\"}},\"data\":{\"custom_id\":\"$button\",\"component_type\":2}}"
+}
+
+priv fn is_click(event: discord.Event, button: str) -> bool {
+    event is .InteractionCreate(i) && i.data is .Component(data) && data.custom_id == button
+}
+
+test "a click that a handler waits for isn't unknown, and one that nobody takes is" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let fake = discord.Fake.new()?
+            defer fake.close()
+            fake.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"100","author":{"id":"4"},"content":"ask"}"#)
+            scope {
+                let bot = fork {
+                    fake.client().run { ctx, event: SmallBot =>
+                        if event is .MessageCreate(_) {
+                            let click = ctx.client.wait_for(60_000) { e => is_click(e, "mine") }
+                            if click is .Some(e) && (try ctx.client.context(e).reply("Got it")) is .Err(problem) {
+                                return .Err(problem)
+                            }
+                        }
+                        Result<(), discord.Error>.Ok(())
+                    }?
+                }
+                // Until then, it wouldn't see the click.
+                while !is_collecting(fake.client()) { pause(std.time.nanos(5_000_000)) }
+                fake.gateway().emit("INTERACTION_CREATE", clicked(8, "stray"))
+                fake.gateway().emit("INTERACTION_CREATE", clicked(9, "mine"))
+                while fake.sent().len() < 2 { pause(std.time.nanos(5_000_000)) }
+                pause(std.time.nanos(200_000_000))
+                fake.client().stop()
+                assert bot.join() is .Ok(_)
+            }
+            assert discord.heard.Heard.all() == [.Dispatched { event: "click on stray", outcome: .Unknown }]
+        }
+    }
+}
+
+test "a collector that isn't looking doesn't hold up a handler for long" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let fake = discord.Fake.new(discord.Options { concurrency: 1 })?
+            defer fake.close()
+            let idle = fake.client().collector()
+            defer idle.close()
+            fake.gateway().emit("INTERACTION_CREATE", clicked(8, "stray"))
+            fake.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"100","author":{"id":"4"},"content":"stop"}"#)
+            fake.client().run { ctx, _: SmallBot =>
+                ctx.client.stop()
+                Result<(), discord.Error>.Ok(())
+            }?
+            // Neither the message nor anything after it waited for a second.
+            assert discord.heard.Heard.all() == [.Dispatched { event: "click on stray", outcome: .Unknown }]
+        }
+    }
+}

@@ -5,25 +5,41 @@ test "options" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/order drink:Hot chocolate count:2 note:with cream") { ctx, c => try guide.options.on_command(ctx, c) }?
+        assert f.run("/since who:5") { ctx, event => try guide.options.on_event(ctx, event) }? is .Handled
+        f.run("/order drink:Hot chocolate count:2 note:with cream") { ctx, event =>
+            try guide.options.on_event(ctx, event)
+        }?
         assert f.reply().content == "2 x hot chocolate, with cream"
-        f.run("/note show name:rules") { ctx, c => try guide.subcommands.on_command(ctx, c) }?
+        f.run("/note show name:rules") { ctx, event => try guide.subcommands.on_event(ctx, event) }?
         assert f.reply().content == "This is the note rules."
-        f.handle(f.typing("/weather city:Ber")) { ctx, a => try guide.suggestions.on_action(ctx, a) }
+        f.handle(f.typing("/weather city:Ber")) { ctx, event => try guide.suggestions.on_event(ctx, event) }
         assert f.suggestions() == ["Berlin", "Bern"]
     }
 }
 
 test "replies" {
     provide { discord.Live } {
-        let f = discord.Fake.new(discord.Options {}, true)?
+        let f = discord.Fake.new()?
         defer f.close()
-        f.run("/profile who:5") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        f.run("/profile who:5") { ctx, event => try guide.replies.on_event(ctx, event) }?
         assert f.reply().embeds[0].title == .Some("user5")
-        f.run("/secret") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        f.run("/secret") { ctx, event => try guide.replies.on_event(ctx, event) }?
         assert f.reply().ephemeral
-        f.run("/report") { ctx, c => try guide.replies.on_command(ctx, c) }?
+        f.run("/report") { ctx, event => try guide.replies.on_event(ctx, event) }?
         assert f.reply().content == "The report is ready."
+    }
+}
+
+test "a ticket is a channel that only the person and the bot see" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"mybot","bot":true}"#))
+        assert f.run("/ticket topic:my order") { ctx, event => try guide.tickets.on_event(ctx, event) }? is .Handled
+        assert f.reply().content.starts_with("Your ticket: <#") && f.reply().ephemeral
+        let made = [s.body.clone() for s in f.sent() if s.route == "POST /guilds/200/channels"]
+        assert made.len() == 1 && made[0].contains(r#"{"id":"200","type":0,"allow":"0","deny":"1024"},{"id":"500","type":1,"#)
+        assert [s.body.contains("<@500> needs help with: my order") for s in f.sent()].contains(true)
     }
 }
 
@@ -31,14 +47,18 @@ test "buttons and menus" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.allow([.ManageRoles])
-        f.run("/give role:8 who:5") { ctx, a => try guide.buttons.on_action(ctx, a) }?
-        assert f.reply().content == "Give role8 to <@5>?"
-        f.handle(f.click(guide.buttons.Click.Give { role: discord.RoleId.new(8), who: discord.UserId.new(5) })) { ctx, a => try guide.buttons.on_action(ctx, a) }
-        assert f.reply().content == "<@5> has a new role." && [s.route.clone() for s in f.sent()].contains("PUT /guilds/200/members/5/roles/8")
-        f.run("/party place:the garden") { ctx, a => try guide.menus.on_action(ctx, a) }?
+        f.handle(f.click(guide.buttons.Click.Unban { who: discord.UserId.new(5) })) { ctx, event => try guide.buttons.on_event(ctx, event) }
+        assert f.sent().is_empty()
+        f.allow([.BanMembers])
+        f.run("/unban who:5") { ctx, event => try guide.buttons.on_event(ctx, event) }?
+        assert f.reply().content == "Let <@5> come back?"
+        f.handle(f.click(guide.buttons.Click.Unban { who: discord.UserId.new(5) })) { ctx, event => try guide.buttons.on_event(ctx, event) }
+        assert f.reply().content == "<@5> may come back." && [s.route.clone() for s in f.sent()].contains("DELETE /guilds/200/bans/5")
+        f.run("/party place:the garden") { ctx, event => try guide.menus.on_event(ctx, event) }?
         assert f.reply().components.len() == 2
-        f.handle(f.click(guide.menus.Pick.Snacks { picked: [] }, ["nuts", "cake"])) { ctx, a => try guide.menus.on_action(ctx, a) }
+        f.handle(f.click(
+            guide.menus.Pick.Snacks { picked: [] }, ["nuts", "cake"],
+        )) { ctx, event => try guide.menus.on_event(ctx, event) }
         assert f.reply().content == "2 kinds of snacks."
     }
 }
@@ -47,9 +67,9 @@ test "forms" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/feedback topic:food") { ctx, a => try guide.forms.on_action(ctx, a) }?
+        f.run("/feedback topic:food") { ctx, event => try guide.forms.on_event(ctx, event) }?
         assert f.form() is .Some(form) && form.title == "Your feedback"
-        f.handle(f.submit(guide.forms.Form.Feedback { topic: "food", text: "Tasty", name: .Some("Ada") })) { ctx, a => try guide.forms.on_action(ctx, a) }
+        f.handle(f.submit(guide.forms.Form.Feedback { topic: "food", text: "Tasty", name: .Some("Ada") })) { ctx, event => try guide.forms.on_event(ctx, event) }
         assert f.reply().content == "Ada about food: Tasty"
     }
 }
@@ -58,22 +78,44 @@ test "checks and errors" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
-        assert f.reply().content == "You need the permission Manage Messages."
+        let first = f.handle(f.click(guide.checks.Click.CloseReport)) { ctx, event =>
+            try guide.checks.on_event(ctx, event)
+        }
+        assert first == .Blocked(.MissingPermissions([.ManageMessages]))
+        assert f.reply() == discord.Said { content: "You need Manage Messages for this.", ephemeral: true }
+        // Discord hides the command from them.
+        assert (try f.run("/clear count:5") { ctx, event => try guide.checks.on_event(ctx, event) }) is .Err(_)
         f.allow([.ManageMessages])
-        f.api().reply("GET /channels/100/messages", .Json(r#"[{"id":"1","channel_id":"100","author":{"id":"2"}},{"id":"2","channel_id":"100","author":{"id":"2"}}]"#))
-        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
+        f.handle(f.click(guide.checks.Click.CloseReport)) { ctx, event => try guide.checks.on_event(ctx, event) }
+        assert f.reply().content == "This report is closed."
+        // Two of now, and one from 2015.
+        let now = ((std.sys.Clock.wall().ns / 1_000_000 - 1_420_070_400_000) << 22).to_u64()
+        f.api().reply(
+            "GET /channels/100/messages",
+            .Json(std.text.join(
+                [
+                    "[",
+                    std.text.join(
+                        ["{\"id\":\"$id\",\"channel_id\":\"100\",\"author\":{\"id\":\"2\"}}" for id in [now, now - 1, 1]],
+                        ",",
+                    ),
+                    "]",
+                ],
+                "",
+            )),
+        )
+        f.run("/clear count:5") { ctx, event => try guide.checks.on_event(ctx, event) }?
         assert f.reply().content == "Removed 2 messages."
-        f.run("/clear count:5") { ctx, c => try guide.checks.on_command(ctx, c) }?
-        assert f.reply().content.starts_with("Try again")
-        f.api().reply("GET /channels/7/messages", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# })
+        f.api().reply(
+            "GET /channels/7/messages", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# },
+        )
         provide { std.sys.Stdio.Capture } {
-            f.run("/last channel:7") { ctx, c => try guide.errors.handle(ctx, c) }?
-            assert f.reply().content == "That didn't work, and we know about it." && std.sys.Stdio.Capture.stderr_text()?.contains("The bot can't see this channel")
+            f.run("/last channel:7") { ctx, event => try guide.errors.handle(ctx, event) }?
+            assert f.reply().content == "That didn't work, and we know about it." && std.sys.Stdio.Capture.stderr_text()? == "for my log: GET /channels/7/messages failed: Missing Access (status 403, code 50001)\n"
         }
         f.api().reply("GET /channels/7/messages", .Json("[]"))
-        f.run("/last channel:7") { ctx, c => try guide.errors.handle(ctx, c) }?
-        assert f.reply().content == "It is quiet there."
+        f.run("/last channel:7") { ctx, event => try guide.errors.handle(ctx, event) }?
+        assert f.reply().content == "There is nothing to read."
     }
 }
 
@@ -81,9 +123,86 @@ test "messages and commands share a function" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/hello name:Ada") { ctx, a => try guide.events.on_action(ctx, a) }?
+        f.run("/hello name:Ada") { ctx, event => try guide.events.on_event(ctx, event) }?
         assert f.reply().content == "Hello, Ada!"
-        f.handle(f.message("!hello Ada")) { ctx, a => try guide.events.on_action(ctx, a) }
+        f.handle(f.message("!hello Ada")) { ctx, event => try guide.events.on_event(ctx, event) }
         assert f.reply().content == "Hello, Ada!" && f.sent()[1].route == "POST /channels/100/messages"
+    }
+}
+
+/// `GUILD_MEMBER_ADD` for the user 5.
+fn joined() -> discord.Event {
+    discord.Event.from_json("GUILD_MEMBER_ADD", std.bytes.of_str(r#"{"guild_id":"200","user":{"id":"5","username":"eve"},"roles":[]}"#))
+}
+
+test "new members are greeted, and other bots get no answer" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(joined()) { ctx, event => try guide.events.on_event(ctx, event) } is .Handled
+        assert f.sent()[0].route == "POST /channels/123/messages" && f.reply().content == "Welcome, <@5>!"
+        let .MessageCreate(m) = f.message("!hello Ada") else { assert false; return }
+        m.author.bot = true
+        f.handle(.MessageCreate(m)) { ctx, event => try guide.events.on_event(ctx, event) }
+        assert f.reply().content == ""
+    }
+}
+
+fn wrote(id: u64, text: str) -> str {
+    "{\"id\":\"$id\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":{\"id\":\"500\"},\"content\":\"$text\"}"
+}
+
+/// Writes "Paris" until the bot has said two things, its question and what it thinks of the answer.
+fn answer_until_heard(f: discord.Fake) needs { std.sys.Clock } {
+    for id in 2..500 {
+        let said = [s.route.clone() for s in f.sent() if s.route == "POST /channels/100/messages"].len()
+        if said == 2 { return }
+        if said == 1 { f.gateway().emit("MESSAGE_CREATE", wrote(id, "Paris")) }
+        std.sys.Clock.sleep(std.time.nanos(20_000_000))
+    }
+}
+
+test "a quiz waits for the answer of the person who started it" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.gateway().emit("MESSAGE_CREATE", wrote(1, "!quiz"))
+        scope {
+            let bot = fork { f.client().run { ctx, event => try guide.events.on_event(ctx, event) }? }
+            answer_until_heard(f)
+            f.client().stop()
+            assert bot.join() is .Ok(_)
+        }
+        assert f.reply().content == "Right!"
+    }
+}
+
+test "an edit is compared with what the message said before" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options { cache: [.Messages], concurrency: 1 })?
+            defer f.close()
+            f.gateway().emit("MESSAGE_CREATE", wrote(1, "Helo"))
+            f.gateway().emit("MESSAGE_UPDATE", wrote(1, "Hello"))
+            f.gateway().emit("GUILD_CREATE", r#"{"id":"201","name":"Away"}"#)
+            f.client().run { ctx, event: guide.changes.Bot =>
+                if event is .GuildCreate(_) { ctx.client.stop() }
+                guide.changes.on_event(ctx, event)
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("Helo is now Hello\nThe bot was added to Away\n")
+        }
+    }
+}
+
+test "an observer of the bot's own hears why a command failed" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture, guide.errors.Noted } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            f.api().reply("GET /channels/5/messages", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# })
+            assert f.run("/last channel:5") { ctx, event => try guide.errors.on_event(ctx, event) }? is .Failed { .. }
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("noticed: Notice.Dispatched")
+        }
     }
 }

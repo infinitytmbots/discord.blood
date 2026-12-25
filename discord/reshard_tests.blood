@@ -28,21 +28,27 @@ test "when a bot grows, and how" {
     let auto = Options {}
     // Discord recommends one shard for 1000 servers, and allows 2500.
     assert growth(auto, 1, bot_info(1)?, false) is .Stay && growth(auto, 10, bot_info(19)?, false) is .Stay
-    assert growth(auto, 1, bot_info(2)?, false) is .BesideTheOld(2) && growth(auto, 10, bot_info(20)?, false) is .BesideTheOld(20)
+    assert growth(auto, 1, bot_info(2)?, false) is .BesideTheOld(2) && growth(
+        auto, 10, bot_info(20)?, false,
+    ) is .BesideTheOld(20)
     assert growth(Options { reshard: Reshard { at_percent: 60 } }, 10, bot_info(15)?, false) is .BesideTheOld(15)
     // Too many threads for both sets at once.
     assert growth(auto, 80, bot_info(160)?, false) is .InsteadOfTheOld(160)
-    assert growth(auto, 120, bot_info(240)?, false) is .Report(why) && why.contains("Shards.Range")
-    assert growth(auto, 1, bot_info(2, 1)?, false) is .Report(why) && why.contains("logins")
+    assert growth(auto, 120, bot_info(240)?, false) is .Report(.TooMany)
+    assert growth(auto, 1, bot_info(2, 1)?, false) is .Report(.NoLogins { left: 1 })
     // Discord has refused a shard: more are needed whatever it recommends.
     assert growth(auto, 4, bot_info(4)?, true) is .InsteadOfTheOld(5) && growth(auto, 4, bot_info(9)?, true) is .InsteadOfTheOld(9)
     assert growth(auto, 120, bot_info(240)?, true) is .GiveUp(.Config(why)) && why.contains("Shards.Range")
     let part = Options { shards: .Range { first: 0, count: 4, total: 8 } }
-    assert growth(part, 8, bot_info(16)?, false) is .Report(why) && why.contains("`total`")
-    assert growth(part, 8, bot_info(9)?, false) is .Stay && growth(Options { shards: .Count(1) }, 1, bot_info(50)?, false) is .Stay
+    assert growth(part, 8, bot_info(16)?, false) is .Report(.NeedsRestart)
+    assert growth(part, 8, bot_info(9)?, false) is .Stay && growth(
+        Options { shards: .Count(1) }, 1, bot_info(50)?, false,
+    ) is .Stay
 }
 
-priv fn note_id(seen: std.sync.Mutex<Vec<u64>>, event: Event) { if event is .MessageCreate(m) { seen.with { mut s => s.push(m.id.get()) } } }
+priv fn note_id(seen: std.sync.Mutex<Vec<u64>>, event: Event) {
+    if event is .MessageCreate(m) { seen.with { mut s => s.push(m.id.get()) } }
+}
 
 test "a bot that grows gets each event once, except around the switch" {
     provide { Live } {
@@ -103,13 +109,15 @@ test "new shards don't report servers as joined, and take over the status and re
         scope {
             let user = fork {
                 while c.guild_ids().is_empty() { pause_ms(2) }
-                assert c.set_presence(Presence.new(.Idle))
+                assert (try c.set_presence(Presence.new(.Idle))).is_ok()
                 while c.shard_count() == 1 { pause_ms(2) }
-                assert c.request_guild_members(home)
+                assert (try c.request_guild_members(home)).is_ok()
                 pause_ms(600)
                 c.stop()
             }
-            let ended = try c.for_each_event { event => if event is .GuildCreate(_) { let _ = joined.fetch_add(1, .SeqCst) } }
+            let ended = try c.for_each_event { event =>
+                if event is .GuildCreate(_) { let _ = joined.fetch_add(1, .SeqCst) }
+            }
             user.join_ok()
             assert ended is .Ok(_)
         }
@@ -121,8 +129,8 @@ test "new shards don't report servers as joined, and take over the status and re
 }
 
 test "if the new shards can't log in, the old ones go on" {
-    provide { Live } {
-        provide { std.sys.Stdio.Capture } {
+    provide { Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
             let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: QUICK })?
             defer f.close()
             f.api().reply("GET /gateway/bot", shard_advice(1))
@@ -138,7 +146,7 @@ test "if the new shards can't log in, the old ones go on" {
                 later.join_ok()
                 assert ended is .Ok(_)
             }
-            assert c.shard_count() == 1 && std.sys.Stdio.Capture.stderr_text()?.contains("couldn't grow to 2 shards")
+            assert c.shard_count() == 1 && [1u64 for n in discord.heard.Heard.all() if n is .NotResharded { shards: 2, why: .Failed(.Closed { code: 4013, .. }) }].len() == 1
         }
     }
 }
@@ -163,23 +171,25 @@ test "a bot that Discord refuses for having too few shards starts again with mor
 }
 
 test "a bot that needs more shards but has no logins left says when it can connect again" {
-    provide { Live } {
-        provide { std.sys.Stdio.Capture } {
+    provide { Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
             let f = Fake.new(Options { intents: .Only([]), cache: [] })?
             defer f.close()
             f.api().reply("GET /gateway/bot", shard_advice(1))
             f.api().reply("GET /gateway/bot", shard_advice(2, 1))
             f.gateway().fail_with(.RefuseLogin(4011))
             assert (try f.client().for_each_event { _ => () }) is .Err(.SessionLimit { reset_after_ms: 60_000 })
-            // It has stopped, so it must not promise to try again.
-            assert !std.sys.Stdio.Capture.stderr_text()?.contains("tries again")
+            // It has stopped, so it doesn't report that it will try again.
+            assert [1u64 for n in discord.heard.Heard.all() if n is .NotResharded { .. }].is_empty()
         }
     }
 }
 
 test "a bot that joins servers all the time can still grow" {
     provide { Live } {
-        let f = Fake.new(Options { intents: .Only([.Guilds]), cache: [], reshard: Reshard { check_every_ms: 40, settle_ms: 200 } })?
+        let f = Fake.new(Options {
+            intents: .Only([.Guilds]), cache: [], reshard: Reshard { check_every_ms: 40, settle_ms: 200 },
+        })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(1))
         f.api().reply("GET /gateway/bot", shard_advice(2))
@@ -204,7 +214,9 @@ test "a bot that joins servers all the time can still grow" {
 
 test "stopping in the middle of growing doesn't wait" {
     provide { Live } {
-        let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 1, settle_ms: 60_000 } })?
+        let f = Fake.new(Options {
+            intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 1, settle_ms: 60_000 },
+        })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(1))
         f.api().reply("GET /gateway/bot", shard_advice(2))
@@ -223,11 +235,15 @@ test "stopping in the middle of growing doesn't wait" {
     }
 }
 
-priv fn is_settled(c: Client, id: u64) -> bool { c.state.with { mut s => if s.next is .Some(next) { next.settled.contains(id) } else { false } } }
+priv fn is_settled(c: Client, id: u64) -> bool {
+    c.state.with { mut s => if s.next is .Some(next) { next.settled.contains(id) } else { false } }
+}
 
 test "a new shard that fails before the others are ready leaves the old ones in charge" {
     provide { Live } {
-        let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 100, settle_ms: 100 } })?
+        let f = Fake.new(Options {
+            intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 100, settle_ms: 100 },
+        })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(1))
         f.api().reply("GET /gateway/bot", shard_advice(2))
@@ -245,4 +261,45 @@ test "a new shard that fails before the others are ready leaves the old ones in 
             assert ended is .Ok(_) && c.shard_count() == 1
         }
     }
+}
+
+test "requests that wait on an old shard are sent by the new ones" {
+    provide { Live } {
+        let f = Fake.new(Options {
+            intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 300, settle_ms: 60 },
+        })?
+        defer f.close()
+        f.api().reply("GET /gateway/bot", shard_advice(1))
+        f.api().reply("GET /gateway/bot", shard_advice(3))
+        let c = f.client()
+        scope {
+            let bot = fork { c.for_each_event { _ => () }? }
+            while c.user().is_none() { pause_ms(5) }
+            // One shard may send 110 a minute.
+            for i in 0..250u64 { assert (try c.request_guild_members(GuildId.new((i + 1) << 22))).is_ok() }
+            for _ in 0..2000 { if c.shard_count() == 1 { pause_ms(10) } }
+            pause_ms(1200)
+            c.stop()
+            let _ = bot.join()
+        }
+        assert [1u64 for s in f.gateway().sent() if s.contains("\"op\":8")].len() == 250
+    }
+}
+
+test "every request that a shard took is sent after a switch to more shards" {
+    let s = ClientState { total_shards: 2, running: [0, 1] }
+    for i in 1..1201u64 {
+        let guild = GuildId.new((i * 5) << 22)
+        assert queue_command(mut s, shard_of(guild, 2), discord.internal.guild_members_command(guild, discord.gateway.MemberRequest {})) is .Ok(_)
+    }
+    // All of them are for the first of five shards now, which is more than one queue takes.
+    let lost = put_in_charge(mut s, 1, 0, 5, 5)
+    let total: u64 = 0
+    for id in 0..5u64 { total += take_commands(mut s, id, 2000).len() }
+    assert lost.is_empty() && total == 1200
+    // What comes later waits its turn.
+    for _ in 0..discord.gateway.MAX_WAITING {
+        assert queue_command(mut s, 0, discord.internal.guild_members_command(GuildId.new(5 << 22), discord.gateway.MemberRequest {})) is .Ok(_)
+    }
+    assert queue_command(mut s, 0, "{}") is .Err(.QueueFull)
 }

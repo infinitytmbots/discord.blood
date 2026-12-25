@@ -11,13 +11,64 @@ pub fn Channel.is_thread(c: Channel) -> bool { c.kind is .AnnouncementThread | .
 /// or copy them.
 pub fn Channel.is_obfuscated(c: Channel) -> bool { c.flags.contains(.ChannelObfuscated) }
 
-/// A post in a forum.
+/// Whom an [[Overwrite]] is for.
+@derive(Copy, Eq, Show)
+pub enum OverwriteTarget {
+    Role(RoleId),
+    Member(UserId),
+    /// A kind this version doesn't know, with its number.
+    Other(Snowflake, u64),
+}
+
+/// Changes to what a role or member may do in one channel.
+@derive(Copy, Eq, Show)
+pub struct Overwrite {
+    pub who: OverwriteTarget,
+    pub allow: Permissions = Permissions {},
+    pub deny: Permissions = Permissions {},
+}
+
+/// The id of the role or member.
+pub fn Overwrite.id(o: Overwrite) -> Snowflake {
+    match o.who { .Role(id) => Snowflake.new(id.get()), .Member(id) => Snowflake.new(id.get()), .Other(id, _) => id }
+}
+
+@derive(Copy, std.Json)
+priv struct WireOverwrite {
+    id: Snowflake,
+    @std.Json(rename: "type")
+    kind: u64 = 0,
+    allow: Permissions = Permissions {},
+    deny: Permissions = Permissions {},
+}
+
+impl std.Json for Overwrite {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let kind = match x.who { .Role(_) => 0u64, .Member(_) => 1, .Other(_, kind) => kind }
+        WireOverwrite { id: x.id(), kind, allow: x.allow, deny: x.deny }.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let w: WireOverwrite = std.Json.from_json_at(bytes, mut at, depth)?
+        let who = match w.kind {
+            0 => OverwriteTarget.Role(RoleId.new(w.id.get())),
+            1 => OverwriteTarget.Member(UserId.new(w.id.get())),
+            kind => OverwriteTarget.Other(w.id, kind),
+        }
+        Overwrite { who, allow: w.allow, deny: w.deny }
+    }
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "an overwrite", found: .Missing }
+    }
+}
+
+/// A post to start in a forum.
 @derive(Eq, Show)
-pub struct ForumPost {
+pub struct NewForumPost {
     pub name: str,
     pub message: MessageOptions,
     pub applied_tags: Vec<ForumTagId> = [],
-    pub auto_archive_duration: Option<u64> = .None,
+    pub auto_archive_duration: Option<ArchiveAfter> = .None,
     /// Seconds between messages of one user.
     pub rate_limit_per_user: Option<u64> = .None,
 }
@@ -30,12 +81,15 @@ priv struct WirePost {
     @std.Json(omit_empty)
     applied_tags: Vec<ForumTagId> = [],
     @std.Json(omit_empty)
-    auto_archive_duration: Option<u64> = .None,
+    auto_archive_duration: Option<ArchiveAfter> = .None,
     @std.Json(omit_empty)
     rate_limit_per_user: Option<u64> = .None,
 }
 
 /// The post as Discord's API takes it, without the contents of files.
-pub fn ForumPost.to_body(p: ForumPost) -> str {
-    std.json.encode(WirePost { name: p.name.clone(), message: p.message.to_body(), applied_tags: p.applied_tags.clone(), auto_archive_duration: p.auto_archive_duration, rate_limit_per_user: p.rate_limit_per_user })
+pub fn NewForumPost.to_body(p: NewForumPost) -> str {
+    std.json.encode(WirePost {
+        name: p.name.clone(), message: p.message.to_body(), applied_tags: p.applied_tags.clone(),
+        auto_archive_duration: p.auto_archive_duration, rate_limit_per_user: p.rate_limit_per_user,
+    })
 }

@@ -1,0 +1,193 @@
+/// The first minutes with the library: starting, trying things out, and what errors say.
+namespace discord.cli_tests
+
+/// Rolls a die
+@derive(discord.SlashCommand, Copy)
+struct Roll {
+    /// How many sides
+    @discord.SlashCommand(min: 2)
+    sides: Option<u64>,
+}
+
+/// Bans someone
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Ban {
+    /// Who
+    who: discord.User,
+}
+
+/// Asks something
+@derive(discord.SlashCommand, Copy)
+struct Ask {}
+
+/// Shows a layout
+@derive(discord.SlashCommand, Copy)
+struct Status {}
+
+/// Sends a file
+@derive(discord.SlashCommand, Copy)
+struct Report {}
+
+@derive(discord.Events)
+enum Slash { Roll(Roll), Ban(Ban), Ask(Ask), Status(Status), Report(Report) }
+
+@derive(discord.Modals)
+enum Form {
+    /// A question
+    Ask {
+        /// Your name
+        name: str,
+    },
+}
+
+fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
+    match command {
+        .Roll(Roll { sides }) => ctx.reply("A die with ${sides ?? 6} sides")?,
+        .Ban(Ban { who }) => ctx.reply(discord.MessageOptions {
+            content: "Ban ${who.username}?"
+            embeds: [discord.Embed.new().with_title("Careful").with_description("This is for good")]
+            components: [.buttons([discord.Button.new(.Danger, "yes", "Ban"), discord.Button.new(.Secondary, "no", "Cancel")])]
+            ephemeral: true
+        })?,
+        .Ask(_) => ctx.show_modal(Form.Ask { name: "" })?,
+        .Status(_) => ctx.reply(discord.MessageOptions { components: [.Container { components: [
+            .TextDisplay("**All systems** are up"),
+            .Separator {},
+            .Section {
+                texts: ["Latency: 40 ms"], accessory: .Button(discord.Button.new(.Secondary, "again", "Again")),
+            },
+            .MediaGallery([discord.MediaItem { url: "https://x/graph.png", description: .Some("A graph") }]),
+        ] }] })?,
+        .Report(_) => ctx.reply(discord.MessageOptions { files: [discord.File.new("report.csv", [65])] })?,
+    }
+}
+
+fn tried(words: Vec<str>) -> (u8, str) needs { discord.Io, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = discord.cli.try_out(discord.Options {}, words) { ctx, command => try on_command(ctx, command) }
+    (code, std.sys.Stdio.Capture.stderr_text()?)
+}
+
+test "commands can be tried without a token" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            assert tried(["/roll", "sides:20"])? == (0, "A die with 20 sides\n")
+            assert tried(["roll"])? == (0, "A die with 6 sides\n")
+            assert tried(["/ban who:5"])? == (
+                0, "Ban user5?\n| Careful\n| This is for good\n[Ban] [Cancel]\n(only visible to the person)\n",
+            )
+            assert tried(["/ask"])? == (0, "Form: A question\n- Your name\n")
+            assert tried(["/status"])? == (
+                0, "**All systems** are up\n---\nLatency: 40 ms\n[Again]\n(picture: A graph)\n",
+            )
+            assert tried(["/report"])? == (0, "(file: report.csv)\n")
+            assert tried([])? == (
+                0,
+                "/roll [sides]  Rolls a die\n/ban who  Bans someone\n/ask  Asks something\n/status  Shows a layout\n/report  Sends a file\n",
+            )
+            let (code, said) = tried(["/rol"])?
+            assert code == 1 && said.contains("there is no `/rol`")
+        }
+    }
+}
+
+test "the login can be checked without changing anything" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options { shards: .Count(1) })?
+            defer f.close()
+            f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+            f.api().reply("GET /applications/@me", .Json(r#"{"id":"1","approximate_guild_count":0}"#))
+            discord.cli.check<Slash>(f.client())?
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("The token is right: this is dicebot.") && said.contains("Connected. The bot is in no server yet")
+            assert said.contains("Not registered yet: roll, ban, ask, status, report.\nThe bot doesn't register them")
+            for s in f.sent() { assert s.route.starts_with("GET ") }
+        }
+    }
+}
+
+test "a check shows what registering would change, and changes nothing" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            let f = discord.Fake.new(discord.Options { shards: .Count(1) })?
+            defer f.close()
+            f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+            f.api().reply("GET /applications/@me", .Json(r#"{"id":"1","approximate_guild_count":0}"#))
+            f.api().reply(
+                "GET /applications/1/commands",
+                .Json(r#"[{"id":"5","type":1,"name":"roll","description":"Something else"},{"id":"6","type":1,"name":"old","description":"Old"}]"#),
+            )
+            discord.cli.check<Slash>(f.client())?
+            let said = std.sys.Stdio.Capture.stderr_text()?
+            assert said.contains("Not registered yet: ban, ask, status, report.\nChanged since they were registered: roll.")
+            assert said.contains("Discord also has these, which the bot doesn't: old.")
+            for s in f.sent() { assert s.route.starts_with("GET ") }
+        }
+    }
+}
+
+test "a check says what is wrong" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.MessageContent]) })?
+        defer f.close()
+        f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+        f.gateway().fail_with(.RefuseLogin(4014))
+        assert (try discord.cli.check<Slash>(f.client())) is .Err(.Closed { code: 4014, .. })
+    }
+}
+
+test "a check says once that it can't connect" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { shards: .Count(1) })?
+            defer f.close()
+            f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"dicebot"}"#))
+            f.gateway().fail_with(.RefuseConnection)
+            assert (try discord.cli.check<Slash>(f.client())) is .Err(.Network { reason: "connection refused", .. })
+            assert discord.heard.Heard.all().is_empty()
+        }
+    }
+}
+
+test "the command line says what to do about an error" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            for (e, wanted) in [
+                (discord.Error.Unauthorized, "Bot page of https://discord.com/developers/applications"),
+                (discord.Error.Closed { code: 4014, reason: "Disallowed intents" }, "Privileged Gateway Intents"),
+                (discord.Error.IntentOff { intent: .GuildMembers, needed_by: "`GuildMemberAdd`" }, "Server Members Intent"),
+                (failure(404, 10062, "Unknown interaction"), "ctx.defer_reply()?"),
+                (failure(400, 40060, "Interaction has already been acknowledged"), "running twice"),
+                (failure(403, 50013, "Missing Permissions"), "role"),
+                (failure(403, 50001, "Missing Access"), "can't see"),
+            ] {
+                std.sys.Stdio.Capture.clear_stderr()
+                assert discord.cli.exit_code(.Err(e.clone())) == 1
+                let said = std.sys.Stdio.Capture.stderr_text()?
+                assert said.starts_with("The bot stopped: $e\n") && said.contains(wanted) && !"$e".contains(wanted)
+            }
+        }
+    }
+    assert "${failure(400, 50035, "Invalid Form Body")}" == "POST /x failed: Invalid Form Body (status 400, code 50035)"
+}
+
+fn failure(status: u64, code: u64, message: str) -> discord.Error {
+    .Api(discord.ApiError { route: "POST /x", status, code, message: message.clone(), details: "" })
+}
+
+test "commands are registered only by the process that is told to" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.client().prepare<Slash>()?
+        assert f.sent().is_empty()
+        let owner = discord.Fake.new(discord.Options { register: .Global })?
+        defer owner.close()
+        owner.client().prepare<Slash>()?
+        assert [s.route.clone() for s in owner.sent()] == [
+            "GET /applications/@me", "GET /applications/1/commands", "PUT /applications/1/commands",
+        ]
+    }
+}

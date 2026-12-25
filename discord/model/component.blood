@@ -27,7 +27,10 @@ pub enum Component {
     MediaGallery(Vec<MediaItem>),
     /// Layout: a file that is sent with the message, as `attachment://name`.
     /// Received files may include the file `name` and its `size` in bytes.
-    File { url: str, spoiler: bool = false, name: Option<str> = .None, size: Option<u64> = .None, metadata: MediaMetadata = MediaMetadata {} },
+    File {
+        url: str, spoiler: bool = false, name: Option<str> = .None, size: Option<u64> = .None,
+        metadata: MediaMetadata = MediaMetadata {},
+    },
     /// Layout: space, with a line unless `divider` is false.
     Separator { divider: bool = true, large: bool = false },
     /// Layout: a frame around other parts, with a stripe in `accent_color`.
@@ -142,10 +145,6 @@ pub struct OptionGroup {
     pub max_values: Option<u64> = .None,
 }
 
-/// The look of a button.
-@derive(Copy, Eq, Show)
-pub enum ButtonStyle { Primary, Secondary, Success, Danger, Link, Premium, Other(u64) }
-
 /// A button. Make one with [[Button.new]] or [[Button.link]].
 @derive(Eq, Show)
 pub struct Button {
@@ -250,7 +249,9 @@ pub struct Modal {
 }
 
 /// An empty form.
-pub fn Modal.new(custom_id: str, title: str) -> Modal { Modal { custom_id: custom_id.clone(), title: title.clone(), components: [] } }
+pub fn Modal.new(custom_id: str, title: str) -> Modal {
+    Modal { custom_id: custom_id.clone(), title: title.clone(), components: [] }
+}
 
 /// Adds a text input with a label over it.
 pub fn Modal.with_text_input(move m: Modal, label: str, input: TextInput) -> Modal {
@@ -387,55 +388,59 @@ priv struct WireAction {
     disabled: bool = false,
 }
 
-priv fn button_style_code(s: ButtonStyle) -> u64 {
-    match s { .Primary => 1, .Secondary => 2, .Success => 3, .Danger => 4, .Link => 5, .Premium => 6, .Other(n) => n }
-}
-
-priv fn button_style_of(n: u64) -> ButtonStyle {
-    match n { 1 => .Primary, 2 => .Secondary, 3 => .Success, 4 => .Danger, 5 => .Link, 6 => .Premium, _ => .Other(n) }
-}
-
 priv fn entity_code(k: EntityKind) -> u64 { match k { .User => 5, .Role => 6, .Mentionable => 7, .Channel => 8 } }
 
 priv fn wire_of(c: Component) -> WireComponent {
     match c {
         .ActionRow(inner) => WireComponent { kind: .Some(1), components: inner.clone() },
         .Button(b) => WireComponent {
-            kind: .Some(2), style: .Some(button_style_code(b.style)), label: b.label.clone(), emoji: b.emoji.clone(),
+            kind: .Some(2), style: .Some(b.style.code()), label: b.label.clone(), emoji: b.emoji.clone(),
             custom_id: b.custom_id.clone(), url: b.url.clone(), disabled: .Some(b.disabled), sku_id: b.sku_id,
         },
         .StringSelect(s) => WireComponent {
-            kind: .Some(3), custom_id: s.custom_id.clone(), options: s.options.clone(), placeholder: s.placeholder.clone(),
-            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled), required: if s.required { .None } else { .Some(false) },
+            kind: .Some(3), custom_id: s.custom_id.clone(), options: s.options.clone(),
+            placeholder: s.placeholder.clone(),
+            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled),
+            required: if s.required { .None } else { .Some(false) },
         },
         .EntitySelect(s) => WireComponent {
             kind: .Some(entity_code(s.kind)), custom_id: s.custom_id.clone(), placeholder: s.placeholder.clone(),
-            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled), required: if s.required { .None } else { .Some(false) },
+            min_values: .Some(s.min_values), max_values: .Some(s.max_values), disabled: .Some(s.disabled),
+            required: if s.required { .None } else { .Some(false) },
             channel_types: s.channel_types.clone(), default_values: s.default_values.clone(),
         },
         .TextInput(t) => WireComponent {
-            kind: .Some(4), custom_id: t.custom_id.clone(), style: .Some(if t.paragraph { 2 } else { 1 }), placeholder: t.placeholder.clone(),
+            kind: .Some(4), custom_id: t.custom_id.clone(), style: .Some(if t.paragraph { 2 } else { 1 }),
+            placeholder: t.placeholder.clone(),
             value: t.value.clone(), min_length: t.min_length, max_length: t.max_length, required: .Some(t.required),
         },
         .Label { label, description, component } => WireComponent {
-            kind: .Some(18), label: label.clone(), description: description.clone(), component: .Some(component.clone()),
+            kind: .Some(18), label: label.clone(), description: description.clone(),
+            component: .Some(component.clone()),
         },
         .OverflowMenu(groups) => WireComponent { kind: .Some(25), groups: [wire_group(g) for g in groups] },
         .TextDisplay(text) => WireComponent { kind: .Some(10), content: .Some(text.clone()) },
         .Section { texts, accessory } => WireComponent {
-            kind: .Some(9), components: [Component.TextDisplay(t.clone()) for t in texts], accessory: .Some(accessory.clone()),
+            kind: .Some(9), components: [Component.TextDisplay(t.clone()) for t in texts],
+            accessory: .Some(accessory.clone()),
         },
         .Thumbnail(m) => WireComponent {
-            kind: .Some(11), media: .Some(WireMedia { url: m.url.clone(), metadata: m.metadata.clone() }), description: m.description.clone(), spoiler: .Some(m.spoiler), size: .Some(m.size),
+            kind: .Some(11), media: .Some(WireMedia {
+                url: m.url.clone(), metadata: m.metadata.clone(),
+            }), description: m.description.clone(), spoiler: .Some(m.spoiler), size: .Some(m.size),
         },
         .MediaGallery(items) => WireComponent {
             kind: .Some(12),
             items: [WireItem { media: .Some(WireMedia { url: m.url.clone(), metadata: m.metadata.clone() }), description: m.description.clone(), spoiler: .Some(m.spoiler) } for m in items],
         },
         .File { url, spoiler, name, size, metadata } => WireComponent {
-            kind: .Some(13), file: .Some(WireMedia { url: url.clone(), metadata: metadata.clone() }), spoiler: .Some(spoiler), name: name.clone(), size,
+            kind: .Some(13), file: .Some(WireMedia {
+                url: url.clone(), metadata: metadata.clone(),
+            }), spoiler: .Some(spoiler), name: name.clone(), size,
         },
-        .Separator { divider, large } => WireComponent { kind: .Some(14), divider: .Some(divider), spacing: .Some(if large { 2 } else { 1 }) },
+        .Separator { divider, large } => WireComponent {
+            kind: .Some(14), divider: .Some(divider), spacing: .Some(if large { 2 } else { 1 }),
+        },
         .Container { components, accent_color, spoiler } => WireComponent {
             kind: .Some(17), components: components.clone(), accent_color, spoiler: .Some(spoiler),
         },
@@ -444,14 +449,20 @@ priv fn wire_of(c: Component) -> WireComponent {
             items: [WireItem { label: i.label.clone(), description: i.description.clone(), expanded: .Some(i.expanded), components: i.components.clone() } for i in items],
         },
         .FileUpload(f) => WireComponent {
-            kind: .Some(19), custom_id: f.custom_id.clone(), min_values: .Some(f.min_values), max_values: .Some(f.max_values), required: .Some(f.required),
+            kind: .Some(19), custom_id: f.custom_id.clone(), min_values: .Some(f.min_values),
+            max_values: .Some(f.max_values), required: .Some(f.required),
             file_types: f.file_types.clone(),
         },
-        .RadioGroup(g) => WireComponent { kind: .Some(21), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required) },
-        .CheckboxGroup(g) => WireComponent {
-            kind: .Some(22), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required), min_values: g.min_values, max_values: g.max_values,
+        .RadioGroup(g) => WireComponent {
+            kind: .Some(21), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required),
         },
-        .Checkbox { custom_id, selected } => WireComponent { kind: .Some(23), custom_id: custom_id.clone(), selected: .Some(RawJson { json: "$selected" }) },
+        .CheckboxGroup(g) => WireComponent {
+            kind: .Some(22), custom_id: g.custom_id.clone(), options: g.options.clone(), required: .Some(g.required),
+            min_values: g.min_values, max_values: g.max_values,
+        },
+        .Checkbox { custom_id, selected } => WireComponent {
+            kind: .Some(23), custom_id: custom_id.clone(), selected: .Some(RawJson { json: "$selected" }),
+        },
         .ColorPicker { custom_id, selected, required } => {
             let start: Option<RawJson> = match selected { .Some(n) => .Some(RawJson { json: "$n" }), .None => .None }
             WireComponent { kind: .Some(28), custom_id: custom_id.clone(), required: .Some(required), selected: start }
@@ -463,14 +474,16 @@ priv fn wire_of(c: Component) -> WireComponent {
 priv fn wire_group(g: MenuGroup) -> WireGroup {
     let actions = [WireAction {
         style: if !a.url.is_empty() { 3 } else if a.danger { 2 } else { 1 },
-        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), description: a.description.clone(), emoji: a.emoji.clone(), disabled: a.disabled,
+        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), description: a.description.clone(),
+        emoji: a.emoji.clone(), disabled: a.disabled,
     } for a in g.actions]
     WireGroup { label: g.label.clone(), components: actions }
 }
 
 priv fn group_of(w: WireGroup) -> MenuGroup {
     let actions = [MenuAction {
-        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), danger: a.style == 2, description: a.description.clone(), emoji: a.emoji.clone(),
+        label: a.label.clone(), custom_id: a.custom_id.clone(), url: a.url.clone(), danger: a.style == 2,
+        description: a.description.clone(), emoji: a.emoji.clone(),
         disabled: a.disabled,
     } for a in w.components]
     MenuGroup { label: w.label.clone(), actions }
@@ -480,11 +493,16 @@ priv fn media_of(m: Option<WireMedia>) -> WireMedia { m.clone() ?? WireMedia { u
 
 priv fn media_item(m: Option<WireMedia>, description: Option<str>, spoiler: Option<bool>, size: u64 = 0) -> MediaItem {
     let media = media_of(m)
-    MediaItem { url: media.url, metadata: media.metadata, description: description.clone(), spoiler: spoiler ?? false, size }
+    MediaItem {
+        url: media.url, metadata: media.metadata, description: description.clone(), spoiler: spoiler ?? false, size,
+    }
 }
 
 priv fn option_group(w: WireComponent) -> OptionGroup {
-    OptionGroup { custom_id: w.custom_id.clone(), options: w.options.clone(), required: w.required ?? true, min_values: w.min_values, max_values: w.max_values }
+    OptionGroup {
+        custom_id: w.custom_id.clone(), options: w.options.clone(), required: w.required ?? true,
+        min_values: w.min_values, max_values: w.max_values,
+    }
 }
 
 /// The text of the text displays in a list.
@@ -511,7 +529,8 @@ priv fn has_layout(list: Vec<Component>) -> bool {
 priv fn entity_select(kind: EntityKind, w: WireComponent) -> Component {
     .EntitySelect(EntitySelect {
         kind, custom_id: w.custom_id.clone(), placeholder: w.placeholder.clone(),
-        min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false, required: w.required ?? true,
+        min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false,
+        required: w.required ?? true,
         channel_types: w.channel_types.clone(), default_values: w.default_values.clone(),
     })
 }
@@ -521,15 +540,17 @@ priv fn component_of(w: WireComponent, json: str) -> Component {
     match kind {
         1 => .ActionRow(w.components.clone()),
         2 => .Button(Button {
-            style: button_style_of(w.style ?? 0), label: w.label.clone(), emoji: w.emoji.clone(),
+            style: ButtonStyle.from_code(w.style ?? 0), label: w.label.clone(), emoji: w.emoji.clone(),
             custom_id: w.custom_id.clone(), url: w.url.clone(), disabled: w.disabled ?? false, sku_id: w.sku_id,
         }),
         3 => .StringSelect(StringSelect {
             custom_id: w.custom_id.clone(), options: w.options.clone(), placeholder: w.placeholder.clone(),
-            min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false, required: w.required ?? true,
+            min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, disabled: w.disabled ?? false,
+            required: w.required ?? true,
         }),
         4 => .TextInput(TextInput {
-            custom_id: w.custom_id.clone(), paragraph: w.style == .Some(2), placeholder: w.placeholder.clone(), value: w.value.clone(),
+            custom_id: w.custom_id.clone(), paragraph: w.style == .Some(2), placeholder: w.placeholder.clone(),
+            value: w.value.clone(),
             min_length: w.min_length, max_length: w.max_length, required: w.required ?? true,
         }),
         5 => entity_select(.User, w),
@@ -537,34 +558,50 @@ priv fn component_of(w: WireComponent, json: str) -> Component {
         7 => entity_select(.Mentionable, w),
         8 => entity_select(.Channel, w),
         18 => match w.component {
-            .Some(inner) => .Label { label: w.label.clone(), description: w.description.clone(), component: inner.clone() },
+            .Some(inner) => .Label {
+                label: w.label.clone(), description: w.description.clone(), component: inner.clone(),
+            },
             .None => .Other { kind, json: json.clone() },
         },
         9 => match w.accessory {
-            .Some(a) => .Section { texts: texts_of(w.components), accessory: a.clone() },
-            .None => .Other { kind, json: json.clone() },
+            .Some(a) if texts_of(w.components).len() == w.components.len() => .Section {
+                texts: texts_of(w.components), accessory: a.clone(),
+            },
+            _ => .Other { kind, json: json.clone() },
         },
         10 => .TextDisplay(w.content.clone() ?? ""),
         11 => .Thumbnail(media_item(w.media, w.description, w.spoiler, w.size ?? 0)),
         12 => .MediaGallery([media_item(i.media, i.description, i.spoiler) for i in w.items]),
         13 => {
             let file = media_of(w.file)
-            .File { url: file.url, metadata: file.metadata, spoiler: w.spoiler ?? false, name: w.name.clone(), size: w.size }
+            .File {
+                url: file.url, metadata: file.metadata, spoiler: w.spoiler ?? false, name: w.name.clone(), size: w.size,
+            }
         },
         14 => .Separator { divider: w.divider ?? true, large: w.spacing == .Some(2) },
-        17 => .Container { components: w.components.clone(), accent_color: w.accent_color, spoiler: w.spoiler ?? false },
+        17 => .Container {
+            components: w.components.clone(), accent_color: w.accent_color, spoiler: w.spoiler ?? false,
+        },
         19 => .FileUpload(FileUpload {
-            custom_id: w.custom_id.clone(), min_values: w.min_values ?? 1, max_values: w.max_values ?? 1, required: w.required ?? true, file_types: w.file_types.clone(),
+            custom_id: w.custom_id.clone(), min_values: w.min_values ?? 1, max_values: w.max_values ?? 1,
+            required: w.required ?? true, file_types: w.file_types.clone(),
         }),
         21 => .RadioGroup(option_group(w)),
         22 => .CheckboxGroup(option_group(w)),
-        23 => .Checkbox { custom_id: w.custom_id.clone(), selected: if w.selected is .Some(raw) { raw.json == "true" } else { false } },
+        23 => .Checkbox {
+            custom_id: w.custom_id.clone(), selected: if w.selected is .Some(raw) { raw.json == "true" } else { false },
+        },
         24 => .Collapsible([CollapsibleItem {
-            label: i.label.clone(), components: i.components.clone(), description: i.description.clone(), expanded: i.expanded ?? false,
+            label: i.label.clone(), components: i.components.clone(), description: i.description.clone(),
+            expanded: i.expanded ?? false,
         } for i in w.items]),
         25 => .OverflowMenu([group_of(g) for g in w.groups]),
         28 => {
-            let start: Option<u64> = if w.selected is .Some(raw) { (try std.json.decode<u64>(raw.json)).ok() } else { .None }
+            let start: Option<u64> = if w.selected is .Some(raw) {
+                (try std.json.decode<u64>(raw.json)).ok()
+            } else {
+                .None
+            }
             .ColorPicker { custom_id: w.custom_id.clone(), selected: start, required: w.required ?? true }
         },
         _ => .Other { kind, json: json.clone() },
@@ -585,7 +622,9 @@ impl std.Json for Component {
         let head: WireKind = std.json.decode(raw.json)?
         if !is_known_component(head.kind) { return .Other { kind: head.kind, json: raw.json } }
         // One odd button shouldn't cost the bot the whole message.
-        let wire = std.json.decode<WireComponent>(raw.json) catch { std.json.Bad { .. } => return .Other { kind: head.kind, json: raw.json } }
+        let wire = read_component(raw.json) catch {
+            std.json.Bad { .. } => return .Other { kind: head.kind, json: raw.json }
+        }
         component_of(wire, raw.json)
     }
     fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a component", found: .Missing } }
@@ -594,8 +633,16 @@ impl std.Json for Component {
 @derive(Copy, std.Json)
 priv struct WireKind { @std.Json(rename: "type") kind: u64 }
 
+/// A `null` in it counts as missing.
+priv fn read_component(json: str) -> WireComponent fails { std.json.Bad } {
+    discord.internal.lenient(std.bytes.of_str(json)) { j => try std.json.decode_bytes<WireComponent>(j) }?
+}
+
 priv fn is_known_component(kind: u64) -> bool {
-    match kind { 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19 | 21 | 22 | 23 | 24 | 25 | 28 => true, _ => false }
+    match kind {
+        1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19 | 21 | 22 | 23 | 24 | 25 | 28 => true,
+        _ => false,
+    }
 }
 
 // Only the URL of an unfurled media item is writable. Preserve the caller's original message.
@@ -609,9 +656,12 @@ priv fn outgoing_component(c: Component) -> Component {
         .Thumbnail(m) => .Thumbnail(outgoing_media(m)),
         .MediaGallery(items) => .MediaGallery([outgoing_media(m) for m in items]),
         .Section { texts, accessory } => .Section { texts: texts.clone(), accessory: outgoing_component(accessory) },
-        .Container { components, accent_color, spoiler } => .Container { components: [outgoing_component(x) for x in components], accent_color, spoiler },
+        .Container { components, accent_color, spoiler } => .Container {
+            components: [outgoing_component(x) for x in components], accent_color, spoiler,
+        },
         .Collapsible(items) => .Collapsible([CollapsibleItem {
-            label: i.label.clone(), description: i.description.clone(), expanded: i.expanded, components: [outgoing_component(x) for x in i.components],
+            label: i.label.clone(), description: i.description.clone(), expanded: i.expanded,
+            components: [outgoing_component(x) for x in i.components],
         } for i in items]),
         _ => c.clone(),
     }

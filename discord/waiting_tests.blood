@@ -1,11 +1,17 @@
 /// Waiting for events, fetching members, and what the cache keeps.
 namespace discord.tests
 
-priv fn from(event: discord.Event, user: u64) -> bool { if event is .MessageCreate(m) { m.author.id.get() == user } else { false } }
+priv fn from(event: discord.Event, user: u64) -> bool {
+    if event is .MessageCreate(m) { m.author.id.get() == user } else { false }
+}
 
-priv fn text_of(event: Option<discord.Event>) -> str { if event is .Some(.MessageCreate(m)) { m.content.clone() } else { "nothing" } }
+priv fn text_of(event: Option<discord.Event>) -> str {
+    if event is .Some(.MessageCreate(m)) { m.content.clone() } else { "nothing" }
+}
 
-priv fn say(id: u64, user: u64, text: str) -> str { "{\"id\":\"$id\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":{\"id\":\"$user\"},\"content\":\"$text\"}" }
+priv fn say(id: u64, user: u64, text: str) -> str {
+    "{\"id\":\"$id\",\"channel_id\":\"100\",\"guild_id\":\"200\",\"author\":{\"id\":\"$user\"},\"content\":\"$text\"}"
+}
 
 /// Asks a question and waits for the same user's answer, inside the handler.
 priv fn ask(client: discord.Client, answers: std.sync.Mutex<Vec<str>>, event: discord.Event) needs { discord.Io } {
@@ -69,7 +75,7 @@ test "fetch_members collects the parts of the answer" {
         defer fake.close()
         let client = fake.client()
         let guild = discord.GuildId.new(200)
-        assert (try client.fetch_members(guild)) is .Err(.Config(_))
+        assert (try client.fetch_members(guild)) is .Err(.NotSent(.NoShard))
         scope {
             let shards = fork { client.connect()? }
             let _ = client.wait_for(60_000) { e => e is .Ready(_) }
@@ -77,7 +83,9 @@ test "fetch_members collects the parts of the answer" {
             let nonce = ""
             while nonce.is_empty() {
                 pause(std.time.nanos(10_000_000))
-                for f in fake.gateway().sent() { if f.contains("\"op\":8") { nonce = f.split("\"nonce\":\"")[1].split("\"")[0].clone() } }
+                for f in fake.gateway().sent() {
+                    if f.contains("\"op\":8") { nonce = f.split("\"nonce\":\"")[1].split("\"")[0].clone() }
+                }
             }
             fake.gateway().emit("GUILD_MEMBERS_CHUNK", chunk("other", 0, [9]))
             // Another guild, an out-of-order final chunk, and a replay of it.
@@ -90,7 +98,9 @@ test "fetch_members collects the parts of the answer" {
             // They are cached now.
             assert (try client.member(guild, discord.UserId.new(3))) is .Ok(_)
             // Nobody answers.
-            assert (try client.fetch_members(guild, discord.gateway.MemberRequest { query: "b", limit: 1 }, 500)) is .Err(_)
+            assert (try client.fetch_members(
+                guild, discord.gateway.MemberRequest { query: "b", limit: 1 }, 500,
+            )) is .Err(_)
             client.stop()
             assert shards.join() is .Ok(_)
         }
@@ -106,7 +116,10 @@ test "the cache keeps what was chosen, if the bot has the intents for it" {
         })?
         defer fake.close()
         let g = fake.gateway()
-        g.emit("GUILD_CREATE", r#"{"id":"200","name":"Home","members":[{"user":{"id":"5"},"nick":"Ada"}],"voice_states":[{"user_id":"5","channel_id":"101"}],"presences":[{"user":{"id":"5"},"status":"idle"}]}"#)
+        g.emit(
+            "GUILD_CREATE",
+            r#"{"id":"200","name":"Home","members":[{"user":{"id":"5"},"nick":"Ada"}],"voice_states":[{"user_id":"5","channel_id":"101"}],"presences":[{"user":{"id":"5"},"status":"idle"}]}"#,
+        )
         g.emit("GUILD_CREATE", r#"{"id":"201","name":"Away"}"#)
         g.emit("GUILD_DELETE", r#"{"id":"201"}"#)
         g.emit("MESSAGE_CREATE", say(1, 5, "old"))
@@ -121,20 +134,26 @@ test "the cache keeps what was chosen, if the bot has the intents for it" {
         assert [id.get() for id in client.guild_ids()] == [200]
         assert client.member(guild, user)?.nick == .Some("Ada 2")
         assert client.voice_state(guild, user)?.channel_id.is_some()
-        // A deleted message can still be read, so that a bot can log it.
-        assert client.message(discord.ChannelId.new(100), discord.MessageId.new(1))?.content == "new"
-        assert fake.sent().len() == 1
+        // A deleted message isn't taken for one that is there, and can still be read, so that a bot can log it.
+        let (channel, message) = (discord.ChannelId.new(100), discord.MessageId.new(1))
+        assert client.deleted_message(channel, message) is .Some(m) && m.content == "new"
+        fake.api().reply("GET /channels/100/messages/1", .Status { status: 404, json: r#"{"code":10008,"message":"Unknown Message"}"# })
+        assert (try client.message(channel, message)) is .Err(e) && e.code() == .Some(10008)
+        assert fake.sent().len() == 2
         // Not cached: the intent is missing.
         assert client.presence(guild, user) is .None
         // Not cached: it wasn't chosen.
         fake.api().reply("GET /guilds/200", .Json(r#"{"id":"200","name":"Home"}"#))
-        assert client.guild(guild)?.name == "Home" && fake.sent().len() == 2
+        assert client.guild(guild)?.name == "Home" && fake.sent().len() == 3
     }
 }
 
 test "someone who leaves is forgotten" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: .Only([.GuildMembers, .GuildVoiceStates, .GuildPresences]), cache: [.Members, .VoiceStates, .Presences] })?
+        let fake = discord.Fake.new(discord.Options {
+            intents: .Only([.GuildMembers, .GuildVoiceStates, .GuildPresences]),
+            cache: [.Members, .VoiceStates, .Presences],
+        })?
         defer fake.close()
         let g = fake.gateway()
         g.emit("GUILD_MEMBER_ADD", r#"{"guild_id":"200","user":{"id":"5"}}"#)
@@ -148,14 +167,18 @@ test "someone who leaves is forgotten" {
         let guild = discord.GuildId.new(200)
         let user = discord.UserId.new(5)
         assert client.presence(guild, user) is .None
-        for path in ["members/5", "voice-states/5"] { fake.api().reply("GET /guilds/200/$path", .Status { status: 404, json: r#"{"code":10007,"message":"Unknown Member"}"# }) }
+        for path in ["members/5", "voice-states/5"] {
+            fake.api().reply(
+                "GET /guilds/200/$path", .Status { status: 404, json: r#"{"code":10007,"message":"Unknown Member"}"# },
+            )
+        }
         assert (try client.member(guild, user)) is .Err(_) && (try client.voice_state(guild, user)) is .Err(_)
     }
 }
 
 test "a client that only hands events on still knows who it is and fills the cache" {
     provide { discord.Live } {
-        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), raw: true })?
+        let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), cache: [.Guilds], raw: true })?
         defer fake.close()
         fake.gateway().emit("GUILD_CREATE", r#"{"id":"200","name":"Home"}"#)
         fake.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)

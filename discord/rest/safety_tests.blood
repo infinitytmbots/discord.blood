@@ -1,7 +1,7 @@
 /// Protection against bans, other addresses, and clients that aren't bots.
 namespace discord.rest_tests
 
-priv bundle Simulated = { std.sys.Clock.Test, std.sys.Random.Fixed, discord.store.Memory }
+priv bundle Simulated = { std.sys.Clock.Test, std.sys.Random.Fixed, discord.store.Memory, discord.Observer.Quiet }
 
 priv fn invalid(status: u64) -> discord.rest.FakeReply { .Status { status, json: r#"{"message":"no","code":50013}"# } }
 
@@ -52,7 +52,11 @@ test "processes that share a store count invalid requests together" {
         defer two.close()
         for i in 0..4 {
             api.reply("GET /channels/7", invalid(403))
-            let e = if i % 2 == 0 { failure(try one.get_channel(discord.ChannelId.new(7))) } else { failure(try two.get_channel(discord.ChannelId.new(7))) }
+            let e = if i % 2 == 0 {
+                failure(try one.get_channel(discord.ChannelId.new(7)))
+            } else {
+                failure(try two.get_channel(discord.ChannelId.new(7)))
+            }
             assert e is .Api(_)
         }
         assert failure(try two.get_channel(discord.ChannelId.new(7))) is .RateLimited { .. }
@@ -67,7 +71,9 @@ test "a deleted webhook isn't called again" {
         defer client.close()
         let id = discord.WebhookId.new(5)
         let token = discord.Token.new("tok-en")
-        api.reply("POST /webhooks/5/tok-en", .Status { status: 404, json: r#"{"message":"Unknown Webhook","code":10015}"# })
+        api.reply(
+            "POST /webhooks/5/tok-en", .Status { status: 404, json: r#"{"message":"Unknown Webhook","code":10015}"# },
+        )
         let first = failure(try client.execute_webhook(id, token, "x"))
         let again = failure(try client.execute_webhook(id, token, "x"))
         assert first.code() == .Some(10015) && again == first && api.sent().len() == 1
@@ -103,7 +109,9 @@ test "a client for a user's token, and one without a token" {
     let config = http.ClientStubConfig.empty()
     provide { Simulated, http.Client.Stub(move config) } {
         http.ClientStubCtrl.on_get("/api/v10/users/@me", 200, r#"{"id":"1"}"#)
-        http.ClientStubCtrl.on_post("/api/v10/webhooks/5/tok-en", 200, r#"{"id":"2","channel_id":"7","author":{"id":"5"}}"#)
+        http.ClientStubCtrl.on_post(
+            "/api/v10/webhooks/5/tok-en", 200, r#"{"id":"2","channel_id":"7","author":{"id":"5"}}"#,
+        )
         let user = discord.rest.Client.bearer(discord.Token.new("user-secret"))?
         defer user.close()
         assert user.get_current_user()?.id.get() == 1
@@ -135,7 +143,9 @@ test "who may be pinged can be set once for all messages" {
         let channel = discord.ChannelId.new(7)
         let m = client.create_message(channel, "x")?
         let _ = client.edit_message(channel, m.id, "y")?
-        let _ = client.create_message(channel, discord.MessageOptions { content: "z", allowed_mentions: .Some(.all()) })?
+        let _ = client.create_message(
+            channel, discord.MessageOptions { content: "z", allowed_mentions: .Some(.all()) },
+        )?
         let sent = api.sent()
         assert sent[0].body.contains(r#""parse":[]"#) && sent[1].body.contains(r#""parse":[]"#) && sent[2].body.contains("everyone")
     }
@@ -150,12 +160,14 @@ test "a webhook's token can't lead a request somewhere else" {
         let hook = discord.WebhookId.new(8)
         for bad in ["../../channels/1", "a/b", "a?b=c", "a#b", "", ".."] {
             let token = discord.Token.new(bad)
-            assert failure(try client.execute_webhook(hook, token, "x")) is .Config(_)
-            assert failure(try client.delete_webhook_with_token(hook, token)) is .Config(_)
-            assert failure(try client.get_webhook_message(hook, discord.MessageId.new(1), token)) is .Config(_)
+            assert failure(try client.execute_webhook(hook, token, "x")) is .Invalid(_)
+            assert failure(try client.delete_webhook_with_token(hook, token)) is .Invalid(_)
+            assert failure(try client.get_webhook_message(hook, token, discord.MessageId.new(1))) is .Invalid(_)
         }
         assert api.sent().is_empty()
-        for bad in ["https://discord.com/api/webhooks/5/%2e%2e", "https://discord.com/api/webhooks/5/a%2Fb"] { assert (try discord.parse_webhook_url(bad)) is .Err(.Config(_)) }
+        for bad in ["https://discord.com/api/webhooks/5/%2e%2e", "https://discord.com/api/webhooks/5/a%2Fb"] {
+            assert (try discord.parse_webhook_url(bad)) is .Err(.Invalid(_))
+        }
     }
 }
 
@@ -180,5 +192,46 @@ test "an invalid request pause expires for both the client and its peers" {
         assert failure(try two.get_channel(id)) is .Api(_)
         assert failure(try one.get_channel(id)) is .RateLimited { .. }
         assert api.sent().len() == 6
+    }
+}
+
+test "a webhook's token is never shown, however the request ends" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let api = discord.rest.FakeApi.new()
+            defer api.close()
+            let client = api.client(discord.rest.Config { max_wait_ms: 1000 })?
+            defer client.close()
+            let hook = discord.WebhookId.new(8)
+            let route = "POST /webhooks/8/s3cr3t-hook"
+            api.reply(route, .Status { status: 500, json: "{}" })
+            let broken = failure(try client.execute_webhook(hook, discord.Token.new("s3cr3t-hook"), "x"))
+            api.reply(route, .TooManyRequests { retry_after_ms: 90_000, global: false })
+            let limited = failure(try client.execute_webhook(hook, discord.Token.new("s3cr3t-hook"), "x"))
+            let wrong = failure(try client.request(.Post, "/webhooks/9/s3cr3t-hook?wait=true", "{}"))
+            api.reply("POST /webhooks/10/s3cr3t-hook", .Status { status: 400, json: r#"{"code":50035,"message":"Invalid Form Body"}"# })
+            let refused = failure(try client.request(.Post, "/webhooks/10/s3cr3t-hook?wait=true", "{}"))
+            assert broken.is_outcome_unknown() && limited is .RateLimited { .. } && refused.code() == .Some(50035)
+            for e in [broken, limited, wrong, refused] { assert !"$e".contains("s3cr3t") && "$e".contains(":token") }
+            let heard = discord.heard.Heard.all()
+            assert heard.len() == 1
+            for n in heard { assert !"$n".contains("s3cr3t") }
+        }
+    }
+}
+
+test "a token that is refused at the end doesn't hide that an earlier try may have worked" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        api.reply("PATCH /channels/7", .Disconnect)
+        api.reply("PATCH /channels/7", .Status { status: 401, json: "{}" })
+        let e = failure(try client.edit_channel(discord.ChannelId.new(7), .{ name: .Some("x") }))
+        assert api.sent().len() == 2 && e.is_outcome_unknown()
+        // Nothing more is sent, and that is sure.
+        let next = failure(try client.edit_channel(discord.ChannelId.new(7), .{ name: .Some("x") }))
+        assert next == .Unauthorized && api.sent().len() == 2
     }
 }

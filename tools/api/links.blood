@@ -1,0 +1,107 @@
+/// Finds links in the guides and the reference that lead nowhere.
+namespace api
+
+/// Each link in `pages` to a page or a heading that isn't there, as `page: link`. `pages` has the text of each page
+/// by its path, such as `docs/errors.md`. Links to other sites, and to files that aren't pages, aren't checked.
+fn dead_links(pages: Map<str, str>) -> Vec<str> {
+    let ids: Map<str, Set<str>> = Map.new()
+    let paths = pages.keys()
+    paths.sort()
+    for path in paths { ids.insert(path.clone(), ids_of(pages.get_cloned(path) ?? "")) }
+    let dead: Vec<str> = []
+    for path in paths {
+        for link in links_of(pages.get_cloned(path) ?? "") {
+            let parts = link.split("#")
+            let target = page_of(path, parts[0])
+            if target.is_empty() { continue }
+            let lost = match ids.get_view(target) {
+                .None => true,
+                .Some(on_page) => parts.len() > 1 && !on_page.contains(parts[1]),
+            }
+            if lost { dead.push("$path: $link") }
+        }
+    }
+    dead
+}
+
+/// The page that a link from `from` leads to, or "" if it isn't a page.
+priv fn page_of(from: str, link: str) -> str {
+    if link.is_empty() { return from.clone() }
+    for elsewhere in ["http:", "https:", "mailto:", "{{"] { if link.starts_with(elsewhere) { return "" } }
+    let path = if link.ends_with("/") { "${link}index.html" } else { link.clone() }
+    if !path.ends_with(".html") { return "" }
+    let parts: Vec<str> = from.split("/")
+    parts.truncate(parts.len() - 1)
+    for step in path.split("/") {
+        if step == ".." && !parts.is_empty() {
+            parts.truncate(parts.len() - 1)
+        } else if step != "." {
+            parts.push(step.clone())
+        }
+    }
+    let joined = std.text.join(parts, "/")
+    "${joined[0..joined.len() - ".html".len()]}.md"
+}
+
+/// The targets of the links on a page, outside code blocks.
+priv fn links_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_code = false
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") { in_code = !in_code }
+        if in_code { continue }
+        let rest = line.clone()
+        while (try rest.find("](")) is .Ok(at) {
+            let after = rest[at + 2..].clone()
+            let end = after.find(")") ?? after.len()
+            out.push(after[0..end].clone())
+            rest = after[end..].clone()
+        }
+    }
+    out
+}
+
+/// The ids on a page: those of its headings, as the site makes them, and those written as `id="..."`.
+priv fn ids_of(text: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let in_code = false
+    for line in text.split("\n") {
+        if line.trim().starts_with("```") { in_code = !in_code }
+        if in_code { continue }
+        if line.starts_with("#") {
+            // A heading that is there already gets -1, the next one -2.
+            let id = heading_id(line)
+            let unique = "$id"
+            let n: u64 = 0
+            while out.contains(unique) {
+                n += 1
+                unique = "$id-$n"
+            }
+            let _ = out.insert(unique)
+        }
+        let rest = line.clone()
+        while (try rest.find("id=\"")) is .Ok(at) {
+            let after = rest[at + 4..].clone()
+            let end = after.find("\"") ?? after.len()
+            let _ = out.insert(after[0..end].clone())
+            rest = after[end..].clone()
+        }
+    }
+    out
+}
+
+/// The id that the site gives a heading, as GitHub does: in lower case, with a dash for each space, and without what
+/// isn't a letter, a digit, `_` or `-`.
+priv fn heading_id(line: str) -> str {
+    let title = line[line.skip_bytes(0, { b => b == '#' })..].trim().lower()
+    let out = ""
+    for at in 0..title.len() {
+        let b = title.byte(at)
+        if std.text.is_ascii_alnum(b) || b == '_' || b == '-' {
+            out.push(title[at..at + 1])
+        } else if b == ' ' {
+            out.push("-")
+        }
+    }
+    out
+}

@@ -13,8 +13,10 @@ priv struct Route {
     key: str,
     /// The channel, server or webhook. Each has limits of its own.
     major: str,
-    /// Answers to interactions don't count towards any of the bot's limits.
+    /// The first answer to an interaction doesn't count towards any of the bot's limits.
     exempt: bool,
+    /// What comes after the first answer only has a limit of its own, and doesn't count towards the global one.
+    answers: bool = false,
 }
 
 priv fn method_name(m: http.Method) -> str {
@@ -50,6 +52,28 @@ priv fn route_of(method: http.Method, path: str) -> Route {
     }
     let name = method_name(method)
     Route { method, path: path.clone(), shown: "$name $shown", key: "$name $key", major, exempt: top == "interactions" }
+}
+
+/// Whether a path that someone wrote has one form only, so that it has one limit and goes where it says.
+priv fn is_plain_path(path: str) -> bool {
+    let bare = path.split("?")[0].clone()
+    let lower = std.text.lower(bare)
+    if !bare.starts_with("/") || bare.contains("\\") || lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") {
+        return false
+    }
+    let parts = bare.split("/")
+    for i in 1..parts.len() {
+        if parts[i].is_empty() || parts[i] == "." || parts[i] == ".." { return false }
+    }
+    true
+}
+
+/// `text` without the token that the path of `r` holds, if it holds one.
+priv fn without_token(text: str, r: Route) -> str {
+    let parts = r.path.split("?")[0].split("/")
+    let has_token = parts.len() > 3 && (parts[1] == "webhooks" || parts[1] == "interactions")
+    if !has_token || parts[3].is_empty() { return text.clone() }
+    text.replace(parts[3], ":token")
 }
 
 priv fn all_digits(s: str) -> bool {

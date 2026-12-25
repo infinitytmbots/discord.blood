@@ -1,25 +1,53 @@
 namespace guide.events
 
-@derive(discord.Commands)
-enum Slash {
-    /// Says hello
-    Hello {
-        /// To whom
-        name: str,
-    },
+/// Says hello
+@derive(discord.SlashCommand)
+struct Hello {
+    /// To whom
+    name: str,
 }
 
-@derive(discord.Events)
-enum Action { Command(Slash), MessageCreate(discord.Message), GuildMemberAdd(discord.GuildMember) }
+fn Hello.run(c: Hello, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { say_hello(ctx, c.name)? }
 
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Hello { name }) => hello(ctx, name)?,
-        .MessageCreate(m) if m.content.starts_with("!hello ") => hello(ctx, m.content[7..])?,
-        .MessageCreate(_) => (),
-        .GuildMemberAdd(new) => std.sys.Stdio.eprintln("${new.member.display_name()} joined"),
+@derive(discord.Events)
+enum Bot { Hello(Hello), MessageCreate(discord.Message), GuildMemberAdd(discord.Member) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Hello(c) => c.run(ctx)?,
+        .MessageCreate(message) => on_message(ctx, message)?,
+        .GuildMemberAdd(_) => welcome(ctx)?,
     }
 }
 
+fn on_message(ctx: discord.Context, message: discord.Message) needs { discord.Io } fails { discord.Error } {
+    if message.author.bot { return }
+    if message.content.starts_with("!hello ") { say_hello(ctx, message.content[7..])? }
+    if message.content == "!quiz" { ask(ctx)? }
+}
+
 /// The same for the command and the message.
-fn hello(ctx: discord.Context, name: str) needs { discord.Io } fails { discord.Error } { ctx.reply("Hello, $name!")? }
+fn say_hello(ctx: discord.Context, name: str) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Hello, $name!")?
+}
+
+/// Greets new members in the channel with this id.
+fn welcome(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let channel = discord.ChannelId.new(123)
+    let _ = ctx.api().create_message(channel, "Welcome, ${ctx.user()?.mention()}!")?
+}
+
+/// Asks a question, and waits half a minute for the same person's answer.
+fn ask(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let person = ctx.user()?.id
+    let channel = ctx.channel_id()?
+    ctx.reply("What is the capital of France?")?
+    let answer = ctx.client.wait_for(30_000) { event =>
+        event is .MessageCreate(m) && m.author.id == person && m.channel_id == channel
+    }
+    match answer {
+        .Some(.MessageCreate(m)) if m.content == "Paris" => ctx.reply("Right!")?,
+        .Some(_) => ctx.reply("No, it's Paris.")?,
+        .None => ctx.reply("Time is up. It's Paris.")?,
+    }
+}

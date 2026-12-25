@@ -6,56 +6,74 @@ nav_order: 4
 
 # Replies
 
-At the end of this page, your bot answers with an embed, privately, and after taking its time.
+At the end of this page, your bot sends embeds, ephemeral replies and deferred replies.
+
+`ctx.reply` takes a text, an embed, or `discord.MessageOptions`, which has everything a message can have.
+
+## Embeds
+
+An *embed* is the box with a colored stripe that many bots use.
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Shows someone's profile
-    Profile {
-        /// Whose
-        who: discord.User,
-    },
-    /// Tells you a secret
-    Secret,
-    /// Writes a long report
-    Report,
+/// Shows someone's profile
+@derive(discord.SlashCommand)
+struct Profile {
+    /// Whose
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Profile { who } => ctx.reply(profile(who))?,
-        .Secret => ctx.reply(discord.MessageOptions { content: "Only you can read this.", ephemeral: true })?,
-        .Report => {
-            ctx.defer_reply()?
-            ctx.reply(write_report())?
-        },
-    }
+fn Profile.run(c: Profile, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.Embed.new()
+        .with_title(c.who.display_name())
+        .with_description("On Discord since ${discord.time_mention(c.who.id.created_at(), .LongDate)}")
+        .with_thumbnail(c.who.avatar_url())
+        .with_color(0x5865F2))?
 }
+```
 
-fn profile(who: discord.User) -> discord.Embed {
-    discord.Embed.new()
-        .with_title(who.display_name())
-        .with_description("On Discord since ${discord.time_mention(who.id.created_at(), .LongDate)}")
-        .with_thumbnail(who.avatar_url())
-        .with_color(0x5865F2)
+Each part is optional. There are also `with_field(name, value)` for a small heading with text, `with_image`, `with_author`, `with_footer`, `with_url` and `with_timestamp`. The description has room for 4,096 characters, and all texts of the embeds in a message for 6,000.
+
+## Ephemeral replies
+
+```rust
+/// Tells you a secret
+@derive(discord.SlashCommand, Copy)
+struct Secret {}
+
+fn Secret.run(_: Secret, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Only you can read this.", ephemeral: true)?
+}
+```
+
+Only the user who ran the command sees an *ephemeral* reply. In `discord.MessageOptions`, write `ephemeral: true` next to the content.
+
+## When it takes longer
+
+**The first response is due within three seconds.** After that the interaction fails, and Discord shows "The application did not respond". If the handler can take longer, defer first:
+
+```rust
+/// Writes a long report
+@derive(discord.SlashCommand, Copy)
+struct Report {}
+
+fn Report.run(_: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply()?
+    ctx.reply(write_report())?
 }
 
 /// This may take longer than three seconds.
 fn write_report() -> str { "The report is ready." }
 ```
 
-- `ctx.reply` takes text, an embed, or `discord.MessageOptions`, which has everything a message can have.
-- An *embed* is the box with a colored stripe. `.with_field("Name", "value")` adds a line to it.
-- `ephemeral: true` means that only the person who used the command sees the answer.
-- **Discord waits three seconds for an answer.** If the work takes longer, call `ctx.defer_reply()?` first. Discord shows "thinking…", and you have 15 minutes. Use `ctx.defer_reply(true)?` if only the person should see the answer.
+Discord shows "thinking…", and you have 15 minutes for `ctx.reply`. For an ephemeral reply, defer with `ctx.defer_reply(ephemeral: true)?`. The visibility can't be changed afterwards.
 
-## More than one message
+## After the first answer
 
-The first `ctx.reply` answers the command. Every further one adds a message.
+This works for 15 minutes:
 
 | | |
 |---|---|
+| `ctx.reply("More")?` | Adds another message |
 | `ctx.edit_reply("New text")?` | Changes the answer |
 | `ctx.delete_reply()?` | Deletes it |
 
@@ -68,39 +86,23 @@ ctx.reply(discord.MessageOptions {
 })?
 ```
 
-## Messages elsewhere
+To show an uploaded picture in an embed, use its name: `.with_image("attachment://cat.png")`.
 
-`ctx.client` does everything that isn't an answer:
+## Mentions, times and formatting
 
-```rust
-fn announce(client: discord.Client, channel: discord.ChannelId) needs { discord.Io } fails { discord.Error } {
-    let sent = client.send(channel, "Hello!")?
-    client.react(sent, "👍")?
-    let _ = client.send(channel, discord.Embed.new().with_title("News").with_description("Version 2 is out."))?
-    let _ = client.edit(sent, "Hello, everyone!")?
-    let _ = client.reply(sent, discord.MessageOptions {
-        content: "The full list is attached.",
-        files: [discord.File.new("changes.txt", std.bytes.of_str("..."))],
-    })?
-}
-```
+| | |
+|---|---|
+| `user.mention()`, `role.mention()`, `channel.mention()` | A mention. With only an id: `discord.user_mention(id)`, `role_mention`, `channel_mention` |
+| `discord.time_mention(time, .Relative)` | A time in the reader's language and time zone, such as "in 2 hours". Also `.ShortTime`, `.LongDate` and [others](reference/discord-types.html#timestyle) |
+| `discord.escape_markdown(text)` | Shows text from others as it is, without Discord's formatting |
 
-```rust
-fn tell(client: discord.Client, user: discord.UserId, text: str) needs { discord.Io } fails { discord.Error } {
-    let direct = client.rest().create_dm(user)?
-    let _ = client.send(direct.id, text)?
-}
-```
+Texts can use Discord's Markdown, such as `**bold**` or `[a link](https://example.com)`.
 
-## Mentions
-
-`user.mention()`, `role.mention()` and `channel.mention()` give the text for a mention.
-
-A message pings the users it names. It never pings roles or `@everyone`, because the text may come from someone else. To change that, set `allowed_mentions` to `.Some(discord.AllowedMentions.all())`, or to `.none()` to ping nobody.
+By default, a message pings the users it mentions, but not roles or `@everyone`, so that user input can't trigger mass pings. To allow them for one message, set `allowed_mentions` to `.Some(discord.AllowedMentions.all())`. With `.Some(discord.AllowedMentions.none())`, it pings no one.
 
 ## Layouts
 
-A message can also be built from texts, pictures and frames. Discord calls this Components V2. `content` and `embeds` stay empty then.
+Instead of text and embeds, a message can be built from blocks. Discord calls this *Components V2*.
 
 ```rust
 fn release_notes() -> discord.MessageOptions {
@@ -109,7 +111,10 @@ fn release_notes() -> discord.MessageOptions {
             accent_color: .Some(0x5865F2),
             components: [
                 .TextDisplay("## Version 2"),
-                .Section { texts: ["Faster, and with **pictures**."], accessory: .Button(discord.Button.link("https://example.com", "Read more")) },
+                .Section {
+                    texts: ["Faster, and with **pictures**."],
+                    accessory: .Button(discord.Button.link("https://example.com", "Read more")),
+                },
                 .Separator {},
                 .MediaGallery([discord.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
             ],
@@ -118,21 +123,8 @@ fn release_notes() -> discord.MessageOptions {
 }
 ```
 
-## Webhooks
+Leave `content` and `embeds` empty: Discord doesn't take them together with blocks.
 
-A *webhook* is an address that posts into one channel, without a bot. The address is as secret as a token.
+[Everything a message can have](reference/discord-types.html#messageoptions)
 
-```rust
-fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error } {
-    let (id, token) = discord.parse_webhook_url(url)?
-    let api = discord.rest.Client.without_token()?
-    defer api.close()
-    let _ = api.execute_webhook(id, token, text, discord.WebhookOptions { username: "Build" })?
-}
-```
-
-`provide { discord.rest.Live }` in `main` is enough for this.
-
-[Everything a message can have](reference/discord-types.html#messageoptions) · [everything the client can do](reference/discord-rest.html)
-
-Next: [Buttons and menus](components.html)
+Next: [Channels, roles and messages](actions.html)

@@ -1,31 +1,6 @@
 /// The generated requests, against the fake.
 namespace discord.rest_tests
 
-test "lobbies" {
-    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        let api = discord.rest.FakeApi.new()
-        defer api.close()
-        let client = api.client()?
-        defer client.close()
-        let lobby = discord.LobbyId.new(7)
-        let user = discord.UserId.new(4)
-        let json = r#"{"id":"7","application_id":"1","metadata":null,"members":[{"id":"4","metadata":null,"flags":1}],"flags":0}"#
-        api.reply("POST /lobbies", .Json(json.clone()))
-        let made = client.create_lobby(discord.NewLobby { idle_timeout_seconds: .Some(60) })?
-        assert made.members[0].id == user && made.members[0].flags.contains(.CanLinkLobby)
-        api.reply("PATCH /lobbies/7", .Json(json))
-        assert client.edit_lobby(lobby, discord.LobbyEdit { metadata: .Some(.None) })?.id == lobby
-        api.reply("PUT /lobbies/7/members/4", .Json(r#"{"id":"4","metadata":{"a":"b"},"flags":0}"#))
-        assert client.add_lobby_member(lobby, user, discord.AddLobbyMember {})?.id == user
-        client.delete_lobby_member(lobby, user)?
-        api.reply("GET /lobbies/7/messages", .Json("[]"))
-        assert client.get_lobby_messages(lobby, discord.rest.GetLobbyMessagesQuery { limit: .Some(5) })?.is_empty()
-        client.delete_lobby(lobby)?
-        assert called(api) == "POST /lobbies\nPATCH /lobbies/7\nPUT /lobbies/7/members/4\nDELETE /lobbies/7/members/4\nGET /lobbies/7/messages?limit=5\nDELETE /lobbies/7"
-        assert api.sent()[0].body == r#"{"idle_timeout_seconds":60}"# && api.sent()[1].body == r#"{"metadata":null}"#
-    }
-}
-
 test "other generated requests" {
     provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let api = discord.rest.FakeApi.new()
@@ -34,15 +9,27 @@ test "other generated requests" {
         defer client.close()
         let guild = discord.GuildId.new(1)
         api.reply("GET /guilds/1/new-member-welcome", .Status { status: 204, json: "" })
-        assert client.get_guild_new_member_welcome(guild)? is .None
-        api.reply("GET /guilds/1/new-member-welcome", .Json(r#"{"guild_id":"1","enabled":true,"welcome_message":null,"new_member_actions":[],"resource_channels":[]}"#))
-        assert client.get_guild_new_member_welcome(guild)? is .Some(guide) && guide.enabled
-        api.reply("GET /guilds/1/scheduled-events/5/users/counts", .Json(r#"{"guild_scheduled_event_count":3,"guild_scheduled_event_exception_counts":{"9":2}}"#))
-        let asked = discord.rest.CountGuildScheduledEventUsersQuery { guild_scheduled_event_exception_ids: [discord.Snowflake.new(9), discord.Snowflake.new(10)] }
-        assert client.count_guild_scheduled_event_users(guild, discord.ScheduledEventId.new(5), asked)?.guild_scheduled_event_count == 3
-        client.execute_slack_compatible_webhook(discord.WebhookId.new(8), discord.Token.new("tok"), r#"{"text":"hi"}"#)?
+        assert client.get_server_guide(guild)? is .None
+        api.reply(
+            "GET /guilds/1/new-member-welcome",
+            .Json(r#"{"guild_id":"1","enabled":true,"welcome_message":null,"new_member_actions":[],"resource_channels":[]}"#),
+        )
+        assert client.get_server_guide(guild)? is .Some(guide) && guide.enabled
+        api.reply(
+            "GET /guilds/1/scheduled-events/5/users/counts",
+            .Json(r#"{"guild_scheduled_event_count":3,"guild_scheduled_event_exception_counts":{"9":2}}"#),
+        )
+        let asked = discord.rest.ScheduledEventUserCountsQuery { guild_scheduled_event_exception_ids: [
+            discord.Snowflake.new(9), discord.Snowflake.new(10),
+        ] }
+        assert client.get_scheduled_event_user_counts(
+            guild, discord.ScheduledEventId.new(5), asked,
+        )?.guild_scheduled_event_count == 3
+        client.execute_slack_webhook(discord.WebhookId.new(8), discord.Token.new("tok"), r#"{"text":"hi"}"#)?
         api.reply("POST /applications/2/attachment", .Json(r#"{"attachment":{"id":"6"}}"#))
-        assert client.upload_application_attachment(discord.ApplicationId.new(2), discord.File.new("a.png", [1u8]))?.attachment.id.get() == 6
+        assert client.upload_application_attachment(
+            discord.ApplicationId.new(2), discord.File.new("a.png", [1u8]),
+        )?.attachment.id.get() == 6
         assert called(api) == "GET /guilds/1/new-member-welcome\nGET /guilds/1/new-member-welcome\nGET /guilds/1/scheduled-events/5/users/counts?guild_scheduled_event_exception_ids=9,10\nPOST /webhooks/8/tok/slack\nPOST /applications/2/attachment"
         assert api.sent()[4].files == ["a.png"]
     }

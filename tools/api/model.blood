@@ -41,7 +41,9 @@ fn Model.build(given: Given) -> Model fails { Problem } {
     m.claim_sources(given)?
     m.directions(given)?
     m.doc_enums(given)?
-    given.rules.types.for_each { name, sources => m.wanted.push(Wanted { name: name.clone(), sources: split_sources(sources) }) }
+    given.rules.types.for_each { name, sources =>
+        m.wanted.push(Wanted { name: name.clone(), sources: split_sources(sources) })
+    }
     m.requests = m.generated_requests(given)?
     let i: u64 = 0
     while i < m.wanted.len() {
@@ -60,7 +62,9 @@ fn Model.build(given: Given) -> Model fails { Problem } {
 priv fn Model.claim_sources(mut m: Model, given: Given) fails { Problem } {
     given.rules.types.for_each({ name, sources =>
         for one in split_sources(sources) {
-            if m.owner_of.get_view(one) is .Some(other) { fail Problem { text: "$one is in two types: $other and $name" } }
+            if m.owner_of.get_view(one) is .Some(other) {
+                fail Problem { text: "$one is in two types: $other and $name" }
+            }
             m.owner_of.insert(one.clone(), name.clone())
         }
     })
@@ -76,7 +80,9 @@ priv fn Model.directions(mut m: Model, given: Given) fails { Problem } {
         if one.about.get_view("requestBody") is .Some(body) { reach_content(given.source, body, mut m.sent)? }
         let .Some(answers) = one.about.get_view("responses") else { continue }
         for code in keys(answers) {
-            if code.starts_with("2") && answers.get_view(code) is .Some(answer) { reach_content(given.source, answer, mut m.received)? }
+            if code.starts_with("2") && answers.get_view(code) is .Some(answer) {
+                reach_content(given.source, answer, mut m.received)?
+            }
         }
     }
 }
@@ -136,7 +142,9 @@ priv fn Model.enum_of(mut m: Model, given: Given, schema: str) -> Ty fails { Pro
         if node.get_view("oneOf") is .Some(options) {
             for one in items(options) {
                 let value = if one.get_view("const") is .Some(code) { code_text(code) } else { "" }
-                values.push(Choice { variant: text_of(one, "title") ?? value, value, text: text_of(one, "description") ?? "" })
+                values.push(Choice {
+                    variant: text_of(one, "title") ?? value.clone(), value, text: text_of(one, "description") ?? "",
+                })
             }
         }
         m.add_enum(given, Choices { name: name.clone(), is_text, values, text: text_of(node, "description") ?? "" })?
@@ -152,7 +160,7 @@ priv fn Rules.enum_name(rules: Rules, schema: str) -> str {
     if schema.ends_with("Types") { drop_end(schema, "s") } else { schema.clone() }
 }
 
-/// Makes the enums that only `[fields]` mentions.
+/// Makes the enums that only `[fields]` mentions, and those that `[enums]` names.
 priv fn Model.enums_in_overrides(mut m: Model, given: Given) fails { Problem } {
     let mentioned: Set<str> = Set.new()
     for ours in given.rules.fields.values_view() {
@@ -166,7 +174,10 @@ priv fn Model.enums_in_overrides(mut m: Model, given: Given) fails { Problem } {
         }
     }
     for schema in given.source.schemas.keys_view() {
-        if is_choice(given.source.schema(schema)?) && mentioned.contains(given.rules.enum_name(schema)) { let _ = m.enum_of(given, schema)? }
+        let named = given.rules.enums.contains(schema) || mentioned.contains(given.rules.enum_name(schema))
+        if is_choice(given.source.schema(schema)?) && named {
+            let _ = m.enum_of(given, schema)?
+        }
     }
 }
 
@@ -191,7 +202,10 @@ priv fn Model.add_enum(mut m: Model, given: Given, move raw: Choices) fails { Pr
         values.push(Choice { variant, value: one.value.clone(), text })
     }
     let text = given.comment(raw.name, "", raw.text)
-    m.enums.insert(raw.name.clone(), Choices { name: raw.name.clone(), is_text: raw.is_text, values, text, flags: raw.flags.clone() })
+    m.enums.insert(
+        raw.name.clone(),
+        Choices { name: raw.name.clone(), is_text: raw.is_text, values, text, flags: raw.flags.clone() },
+    )
 }
 
 /// Our name for one of an enum's values.
@@ -206,7 +220,9 @@ priv fn Model.doc_enums(mut m: Model, given: Given) fails { Problem } {
         let place = Place.of(rule.table)
         let rows = doc_flags(given.source.page(place.page)?, place.title)?
         if rows.is_empty() { fail Problem { text: "'${place.title}' lists no flags any more" } }
-        m.add_enum(given, Choices { name: name.clone(), is_text: false, values: choices_of(rows), flags: rule.set.clone() })?
+        m.add_enum(
+            given, Choices { name: name.clone(), is_text: false, values: choices_of(rows), flags: rule.set.clone() },
+        )?
     })
     given.rules.numbered.for_each({ name, table =>
         let place = Place.of(table)
@@ -271,7 +287,9 @@ fn Rules.id_type(rules: Rules, owner: str, key: str) -> Ty {
     rules.known_id(pascal(if key.ends_with("_ids") { drop_end(key, "s") } else { key.clone() }))
 }
 
-priv fn Rules.known_id(rules: Rules, name: str) -> Ty { .Id(if rules.ids.contains(name) { name.clone() } else { "Snowflake" }) }
+priv fn Rules.known_id(rules: Rules, name: str) -> Ty {
+    .Id(if rules.ids.contains(name) { name.clone() } else { "Snowflake" })
+}
 
 /// The rule for `Owner.key`, or else the one for `key`.
 priv fn by_owner(rules: Map<str, str>, owner: str, key: str) -> Option<str> {
@@ -296,12 +314,16 @@ priv fn Rules.text(rules: Rules, owner: str, key: str) -> Ty {
 /// The type of a property, and whether it can be null.
 fn Model.resolve(mut m: Model, given: Given, owner: str, key: str, node: std.json.Value) -> Found fails { Problem } {
     if ref_of(node) is .Some(name) { return Found { ty: m.referred(given, owner, key, name)?, nullable: false } }
-    if node.get_view("allOf") is .Some(all) && all.len() == 1 && all.at_view(0) is .Some(only) { return m.resolve(given, owner, key, only)? }
+    if node.get_view("allOf") is .Some(all) && all.len() == 1 && all.at_view(0) is .Some(only) {
+        return m.resolve(given, owner, key, only)?
+    }
     if node.get_view("oneOf") is .Some(options) && options.len() > 0 { return m.one_of(given, owner, key, options)? }
     if node.get_view("anyOf") is .Some(options) { return m.one_of(given, owner, key, options)? }
     let kinds = kinds_of(node)
     if kinds.0.is_empty() { return Found { ty: .Json, nullable: kinds.1 } }
-    if kinds.0.len() > 1 { fail Problem { text: "$owner.$key can be ${std.text.join(kinds.0, " or ")}: say which in [fields.$owner]" } }
+    if kinds.0.len() > 1 {
+        fail Problem { text: "$owner.$key can be ${std.text.join(kinds.0, " or ")}: say which in [fields.$owner]" }
+    }
     Found { ty: m.simple(given, owner, key, kinds.0[0], node)?, nullable: kinds.1 }
 }
 
@@ -312,7 +334,8 @@ priv fn Model.referred(mut m: Model, given: Given, owner: str, key: str, name: s
     if is_choice(given.source.schema(name)?) { m.enum_of(given, name)? } else { m.named(given, name)? }
 }
 
-priv fn Model.simple(mut m: Model, given: Given, owner: str, key: str, kind: str, node: std.json.Value) -> Ty fails { Problem } {
+priv fn Model.simple(mut m: Model, given: Given, owner: str, key: str, kind: str, node: std.json.Value) -> Ty
+    fails { Problem } {
     match kind {
         "string" => given.rules.text(owner, key),
         "boolean" => .Bool,
@@ -339,7 +362,8 @@ fn minimum(node: std.json.Value) -> Option<i64> {
     least.as_i64()
 }
 
-priv fn Model.one_of(mut m: Model, given: Given, owner: str, key: str, options: std.json.Value) -> Found fails { Problem } {
+priv fn Model.one_of(mut m: Model, given: Given, owner: str, key: str, options: std.json.Value) -> Found
+    fails { Problem } {
     let found: Vec<Ty> = []
     let nullable = false
     for one in items(options) {
@@ -363,9 +387,15 @@ priv fn Model.props(mut m: Model, given: Given, name: str, one: str) -> Map<str,
     let out: Map<str, Prop> = Map.new()
     if one.starts_with("body: ") {
         let operation = drop_start(one, "body: ")
-        let .Some(node) = given.source.operation(operation)?.body() else { fail Problem { text: "$operation takes nothing any more" } }
+        let .Some(node) = given.source.operation(operation)?.body() else {
+            fail Problem { text: "$operation takes nothing any more" }
+        }
         // Of a list, what is in it.
-        if node.get_view("items") is .Some(inner) { m.collect(given, name, inner, mut out)? } else { m.collect(given, name, node, mut out)? }
+        if node.get_view("items") is .Some(inner) {
+            m.collect(given, name, inner, mut out)?
+        } else {
+            m.collect(given, name, node, mut out)?
+        }
     } else if one.contains(": ") {
         return m.doc_props(given, name, one)?
     } else {
@@ -378,19 +408,31 @@ priv fn Model.props(mut m: Model, given: Given, name: str, one: str) -> Map<str,
 }
 
 /// Adds the properties of a schema, and of those that it consists of.
-priv fn Model.collect(mut m: Model, given: Given, name: str, node: std.json.Value, mut out: Map<str, Prop>) fails { Problem } {
+priv fn Model.collect(mut m: Model, given: Given, name: str, node: std.json.Value, mut out: Map<str, Prop>)
+    fails { Problem } {
     for several in ["allOf", "anyOf"] {
         let .Some(parts) = node.get_view(several) else { continue }
         for part in items(parts) {
-            if ref_of(part) is .Some(schema) { m.collect(given, name, given.source.schema(schema)?, mut out)? } else { m.collect(given, name, part, mut out)? }
+            if ref_of(part) is .Some(schema) {
+                m.collect(given, name, given.source.schema(schema)?, mut out)?
+            } else {
+                m.collect(given, name, part, mut out)?
+            }
         }
     }
     for key in properties(node) {
         let .Some(prop) = property(node, key) else { continue }
         if given.rules.is_skipped(name, key) { continue }
-        let found = if given.rules.is_overridden(name, key) { Found { ty: .Json, nullable: false } } else { m.resolve(given, name, key, prop)? }
+        let found = if given.rules.is_overridden(name, key) {
+            Found { ty: .Json, nullable: false }
+        } else {
+            m.resolve(given, name, key, prop)?
+        }
         let text = text_of(prop, "description") ?? ""
-        out.insert(key.clone(), Prop { ty: found.ty.clone(), required: is_required(node, key), nullable: found.nullable, text })
+        out.insert(
+            key.clone(),
+            Prop { ty: found.ty.clone(), required: is_required(node, key), nullable: found.nullable, text },
+        )
     }
 }
 
@@ -400,7 +442,11 @@ priv fn Model.doc_props(mut m: Model, given: Given, name: str, table: str) -> Ma
     let out: Map<str, Prop> = Map.new()
     for row in doc_fields(given.source.page(place.page)?, place.title)? {
         if given.rules.is_skipped(name, row.name) { continue }
-        let ty: Ty = if given.rules.is_overridden(name, row.name) { .Json } else { m.doc_type(given, name, row.name, row.kind)? }
+        let ty: Ty = if given.rules.is_overridden(name, row.name) {
+            .Json
+        } else {
+            m.doc_type(given, name, row.name, row.kind)?
+        }
         out.insert(row.name.clone(), Prop { ty, required: !row.optional, nullable: row.nullable })
     }
     out
@@ -411,7 +457,9 @@ priv fn Model.doc_type(mut m: Model, given: Given, owner: str, key: str, words: 
     let kind = without_article(without_article(words))
     if kind.starts_with("array of ") {
         let of = drop_start(kind, "array of ")
-        while of.starts_with("two ") || of.starts_with("partial ") { of = drop_start(drop_start(of, "two "), "partial ") }
+        while of.starts_with("two ") || of.starts_with("partial ") {
+            of = drop_start(drop_start(of, "two "), "partial ")
+        }
         return Ty.list(m.doc_type(given, owner, key, of)?)
     }
     if anchor(kind) is .Some(link) {
@@ -435,8 +483,12 @@ priv fn without_article(words: str) -> str {
 
 /// The type with one of our names.
 priv fn Model.by_name(mut m: Model, given: Given, name: str) -> Ty fails { Problem } {
-    if m.enums.get_view(name) is .Some(known) { return if known.flags.is_empty() { .Enum(name.clone()) } else { .Flags(name.clone()) } }
-    for schema in given.rules.enums.keys_view() { if given.rules.enums.get_view(schema) is .Some(ours) && ours == name { return m.enum_of(given, schema)? } }
+    if m.enums.get_view(name) is .Some(known) {
+        return if known.flags.is_empty() { .Enum(name.clone()) } else { .Flags(name.clone()) }
+    }
+    for schema in given.rules.enums.keys_view() {
+        if given.rules.enums.get_view(schema) is .Some(ours) && ours == name { return m.enum_of(given, schema)? }
+    }
     if given.rules.types.contains(name) { .Struct(name.clone()) } else { .Hand(name.clone()) }
 }
 
@@ -513,13 +565,21 @@ priv fn Model.fields(m: Model, given: Given, one: Struct) -> Vec<Field> {
     let ours = given.rules.fields.get_cloned(one.name) ?? Map.new()
     let out: Vec<Field> = []
     for key in field_order(given, one, ours) {
-        let text = given.comment(one.name, key, if one.props.get_view(key) is .Some(prop) { prop.text.clone() } else { "" })
+        let text = given.comment(
+            one.name, key, if one.props.get_view(key) is .Some(prop) { prop.text.clone() } else { "" },
+        )
         let name = given.rules.renames.get_cloned("${one.name}.$key") ?? field_name(key)
         if ours.get_cloned(key) is .Some(decl) {
             let plain = decl.replace("@omit ", "").replace("@raw ", "")
-            out.push(Field { name, key: key.clone(), decl: plain, omit: decl.contains("@omit "), raw: decl.contains("@raw "), text })
+            out.push(Field {
+                name, key: key.clone(), decl: plain, omit: decl.contains("@omit "), raw: decl.contains("@raw "), text,
+            })
         } else if one.props.get_view(key) is .Some(prop) {
-            let field = if one.style is .Request { given.rules.sent_field(one.name, prop) } else { m.read_field(prop, one.style is .Both, given.is_late(one.name, key)) }
+            let field = if one.style is .Request {
+                sent_field(one.name, key, prop)
+            } else {
+                m.read_field(prop, one.style is .Both, given.is_late(one.name, key))
+            }
             out.push(Field { name, key: key.clone(), text, ..field })
         }
     }
@@ -530,7 +590,9 @@ priv fn Model.fields(m: Model, given: Given, one: Struct) -> Vec<Field> {
 priv fn field_order(given: Given, one: Struct, ours: Map<str, str>) -> Vec<str> {
     let out: Vec<str> = []
     if given.comments.get_view(one.name) is .Some(comment) {
-        for key in comment.fields.keys_view() { if one.props.contains(key) || ours.contains(key) { out.push(key.clone()) } }
+        for key in comment.fields.keys_view() {
+            if one.props.contains(key) || ours.contains(key) { out.push(key.clone()) }
+        }
     }
     for key in one.props.keys_view() { if !out.contains(key) { out.push(key.clone()) } }
     for key in ours.keys_view() { if !out.contains(key) { out.push(key.clone()) } }
@@ -572,17 +634,33 @@ priv fn Choices.default_choice(one: Choices) -> str {
 priv fn Model.read_field(m: Model, prop: Prop, both: bool, late: bool) -> Field {
     if prop.ty is .Json { return Field { decl: "str = \"null\"", raw: true } }
     let many = prop.ty is .List(_) | .Dict(_)
-    if prop.nullable || !(prop.required || many || prop.ty is .Bool) { return Field { decl: "Option<${prop.ty}> = .None", omit: both } }
-    if m.default_of(prop.ty) is .Some(value) { return Field { decl: "${prop.ty} = $value", omit: both && many && !prop.required } }
-    if late { Field { decl: "Option<${prop.ty}> = .None", omit: both } } else { Field { decl: "${prop.ty}", omit: both && many && !prop.required } }
+    if prop.nullable || !(prop.required || many || prop.ty is .Bool) {
+        return Field { decl: "Option<${prop.ty}> = .None", omit: both }
+    }
+    if m.default_of(prop.ty) is .Some(value) {
+        return Field { decl: "${prop.ty} = $value", omit: both && many && !prop.required }
+    }
+    if late {
+        Field { decl: "Option<${prop.ty}> = .None", omit: both }
+    } else {
+        Field { decl: "${prop.ty}", omit: both && many && !prop.required }
+    }
 }
 
-/// Exact: what is left out stays as it is, and in a change `.Some(.None)` removes it.
-priv fn Rules.sent_field(rules: Rules, owner: str, prop: Prop) -> Field {
+/// Exact. What is new needs no `Option` for text and lists. In a change, what is left out stays as it is, and what
+/// Discord can remove is a `Patch`. A list can be empty, a switch can be off, and nothing can lose its name.
+priv fn sent_field(owner: str, key: str, prop: Prop) -> Field {
     if prop.ty is .Json { return Field { decl: "str = \"\"", omit: true, raw: true } }
-    if prop.required { return Field { decl: if prop.nullable { "Option<${prop.ty}>" } else { "${prop.ty}" } } }
-    let clears = prop.nullable && (owner.ends_with("Edit") || rules.clears.contains(owner))
-    Field { decl: if clears { "Option<Option<${prop.ty}>> = .None" } else { "Option<${prop.ty}> = .None" }, omit: true }
+    if prop.required && !owner.ends_with("Edit") {
+        return Field { decl: if prop.nullable { "Option<${prop.ty}>" } else { "${prop.ty}" } }
+    }
+    if owner.starts_with("New") {
+        if prop.ty is .Str { return Field { decl: "str = \"\"", omit: true } }
+        if prop.ty is .List(_) { return Field { decl: "${prop.ty} = []", omit: true } }
+    }
+    let stays = !prop.nullable || key == "name" || prop.ty is .List(_) | .Bool
+    if stays || !owner.ends_with("Edit") { return Field { decl: "Option<${prop.ty}> = .None", omit: true } }
+    Field { decl: "Patch<${prop.ty}> = .Keep" }
 }
 
 /// Schemas are separated by spaces. A table is `page: Title`, and the unnamed body of a request
@@ -614,7 +692,11 @@ fn automatic(schema: str) -> str {
     }
     if name.ends_with("RequestPartial") {
         let base = drop_end(name, "RequestPartial")
-        return if base.ends_with("Update") { "${drop_end(base, "Update")}Edit" } else { "${drop_end(base, "Patch")}Edit" }
+        return if base.ends_with("Update") {
+            "${drop_end(base, "Update")}Edit"
+        } else {
+            "${drop_end(base, "Patch")}Edit"
+        }
     }
     if name.ends_with("Response") { drop_end(name, "Response") } else { drop_end(name, "Request") }
 }

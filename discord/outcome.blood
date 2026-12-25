@@ -1,0 +1,222 @@
+/// What became of an event, and who hears about it.
+namespace discord
+
+/// What became of an event that [[Client.handle]] was given. `E` is the error type of the bot's function.
+///
+/// The library says nothing to the person in any of these cases. To answer when a rule doesn't hold or
+/// a button is too old, put `Blocked(discord.Blocked)` or `Invalid(discord.Invalid)` into the bot's enum.
+@derive(Eq, Show)
+pub enum Outcome<E> {
+    /// The bot's function ran and didn't fail. Saying nothing is fine. Also a click or form that
+    /// [[Client.wait_for]] or a [[Collector]] took.
+    Handled,
+    /// Nothing in the bot takes this event, and Discord doesn't wait for an answer to it.
+    Ignored,
+    /// A command, click or form that nothing in the bot takes, such as a command that was registered by
+    /// another version of the bot. Discord shows the person that it failed.
+    Unknown,
+    /// It can't be read as the bot's types.
+    Invalid(Invalid),
+    /// A rule of the command, button or form doesn't hold.
+    Blocked(Blocked),
+    /// The bot's function failed with `error`. `answer` is what Discord had been told by then.
+    Failed { error: E, answer: Answer },
+}
+
+/// A rule that doesn't hold, so the bot's function isn't called with the command, click or form. The bot
+/// checks what Discord can't: the permissions for a subcommand, button or form. Those for a whole command are
+/// Discord's to check, because a server's admins can change them.
+///
+/// With a variant such as `Blocked(discord.Blocked)` in the bot's enum, the bot gets this instead, with
+/// the same context:
+///
+/// ```blood
+/// .Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permissions.", ephemeral: true)?,
+/// .Blocked(_) => (),
+/// ```
+@derive(Eq, Show)
+pub enum Blocked {
+    /// The command only works in a server, and was used in direct messages.
+    GuildOnly,
+    /// The command only works in direct messages, and was used in a server.
+    DmOnly,
+    /// The person lacks these permissions.
+    MissingPermissions(Vec<Permission>),
+}
+
+/// Why a command, click or form can't be read as the bot's types. With a variant such as
+/// `Invalid(discord.Invalid)` in the bot's enum, the bot gets this instead, with the same context:
+///
+/// ```blood
+/// .Invalid(.NotAMember(user)) => ctx.reply("<@$user> isn't in this server.", ephemeral: true)?,
+/// .Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
+/// ```
+@derive(Eq, Show)
+pub enum Invalid {
+    /// This user was picked for a [[Member]], and isn't in the server. That can always happen, for example
+    /// with someone who has left. A [[User]] takes everyone.
+    NotAMember(UserId),
+    /// The option, input, button or menu with this name isn't as this version of the bot expects it. The
+    /// message with the button may be old, or the commands were registered by another version.
+    Outdated(str),
+    /// A type of your own doesn't take the value, for the reason you gave: see [[FromOption]].
+    Refused(str),
+    /// Discord sent an event that isn't as documented. Only an [[Outcome]] has this, because nobody can
+    /// answer such an event.
+    Malformed(str),
+}
+
+/// Hears what the bot does without a word to anyone: events that weren't handled, events that waited
+/// long, and work that was given up. [[Live]] has [[Observer.Log]]. Provide your own inside it, to count
+/// or to log elsewhere:
+///
+/// ```blood
+/// layer Noted: discord.Observer needs { std.sys.Stdio } {
+///     fn observe(notice: discord.Notice) { std.sys.Stdio.eprintln("noticed: $notice") }
+/// }
+/// ```
+pub shareable service Observer { fn observe(notice: Notice) }
+
+/// Why the bot doesn't run the shards that Discord recommends.
+@derive(Eq, Show)
+pub enum Unresharded {
+    /// The bot runs a [[Shards.Range]], so all of its processes must be restarted with a larger total.
+    NeedsRestart,
+    /// They would be too many for one process.
+    TooMany,
+    /// The bot has only `left` logins today. It tries again later.
+    NoLogins { left: u64 },
+    /// The new shards took too long to log in. The old ones go on, and it tries again later.
+    TookTooLong,
+    /// The new shards couldn't log in. The old ones go on, and it tries again later.
+    Failed(Error),
+}
+
+/// What an [[Observer]] hears.
+@derive(Eq, Show)
+pub enum Notice {
+    /// An event that wasn't [[Outcome.Handled]] or [[Outcome.Ignored]]. `event` names it, such as `/ban`
+    /// or `click on vote`, without the state in an id. A failure is shown as text.
+    Dispatched { event: str, outcome: Outcome<str> },
+    /// An event waited this long for a handler, because all were busy. Only waits of a second or more are
+    /// told.
+    Waited { event: str, waited_ms: u64 },
+    /// A shard lost its connection, or couldn't connect. It tries again by itself, so one of these is nothing to
+    /// worry about, and one after the other means that the bot is offline. `code` is Discord's, if it sent one.
+    Disconnected { shard: u64, code: Option<u64>, reason: str },
+    /// A gateway command that was accepted, and then couldn't be sent.
+    Dropped { command: str, reason: NotSent },
+    /// [[Client.register]] has told Discord about the bot's commands, when it started.
+    Registered(Registration),
+    /// A request is sent again, because the connection broke (`status` 0) or Discord had trouble. `attempt`
+    /// counts from 1.
+    Retried { route: str, attempt: u64, status: u64 },
+    /// Discord refused a request for its rate limit, so it waits before it tries again.
+    RateLimited { route: str, wait_ms: u64 },
+    /// The bot runs this many shards now.
+    Resharded { shards: u64 },
+    /// The bot should run this many shards, and can't yet. `reason` says why, for the log.
+    NotResharded { shards: u64, why: Unresharded },
+    /// Events that the bot handles that the intents leave out, so that Discord never sends them.
+    Unreachable { events: Vec<str> },
+    /// Most messages arrive without their text, because the Message Content intent is turned off.
+    WithoutText,
+    /// An event that another process handed on came again: `tries` counts how often a worker got it. The
+    /// worker before may have crashed, or the event was published twice. If `handled`, your function got
+    /// it again, so what it does must be safe to repeat. A command, click or form that a worker had taken
+    /// isn't handled again, because Discord takes only one first answer, so it may stay unanswered.
+    Repeated { event: str, tries: u64, handled: bool },
+    /// No worker finished this event in `tries` tries, so it is dropped.
+    GaveUp { event: str, tries: u64 },
+    /// An event couldn't be handed on to other processes, and is lost.
+    NotPublished { event: str, error: discord.store.Error },
+    /// The store failed, and the bot goes on without it. It asks Discord for what it can't find in the cache, and
+    /// doesn't know the requests of its other processes. What the cache couldn't be told stays as it was until it
+    /// expires. Events that go through the store wait, or come again. You hear of this once a minute at most.
+    StoreFailed(discord.store.Error),
+}
+
+/// Writes what it hears to standard error, as lines for the bot's developer.
+pub layer Observer.Log: Observer needs { std.sys.Stdio } {
+    fn observe(notice: Notice) { std.sys.Stdio.eprintln(log_line(notice)) }
+}
+
+/// Hears nothing.
+pub layer Observer.Quiet: Observer { fn observe(_notice: Notice) {} }
+
+/// One line for the log.
+priv fn log_line(notice: Notice) -> str {
+    match notice {
+        .Dispatched { event, outcome } => match outcome {
+            .Unknown => "$event: this bot doesn't have it",
+            .Invalid(why) => "$event can't be read: ${invalid_text(why)}",
+            .Blocked(why) => "$event was blocked: ${blocked_text(why)}",
+            .Failed { error, .. } => "$event failed: $error",
+            .Handled | .Ignored => "$event: done",
+        },
+        .Waited { event, waited_ms } => "$event waited $waited_ms ms for a handler",
+        .Disconnected { shard, code, reason } => {
+            let number = if code is .Some(c) && !reason.contains("$c") { " (code $c)" } else { "" }
+            "shard $shard has no connection, and tries again: $reason$number"
+        },
+        .Dropped { command, reason } => "a gateway command was dropped ($reason): $command",
+        .Registered(done) => registered_line(done),
+        .Retried { route, attempt, status } => if status == 0 {
+            "$route is sent again (try $attempt): the connection broke"
+        } else {
+            "$route is sent again (try $attempt): Discord answered $status"
+        },
+        .RateLimited { route, wait_ms } => "$route was refused for its rate limit, and waits $wait_ms ms",
+        .Resharded { shards } => "the bot runs $shards shards now",
+        .NotResharded { shards, why } => match why {
+            .NeedsRestart => "Discord recommends $shards shards: restart all processes with a larger `total`",
+            .TooMany => "the bot needs $shards shards, which are too many for one process: split them with `Shards.Range`",
+            .NoLogins { left } => "the bot should run $shards shards, but has $left logins left today. It tries again later",
+            .TookTooLong => "the bot should run $shards shards, but they took too long to log in. The old ones go on, and it tries again later",
+            .Failed(e) => "the bot should run $shards shards: $e. The old ones go on, and it tries again later",
+        },
+        .Unreachable { events } => "the intents leave out ${std.text.join(events, ", ")}, so Discord never sends them",
+        .WithoutText => "most messages arrive without their text, because the Message Content intent is off",
+        .Repeated { event, tries, handled } => if handled {
+            "$event came again (try $tries), and is handled again"
+        } else {
+            "$event came again (try $tries), and isn't handled again: another worker took it, and may not have answered"
+        },
+        .GaveUp { event, tries } => "$event is dropped: no worker finished it in $tries tries",
+        .NotPublished { event, error } => "$event is lost: $error",
+        .StoreFailed(e) => "$e. The bot goes on without it",
+    }
+}
+
+priv fn registered_line(done: Registration) -> str {
+    let parts: Vec<str> = []
+    if !done.changed.is_empty() { parts.push("registered ${std.text.join(done.changed, ", ")}") }
+    if !done.removed.is_empty() { parts.push("removed ${std.text.join(done.removed, ", ")}") }
+    if !done.others.is_empty() {
+        parts.push("left alone ${std.text.join(done.others, ", ")}, which this bot doesn't have")
+    }
+    if parts.is_empty() { "all commands were registered already" } else { std.text.join(parts, "; ") }
+}
+
+priv fn invalid_text(why: Invalid) -> str {
+    match why {
+        .NotAMember(user) => "the user $user isn't in the server. Take a `discord.User` to allow everyone",
+        .Outdated(name) => "`$name` isn't as this version of the bot expects it",
+        .Refused(reason) => reason.clone(),
+        .Malformed(reason) => "it isn't as Discord documents it: $reason",
+    }
+}
+
+priv fn blocked_text(why: Blocked) -> str {
+    match why {
+        .GuildOnly => "it only works in a server",
+        .DmOnly => "it only works in direct messages",
+        .MissingPermissions(list) => "the person lacks ${std.text.join([permission_name(p) for p in list], ", ")}",
+    }
+}
+
+/// `BanMembers`, without the name of the enum.
+priv fn permission_name(p: Permission) -> str { std.text.show(p).replace("Permission.", "") }
+
+/// Only waits this long or longer are told.
+priv const SLOW_QUEUE_MS: u64 = 1000

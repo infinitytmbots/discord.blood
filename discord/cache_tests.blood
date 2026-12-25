@@ -24,7 +24,7 @@ priv fn has_channel(f: discord.Fake, id: u64) -> bool needs { discord.Io } {
 test "fields that are left out read as empty, also after a change" {
     provide { discord.Live } {
         let f = discord.Fake.new(discord.Options {
-            intents: .Only([.Guilds])
+            intents: .Only([.Guilds]), cache: [.Guilds, .Channels],
             cache_rules: [.Guilds { without: [.Roles, .Emojis] }, .Channels { only: [.Name] }]
         })?
         defer f.close()
@@ -44,7 +44,9 @@ test "fields that are left out read as empty, also after a change" {
 
 test "each kind is kept as long as its rule says" {
     provide { discord.Live } {
-        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), cache_rules: [.Channels { keep_ms: .Some(1) }] })?
+        let f = discord.Fake.new(discord.Options {
+            intents: .Only([.Guilds]), cache: [.Guilds, .Channels], cache_rules: [.Channels { keep_ms: .Some(1) }],
+        })?
         defer f.close()
         f.gateway().emit("GUILD_CREATE", HOME)
         settle(f)?
@@ -78,7 +80,9 @@ test "a filter decides about each item, and what stops matching is forgotten" {
             f.api().reply("GET /guilds/200/members/6", .Json(r#"{"user":{"id":"6"}}"#))
             let before = f.sent().len()
             assert f.client().member(guild, discord.UserId.new(5))?.nick == .Some("Ada") && f.sent().len() == before
-            assert f.client().member(guild, discord.UserId.new(6))?.nick is .None && f.sent().len() == before + 1
+            let asked = f.client().member(guild, discord.UserId.new(6))?
+            assert asked.nick is .None && f.sent().len() == before + 1
+            assert asked.guild_id == .Some(guild) && f.client().member(guild, discord.UserId.new(5))?.guild_id == .Some(guild)
         }
     }
     // The second time, the channel has changed while the bot was running, and the member when it wasn't.
@@ -100,7 +104,9 @@ test "a filter decides about each item, and what stops matching is forgotten" {
 test "a long-lived channel stays forgotten after leaving its guild" {
     provide { discord.Live } {
         provide { std.sys.Clock.Test, discord.store.Memory } {
-            let f = discord.Fake.new(discord.Options { cache_rules: [.Channels { keep_ms: .Some(172_800_000) }] })?
+            let f = discord.Fake.new(discord.Options {
+                cache: [.Guilds, .Channels], cache_rules: [.Channels { keep_ms: .Some(172_800_000) }],
+            })?
             defer f.close()
             f.gateway().emit("GUILD_CREATE", HOME)
             f.gateway().emit("GUILD_DELETE", r#"{"id":"200","unavailable":false}"#)
@@ -123,7 +129,159 @@ priv fn refused(options: discord.Options, why: str) -> bool {
 
 test "rules that can't work are refused" {
     assert refused(discord.Options { cache_rules: [.Members { without: [.Avatar] }] }, "`cache` doesn't have Members")
-    assert refused(discord.Options { cache_rules: [.Guilds { without: [.Icon] }, .Guilds { only: [.Icon] }] }, "two rules for Guilds")
-    assert refused(discord.Options { cache_rules: [.Guilds { without: [.Icon], only: [.Banner] }] }, "`only` or `without`")
-    assert refused(discord.Options { cache_rules: [.Guilds { keep_ms: .Some(0) }] }, "keep_ms")
+    assert refused(
+        discord.Options { cache: [.Guilds], cache_rules: [.Guilds { without: [.Icon] }, .Guilds { only: [.Icon] }] },
+        "two rules for Guilds",
+    )
+    assert refused(
+        discord.Options { cache: [.Guilds], cache_rules: [.Guilds { without: [.Icon], only: [.Banner] }] },
+        "`only` or `without`",
+    )
+    assert refused(discord.Options { cache: [.Guilds], cache_rules: [.Guilds { keep_ms: .Some(0) }] }, "keep_ms")
+}
+
+test "a lookup has the same parts whether the cache had it or Discord was asked" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { cache: [.Guilds, .Channels], cache_rules: [.Channels { only: [.Name] }] })?
+        defer f.close()
+        f.api().reply("GET /channels/7", .Json(r#"{"id":"7","type":0,"guild_id":"200","name":"general","topic":"hello"}"#))
+        let first = f.client().channel(discord.ChannelId.new(7))?
+        let second = f.client().channel(discord.ChannelId.new(7))?
+        assert first == second && first.topic is .None && first.name == .Some("general") && f.sent().len() == 1
+    }
+    // Without a rule, both are whole.
+    provide { discord.Live } {
+        let whole = discord.Fake.new(discord.Options { cache: [.Channels] })?
+        defer whole.close()
+        whole.api().reply("GET /channels/7", .Json(r#"{"id":"7","type":0,"guild_id":"200","name":"general","topic":"hello"}"#))
+        assert whole.client().channel(discord.ChannelId.new(7))?.topic == .Some("hello")
+        assert whole.client().channel(discord.ChannelId.new(7))?.topic == .Some("hello") && whole.sent().len() == 1
+    }
+}
+
+test "with nothing cached, each lookup asks Discord" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOME)
+        settle(f)?
+        assert f.client().guild_ids().len() == 1 && !has_channel(f, 100) && !has_channel(f, 100)
+    }
+}
+
+@derive(discord.Events)
+enum Changes {
+    GuildUpdate(discord.Guild),
+    GuildRoleUpdate(discord.GuildRole),
+    ChannelUpdate(discord.Channel),
+    ChannelDelete(discord.Channel),
+    GuildMemberUpdate(discord.Member),
+    GuildMemberRemove(discord.GuildUser),
+    MessageCreate(discord.Message),
+    MessageUpdate(discord.Message),
+    MessageDelete(discord.MessageDelete),
+    VoiceStateUpdate(discord.VoiceState),
+    TypingStart(discord.TypingStart),
+}
+
+/// What there was before, in a few words.
+priv fn shown(before: Option<discord.CacheItem>) -> str {
+    match before {
+        .Some(.Guild(g)) => "server ${g.name} with ${std.text.join([r.name.clone() for r in g.roles], ",")}",
+        .Some(.Channel(ch)) => "channel ${ch.name ?? ""}",
+        .Some(.Member { member, .. }) => "member ${member.nick ?? ""}",
+        .Some(.Message(m)) => "message ${m.content}",
+        .Some(.VoiceState { state, .. }) => "voice ${state.channel_id ?? discord.ChannelId.new(0)}",
+        .Some(.Presence { .. }) => "presence",
+        .None => "nothing",
+    }
+}
+
+/// Handles these events one after the other, and tells what each had before.
+priv fn before_each(options: discord.Options, events: Vec<(str, str)>) -> Vec<str> needs { discord.Io } fails { discord.Error } {
+    let f = discord.Fake.new(options)?
+    defer f.close()
+    f.gateway().emit("GUILD_CREATE", HOME)
+    for e in events { f.gateway().emit(e.0, e.1) }
+    f.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+    let told = std.sync.Mutex.new<Vec<str>>([])
+    let ended = try f.client().run { ctx, event: Changes =>
+        if event is .TypingStart(_) { ctx.client.stop() } else { told.with { mut t => t.push(shown(ctx.before())) } }
+        Result<(), discord.Error>.Ok(())
+    }
+    let list = std.sync.Mutex.into_inner(move told)
+    if ended is .Err(e) { fail e.clone() }
+    list
+}
+
+priv fn voice(channel: str) -> (str, str) {
+    ("VOICE_STATE_UPDATE", "{\"guild_id\":\"200\",\"user_id\":\"5\",\"session_id\":\"s\",\"channel_id\":$channel}")
+}
+
+test "a handler can see what was there before the change, however far the cache is by then" {
+    provide { discord.Live } {
+        let everything: Vec<discord.Cached> = [.Guilds, .Channels, .Members, .Messages, .VoiceStates]
+        let told = before_each(discord.Options { cache: everything, concurrency: 1 }, [
+            voice("\"11\""), voice("\"12\""), voice("null"),
+            ("GUILD_MEMBER_UPDATE", r#"{"guild_id":"200","user":{"id":"5"},"nick":"Ada 2","roles":[]}"#),
+            ("GUILD_MEMBER_REMOVE", r#"{"guild_id":"200","user":{"id":"5"}}"#),
+            ("MESSAGE_CREATE", r#"{"id":"1","channel_id":"100","author":{"id":"5"},"content":"old"}"#),
+            ("MESSAGE_UPDATE", r#"{"id":"1","channel_id":"100","author":{"id":"5"},"content":"new"}"#),
+            ("MESSAGE_DELETE", r#"{"id":"1","channel_id":"100"}"#),
+            ("CHANNEL_UPDATE", r#"{"id":"100","type":0,"guild_id":"200","name":"renamed"}"#),
+            ("CHANNEL_DELETE", r#"{"id":"100","type":0,"guild_id":"200","name":"renamed"}"#),
+            ("GUILD_ROLE_UPDATE", r#"{"guild_id":"200","role":{"id":"9","name":"mods"}}"#),
+            ("GUILD_UPDATE", r#"{"id":"200","name":"New home","roles":[]}"#),
+        ])?
+        assert told == [
+            "nothing", "voice 11", "voice 12",
+            "member Ada", "member Ada 2",
+            "nothing", "message old", "message new",
+            "channel general", "channel renamed",
+            "server Home with mod", "server Home with mods",
+        ]
+    }
+}
+
+test "without the cache, nobody knows what was there before" {
+    provide { discord.Live } {
+        assert before_each(discord.Options { cache: [.Channels] }, [voice("\"11\""), voice("null")])? == ["nothing", "nothing"]
+    }
+}
+
+/// What someone did in the voice channels.
+priv fn moved(ctx: discord.Context, now: discord.VoiceState) -> str {
+    let old: Option<discord.ChannelId> = if ctx.before() is .Some(.VoiceState { state, .. }) {
+        state.channel_id
+    } else {
+        .None
+    }
+    match (old, now.channel_id) {
+        (.None, .Some(to)) => "joined $to",
+        (.Some(from), .Some(to)) => if from == to { "stayed" } else { "moved from $from to $to" },
+        (.Some(from), .None) => "left $from",
+        (.None, .None) => "wasn't there",
+    }
+}
+
+@derive(discord.Events)
+enum Voices { VoiceStateUpdate(discord.VoiceState), TypingStart(discord.TypingStart) }
+
+test "joining, moving and leaving a voice channel can be told apart" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { cache: [.VoiceStates], concurrency: 1 })?
+        defer f.close()
+        for e in [voice("\"11\""), voice("\"11\""), voice("\"12\""), voice("null")] { f.gateway().emit(e.0, e.1) }
+        f.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+        let told = std.sync.Mutex.new<Vec<str>>([])
+        let ended = try f.client().run { ctx, event: Voices =>
+            match event {
+                .VoiceStateUpdate(now) => told.with { mut t => t.push(moved(ctx, now)) },
+                .TypingStart(_) => ctx.client.stop(),
+            }
+            Result<(), discord.Error>.Ok(())
+        }
+        assert std.sync.Mutex.into_inner(move told) == ["joined 11", "stayed", "moved from 11 to 12", "left 12"]
+        assert ended is .Ok(_)
+    }
 }
