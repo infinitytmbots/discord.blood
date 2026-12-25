@@ -10,19 +10,26 @@ const LOGO: u8 = ui.FACE_USER + 2
 const SANS: u8 = ui.FACE_REGULAR
 const SANS_BOLD: u8 = ui.FACE_SEMIBOLD
 
-struct Canvas { host: u64, w: u64, h: u64, quads: Vec<ui.engine.QuadInst> = [], runs: Vec<ui.engine.TextRun> = [], text: Vec<u8> = [], images: Vec<ui.engine.ImageInst> = [] }
+struct Canvas {
+    host: u64, w: u64, h: u64, quads: Vec<ui.engine.QuadInst> = [], runs: Vec<ui.engine.TextRun> = [],
+    text: Vec<u8> = [], images: Vec<ui.engine.ImageInst> = [],
+}
 
 struct NoCanvas { why: str }
 
 fn Canvas.open(w: f32, h: f32) -> Canvas needs { ui.WindowHost } fails { NoCanvas } {
     let (across, down) = ((w * SCALE).to_u64(), (h * SCALE).to_u64())
-    let host = ui.WindowHost.open(across, down, std.bytes.of_str("demo"), ui.WINDOW_HEADLESS_DAEMON | ui.WINDOW_SCALE_1X)
+    let host = ui.WindowHost.open(
+        across, down, std.bytes.of_str("demo"), ui.WINDOW_HEADLESS_DAEMON | ui.WINDOW_SCALE_1X,
+    )
     if host == 0 { fail NoCanvas { why: "there is no graphics card to draw with" } }
     Canvas { host, w: across, h: down }
 }
 
 fn Canvas.font(c: Canvas, face: u8, path: str) needs { ui.WindowHost } fails { NoCanvas } {
-    if ui.WindowHost.font(c.host, face.to_u64(), std.bytes.of_str(path), 0) != 1 { fail NoCanvas { why: "can't read the font $path" } }
+    if ui.WindowHost.font(c.host, face.to_u64(), std.bytes.of_str(path), 0) != 1 {
+        fail NoCanvas { why: "can't read the font $path" }
+    }
 }
 
 fn Canvas.close(move c: Canvas) needs { ui.WindowHost } { let _ = ui.WindowHost.close(c.host) }
@@ -31,8 +38,14 @@ fn Canvas.close(move c: Canvas) needs { ui.WindowHost } { let _ = ui.WindowHost.
 struct Look { fill: u32, line: Option<u32> = .None, radius: f32 = 0.0, alpha: f32 = 1.0 }
 
 fn Canvas.quad(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, look: Look) {
-    let (line, line_w): (ui.Color, f32) = match look.line { .Some(rgb) => (ui.Color.from_rgb(rgb, 1.0), SCALE), .None => (ui.Color.clear(), 0.0) }
-    c.quads.push(ui.engine.quad(ui.Rect.new(x * SCALE, y * SCALE, w * SCALE, h * SCALE), ui.Rect.zero(), ui.engine.QUAD_RECT, 0, look.radius * SCALE, line_w, ui.Color.from_rgb(look.fill, 1.0), line, 0.0, 0.0, 0.0, look.alpha))
+    let (line, line_w): (ui.Color, f32) = match look.line {
+        .Some(rgb) => (ui.Color.from_rgb(rgb, 1.0), SCALE),
+        .None => (ui.Color.clear(), 0.0),
+    }
+    c.quads.push(ui.engine.quad(
+        ui.Rect.new(x * SCALE, y * SCALE, w * SCALE, h * SCALE), ui.Rect.zero(), ui.engine.QUAD_RECT, 0,
+        look.radius * SCALE, line_w, ui.Color.from_rgb(look.fill, 1.0), line, 0.0, 0.0, 0.0, look.alpha,
+    ))
 }
 
 @derive(Copy)
@@ -46,12 +59,17 @@ fn Canvas.write(mut c: Canvas, x: f32, y: f32, words: str, ink: Ink) -> f32 need
     let (r, g, b) = ((ink.rgb >> 16).to_u8(), ((ink.rgb >> 8) & 255).to_u8(), (ink.rgb & 255).to_u8())
     let h = ink.size * 1.5
     let all = ui.Rect.new(0.0, 0.0, c.w.to_f32(), c.h.to_f32())
-    c.runs.push(ui.engine.text_run(ui.Rect.new(x * SCALE, (y - h / 2.0) * SCALE, (w + 4.0) * SCALE, h * SCALE), all, c.text.len().to_u32(), bytes.len().to_u32(), ink.size * SCALE, ink.face, 0, r, g, b, (ink.alpha * 255.0).to_u8()))
+    c.runs.push(ui.engine.text_run(
+        ui.Rect.new(x * SCALE, (y - h / 2.0) * SCALE, (w + 4.0) * SCALE, h * SCALE), all, c.text.len().to_u32(),
+        bytes.len().to_u32(), ink.size * SCALE, ink.face, 0, r, g, b, (ink.alpha * 255.0).to_u8(),
+    ))
     c.text.append_copy(bytes)
     x + w
 }
 
-fn Canvas.width(c: Canvas, words: str, ink: Ink) -> f32 needs { ui.WindowHost } { ui.WindowHost.measure_text(c.host, std.bytes.of_str(words), ink.size * SCALE, ink.face.to_u64(), []) / SCALE }
+fn Canvas.width(c: Canvas, words: str, ink: Ink) -> f32 needs { ui.WindowHost } {
+    ui.WindowHost.measure_text(c.host, std.bytes.of_str(words), ink.size * SCALE, ink.face.to_u64(), []) / SCALE
+}
 
 /// Puts a finished picture under everything else.
 fn Canvas.lay(mut c: Canvas, p: Picture) needs { ui.WindowHost } {
@@ -62,14 +80,21 @@ fn Canvas.lay(mut c: Canvas, p: Picture) needs { ui.WindowHost } {
 
 /// Draws what was asked for since the last time.
 fn Canvas.finish(mut c: Canvas) -> Picture needs { ui.WindowHost } fails { NoCanvas } {
-    let _ = ui.WindowHost.present_frame(c.host, c.quads, [], [], c.runs, c.text, [], c.images, [], ui.PRESENT_OFFSCREEN | 2, 0)
+    let _ = ui.WindowHost.present_frame(
+        c.host, c.quads, [], [], c.runs, c.text, [], c.images, [], ui.PRESENT_OFFSCREEN | 2, 0,
+    )
     c.quads.clear()
     c.runs.clear()
     c.text.clear()
     c.images.clear()
     let n = c.w * c.h * 4
     let raw = std.Vec.filled<u8>(n, 0u8)
-    if ui.WindowHost.read_pixels(c.host, mut raw.items.slice_mut(0, n)) != n { fail NoCanvas { why: "the picture couldn't be read back" } }
+    if ui.WindowHost.read_pixels(c.host, mut raw.items.slice_mut(0, n)) != n {
+        fail NoCanvas { why: "the picture couldn't be read back" }
+    }
     // Blue comes first.
-    Picture { w: c.w, h: c.h, px: [raw[i * 4].to_u32() | raw[i * 4 + 1].to_u32() << 8 | raw[i * 4 + 2].to_u32() << 16 for i in 0..c.w * c.h] }
+    Picture {
+        w: c.w, h: c.h,
+        px: [raw[i * 4].to_u32() | raw[i * 4 + 1].to_u32() << 8 | raw[i * 4 + 2].to_u32() << 16 for i in 0..c.w * c.h],
+    }
 }

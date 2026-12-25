@@ -27,9 +27,13 @@ test "a null that Discord's description doesn't mention doesn't cost the event" 
     let json = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada","bot":null},"content":"\"hit\":null, \\ é","hit":null,"stickers":null,"nonce":null,"attachments":[{"id":"7","filename":"a.png","clip_participants":null}],"embeds":[]}"#
     let read = discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str(json))
     assert read is .MessageCreate(m) && m.author.username == "ada" && m.content == "\"hit\":null, \\ é"
-    if read is .MessageCreate(m) { assert !m.hit && m.stickers.is_empty() && m.attachments.len() == 1 && m.attachments[0].filename == "a.png" }
+    if read is .MessageCreate(m) {
+        assert !m.hit && m.stickers.is_empty() && m.attachments.len() == 1 && m.attachments[0].filename == "a.png"
+    }
     // Nothing can stand in for an id.
-    assert discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str(r#"{"id":null,"channel_id":"2","author":{"id":"3"}}"#)) is .Malformed { .. }
+    assert discord.Event.from_json(
+        "MESSAGE_CREATE", std.bytes.of_str(r#"{"id":null,"channel_id":"2","author":{"id":"3"}}"#),
+    ) is .Malformed { .. }
 }
 
 test "a set of flags" {
@@ -43,7 +47,7 @@ test "a set of flags" {
 }
 
 test "secrets of generated types aren't printed" {
-    let t: discord.ProvisionalToken = std.json.decode(r#"{"token_type":"Bearer","access_token":"very-secret","expires_in":5,"scope":"","id_token":"also-secret"}"#)?
+    let t: discord.AccessToken = std.json.decode(r#"{"token_type":"Bearer","access_token":"very-secret","expires_in":5,"scope":"","refresh_token":"also-secret"}"#)?
     assert t.access_token.expose() == "very-secret" && !std.text.show(t).contains("secret")
 }
 

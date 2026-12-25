@@ -34,13 +34,15 @@ test "a small frame can't unpack into a huge one" {
 }
 
 test "a shard whose compression fails goes on without it" {
-    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory } {
+    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
         let gateway = FakeGateway.new()
         defer gateway.close()
         let shard = gateway.shard(Config {})?
         defer shard.close()
         let _ = shard.next_event(600_000)?
-        assert address("wss://gateway.discord.gg/", compresses(shard)) == "wss://gateway.discord.gg/?v=10&encoding=json&compress=zstd-stream"
+        assert address(
+            "wss://gateway.discord.gg/", compresses(shard),
+        ) == "wss://gateway.discord.gg/?v=10&encoding=json&compress=zstd-stream"
         emit_packed(gateway, from_hex("00ff00ff"))
         let .Some(.Disconnected { reason, .. }) = shard.next_event(1000)? else { assert false; return }
         assert reason.contains("compress") && !compresses(shard)

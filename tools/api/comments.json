@@ -98,10 +98,6 @@
    "Competing": ""
   }
  },
- "AddLobbyMember": {
-  "": "What to remember about a member of a lobby.",
-  "fields": {}
- },
  "AfkTimeout": {
   "": "How long quiet members stay in a voice channel, in seconds.",
   "fields": {}
@@ -164,10 +160,10 @@
   "fields": {}
  },
  "ApplicationEdit": {
-  "": "Changes to the app. `.None` leaves a part as it is.",
+  "": "Changes to the app. What is left out stays as it is.",
   "fields": {
    "description": "",
-   "icon": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "icon": "From [[data_uri]].",
    "interactions_endpoint_url": "Where Discord sends interactions, instead of to the gateway.",
    "tags": "",
    "cover_image": "",
@@ -310,16 +306,8 @@
    "reason": ""
   }
  },
- "AuthToken": {
-  "": "A login of another service, to trade for a provisional account.",
-  "fields": {}
- },
  "AuthType": {
   "": "What kind of login another service gives out.",
-  "fields": {}
- },
- "AuthUnmerge": {
-  "": "A login of another service whose provisional account is separated again.",
   "fields": {}
  },
  "Authorization": {
@@ -407,12 +395,11 @@
    "exempt_channels": ""
   }
  },
- "AutoModerationRuleOptions": {
-  "": "A rule to make, or changes to one. `.None` leaves a part as it is.\n\nA new one needs `name`, `event_type`, `trigger_type` and `actions`. The trigger can't be changed later.",
+ "AutoModerationRuleEdit": {
+  "": "A rule, changed. What is left out stays as it is. The trigger can't be changed.",
   "fields": {
    "name": "",
    "event_type": "",
-   "trigger_type": "",
    "trigger_metadata": "",
    "actions": "",
    "enabled": "",
@@ -463,13 +450,8 @@
  "ButtonStyle": {
   "": "The look of a button.",
   "fields": {
-   "Primary": "",
-   "Secondary": "",
-   "Success": "",
-   "Danger": "",
-   "Link": "",
-   "Premium": "",
-   "Other": ""
+   "Link": "Opens an address instead of telling the bot.",
+   "Premium": "Sells something, see `Button.sku_id`."
   }
  },
  "Channel": {
@@ -513,24 +495,8 @@
    "default_forum_layout": ""
   }
  },
- "ChannelInfo": {
-  "": "The answer to `request_channel_info`.",
-  "fields": {
-   "guild_id": "",
-   "channels": ""
-  }
- },
- "ChannelMention": {
-  "": "A channel of another server that a message names.",
-  "fields": {
-   "id": "",
-   "guild_id": "",
-   "type": "",
-   "name": ""
-  }
- },
- "ChannelOptions": {
-  "": "A channel to make, or changes to one or to a thread. `.None` leaves a part as it is, and\n`.Some(.None)` removes it.\n\nA new channel needs a `name`.",
+ "ChannelEdit": {
+  "": "A channel or thread, changed. What is left out stays as it is.",
   "fields": {
    "name": "",
    "type": "",
@@ -556,6 +522,22 @@
    "applied_tags": "",
    "video_quality_mode": "For voice channels.",
    "default_thread_rate_limit_per_user": "What new threads start with, in seconds."
+  }
+ },
+ "ChannelInfo": {
+  "": "The answer to `request_channel_info`.",
+  "fields": {
+   "guild_id": "",
+   "channels": ""
+  }
+ },
+ "ChannelMention": {
+  "": "A channel of another server that a message names.",
+  "fields": {
+   "id": "",
+   "guild_id": "",
+   "type": "",
+   "name": ""
   }
  },
  "ChannelPins": {
@@ -602,14 +584,6 @@
    "name_localizations": ""
   }
  },
- "ChoiceValue": {
-  "": "What a choice stands for.",
-  "fields": {
-   "String": "",
-   "Integer": "",
-   "Number": ""
-  }
- },
  "ClientStatus": {
   "": "The status in each kind of app. `.None` where the user isn't online.",
   "fields": {
@@ -652,6 +626,21 @@
    "application_id": "Set by Discord, like the rest.",
    "guild_id": "Set if it is only for one server.",
    "version": "Changes with the command."
+  }
+ },
+ "CommandEdit": {
+  "": "A command, changed. What is left out stays as it is. An empty list of `options` removes them all.",
+  "fields": {
+   "name": "",
+   "name_localizations": "",
+   "description": "",
+   "description_localizations": "",
+   "options": "",
+   "default_member_permissions": "Who can use it, unless a server says otherwise.",
+   "dm_permission": "",
+   "contexts": "",
+   "integration_types": "",
+   "handler": ""
   }
  },
  "CommandHandler": {
@@ -709,31 +698,9 @@
    "Other": ""
   }
  },
- "Component": {
-  "": "A part of a message or modal.\n\nA message holds either text and embeds, with action rows under them, or a layout: text displays,\nsections, containers and the like. With a layout, `content` and `embeds` must stay empty.\nA modal holds labels, with one input each, and text displays.",
-  "fields": {
-   "ActionRow": "Up to five buttons and overflow menus, or one menu.",
-   "Button": "",
-   "StringSelect": "",
-   "EntitySelect": "A menu that Discord fills with users, roles or channels.",
-   "OverflowMenu": "A button that opens a small menu of actions.",
-   "TextDisplay": "Layout: text with Discord's formatting. A layout can have 4000 characters in all.",
-   "Section": "Layout: one to three texts, with a button, thumbnail or overflow menu next to them.",
-   "Thumbnail": "A small picture next to a section.",
-   "MediaGallery": "Layout: one to ten pictures or videos.",
-   "File": "Layout: a file that is sent with the message, as `attachment://name`.\nReceived files may include the file `name` and its `size` in bytes.",
-   "Separator": "Layout: space, with a line unless `divider` is false.",
-   "Container": "Layout: a frame around other parts, with a stripe in `accent_color`.",
-   "Collapsible": "Layout: parts that people can open and close.",
-   "Label": "In modals: a name for the input inside.",
-   "TextInput": "",
-   "FileUpload": "",
-   "RadioGroup": "In modals: exactly one of two to ten options.",
-   "CheckboxGroup": "In modals: any of one to ten options.",
-   "Checkbox": "",
-   "ColorPicker": "In modals: a color, as a number.",
-   "Other": "One this version doesn't know, as JSON. It can be sent too."
-  }
+ "ComponentType": {
+  "": "What sort of component it is, such as a button or a kind of menu.",
+  "fields": {}
  },
  "ConnectedAccountGuild": {
   "": "The server of an integration.",
@@ -775,7 +742,7 @@
  "CurrentMemberEdit": {
   "": "Changes to the bot's own profile in a server.",
   "fields": {
-   "nick": "`.Some(.None)` removes it.",
+   "nick": "",
    "avatar": "From [[data_uri]].",
    "banner": "",
    "bio": ""
@@ -785,8 +752,16 @@
   "": "Changes to the bot itself.",
   "fields": {
    "username": "",
-   "avatar": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "avatar": "From [[data_uri]].",
    "banner": ""
+  }
+ },
+ "CurrentVoiceStateEdit": {
+  "": "Changes to the bot on a stage. What is left out stays as it is.",
+  "fields": {
+   "channel_id": "The stage that it is in.",
+   "suppress": "True for the audience, and false for a speaker.",
+   "request_to_speak_timestamp": "Raises its hand, in ISO 8601."
   }
  },
  "DefaultReaction": {
@@ -895,6 +870,13 @@
    "available": "False if the server has lost the boosts it needs."
   }
  },
+ "EmojiEdit": {
+  "": "Changes to an emoji. What is left out stays as it is.",
+  "fields": {
+   "name": "",
+   "roles": "Who may use it, in a server. Empty for everyone."
+  }
+ },
  "Entitlement": {
   "": "Someone's right to something an app sells.",
   "fields": {
@@ -913,30 +895,6 @@
  "EntitlementType": {
   "": "How someone got an entitlement.",
   "fields": {}
- },
- "EntityKind": {
-  "": "What an [[EntitySelect]] offers.",
-  "fields": {
-   "User": "",
-   "Role": "",
-   "Mentionable": "",
-   "Channel": ""
-  }
- },
- "Error": {
-  "": "Every failure in this library. None of them contains the bot's token or an interaction's.",
-  "fields": {
-   "Refused": "The bot says no to a person, who gets to read why. Fail with this in a command, as in\n`fail .Refused(\"The queue is full.\")`. It isn't logged, because nothing went wrong.",
-   "Config": "The token doesn't look like one, or an option is wrong.",
-   "Unauthorized": "Discord refused the token. Nothing more is sent after this.",
-   "Api": "Discord understood the request and refused it.",
-   "RateLimited": "Waiting for the rate limit would take longer than the client is allowed to wait.",
-   "Network": "The connection failed. `sent` is true if the request may have reached Discord, and so may\nhave worked.",
-   "Decode": "Discord's answer wasn't as documented. The request itself worked.",
-   "Closed": "Discord closed the gateway connection for a reason that trying again can't fix.",
-   "SessionLimit": "The bot has connected too often today. Discord resets the token of a bot that goes over the\nlimit, so the client stops first.",
-   "Store": "The shared store failed where going on without it would be unsafe."
-  }
  },
  "Event": {
   "": "Something that happened.\n\nThe names are Discord's. Match the ones you need and end with `_ => ()`.",
@@ -1095,7 +1053,7 @@
   }
  },
  "GuildEdit": {
-  "": "Changes to a server. `.None` leaves a part as it is, and `.Some(.None)` removes it.",
+  "": "Changes to a server. What is left out stays as it is.",
   "fields": {
    "name": "",
    "description": "",
@@ -1223,6 +1181,13 @@
    "serialized_source_guild": "The server as it was, as JSON."
   }
  },
+ "GuildTemplateEdit": {
+  "": "Changes to a template. What is left out stays as it is.",
+  "fields": {
+   "name": "",
+   "description": ""
+  }
+ },
  "GuildUser": {
   "": "A user and a server.",
   "fields": {
@@ -1233,10 +1198,17 @@
  "IncidentActions": {
   "": "Stops invites or direct messages during a raid.",
   "fields": {
-   "invites_disabled_until": "ISO 8601, at most 24 hours ahead. `.None` allows them again.",
+   "invites_disabled_until": "ISO 8601.",
    "dms_disabled_until": "",
    "dm_spam_detected_at": "Set by Discord, like the next one.",
    "raid_detected_at": ""
+  }
+ },
+ "IncidentActionsEdit": {
+  "": "Stops invites or direct messages during a raid. What is left out stays as it is.",
+  "fields": {
+   "invites_disabled_until": "At most 24 hours ahead.",
+   "dms_disabled_until": "At most 24 hours ahead."
   }
  },
  "InstallParams": {
@@ -1326,17 +1298,6 @@
  "InteractionContextType": {
   "": "Where a command can be used.",
   "fields": {}
- },
- "InteractionData": {
-  "": "What was used.",
-  "fields": {
-   "Ping": "",
-   "Command": "",
-   "Autocomplete": "The user is typing. Answer with suggestions.",
-   "Component": "",
-   "ModalSubmit": "",
-   "Other": "One this version doesn't know, by its number."
-  }
  },
  "InteractionMetadata": {
   "": "Who used which interaction to make the bot send a message.",
@@ -1430,45 +1391,10 @@
   "": "How far a request to join is.",
   "fields": {}
  },
- "Lobby": {
-  "": "A group of players in a game, who can talk to each other.",
-  "fields": {}
- },
- "LobbyEdit": {
-  "": "Changes to a lobby.",
-  "fields": {}
- },
- "LobbyInvite": {
-  "": "An invite to the server of a lobby's channel.",
-  "fields": {}
- },
- "LobbyJoin": {
-  "": "The lobby to join, or to make.",
-  "fields": {}
- },
- "LobbyLink": {
-  "": "The channel to link to a lobby. `.None` takes the link away.",
-  "fields": {}
- },
- "LobbyMember": {
-  "": "A player in a lobby.",
-  "fields": {}
- },
- "LobbyMemberOptions": {
-  "": "A player to put into a new lobby.",
-  "fields": {}
- },
- "LobbyMemberUpdate": {
-  "": "Adds, changes or removes a player.",
-  "fields": {}
- },
- "LobbyMessage": {
-  "": "A message in a lobby.",
-  "fields": {}
- },
  "Member": {
   "": "A user in a server.",
   "fields": {
+   "guild_id": "Of members from events and the cache. Missing in what requests return.",
    "user": "Missing in messages, where the author is next to it.",
    "nick": "",
    "avatar": "The avatar's hash for this server only.",
@@ -1487,14 +1413,14 @@
   }
  },
  "MemberEdit": {
-  "": "Changes to a member. `.None` leaves a part as it is.",
+  "": "Changes to a member. What is left out stays as it is.",
   "fields": {
-   "nick": "Empty to remove it.",
+   "nick": "",
    "roles": "All of the roles the member should have.",
    "mute": "Only while the member is in a voice channel.",
    "deaf": "",
-   "channel_id": "Moves the member to another voice channel. `.Some(.None)` disconnects them.",
-   "communication_disabled_until": "When a timeout ends, at most 28 days ahead, in ISO 8601. `.Some(.None)` ends it.",
+   "channel_id": "Moves the member to another voice channel, or out of all.",
+   "communication_disabled_until": "When a timeout ends, at most 28 days ahead.",
    "flags": ""
   }
  },
@@ -1667,6 +1593,57 @@
   "": "A file to describe in a message.",
   "fields": {}
  },
+ "NewAutoModerationRule": {
+  "": "A rule to make.",
+  "fields": {
+   "name": "",
+   "event_type": "",
+   "trigger_type": "",
+   "trigger_metadata": "",
+   "actions": "",
+   "enabled": "",
+   "exempt_roles": "",
+   "exempt_channels": ""
+  }
+ },
+ "NewChannel": {
+  "": "A channel to make.",
+  "fields": {
+   "name": "",
+   "type": "",
+   "topic": "",
+   "nsfw": "",
+   "parent_id": "The category.",
+   "position": "",
+   "permission_overwrites": "All that should apply.",
+   "rate_limit_per_user": "Seconds between messages of one user, at most six hours.",
+   "bitrate": "For voice channels.",
+   "user_limit": "",
+   "rtc_region": "",
+   "available_tags": "For forums.",
+   "default_reaction_emoji": "",
+   "default_auto_archive_duration": "",
+   "default_sort_order": "Of forum posts.",
+   "default_forum_layout": "",
+   "video_quality_mode": "For voice channels.",
+   "default_thread_rate_limit_per_user": "What new threads start with, in seconds."
+  }
+ },
+ "NewEmoji": {
+  "": "An emoji to upload, of at most 256 KiB.",
+  "fields": {
+   "name": "",
+   "image": "From [[data_uri]].",
+   "roles": "Who may use it, in a server. Empty for everyone."
+  }
+ },
+ "NewGuildTemplate": {
+  "": "A template to make from a server.",
+  "fields": {
+   "name": "",
+   "description": ""
+  }
+ },
  "NewInvite": {
   "": "An invite to make.",
   "fields": {
@@ -1681,13 +1658,13 @@
    "target_application_id": ""
   }
  },
- "NewLobby": {
-  "": "A lobby to make.",
-  "fields": {}
- },
- "NewLobbyMessage": {
-  "": "A message for a lobby.",
-  "fields": {}
+ "NewMember": {
+  "": "A user to add to a server.",
+  "fields": {
+   "access_token": "Of the user, with the `guilds.join` scope.",
+   "nick": "",
+   "roles": ""
+  }
  },
  "NewMemberAction": {
   "": "Something that new members should do.",
@@ -1712,6 +1689,42 @@
    "poll_media": ""
   }
  },
+ "NewRole": {
+  "": "A role to make.",
+  "fields": {
+   "name": "",
+   "permissions": "",
+   "colors": "",
+   "hoist": "Lists the members separately.",
+   "icon": "From [[data_uri]].",
+   "unicode_emoji": "",
+   "mentionable": ""
+  }
+ },
+ "NewScheduledEvent": {
+  "": "An event to plan. In a channel it needs `channel_id`, and elsewhere `entity_metadata` and\n`scheduled_end_time`.",
+  "fields": {
+   "name": "",
+   "description": "",
+   "channel_id": "",
+   "scheduled_start_time": "ISO 8601.",
+   "scheduled_end_time": "",
+   "entity_type": "",
+   "entity_metadata": "",
+   "image": "The cover, from [[data_uri]].",
+   "recurrence_rule": "",
+   "privacy_level": ""
+  }
+ },
+ "NewScheduledEventException": {
+  "": "A single date of a repeating event that is different.",
+  "fields": {
+   "original_scheduled_start_time": "When it would have started, in ISO 8601.",
+   "scheduled_start_time": "",
+   "scheduled_end_time": "",
+   "is_canceled": ""
+  }
+ },
  "NewSound": {
   "": "A sound to upload.",
   "fields": {
@@ -1722,14 +1735,31 @@
    "emoji_name": ""
   }
  },
+ "NewStageInstance": {
+  "": "A stage to open.",
+  "fields": {
+   "channel_id": "",
+   "topic": "",
+   "privacy_level": "",
+   "guild_scheduled_event_id": "The event that it belongs to.",
+   "send_start_notification": "Pings everyone in the server."
+  }
+ },
  "NewThread": {
   "": "A thread to start.",
   "fields": {
    "name": "",
-   "type": "Only for a thread without a message. [[ChannelType.PrivateThread]] unless you say otherwise.",
+   "type": "Only for a thread without a message. [[ChannelType.PublicThread]] unless you say otherwise.",
    "auto_archive_duration": "",
    "rate_limit_per_user": "",
    "invitable": "Whether members can add others to a private thread."
+  }
+ },
+ "NewWebhook": {
+  "": "A webhook to make.",
+  "fields": {
+   "name": "",
+   "avatar": "From [[data_uri]]."
   }
  },
  "NitroType": {
@@ -1831,34 +1861,6 @@
    "Other": ""
   }
  },
- "OptionValue": {
-  "": "What someone filled in.",
-  "fields": {
-   "String": "",
-   "Integer": "",
-   "Number": "",
-   "Boolean": "",
-   "User": "",
-   "Channel": "",
-   "Role": "",
-   "Attachment": "",
-   "Mentionable": "A user or a role.",
-   "Other": "One this version doesn't know, as JSON."
-  }
- },
- "Overwrite": {
-  "": "Changes to what a role or member may do in one channel.",
-  "fields": {
-   "id": "The role's or member's id.",
-   "type": "",
-   "allow": "",
-   "deny": ""
-  }
- },
- "OverwriteType": {
-  "": "Whom an [[Overwrite]] is for.",
-  "fields": {}
- },
  "Permission": {
   "": "One permission.",
   "fields": {
@@ -1929,14 +1931,6 @@
    "items": "",
    "has_more": ""
   }
- },
- "PlayerToken": {
-  "": "One of your players, for a provisional account.",
-  "fields": {}
- },
- "PlayerUnmerge": {
-  "": "One of your players whose provisional account is separated again.",
-  "fields": {}
  },
  "Poll": {
   "": "A poll in a message.",
@@ -2009,10 +2003,6 @@
    "tag": "",
    "badge": ""
   }
- },
- "ProvisionalToken": {
-  "": "Access to a provisional account.",
-  "fields": {}
  },
  "PurchaseNotification": {
   "": "Someone bought something.",
@@ -2125,8 +2115,8 @@
    "description": ""
   }
  },
- "RoleOptions": {
-  "": "A role to make, or changes to one. `.None` leaves a part as it is.",
+ "RoleEdit": {
+  "": "A role, changed. What is left out stays as it is.",
   "fields": {
    "name": "",
    "permissions": "",
@@ -2174,6 +2164,22 @@
    "entity_id": "The stage, once it has started."
   }
  },
+ "ScheduledEventEdit": {
+  "": "An event, changed. What is left out stays as it is.",
+  "fields": {
+   "name": "",
+   "description": "",
+   "channel_id": "`.Clear` when an event moves from a channel to an external location.",
+   "scheduled_start_time": "ISO 8601.",
+   "scheduled_end_time": "",
+   "entity_type": "",
+   "entity_metadata": "",
+   "status": "Starts, ends or cancels an event.",
+   "image": "The cover, from [[data_uri]].",
+   "recurrence_rule": "",
+   "privacy_level": ""
+  }
+ },
  "ScheduledEventException": {
   "": "One occurrence of a recurring event that differs from its schedule.",
   "fields": {
@@ -2184,7 +2190,7 @@
    "is_canceled": ""
   }
  },
- "ScheduledEventExceptionOptions": {
+ "ScheduledEventExceptionEdit": {
   "": "Changes to one date of an event that repeats.",
   "fields": {
    "scheduled_start_time": "",
@@ -2198,22 +2204,6 @@
    "guild_scheduled_event_id": "",
    "user_id": "",
    "guild_id": ""
-  }
- },
- "ScheduledEventOptions": {
-  "": "An event to plan, or changes to one. `.None` leaves a part out, or as it is.\n\nA new one needs `name`, `scheduled_start_time` and `entity_type`. In a channel it needs\n`channel_id`, and elsewhere `entity_metadata` and `scheduled_end_time`.",
-  "fields": {
-   "name": "",
-   "description": "",
-   "channel_id": "`.Some(.None)` when an event moves from a channel to elsewhere.",
-   "scheduled_start_time": "ISO 8601.",
-   "scheduled_end_time": "",
-   "entity_type": "",
-   "entity_metadata": "",
-   "status": "Starts, ends or cancels an event.",
-   "image": "The cover, from [[data_uri]].",
-   "recurrence_rule": "",
-   "privacy_level": ""
   }
  },
  "ScheduledEventPlace": {
@@ -2316,7 +2306,7 @@
   }
  },
  "SoundEdit": {
-  "": "Changes to a sound. `.None` leaves a part as it is.",
+  "": "Changes to a sound. What is left out stays as it is.",
   "fields": {
    "name": "",
    "volume": "",
@@ -2349,18 +2339,16 @@
    "guild_scheduled_event_id": ""
   }
  },
+ "StageInstanceEdit": {
+  "": "Changes to a stage. What is left out stays as it is.",
+  "fields": {
+   "topic": "",
+   "privacy_level": ""
+  }
+ },
  "StagePrivacy": {
   "": "Who can see a stage.",
   "fields": {}
- },
- "Status": {
-  "": "The dot next to a user's name.",
-  "fields": {
-   "Online": "",
-   "Idle": "",
-   "DoNotDisturb": "",
-   "Invisible": ""
-  }
  },
  "Sticker": {
   "": "A sticker: one of Discord's own, or a server's.",
@@ -2379,7 +2367,7 @@
   }
  },
  "StickerEdit": {
-  "": "Changes to a sticker. `.None` leaves a part as it is.",
+  "": "Changes to a sticker. What is left out stays as it is.",
   "fields": {
    "name": "",
    "description": "",
@@ -2522,18 +2510,6 @@
    "total_results": ""
   }
  },
- "TimeStyle": {
-  "": "How [[time_mention]] shows a time.",
-  "fields": {
-   "ShortTime": "16:20",
-   "LongTime": "16:20:30",
-   "ShortDate": "20/04/2026",
-   "LongDate": "20 April 2026",
-   "ShortDateTime": "20 April 2026 16:20",
-   "LongDateTime": "Monday, 20 April 2026 16:20",
-   "Relative": "in 2 months"
-  }
- },
  "TypingStart": {
   "": "Someone started typing.",
   "fields": {
@@ -2634,6 +2610,13 @@
    "request_to_speak_timestamp": "When they asked to speak on a stage, in ISO 8601."
   }
  },
+ "VoiceStateEdit": {
+  "": "Changes to someone on a stage. What is left out stays as it is.",
+  "fields": {
+   "channel_id": "The stage that they are in.",
+   "suppress": "True for the audience, and false for a speaker."
+  }
+ },
  "Webhook": {
   "": "An address that posts messages to a channel.",
   "fields": {
@@ -2652,10 +2635,10 @@
   }
  },
  "WebhookEdit": {
-  "": "Changes to a webhook. `.None` leaves a part as it is.",
+  "": "Changes to a webhook. What is left out stays as it is.",
   "fields": {
    "name": "",
-   "avatar": "From [[data_uri]]. `.Some(.None)` removes it.",
+   "avatar": "From [[data_uri]].",
    "channel_id": ""
   }
  },
@@ -2704,7 +2687,7 @@
   }
  },
  "WelcomeScreenEdit": {
-  "": "Changes to the welcome screen. `.None` leaves a part as it is.",
+  "": "Changes to the welcome screen. What is left out stays as it is.",
   "fields": {
    "enabled": "",
    "description": "",
@@ -2745,6 +2728,13 @@
  },
  "WidgetSettings": {
   "": "Whether the server has a widget, and for which channel.",
+  "fields": {
+   "enabled": "",
+   "channel_id": ""
+  }
+ },
+ "WidgetSettingsEdit": {
+  "": "Changes to the widget. What is left out stays as it is.",
   "fields": {
    "enabled": "",
    "channel_id": ""

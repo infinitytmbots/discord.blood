@@ -1,10 +1,16 @@
 /// The protocol without a connection.
 namespace discord.gateway
 
-priv fn hello(mut s: Session, now: u64) { let _ = session_receive(mut s, r#"{"op":10,"d":{"heartbeat_interval":41250}}"#, now, 0) }
+priv fn hello(mut s: Session, now: u64) {
+    let _ = session_receive(mut s, r#"{"op":10,"d":{"heartbeat_interval":41250}}"#, now, 0)
+}
 
 priv fn ready(mut s: Session, now: u64) {
-    let _ = session_receive(mut s, r#"{"op":0,"s":1,"t":"READY","d":{"user":{"id":"1"},"session_id":"abc","resume_gateway_url":"wss://gateway-us-east1-b.discord.gg","application":{"id":"1"}}}"#, now, 0)
+    let _ = session_receive(
+        mut s,
+        r#"{"op":0,"s":1,"t":"READY","d":{"user":{"id":"1"},"session_id":"abc","resume_gateway_url":"wss://gateway-us-east1-b.discord.gg","application":{"id":"1"}}}"#,
+        now, 0,
+    )
 }
 
 test "heartbeats carry the last number, and a silent connection is dropped" {
@@ -56,12 +62,18 @@ test "a hostile interval can't make the shard send without end" {
 }
 
 test "the address to resume at must be Discord's" {
-    for good in ["wss://gateway.discord.gg", "wss://gateway-us-east1-b.discord.gg/", "WSS://GATEWAY.DISCORD.GG"] { assert is_gateway_url(good) }
+    for good in ["wss://gateway.discord.gg", "wss://gateway-us-east1-b.discord.gg/", "WSS://GATEWAY.DISCORD.GG"] {
+        assert is_gateway_url(good)
+    }
     for bad in ["", "ws://gateway.discord.gg", "wss://evil.example", "wss://discord.gg.evil.example", "wss://evildiscord.gg", "wss://user@gateway.discord.gg",
         "wss://evil.example/.discord.gg", "wss://evil.example#.discord.gg", "wss://evil.example?x=.discord.gg", "https://gateway.discord.gg"] { assert !is_gateway_url(bad) }
     let s = Session { shard: 0, shards: 1 }
     hello(mut s, 0)
-    let _ = session_receive(mut s, r#"{"op":0,"s":1,"t":"READY","d":{"user":{"id":"1"},"session_id":"abc","resume_gateway_url":"wss://evil.example","application":{"id":"1"}}}"#, 0, 0)
+    let _ = session_receive(
+        mut s,
+        r#"{"op":0,"s":1,"t":"READY","d":{"user":{"id":"1"},"session_id":"abc","resume_gateway_url":"wss://evil.example","application":{"id":"1"}}}"#,
+        0, 0,
+    )
     let .Some(saved) = s.saved else { assert false; return }
     assert saved.id == "abc" && saved.url.is_empty()
 }
@@ -83,7 +95,9 @@ test "close codes" {
     assert session_closed(mut s, .Some(4004)) == .Some(.Unauthorized)
     hello(mut s, 0)
     ready(mut s, 0)
-    for code in [1000u64, 1001, 1006, 4000, 4001, 4002, 4005, 4008, 9999] { assert session_closed(mut s, .Some(code)) is .None && s.saved.is_some() }
+    for code in [1000u64, 1001, 1006, 4000, 4001, 4002, 4005, 4008, 9999] {
+        assert session_closed(mut s, .Some(code)) is .None && s.saved.is_some()
+    }
     assert session_closed(mut s, .None) is .None && s.saved.is_some()
     assert session_closed(mut s, .Some(4009)) is .None && s.saved is .None
 }
@@ -109,7 +123,9 @@ test "frames that aren't as documented are survived" {
     assert session_receive(mut s, r#"{"op":77,"d":{}}"#, 0, 0) is .Nothing
     assert session_receive(mut s, r#"{"op":0,"d":{}}"#, 0, 0) is .Event(.Other { .. })
     assert session_receive(mut s, r#"{"op":0,"s":1,"t":"READY","d":{}}"#, 0, 0) is .Reconnect { .. }
-    assert session_receive(mut s, r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":5}}"#, 0, 0) is .Event(.Malformed { .. })
+    assert session_receive(
+        mut s, r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":5}}"#, 0, 0,
+    ) is .Event(.Malformed { .. })
 }
 
 test "logging in says who, what and which shard" {
@@ -118,7 +134,9 @@ test "logging in says who, what and which shard" {
     let frame = identify(s, token, 513, .Some(discord.Presence.new(.Idle).with_activity(.Custom, "zz\"z")), .None)
     assert frame.starts_with(r#"{"op":2,"d":{"token":"a.b.c","intents":513,"shard":[2,4],"properties":{"os":""#)
     assert frame.contains(r#""presence":{"since":null,"activities":[{"name":"zz\"z","type":4,"state":"zz\"z"}],"status":"idle","afk":false}}}"#)
-    assert resume(Saved { id: "s", seq: 9, url: "" }, token) == r#"{"op":6,"d":{"token":"a.b.c","session_id":"s","seq":9}}"#
+    assert resume(
+        Saved { id: "s", seq: 9, url: "" }, token,
+    ) == r#"{"op":6,"d":{"token":"a.b.c","session_id":"s","seq":9}}"#
 }
 
 test "ignored dispatches update the resume sequence without decoding the payload" {
@@ -126,4 +144,53 @@ test "ignored dispatches update the resume sequence without decoding the payload
     ready(mut s, 0)
     assert session_receive(mut s, r#"{"op":0,"t":"MESSAGE_CREATE","s":99,"d":{}}"#, 1, 0) is .Nothing
     assert s.saved is .Some(saved) && saved.seq == 99
+}
+
+test "a connection that never greets is given up" {
+    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
+        let g = FakeGateway.new()
+        defer g.close()
+        let s = g.shard(Config {})?
+        defer s.close()
+        close_wire(std.mem.replace(mut s.link.wire, .Fake(FakeLine { script: share_script(g.script), shard: 0 })), 4000)
+        s.session.opened_at = .Some(std.sys.Clock.now())
+        let start = std.sys.Clock.now()
+        assert s.next_event(600_000)? is .Some(.Disconnected { .. }) && std.sys.Clock.now() - start < 30 * SECOND
+        assert s.next_event(600_000)? is .Some(.Ready(_))
+    }
+}
+
+test "a READY without a resume address goes on, and one without a session starts over after a pause" {
+    for d in [
+        r#"{"user":{"id":"1"},"session_id":"abc","resume_gateway_url":null,"application":{"id":"1"}}"#,
+        r#"{"user":{"id":"1"},"session_id":"abc","application":{"id":"1"}}"#,
+    ] {
+        let s = Session { shard: 0, shards: 1 }
+        hello(mut s, 0)
+        assert !(session_receive(mut s, "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":$d}", SECOND, 0) is .Reconnect { .. })
+        assert s.saved is .Some(saved) && saved.url.is_empty() && saved.id == "abc" && s.ready_at.is_some()
+    }
+    for d in [r#"{"user":{"id":"1"},"session_id":"","application":{"id":"1"}}"#, r#"{"user":{"id":"1"}}"#] {
+        let s = Session { shard: 0, shards: 1 }
+        hello(mut s, 0)
+        assert session_receive(mut s, "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":$d}", SECOND, 0) is .Reconnect { pause: true, .. }
+        assert s.saved.is_none()
+    }
+}
+
+test "the bot's status waits for its own limit, without holding up the rest, and only the newest goes" {
+    let s = Session { shard: 0, shards: 1, ready_at: .Some(1) }
+    for i in 0..6 { s.commands.push_back(discord.internal.presence_command(discord.Presence.new(if i == 5 { .Idle } else { .Online }))) }
+    s.commands.push_back("{\"op\":8,\"d\":{}}")
+    assert session_command(mut s, SECOND) is .Some(first) && first.contains("idle")
+    assert session_command(mut s, SECOND) == .Some("{\"op\":8,\"d\":{}}") && session_command(mut s, SECOND).is_none()
+    // Five changes in 20 seconds, and the sixth waits while other commands go.
+    for i in 0..4u64 {
+        s.commands.push_back(discord.internal.presence_command(discord.Presence.new(.Online)))
+        assert session_command(mut s, (2 + i) * SECOND).is_some()
+    }
+    s.commands.push_back(discord.internal.presence_command(discord.Presence.new(.DoNotDisturb)))
+    s.commands.push_back("{\"op\":8,\"d\":{}}")
+    assert session_command(mut s, 6 * SECOND) == .Some("{\"op\":8,\"d\":{}}") && session_command(mut s, 6 * SECOND).is_none()
+    assert session_command(mut s, 21 * SECOND) is .Some(late) && late.contains("dnd")
 }

@@ -1,0 +1,20 @@
+/// What the observer heard, for tests that check it.
+namespace discord.heard
+
+/// Keeps what [[Listening]] heard.
+pub shareable service Heard {
+    fn add(notice: discord.Notice);
+    fn all() -> Vec<discord.Notice>;
+}
+
+/// Keeps it in memory.
+pub layer Heard.Memory: Heard {
+    let list: std.sync.Mutex<Vec<discord.Notice>> = std.sync.Mutex.new([])
+    fn add(notice: discord.Notice) { list.with { mut l => l.push(notice.clone()) } }
+    fn all() -> Vec<discord.Notice> { list.with { mut l => l.clone() } }
+}
+
+/// An observer that passes everything on to [[Heard]].
+pub layer Listening: discord.Observer needs { Heard } {
+    fn observe(notice: discord.Notice) { Heard.add(notice) }
+}

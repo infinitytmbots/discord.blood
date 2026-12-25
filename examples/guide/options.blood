@@ -1,28 +1,43 @@
 namespace guide.options
 
-@derive(discord.Commands)
-enum Slash {
-    /// Orders something to drink
-    Order {
-        /// What you want
-        drink: Drink,
-        /// How many
-        @discord.Commands(min: 1, max: 10)
-        count: u64,
-        /// Anything special?
-        @discord.Commands(max_length: 100)
-        note: Option<str>,
-    },
+/// Shows since when someone has been on Discord
+@derive(discord.SlashCommand)
+struct Since {
+    /// Whose account
+    who: discord.User,
+}
+
+fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("${c.who.display_name()} joined Discord on ${discord.time_mention(c.who.id.created_at(), .LongDate)}")?
+}
+
+/// Orders something to drink
+@derive(discord.SlashCommand)
+struct Order {
+    /// What you want
+    drink: Drink,
+    /// How many
+    @discord.SlashCommand(min: 1, max: 10)
+    count: u64 = 1,
+    /// Anything special?
+    @discord.SlashCommand(max_length: 100)
+    note: Option<str>,
 }
 
 @derive(discord.Choices, Copy)
 enum Drink { Coffee, Tea, @discord.Choices(name: "Hot chocolate") Chocolate }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Order { drink, count, note } => {
-            let name = match drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
-            ctx.reply("$count x $name, ${note ?? "nothing special"}")?
-        },
+fn Order.run(c: Order, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let name = match c.drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
+    ctx.reply("${c.count} x $name, ${c.note ?? "nothing special"}")?
+}
+
+@derive(discord.Events)
+enum Bot { Since(Since), Order(Order) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Since(c) => c.run(ctx)?,
+        .Order(c) => c.run(ctx)?,
     }
 }

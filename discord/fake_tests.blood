@@ -4,40 +4,45 @@ namespace discord.fake_tests
 @derive(discord.Choices, Copy, Eq, Show)
 enum Unit { Minutes, Hours }
 
-@derive(discord.Commands)
-enum Slash {
-    /// Replies with Pong!
-    Ping,
-    /// Mutes someone
-    @discord.Commands(permission: .ModerateMembers, bot_permission: .ModerateMembers)
-    Mute {
-        /// Who
-        who: discord.Member,
-        /// How long
-        time: i64,
-        /// Minutes or hours
-        unit: Option<Unit>,
-        /// Shown in the audit log
-        reason: Option<str>,
-    },
-    /// Notes
-    Tag(Tag),
-    /// Opens a form
-    Report {
-        /// Who
-        who: discord.UserId,
-    },
+/// Replies with Pong!
+@derive(discord.SlashCommand, Copy)
+struct Ping {}
+
+/// Mutes someone
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ModerateMembers)
+struct Mute {
+    /// Who
+    who: discord.Member,
+    /// How long
+    time: i64,
+    /// Minutes or hours
+    unit: Option<Unit>,
+    /// Shown in the audit log
+    reason: Option<str>,
 }
 
-@derive(discord.Commands)
-enum Tag {
-    /// Shows a note
-    Show {
-        /// Its name
-        @discord.Commands(autocomplete)
-        name: str,
-    },
+/// Opens a form
+@derive(discord.SlashCommand, Copy)
+struct Report {
+    /// Who
+    who: discord.UserId,
 }
+
+@derive(discord.Events)
+enum Slash { Ping(Ping), Mute(Mute), Tag(Tag), Report(Report) }
+
+/// Shows a note
+@derive(discord.SlashCommand)
+struct ShowTag {
+    /// Its name
+    @discord.SlashCommand(autocomplete)
+    name: str,
+}
+
+/// Notes
+@derive(discord.SlashCommand)
+enum Tag { Show(ShowTag) }
 
 @derive(discord.Components, Copy)
 enum Click { Undo { who: discord.UserId } }
@@ -62,16 +67,20 @@ enum Form {
 @derive(discord.Events)
 enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete) }
 
+fn Ping.run(_: Ping, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply("Pong!")? }
+
 fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
     match action {
-        .Command(.Ping) => ctx.reply("Pong!")?,
-        .Command(.Mute { who, time, unit, reason }) => ctx.reply(discord.MessageOptions {
+        .Command(.Ping(c)) => c.run(ctx)?,
+        .Command(.Mute(Mute { who, time, unit, reason })) => ctx.reply(discord.MessageOptions {
             content: "${who.display_name()} is quiet for $time ${if unit is .Some(.Hours) { "hours" } else { "minutes" }}: ${reason ?? "no reason"}"
             components: [.buttons([discord.Button.new(.Secondary, Click.Undo { who: ctx.user()?.id }, "Undo")])]
             ephemeral: true
         })?,
-        .Command(.Tag(.Show { name })) => ctx.reply("$name says hi")?,
-        .Command(.Report { who }) => ctx.show_modal(Form.Report { who, what: "", how: .Minutes, witness: .None, hidden: false })?,
+        .Command(.Tag(.Show(ShowTag { name }))) => ctx.reply("$name says hi")?,
+        .Command(.Report(Report { who })) => ctx.show_modal(Form.Report {
+            who, what: "", how: .Minutes, witness: .None, hidden: false,
+        })?,
         .Click(.Undo { who }) => ctx.update("$who may talk again")?,
         .Form(.Report { who, what, how, witness, hidden }) => ctx.reply("$who: $what, ${how == .Hours}, ${if witness is .Some(w) { w.username.clone() } else { "nobody" }}, $hidden")?,
         .Autocomplete(a) => ctx.respond(["${a.command}/${a.option}/${a.text}"])?,
@@ -82,7 +91,9 @@ test "a command is a value, so a test can hand it to the bot" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        on_action(f.context(), .Command(.Ping))?
+        Ping {}.run(f.context())?
+        assert f.reply().content == "Pong!"
+        on_action(f.context(), .Command(.Ping(Ping {})))?
         assert f.reply().content == "Pong!"
     }
 }
@@ -91,16 +102,12 @@ test "or it types the command, and goes through everything a person would" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/mute who:@500 time:5 unit:Hours reason:said: no way") { ctx, a => try on_action(ctx, a) }?
-        assert f.reply().content == "You need the permission Moderate Members." && f.reply().ephemeral
+        assert (try f.run("/mute who:@500 time:5") { ctx, a => try on_action(ctx, a) }) is .Err(.Invalid(_)) && f.sent().is_empty()
         f.allow([.ModerateMembers])
         f.run("/mute who:@500 time:5 unit:Hours reason:said: no way") { ctx, a => try on_action(ctx, a) }?
         assert f.reply().content == "user500 is quiet for 5 hours: said: no way" && f.reply().ephemeral && f.reply().components.len() == 1
         f.run("/mute who: <@7> time: -5") { ctx, a => try on_action(ctx, a) }?
         assert f.reply().content == "user7 is quiet for -5 minutes: no reason"
-        f.allow_bot([.SendMessages])
-        f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }?
-        assert f.reply().content == "I need the permission Moderate Members."
         f.run("/tag show name:rules") { ctx, a => try on_action(ctx, a) }?
         assert f.reply().content == "rules says hi"
     }
@@ -111,7 +118,7 @@ test "what Discord wouldn't let through is an error in the test" {
         let f = discord.Fake.new()?
         defer f.close()
         for typed in ["/pong", "/ping loud:yes", "/mute who:5", "/mute who:x time:5", "/mute who:5 time:soon", "/mute who:5 time:5 unit:Days", "/tag", "/tag hide", "ping"] {
-            assert (try f.run(typed) { ctx, a => try on_action(ctx, a) }) is .Err(.Config(_))
+            assert (try f.run(typed) { ctx, a => try on_action(ctx, a) }) is .Err(.Invalid(_))
         }
         assert f.sent().is_empty() && f.reply().content == ""
     }
@@ -141,6 +148,452 @@ test "in direct messages" {
         f.leave_server()
         f.allow([.ModerateMembers])
         f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }?
-        assert f.reply().content == "This only works in a server."
+        assert f.sent().is_empty()
+        f.run("/ping") { ctx, a => try on_action(ctx, a) }?
+        assert f.reply().content == "Pong!"
+    }
+}
+
+fn answer(m: discord.MessageOptions) -> Result<(), discord.Error> needs { discord.Io } {
+    let f = discord.Fake.new() catch { e => return .Err(e) }
+    defer f.close()
+    let result = try f.context().reply(m)
+    // What Discord refuses hasn't been said.
+    assert result.is_ok() || f.reply() == discord.Said {}
+    result
+}
+
+fn row(id: str) -> discord.Component { .buttons([discord.Button.new(.Primary, id, "Go")]) }
+
+test "a message that Discord would refuse is refused here, too" {
+    provide { discord.Live } {
+        let menu = discord.StringSelect {
+            custom_id: "s", options: [discord.SelectOption { label: "A", value: "a" }], max_values: 0,
+        }
+        let bad: Vec<(str, discord.MessageOptions)> = [
+            ("empty", discord.MessageOptions {}),
+            ("2000 characters", discord.MessageOptions { content: "é".repeat(2001) }),
+            ("256 characters", discord.MessageOptions { embeds: [discord.Embed.new().with_title("x".repeat(257))] }),
+            (
+                "1024 characters",
+                discord.MessageOptions { embeds: [discord.Embed.new().with_field("a", "x".repeat(1025))] },
+            ),
+            (
+                "6000 characters",
+                discord.MessageOptions { embeds: [
+                    discord.Embed.new().with_description("x".repeat(3001)),
+                    discord.Embed.new().with_description("x".repeat(3000)),
+                ] },
+            ),
+            ("five rows", discord.MessageOptions { content: "x", components: [row("${n}") for n in 0..6] }),
+            ("two parts have the id `a`", discord.MessageOptions { content: "x", components: [row("a"), row("a")] }),
+            (
+                "needs a row",
+                discord.MessageOptions { content: "x", components: [.Button(discord.Button.new(.Primary, "a", "A"))] },
+            ),
+            ("at least one component", discord.MessageOptions { content: "x", components: [.ActionRow([])] }),
+            ("1 to 25", discord.MessageOptions { content: "x", components: [.ActionRow([.StringSelect(menu)])] }),
+            ("layout", discord.MessageOptions { content: "x", components: [.TextDisplay("y")] }),
+            ("40 components", discord.MessageOptions { components: [.TextDisplay("x") for _ in 0..41] }),
+            (
+                "4000 characters",
+                discord.MessageOptions { components: [.TextDisplay("x".repeat(2001)), .TextDisplay("x".repeat(2000))] },
+            ),
+            ("1 to 10 answers", discord.MessageOptions { poll: .Some(discord.NewPoll.new("Pizza?")) }),
+        ]
+        for (why, m) in bad {
+            let .Err(e) = answer(m) else { std.sys.Stdio.eprintln("accepted: $why"); assert false; return }
+            if e.code() != .Some(50035) || !std.text.show(e).contains(why) { std.sys.Stdio.eprintln("$why: $e") }
+            assert e.code() == .Some(50035) && std.text.show(e).contains(why)
+        }
+    }
+}
+
+test "a message at Discord's limits is fine" {
+    provide { discord.Live } {
+        let preview = discord.Embed { kind: .Some("link"), description: .Some("x".repeat(4096)) }
+        let good: Vec<discord.MessageOptions> = [
+            discord.MessageOptions { content: "é".repeat(2000) },
+            // Discord doesn't count spaces around the texts of an embed, and link previews aren't sent.
+            discord.MessageOptions { embeds: [
+                discord.Embed.new().with_title("${"x".repeat(256)} "), preview.clone(), preview.clone(),
+            ] },
+            discord.MessageOptions {
+                components: [
+                    .TextDisplay("x"),
+                    .Section { texts: ["a"], accessory: .Button(discord.Button.link("https://x", "Go")) },
+                ],
+                embeds: [preview.clone()],
+            },
+            // With the flag for layouts, more than five rows are allowed.
+            discord.MessageOptions { flags: 32768, components: [row("${n}") for n in 0..6] },
+            discord.MessageOptions { components: [.TextDisplay("x") for _ in 0..40] },
+            discord.MessageOptions { files: [discord.File.new("a.txt", [1u8])] },
+            discord.MessageOptions { poll: .Some(discord.NewPoll.new("Pizza?").with_answer("Yes")) },
+        ]
+        for m in good { if answer(m) is .Err(e) { std.sys.Stdio.eprintln("$e"); assert false } }
+    }
+}
+
+test "after a public defer, a poll and the texts of pictures aren't lost" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        ctx.defer_reply()?
+        let picture = discord.File { name: "a.png", data: [1u8], description: .Some("A cat") }
+        ctx.reply(discord.MessageOptions {
+            poll: .Some(discord.NewPoll.new("Cute?").with_answer("Yes")), files: [picture],
+        })?
+        assert f.sent()[1].body.contains(r#""poll":{"question":{"text":"Cute?"}"#) && f.sent()[1].body.contains(r#""attachments":[{"id":"0","filename":"a.png","description":"A cat"}]"#)
+        let other = f.client().context(f.command("ping"))
+        other.defer_reply()?
+        assert (try other.reply(discord.MessageOptions { sticker_ids: [discord.StickerId.new(3)] })) is .Err(.Interaction(_))
+    }
+}
+
+/// Rolls dice
+@derive(discord.SlashCommand)
+struct Roll {
+    /// How many sides
+    @discord.SlashCommand(min: 2, max: 10)
+    sides: i64,
+    /// Why
+    @discord.SlashCommand(min_length: 2, max_length: 5)
+    why: Option<str>,
+}
+
+@derive(discord.Events)
+enum Limits { Roll(Roll) }
+
+test "a typed command keeps to the limits of its options" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for typed in ["/roll sides:1", "/roll sides:11", "/roll sides:2 why:x", "/roll sides:2 why:because"] {
+            assert (try f.run(typed) { ctx, _: Limits => try ctx.reply("rolled") }) is .Err(.Invalid(_))
+        }
+        f.run("/roll sides:10 why:fun") { ctx, _: Limits => try ctx.reply("rolled") }?
+        assert f.reply().content == "rolled"
+    }
+}
+
+test "the fake knows what only one person sees, and where they are" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        ctx.defer_reply(ephemeral: true)?
+        ctx.reply("private")?
+        assert f.reply().ephemeral
+        ctx.edit_reply("still private")?
+        assert f.reply().content == "still private" && f.reply().ephemeral
+        let typing = f.typing("/tag show name:my ru")
+        assert typing is .InteractionCreate(i) && i.data is .Autocomplete(data) && discord.command_path(data) == "tag show" && data.get_string("name") == .Some("my ru")
+        f.leave_server()
+        assert f.message("x") is .MessageCreate(m) && m.guild_id is .None
+    }
+}
+
+@derive(discord.Events)
+enum Watching { GuildMemberAdd(discord.Member), Autocomplete(discord.Autocomplete) }
+
+fn welcome(ctx: discord.Context, event: Watching) needs { discord.Io } fails { discord.Error } {
+    if event is .GuildMemberAdd(m) && m.user is .Some(user) {
+        ctx.api().add_member_role(ctx.guild_id()?, user.id, discord.RoleId.new(5))?
+    }
+}
+
+test "a new member brings their server, and requests go through the context" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let joined = discord.Event.from_json(
+            "GUILD_MEMBER_ADD", std.bytes.of_str(r#"{"guild_id":"200","user":{"id":"9","username":"eve"},"roles":[]}"#),
+        )
+        f.handle(joined) { ctx, event => try welcome(ctx, event) }
+        assert [s.route.clone() for s in f.sent()] == ["PUT /guilds/200/members/9/roles/5"]
+    }
+}
+
+test "suggestions that Discord would refuse fail in a test, too" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.client().context(f.typing("/tag show name:a"))
+        let refused: Vec<Vec<str>> = [["x".repeat(101)], [""], ["$n" for n in 0..26]]
+        for bad in refused { assert (try ctx.respond(bad)) is .Err(e) && e.code() == .Some(50035) }
+        ctx.respond(["$n" for n in 0..25])?
+        assert f.suggestions().len() == 25
+    }
+}
+
+test "an answer can be for one person, in the short way and the long one" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.context().reply("Only for you", ephemeral: true)?
+        assert f.reply().content == "Only for you" && f.reply().ephemeral
+        f.context().reply(discord.Embed.new().with_title("News"), ephemeral: true)?
+        assert f.reply().ephemeral && f.reply().embeds.len() == 1
+        f.context().reply(discord.MessageOptions { content: "The long way", ephemeral: true })?
+        assert f.reply().ephemeral
+        f.context().reply("For everyone")?
+        assert !f.reply().ephemeral
+        assert (try f.client().context(f.message("hi")).reply("secret", ephemeral: true)) is .Err(.Interaction(_))
+    }
+}
+
+test "an interaction has one first answer" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let used = f.command("ping")
+        assert (try f.client().context(used).edit_reply("too early")) is .Err(.Interaction(_)) && f.sent().is_empty()
+        f.client().context(used).reply("one")?
+        assert (try f.client().context(used).reply("two")) is .Err(e) && e.code() == .Some(40060)
+        assert (try f.context().update("changed")) is .Err(.Interaction(_))
+        let form = f.submit(Form.Report {
+            who: discord.UserId.new(9), what: "x", how: .Hours, witness: .None, hidden: true,
+        })
+        assert (try f.client().context(form).show_modal(discord.Modal.new("a", "b"))) is .Err(.Interaction(_))
+    }
+}
+
+test "what a deferred answer can't be is said, not dropped" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        ctx.defer_reply()?
+        assert (try ctx.reply(discord.MessageOptions { content: "psst", silent: true })) is .Err(.Interaction(_))
+        assert (try ctx.api().create_message(
+            discord.ChannelId.new(1), discord.MessageOptions { content: "x", ephemeral: true },
+        )) is .Err(.Invalid(_))
+    }
+}
+
+test "the fake returns what was made or changed" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let api = f.client().api()
+        let guild = discord.GuildId.new(200)
+        let channel = api.create_channel(guild, name: "ticket", kind: .GuildVoice)?
+        assert channel.name == .Some("ticket") && channel.kind is .GuildVoice
+        let changed = api.edit_channel(channel.id, name: .Some("closed"), topic: .Clear)?
+        assert changed.id == channel.id && changed.name == .Some("closed") && changed.topic is .None
+        assert f.sent()[1].body == r#"{"name":"closed","topic":null}"#
+        assert api.create_role(guild, name: "mods")?.name == "mods"
+        assert api.create_thread(channel.id, name: "Talk")?.kind is .PublicThread
+        assert api.create_thread(channel.id, name: "Staff", kind: .Some(.PrivateThread))?.kind is .PrivateThread
+        let direct = api.create_dm(discord.UserId.new(9))?
+        assert api.create_message(direct.id, "Hi!")?.content == "Hi!"
+    }
+}
+
+test "what Discord refused isn't shown as what the bot said" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        ctx.reply("first")?
+        let second = try f.client().api().create_response(ctx.interaction()?, .Message(discord.MessageOptions { content: "second" }))
+        assert second is .Err(e) && e.code() == .Some(40060)
+        assert f.reply().content == "first" && f.sent()[1].delivery == .Answered(400)
+        let form = try f.context().show_modal(discord.Modal.new("form", "Title"))
+        assert form is .Err(e) && e.code() == .Some(50035) && f.form().is_none()
+        let typing = f.client().context(f.typing("/tag show name:a"))
+        assert (try typing.respond(["$n" for n in 0..26])) is .Err(e) && e.code() == .Some(50035)
+        assert f.suggestions().is_empty()
+    }
+}
+
+test "an answer that Discord refuses as told by the test isn't shown either" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: r#"{"code":50035,"message":"Invalid Form Body"}"# })
+        assert f.run("/ping") { ctx, action => try on_action(ctx, action) }? is .Failed { answer: .Waiting, .. }
+        assert f.reply() == discord.Said {} && f.sent()[0].delivery == .Answered(400)
+    }
+}
+
+test "a request that is sent again after a 500 counts once it is taken" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        let i = ctx.interaction()?
+        f.api().reply("PATCH /webhooks/1/${i.token.expose()}/messages/@original", .Status { status: 500, json: "{}" })
+        ctx.defer_reply()?
+        ctx.reply("ready")?
+        assert f.sent()[0].is_accepted() && f.sent()[1].delivery == .Answered(500) && f.sent()[2].delivery == .Answered(200)
+        assert f.reply().content == "ready"
+    }
+}
+
+test "a message whose connection broke may have arrived, and isn't shown" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        let i = ctx.interaction()?
+        // A first answer is sent again: if the first try arrived, Discord says so, and that is fine.
+        f.api().reply("POST /interactions/${i.id}/${i.token.expose()}/callback", .Disconnect)
+        ctx.reply("one")?
+        f.api().reply("POST /webhooks/1/${i.token.expose()}", .Disconnect)
+        let lost = try ctx.reply("two")
+        assert lost is .Err(e) && e.is_outcome_unknown()
+        assert f.sent()[0].delivery == .Lost && f.sent()[1].is_accepted() && f.sent()[2].delivery == .Lost
+        assert f.reply().content == "one"
+    }
+}
+
+test "each run has its own result" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.run("/ping") { ctx, action => try on_action(ctx, action) }? is .Handled
+        assert f.reply().content == "Pong!"
+        let failed = f.run("/ping") { _, _: Action => Result<(), discord.Error>.Err(.Config("no")) }?
+        assert failed == .Failed { error: .Config("no"), answer: .Waiting }
+        assert f.reply() == discord.Said {} && f.sent().len() == 1
+    }
+}
+
+test "an answer that Discord wouldn't take is refused before anything is sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let public = f.context()
+        public.defer_reply()?
+        // The bit for "only the person" counts as much as `ephemeral`.
+        assert (try public.reply(discord.MessageOptions { content: "x", flags: 64 })) is .Err(.Interaction(_))
+        assert (try public.respond(["a"])) is .Err(.Interaction(_))
+        assert f.sent().len() == 1
+        let fresh = f.context()
+        assert (try fresh.edit_reply("x")) is .Err(.Interaction(_)) && (try fresh.delete_reply()) is .Err(.Interaction(_))
+        assert (try fresh.update("x")) is .Err(.Interaction(_))
+        fresh.show_modal(discord.Modal.new("form", "Title").with_text_input("Name", discord.TextInput { custom_id: "name" }))?
+        assert (try fresh.reply("x")) is .Err(.Interaction(_)) && (try fresh.defer_reply()) is .Err(.Interaction(_))
+        let typing = f.client().context(f.typing("/tag show name:a"))
+        assert (try typing.reply("x")) is .Err(.Interaction(_)) && (try typing.show_modal(discord.Modal.new("a", "b"))) is .Err(.Interaction(_))
+        typing.respond(["a"])?
+        assert (try typing.respond(["b"])) is .Err(.Interaction(_))
+        let sent = f.sent().len()
+        let api = f.client().api()
+        assert (try api.create_message(discord.ChannelId.new(5), discord.MessageOptions { content: "x", flags: 64 })) is .Err(.Invalid(_))
+        let hook = try api.execute_webhook(discord.WebhookId.new(5), discord.Token.new("t"), discord.MessageOptions { content: "x", ephemeral: true })
+        assert hook is .Err(.Invalid(_)) && f.sent().len() == sent
+    }
+}
+
+test "the bit for only the person works as ephemeral, and other flags of a deferred answer are kept" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.context().reply(discord.MessageOptions { content: "psst", flags: 64 })?
+        assert f.reply().ephemeral && f.sent()[0].body.contains(r#""flags":64"#)
+        let private = f.context()
+        private.defer_reply(ephemeral: true)?
+        private.reply("only you")?
+        assert f.reply().ephemeral && f.reply().content == "only you"
+        let quiet = f.context()
+        quiet.defer_reply()?
+        quiet.reply(discord.MessageOptions { content: "no preview", flags: 4 })?
+        assert f.sent()[f.sent().len() - 1].body.contains(r#""flags":4"#)
+        assert (try quiet.reply(discord.MessageOptions { content: "x", flags: 1 << 12 })) is .Ok(_)
+        let other = f.context()
+        other.defer_reply()?
+        assert (try other.reply(discord.MessageOptions { content: "x", flags: 1 << 12 })) is .Err(.Interaction(_))
+    }
+}
+
+test "the context knows which message it sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        assert ctx.sent().is_none()
+        ctx.reply("one")?
+        let first = ctx.sent()
+        ctx.reply("two")?
+        assert first.is_some() && ctx.sent().is_some() && ctx.sent() != first
+        assert [s.route.clone() for s in f.sent() if s.route.starts_with("GET")].is_empty()
+    }
+}
+
+test "a change to a layout that keeps its text is refused, as Discord would" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let both = discord.MessageEdit { content: .Some("provided"), components: .Some([.TextDisplay("shown")]) }
+        let api = f.client().api()
+        let refused = try api.edit_message(discord.ChannelId.new(1), discord.MessageId.new(2), both)
+        assert refused is .Err(e) && e.code() == .Some(50035)
+        let layout = discord.MessageEdit { components: .Some([.TextDisplay("shown")]) }
+        let _ = api.edit_message(discord.ChannelId.new(1), discord.MessageId.new(2), layout)?
+    }
+}
+
+@derive(discord.Components)
+enum Note { Keep { text: str } }
+
+test "an id that its state makes longer than 100 characters is refused, also when the derive couldn't know" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let api = f.client().api()
+        let channel = discord.ChannelId.new(1)
+        let fits = discord.Button.new(.Primary, Note.Keep { text: "x".repeat(95) }, "Keep")
+        assert fits.custom_id.len() == 100
+        let _ = api.create_message(channel, discord.MessageOptions { components: [.buttons([fits])] })?
+        let long = discord.Button.new(.Primary, Note.Keep { text: "x".repeat(96) }, "Keep")
+        let refused = try api.create_message(channel, discord.MessageOptions { components: [.buttons([long])] })
+        assert refused is .Err(_)
+    }
+}
+
+test "a command that can't be typed leaves no older reply behind" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.run("/ping") { ctx, a => try on_action(ctx, a) }? is .Handled && f.reply().content == "Pong!"
+        assert (try f.run("/gone") { ctx, a => try on_action(ctx, a) }) is .Err(.Invalid(_))
+        assert f.reply() == discord.Said {} && f.sent().len() == 1
+    }
+}
+
+test "the fake refuses the options that a start would refuse" {
+    provide { discord.Live } {
+        let german: Map<str, str> = Map.new()
+        german.insert("gone", "weg")
+        let unknown = discord.Options { translations: [discord.Translation { locale: "de", commands: german }] }
+        for options in [discord.Options { shards: .Count(0) }, unknown] {
+            let f = discord.Fake.new(options)?
+            defer f.close()
+            assert (try f.run("/ping") { ctx, a => try on_action(ctx, a) }) is .Err(.Config(_))
+        }
+    }
+}
+
+test "a context is where the person is" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.context().guild_id()? == discord.GuildId.new(200)
+        f.leave_server()
+        assert (try f.context().guild_id()) is .Err(.Missing(_))
+        f.context().reply("hi")?
+        assert f.reply().content == "hi"
+    }
+}
+
+test "an edit that changes nothing is answered" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.client().api().edit_channel(discord.ChannelId.new(5), .{})?.id == discord.ChannelId.new(5)
     }
 }

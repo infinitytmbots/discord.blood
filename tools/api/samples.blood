@@ -5,14 +5,21 @@ namespace api
 const DEPTH: u64 = 2
 
 /// A value that the schema allows, with everything that it can have down to `DEPTH`.
-priv fn Given.sample(given: Given, node: std.json.Value, key: str = "", depth: u64 = 0) -> std.json.Value fails { Problem } {
-    if ref_of(node) is .Some(name) { return if name == "SnowflakeType" { .Str("1") } else { given.sample(given.source.schema(name)?, key, depth)? } }
+priv fn Given.sample(given: Given, node: std.json.Value, key: str = "", depth: u64 = 0) -> std.json.Value
+    fails { Problem } {
+    if ref_of(node) is .Some(name) {
+        return if name == "SnowflakeType" { .Str("1") } else { given.sample(given.source.schema(name)?, key, depth)? }
+    }
     if node.get_view("const") is .Some(value) { return value.to_owned() }
     for several in ["oneOf", "anyOf"] {
         let .Some(options) = node.get_view(several) else { continue }
-        for one in items(options) { if !(text_of(one, "type") is .Some("null")) { return given.sample(one, key, depth)? } }
+        for one in items(options) {
+            if !(text_of(one, "type") is .Some("null")) { return given.sample(one, key, depth)? }
+        }
     }
-    if node.get_view("enum") is .Some(values) { for one in items(values) { if !one.is_null() { return one.to_owned() } } }
+    if node.get_view("enum") is .Some(values) {
+        for one in items(values) { if !one.is_null() { return one.to_owned() } }
+    }
     let kinds = kinds_of(node).0
     match (if kinds.is_empty() { "object" } else { kinds[0].clone() }) {
         "string" => .Str(given.rules.sample_text(node, key)),
@@ -20,7 +27,11 @@ priv fn Given.sample(given: Given, node: std.json.Value, key: str = "", depth: u
         "integer" => std.json.Value.from_i64(std.num.max(1, minimum(node) ?? 1)),
         "number" => std.json.Value.from_f64(1.5),
         "array" => {
-            let inner = if node.get_view("items") is .Some(of) { given.sample(of, key, depth)? } else { std.json.object().finish() }
+            let inner = if node.get_view("items") is .Some(of) {
+                given.sample(of, key, depth)?
+            } else {
+                std.json.object().finish()
+            }
             list_of([inner])
         },
         _ => given.sample_object(node, depth)?,
@@ -51,7 +62,9 @@ priv fn Given.sample_object(given: Given, node: std.json.Value, depth: u64) -> s
         // Nothing in it is required, and it's too deep for the rest.
         if required || !value.is_object() || value.len() > 0 { out.insert(key.clone(), value) }
     }
-    if out.is_empty() && node.get_view("additionalProperties") is .Some(more) && more.is_object() { out.insert("a", given.sample(more, "", depth + 1)?) }
+    if out.is_empty() && node.get_view("additionalProperties") is .Some(more) && more.is_object() {
+        out.insert("a", given.sample(more, "", depth + 1)?)
+    }
     object_of(out)
 }
 
@@ -73,7 +86,11 @@ priv fn Given.sample_options(given: Given, node: std.json.Value, ty: Ty) -> std.
 
 priv fn Rules.without_ours(rules: Rules, value: std.json.Value, name: str) -> std.json.Value {
     let kept: Map<str, std.json.Value> = Map.new()
-    for key in keys(value) { if !rules.is_overridden(name, key) && value.get_view(key) is .Some(one) { kept.insert(key.clone(), one.to_owned()) } }
+    for key in keys(value) {
+        if !rules.is_overridden(name, key) && value.get_view(key) is .Some(one) {
+            kept.insert(key.clone(), one.to_owned())
+        }
+    }
     object_of(kept)
 }
 
@@ -134,7 +151,10 @@ fn request_tests(given: Given, m: Model) -> Vec<str> fails { Problem } {
         let sent = given.request_call(m.requests[number], number, mut calls)?
         routes.push(sent)
     }
-    let lines: Vec<str> = ["let api = discord.rest.FakeApi.new()", "defer api.close()", "let client = api.client()?", "defer client.close()"]
+    let lines: Vec<str> = [
+        "let api = discord.rest.FakeApi.new()", "defer api.close()", "let client = api.client()?",
+        "defer client.close()",
+    ]
     lines.append_move(calls)
     lines.push("assert called(api) == std.text.join([")
     for route in routes { lines.push("    \"$route\",") }
@@ -155,7 +175,9 @@ priv fn Given.request_call(given: Given, r: Request, number: u64, mut calls: Vec
     for i in 0..r.arguments.len() {
         let one = r.arguments[i].clone()
         let sample = argument_sample(one.ty, i + 2)
-        path = std.text.join(path.split("/").map { part => if part == one.place() { sample.shown.clone() } else { part.clone() } }, "/")
+        path = std.text.join(
+            path.split("/").map { part => if part == one.place() { sample.shown.clone() } else { part.clone() } }, "/",
+        )
         gives.push(sample.given)
     }
     match r.body {
@@ -163,7 +185,9 @@ priv fn Given.request_call(given: Given, r: Request, number: u64, mut calls: Vec
         .Json => gives.push("r#\"{\"a\":1}\"#"),
         .File => gives.push("discord.File.new(\"a.png\", [65])"),
         .Options(ty) => {
-            let .Some(schema) = given.source.operation(r.operation)?.body() else { fail Problem { text: "${r.operation} takes nothing any more" } }
+            let .Some(schema) = given.source.operation(r.operation)?.body() else {
+                fail Problem { text: "${r.operation} takes nothing any more" }
+            }
             let example = raw(given.sample_options(schema, ty)?)
             calls.push("let sent$number: ${ty.qualified()} = std.json.decode($example)?")
             gives.push("sent$number")
@@ -181,7 +205,9 @@ priv fn Given.request_call(given: Given, r: Request, number: u64, mut calls: Vec
     if answer_of(given.source.operation(r.operation)?.about) is .Some(schema) && r.answer.is_some() {
         calls.push("api.reply(\"$route\", .Json(${raw(given.sample(schema)?)}))")
     }
-    calls.push("${if r.answer.is_some() { "let _ = " } else { "" }}client.${r.operation}(${std.text.join(gives, ", ")})?")
-    if r.body is .Options(ty) { calls.push("assert std.json.decode<${ty.qualified()}>(api.sent()[$number].body)? == sent$number") }
+    calls.push("${if r.answer.is_some() { "let _ = " } else { "" }}client.${r.called}(${std.text.join(gives, ", ")})?")
+    if r.body is .Options(ty) {
+        calls.push("assert std.json.decode<${ty.qualified()}>(api.sent()[$number].body)? == sent$number")
+    }
     if shown.is_empty() { route } else { "$route?${std.text.join(shown, "&")}" }
 }

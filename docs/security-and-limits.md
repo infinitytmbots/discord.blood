@@ -11,46 +11,44 @@ nav_order: 7
 
 ### Tokens and logs
 
-The example reads `DISCORD_TOKEN` from the environment. Keep it out of source control and shell history. Formatting an event prints its name, but raw payloads, application errors and test request records can contain credentials or personal data.
+Keep `DISCORD_TOKEN` out of your code, your repository and the history of your shell. The library sends it only to Discord, or to a proxy that you have set, and leaves it out of what it prints. Raw events and requests can contain other tokens, and user content, so take care if you log them.
 
-The client sends the token to Discord or to your configured proxy. It checks certificates and ignores resume addresses outside Discord. Plain HTTP requires an explicit opt-in for a proxy.
+### Permissions and mentions
 
-### Mentions and permissions
+- Anyone who can see a button can click it and read its state. Give it a [`permission`](errors.html#checks), or check who clicked.
+- A permission check doesn't cover the role hierarchy. Before your bot bans or edits a member, [compare the roles](errors.html#the-bots-permissions).
+- A message can ping the users it mentions, but [no roles or `@everyone`](messages.html#mentions-times-and-formatting).
 
-By default, messages can notify users and the author of a message you reply to. Roles and `@everyone` stay quiet. Use `AllowedMentions.none()` when forwarding text that should never ping anyone. `AllowedMentions.all()` also enables role and everyone mentions.
+### Commands over HTTP
 
-Server admins can override what Discord shows to whom. So the bot checks `permission` itself when someone uses a command, a button or a form. It goes by the permissions that Discord sends with the interaction. The [moderation bot](examples.html) also calls `client.can_ban_member(i, target)?`, which checks current permissions and role positions over REST. Only a confirmed Unknown Member response skips the target's role check.
+`discord.cli.serve` checks Discord's signature and the time of each request before it reads it, and takes each interaction once. With several processes, this needs a store that they share, and clocks that are right.
 
-Whoever sees a button can click it, and can read its id. Treat what is in one as a request, and check whether the person may do it.
+### Redis
 
-For [HTTP interactions](http-interactions.html), `discord.serve` checks the signature and the time over the original bytes before it reads them, and takes each interaction once. Give several replicas a shared store, and synchronize their clocks.
-
-### Shared state
-
-Shards sharing a store reserve a session start against Discord's reported budget. Resuming a session uses no new start. The default pause threshold is 9,000 invalid requests. Requests that are under way and store failures can affect that count.
-
-Restrict Redis access to the bot and its workers. Readers can see cached data and any raw events published to the worker stream. Writers can change shared limits and inject events.
+Let only the bot and its workers use it. Whoever can read it sees cached data and events. Whoever can write to it can send your bot events.
 
 [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
 ## Limits
 
-| Test environment | Coverage |
-|---|---|
-| Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` interactions. |
-| Discord, 0.3.0 development build on Blood 0.0.22 | A test bot registered a command in one server, received it through the gateway and sent a private reply. A separate live check confirmed that `get_current_application()` reads team permissions containing `*`. |
-| Simulated Discord | Growing shards while the bot runs, automatic intents and the rules of the cache, the enums, checks, forms, registration, handling many events at once and interactions over HTTP. Tests also dispatch events from 64 shards to eight handler tasks, start 100 shards in one process and check shard ranges. Disconnect recovery and session resume have only been tested here. |
-| Discord's description | Each type reads an example with everything that Discord documents for it, also with each value as an unexpected `null`. Each request is sent to the simulated Discord. The generator writes these tests, so they follow Discord too. |
-| Redis 7 in CI | Tests send simulated Discord events through a real Redis stream to workers, and check that each command is answered once. |
+### What has been tested
 
-From the root of the repository, `blood test discord/client_tests.blood` runs the shard tests, and `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis` the worker tests on a Redis server that you don't need for anything else. Without the variable, they are skipped. Throughput on a live bot depends on the mix of events, cache settings and handler latency. See [Scaling](scaling.html) for the queue limits and worker configuration.
+| With | What |
+|---|---|
+| Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` commands. |
+| Discord, a development build of 0.3.0 on Blood 0.0.22 | A test bot registered a command in one server, received it and sent an ephemeral reply. Another check read the permissions of an app's team. |
+| Discord, version 0.4.0 on Blood 0.0.23 | Bots ran in a real server: commands with all kinds of options, buttons, menus, forms, ephemeral and deferred replies, waiting for a click, and error handling. They also created, edited and deleted channels and messages, and sent embeds, files, reactions and threads. |
+| A fake Discord | All of the above again on every change, and what is hard to cause on purpose: rate limits, broken connections and resuming, adding shards while the bot runs, up to 100 shards in one process, and commands over HTTP. |
+| Discord's own description | Each type reads an example of what Discord describes, also with an unexpected `null` in each place. Each request goes to the fake Discord. Discord describes most events only in its guides, so their examples are written by hand. |
+| Redis 7 | Events go through a real Redis stream to workers, and each command is answered once. |
+
+To run the Redis tests yourself, use a Redis that you don't need for anything else: `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis`. Without the variable, they are skipped.
 
 ### Connections and API coverage
 
-- The client receives voice state events but can't join voice channels.
-- Blood's `http` package requires IPv4.
-- The client [adds shards by itself](scaling.html#growing) in one process. A process accepts up to 200 shards. Bots that run in several processes have to be restarted for more.
-- The types, events and simple requests are generated from Discord's own description, which is checked every day. A value that this version doesn't know arrives as `Other`. The requests of the Social SDK and the Slack and GitHub webhook formats haven't been tried with Discord. Some documented routes, including [application identity profiles](https://docs.discord.com/developers/resources/application-identity-profile), have no typed method in this version. Use `client.rest().request(..)` for those JSON requests.
-- `command.validate()?`, `message_options.validate()?` and `component.validate()?` catch some errors locally. Discord checks the full payload.
-- Blood disallows a closure inside the one for `discord.run { .. }`. Move the work into a function, as in the [first program](setup.html#what-the-code-means).
-- Services that your handlers use must be `shareable`, because several run at once.
+- The bot can see who is in a voice channel, but can't join one.
+- It needs IPv4.
+- Types, events and simple requests are generated from Discord's description, which a job compares every day. A value that this version doesn't know arrives as `Other`.
+- A few routes have no function, such as [application identity profiles](https://docs.discord.com/developers/resources/application-identity-profile). Use `ctx.api().request(..)` for those: see [The parts alone](parts.html#only-the-http-api).
+- Webhooks in the formats of Slack and GitHub haven't been tried with Discord.
+- Blood doesn't allow a function in braces inside the one for `discord.cli.run { .. }`. Call a function there, as the [first bot](setup.html#what-the-code-means) does.

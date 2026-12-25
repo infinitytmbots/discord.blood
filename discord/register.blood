@@ -13,15 +13,13 @@ pub enum Register {
     Guild(GuildId),
 }
 
-/// The bot in another language.
+/// The bot's commands in another language.
 @derive(Eq, Show)
 pub struct Translation {
     /// Such as `de` or `pt-BR`.
     pub locale: str,
     /// The names and descriptions of commands: see [[translate]].
     pub commands: Map<str, str> = Map.new(),
-    /// What the bot says by itself.
-    pub words: Words = Words {},
 }
 
 /// What [[Client.register]] did, by the names of the commands.
@@ -35,7 +33,11 @@ pub struct Registration {
 }
 
 /// How the bot's commands differ from those that Discord has.
-priv struct Difference { app: ApplicationId, wanted: Vec<Command>, changed: Vec<Command>, others: Vec<Command>, has_entry: bool }
+priv struct Difference {
+    app: ApplicationId, wanted: Vec<Command>, changed: Vec<Command>, others: Vec<Command>, has_entry: bool,
+    /// The names of those that Discord doesn't have at all.
+    new: Vec<str>,
+}
 
 priv fn compare(c: Client, commands: Vec<Command>, place: Register) -> Difference needs { Io } fails { Error } {
     let app = c.application_id()?
@@ -47,6 +49,7 @@ priv fn compare(c: Client, commands: Vec<Command>, place: Register) -> Differenc
     Difference {
         app, changed: [w.clone() for w in wanted if !is_known(w, has)],
         others: [h.clone() for h in has if !(h.kind is .PrimaryEntryPoint) && !is_named(h, wanted)],
+        new: [w.name.clone() for w in wanted if !is_named(w, has)],
         has_entry: has_entry_point(has), wanted,
     }
 }
@@ -54,91 +57,48 @@ priv fn compare(c: Client, commands: Vec<Command>, place: Register) -> Differenc
 /// Tells Discord about the bot's commands, but only if something differs from what it has.
 ///
 /// ```blood
-/// let _ = client.register(discord.commands<Slash>(), .Global)?
+/// let _ = client.register(discord.commands<Bot>(), .Global)?
 /// ```
 ///
 /// Commands that aren't in the list stay, unless `remove_others` is true. People see a change at once,
 /// though their app may have to be restarted.
-pub fn Client.register(c: Client, commands: Vec<Command>, place: Register, remove_others: bool = false) -> Registration needs { Io } fails { Error } {
+pub fn Client.register(c: Client, commands: Vec<Command>, place: Register, remove_others: bool = false) -> Registration
+    needs { Io } fails { Error } {
     if place is .No { return Registration {} }
     check_commands(commands)?
-    let Difference { app, wanted, changed, others, has_entry } = compare(c, commands, place)?
+    let Difference { app, wanted, changed, others, has_entry, .. } = compare(c, commands, place)?
     let out = Registration { changed: [w.name.clone() for w in changed] }
-    if remove_others { out.removed = [h.name.clone() for h in others] } else { out.others = [h.name.clone() for h in others] }
+    if remove_others {
+        out.removed = [h.name.clone() for h in others]
+    } else {
+        out.others = [h.name.clone() for h in others]
+    }
     if changed.is_empty() && out.removed.is_empty() { return out }
     // Discord refuses to replace a list that has the entry point of an activity with one that doesn't.
     if out.others.is_empty() && !has_entry {
-        let _ = match place { .Guild(guild) => c.api.set_guild_commands(app, guild, wanted)?, _ => c.api.set_global_commands(app, wanted)? }
+        let _ = match place {
+            .Guild(guild) => c.api.set_guild_commands(app, guild, wanted)?,
+            _ => c.api.set_global_commands(app, wanted)?,
+        }
         return out
     }
-    for w in changed {
-        let _ = match place { .Guild(guild) => c.api.create_guild_command(app, guild, w)?, _ => c.api.create_global_command(app, w)? }
-    }
+    // First, because Discord allows only so many at a time.
     if remove_others {
         for h in others {
             let id = h.id ?? continue
-            match place { .Guild(guild) => c.api.delete_guild_command(app, guild, id)?, _ => c.api.delete_global_command(app, id)? }
+            match place {
+                .Guild(guild) => c.api.delete_guild_command(app, guild, id)?,
+                _ => c.api.delete_global_command(app, id)?,
+            }
+        }
+    }
+    for w in changed {
+        let _ = match place {
+            .Guild(guild) => c.api.create_guild_command(app, guild, w)?,
+            _ => c.api.create_global_command(app, w)?,
         }
     }
     out
-}
-
-/// True if one of them is the entry point of an activity.
-priv fn has_entry_point(has: Vec<Command>) -> bool {
-    for h in has { if h.kind is .PrimaryEntryPoint { return true } }
-    false
-}
-
-/// Commands of one server have no contexts of their own.
-priv fn for_place(c: Command, place: Register) -> Command {
-    if place is .Guild(_) { Command { contexts: .None, integration_types: .None, ..c.clone() } } else { c.clone() }
-}
-
-priv fn is_named(h: Command, list: Vec<Command>) -> bool {
-    for w in list { if w.name == h.name && w.kind == h.kind { return true } }
-    false
-}
-
-priv fn is_known(w: Command, has: Vec<Command>) -> bool {
-    for h in has { if w.name == h.name && w.kind == h.kind { return outline(w, w) == outline(h, w) } }
-    false
-}
-
-/// Everything about a command that matters, in one form for both sides, because Discord adds ids and
-/// defaults and has its own order. What `asked` leaves open is left out.
-priv fn outline(c: Command, asked: Command) -> str {
-    let out = "${c.name}|${c.description}|${c.nsfw}|${if c.default_member_permissions is .Some(p) { "$p" } else { "" }}"
-    if asked.contexts.is_some() { out.push("|${numbers([x.code() for x in c.contexts.clone() ?? []])}") }
-    if asked.integration_types.is_some() { out.push("|${numbers([x.code() for x in c.integration_types.clone() ?? []])}") }
-    out.push("|${texts(c.name_localizations)}|${texts(c.description_localizations)}")
-    for o in c.options { outline_option(o, mut out) }
-    out
-}
-
-priv fn outline_option(o: CommandOption, mut out: str) {
-    out.push("(${o.kind}|${o.name}|${o.description}|${o.required}|${o.autocomplete}|${texts(o.name_localizations)}|${texts(o.description_localizations)}")
-    out.push("|${bound(o.min_value)}|${bound(o.max_value)}|${o.min_length ?? 0}|${o.max_length ?? 0}|${numbers([t.code() for t in o.channel_types])}|${std.text.join(o.file_types, ",")}")
-    for x in o.choices { out.push("[${x.name}|${value_text(x.value)}|${texts(x.name_localizations)}]") }
-    for inner in o.options { outline_option(inner, mut out) }
-    out.push(")")
-}
-
-priv fn bound(v: Option<ChoiceValue>) -> str { if v is .Some(x) { value_text(x) } else { "" } }
-
-/// 1 and 1.0 are the same to Discord.
-priv fn value_text(v: ChoiceValue) -> str { match v { .String(s) => std.json.encode(s), .Integer(n) => "${n.to_f64()}", .Number(n) => "$n" } }
-
-priv fn numbers(list: Vec<u64>) -> str {
-    let sorted = list.clone()
-    sorted.sort()
-    std.text.join(["$n" for n in sorted], ",")
-}
-
-priv fn texts(m: Option<Map<str, str>>) -> str {
-    let .Some(map) = m else { return "" }
-    let list = ["$k=${map.lookup(k) ?? ""}" for k in map.keys()]
-    list.sort()
-    std.text.join(list, ";")
 }
 
 /// Checks what Discord would refuse. The derive has checked most of it when the bot was compiled.
@@ -147,19 +107,36 @@ priv fn check_commands(list: Vec<Command>) fails { Error } {
     for c in list {
         c.validate()?
         if !seen.insert("${c.kind}/${c.name}") { fail .Config("two commands are called `${c.name}`") }
-        let n = characters(c.name) + characters(c.description)
+        // Discord counts each field in its longest language.
+        let n = longest_text(c.name, c.name_localizations) + longest_text(c.description, c.description_localizations)
         for o in c.options { n += option_size(o) }
-        if n > 8000 { fail .Config("the names, descriptions and choices of `${c.name}` have $n characters, and Discord allows 8000") }
+        if n > 8000 {
+            fail .Config("the names, descriptions and choices of `${c.name}` have $n characters, and Discord allows 8000")
+        }
     }
     let slash = [0u64 for c in list if c.kind is .ChatInput].len()
     if slash > 100 { fail .Config("Discord allows 100 slash commands, not $slash: put some into subcommands") }
+    for (kind, menu) in [(CommandType.User, "users"), (CommandType.Message, "messages")] {
+        if [0u64 for c in list if c.kind == kind].len() > 15 {
+            fail .Config("Discord allows 15 commands in the menu of $menu")
+        }
+    }
 }
 
 priv fn option_size(o: CommandOption) -> u64 {
-    let n = characters(o.name) + characters(o.description)
-    for x in o.choices { n += characters(x.name) + (if x.value is .String(s) { characters(s) } else { 0 }) }
+    let n = longest_text(o.name, o.name_localizations) + longest_text(o.description, o.description_localizations)
+    for x in o.choices {
+        n += longest_text(x.name, x.name_localizations) + (if x.value is .String(s) { characters(s) } else { 0 })
+    }
     for inner in o.options { n += option_size(inner) }
     n
+}
+
+/// The characters of the text, or of its longest translation.
+priv fn longest_text(text: str, translations: Option<Map<str, str>>) -> u64 {
+    let most = characters(text)
+    if translations is .Some(map) { for k in map.keys() { most = std.num.max(most, characters(map.lookup(k) ?? "")) } }
+    most
 }
 
 /// Checks that `A` can work, before anything is sent.
@@ -169,12 +146,16 @@ priv fn check_events<A: Events>() -> Vec<Command> fails { Error } {
     let seen: Set<str> = Set.new()
     for id in A.ids() {
         // `click cancel/0`: the number is how many values the id holds.
-        if !seen.insert(id.clone()) { fail .Config("two buttons, menus or forms are called `${id.split(" ")[1].split("/")[0]}`: rename one, or give it another `name`") }
+        if !seen.insert(id.clone()) {
+            fail .Config("two buttons, menus or forms are called `${id.split(" ")[1].split("/")[0]}`: rename one, or give it another `name`")
+        }
     }
     if !A.completes() {
         for c in list {
             for o in c.options {
-                if asks_for_suggestions(o) { fail .Config("`/${c.name}` has an option with `autocomplete`, but nothing answers it: put `Autocomplete(discord.Autocomplete)` into an enum with `@derive(discord.Events)`, next to the commands") }
+                if asks_for_suggestions(o) {
+                    fail .Config("`/${c.name}` has an option with `autocomplete`, but nothing answers it: put `Autocomplete(discord.Autocomplete)` into the enum with `@derive(discord.Events)`")
+                }
             }
         }
     }
@@ -207,42 +188,69 @@ pub fn translate(mut commands: Vec<Command>, t: Translation) fails { Error } {
         for c in mut commands {
             if c.name == place {
                 check_translation(key, text, is_description, c.kind is .ChatInput)?
-                if is_description { set_text(mut c.description_localizations, t.locale, text) } else { set_text(mut c.name_localizations, t.locale, text) }
+                if is_description {
+                    set_text(mut c.description_localizations, t.locale, text)
+                } else {
+                    set_text(mut c.name_localizations, t.locale, text)
+                }
                 found = true
             } else if place.starts_with("${c.name} ") {
-                found = translate_option(mut c.options, place[c.name.len() + 1..].clone(), key, text, is_description, t.locale)? || found
+                found = translate_option(
+                    mut c.options, place[c.name.len() + 1..].clone(), key, text, is_description, t.locale,
+                )? || found
             }
         }
         if !found { fail .Config("the translation to `${t.locale}` has `$key`, which no command has") }
     }
 }
 
-priv fn translate_option(mut options: Vec<CommandOption>, place: str, key: str, text: str, is_description: bool, locale: str) -> bool fails { Error } {
+priv fn translate_option(
+    mut options: Vec<CommandOption>,
+    place: str,
+    key: str,
+    text: str,
+    is_description: bool,
+    locale: str,
+) -> bool fails { Error } {
     for o in mut options {
         if o.name == place {
             check_translation(key, text, is_description, true)?
-            if is_description { set_text(mut o.description_localizations, locale, text) } else { set_text(mut o.name_localizations, locale, text) }
+            if is_description {
+                set_text(mut o.description_localizations, locale, text)
+            } else {
+                set_text(mut o.name_localizations, locale, text)
+            }
             return true
         }
         if place.starts_with("${o.name}=") {
             let value = place[o.name.len() + 1..].clone()
             for x in mut o.choices {
-                if x.value == .String(value.clone()) {
-                    if text.is_empty() || characters(text) > 100 { fail .Config("the translation of `$key` has 1 to 100 characters") }
+                if text_of_value(x.value) == value {
+                    if text.is_empty() || characters(text) > 100 {
+                        fail .Config("the translation of `$key` has 1 to 100 characters")
+                    }
                     set_text(mut x.name_localizations, locale, text)
                     return true
                 }
             }
         }
-        if place.starts_with("${o.name} ") { return translate_option(mut o.options, place[o.name.len() + 1..].clone(), key, text, is_description, locale)? }
+        if place.starts_with("${o.name} ") {
+            return translate_option(
+                mut o.options, place[o.name.len() + 1..].clone(), key, text, is_description, locale,
+            )?
+        }
     }
     false
 }
 
 priv fn check_translation(key: str, text: str, is_description: bool, is_typed: bool) fails { Error } {
     let most: u64 = if is_description { 100 } else { 32 }
-    if text.is_empty() || characters(text) > most { fail .Config("the translation of `$key` has 1 to $most characters") }
-    if !is_description && is_typed && (text.contains(" ") || text != std.text.lower(text)) { fail .Config("the translation of `$key` is a name, which is in lower case and has no spaces") }
+    if text.is_empty() || characters(text) > most {
+        fail .Config("the translation of `$key` has 1 to $most characters")
+    }
+    if !is_description && is_typed && !is_command_name(text) {
+        fail .Config("the translation of `$key` is a name: $NAME_RULE")
+    }
 }
 
 priv fn set_text(mut m: Option<Map<str, str>>, locale: str, text: str) {

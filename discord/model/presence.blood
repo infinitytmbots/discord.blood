@@ -30,7 +30,12 @@ pub fn Presence.with_activity(move p: Presence, kind: ActivityType, name: str, u
 
 /// The presence as the gateway takes it.
 pub fn Presence.to_body(p: Presence) -> str {
-    let status = match p.status { .Online => "online", .Idle => "idle", .DoNotDisturb => "dnd", .Invisible => "invisible" }
+    let status = match p.status {
+        .Online => "online",
+        .Idle => "idle",
+        .DoNotDisturb => "dnd",
+        .Invisible => "invisible",
+    }
     let activities = match p.activity {
         .None => "[]",
         .Some(a) => {

@@ -1,21 +1,24 @@
 ---
-title: 5. Forms
-description: "Ask people for text and more with a Discord form (modal) in Blood."
-nav_order: 6
+title: 6. Forms
+description: "Discord forms (modals) in Blood: text inputs, select menus, checkboxes and file uploads."
+nav_order: 7
 ---
 
 # Forms
 
-At the end of this page, `/feedback` opens a form, and the bot reads what people write. Discord calls a form a *modal*.
+At the end of this page, `/feedback` opens a form, which Discord calls a *modal*, and the bot handles the submission.
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Tells us what you think
-    Feedback {
-        /// What it is about
-        topic: str,
-    },
+/// Tells us what you think
+@derive(discord.SlashCommand)
+struct Feedback {
+    /// What it is about
+    @discord.SlashCommand(max_length: 50)
+    topic: str,
+}
+
+fn Feedback.run(c: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.show_modal(Form.Feedback { topic: c.topic.clone(), text: "", name: .None })?
 }
 
 @derive(discord.Modals)
@@ -33,21 +36,29 @@ enum Form {
     },
 }
 
-@derive(discord.Events)
-enum Action { Command(Slash), Form(Form) }
+fn Form.run(f: Form, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match f {
+        .Feedback { topic, text, name } => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
+    }
+}
 
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Feedback { topic }) => ctx.show_modal(Form.Feedback { topic: topic.clone(), text: "", name: .None })?,
-        .Form(.Feedback { topic, text, name }) => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
+@derive(discord.Events)
+enum Bot { Feedback(Feedback), Form(Form) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Feedback(c) => c.run(ctx)?,
+        .Form(f) => f.run(ctx)?,
     }
 }
 ```
 
-- The comment on `Feedback` is the title of the form, and those on the fields are the labels. Both have up to 45 characters.
-- `ctx.show_modal` opens the form with the values you give it already filled in. It must be the first answer.
-- `@discord.Modals(state)` keeps a value with the form, without asking for it.
-- `topic.clone()` makes a copy. `on_action` only borrows the topic, and the form needs one of its own.
+- Forms are an enum, like buttons, and each variant is one form. The comment over it is the title, and those over the fields are the labels. Each has up to 45 characters.
+- `ctx.show_modal` opens the form, with the values you pass as defaults. It must be the first response, so it can't follow `ctx.defer_reply`.
+- The submission arrives as the same variant with the submitted values. Discord sends nothing if the user closes the form.
+- `state` stores a value in the form without showing an input for it. It has the same limits as [what a button remembers](components.html#buttons).
+
+A form can also be the answer to a click on a button, but not to another form.
 
 ## What a form can ask for
 
@@ -59,8 +70,8 @@ fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { 
 | `Vec` or `Option` of `discord.User`, `discord.Role`, `discord.Channel` | Discord's own lists |
 | `Vec` or `Option` of `discord.Attachment` | Files to upload |
 
-A form has up to five of them. A `Vec` takes `min` and `max`. `required` means that something must be picked.
+A form has one to five inputs. For a `Vec`, `min` and `max` limit the number of selections. `required` makes one mandatory.
 
 [Everything `@discord.Modals` can say](reference/discord.html#modalsattrs)
 
-Next: [Checks and errors](errors.html)
+Next: [Permissions and errors](errors.html)

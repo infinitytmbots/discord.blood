@@ -57,11 +57,6 @@
   "start",
   "end"
  ],
- "AddLobbyMember": [
-  "metadata",
-  "flags",
-  "additional_name"
- ],
  "AllowedMentions": [
   "parse",
   "users",
@@ -159,18 +154,6 @@
   "options",
   "reason"
  ],
- "AuthToken": [
-  "client_id",
-  "client_secret",
-  "external_auth_token",
-  "external_auth_type"
- ],
- "AuthUnmerge": [
-  "client_id",
-  "client_secret",
-  "external_auth_token",
-  "external_auth_type"
- ],
  "Authorization": [
   "application",
   "scopes",
@@ -220,7 +203,7 @@
   "exempt_roles",
   "exempt_channels"
  ],
- "AutoModerationRuleOptions": [
+ "AutoModerationRuleEdit": [
   "name",
   "event_type",
   "trigger_type",
@@ -280,17 +263,7 @@
   "default_sort_order",
   "default_forum_layout"
  ],
- "ChannelInfo": [
-  "guild_id",
-  "channels"
- ],
- "ChannelMention": [
-  "id",
-  "guild_id",
-  "type",
-  "name"
- ],
- "ChannelOptions": [
+ "ChannelEdit": [
   "name",
   "type",
   "topic",
@@ -315,6 +288,16 @@
   "applied_tags",
   "video_quality_mode",
   "default_thread_rate_limit_per_user"
+ ],
+ "ChannelInfo": [
+  "guild_id",
+  "channels"
+ ],
+ "ChannelMention": [
+  "id",
+  "guild_id",
+  "type",
+  "name"
  ],
  "ChannelPins": [
   "channel_id",
@@ -363,6 +346,18 @@
   "application_id",
   "guild_id",
   "version"
+ ],
+ "CommandEdit": [
+  "name",
+  "name_localizations",
+  "description",
+  "description_localizations",
+  "options",
+  "default_member_permissions",
+  "dm_permission",
+  "contexts",
+  "integration_types",
+  "handler"
  ],
  "CommandOption": [
   "type",
@@ -422,6 +417,11 @@
   "username",
   "avatar",
   "banner"
+ ],
+ "CurrentVoiceStateEdit": [
+  "request_to_speak_timestamp",
+  "suppress",
+  "channel_id"
  ],
  "DefaultReaction": [
   "emoji_id",
@@ -494,6 +494,10 @@
   "user",
   "managed",
   "available"
+ ],
+ "EmojiEdit": [
+  "name",
+  "roles"
  ],
  "Entitlement": [
   "id",
@@ -691,6 +695,10 @@
   "creator_id",
   "serialized_source_guild"
  ],
+ "GuildTemplateEdit": [
+  "name",
+  "description"
+ ],
  "GuildUser": [
   "guild_id",
   "user"
@@ -700,6 +708,10 @@
   "dms_disabled_until",
   "dm_spam_detected_at",
   "raid_detected_at"
+ ],
+ "IncidentActionsEdit": [
+  "invites_disabled_until",
+  "dms_disabled_until"
  ],
  "InstallParams": [
   "scopes",
@@ -796,69 +808,6 @@
   "created_at",
   "completed_at",
   "error_message"
- ],
- "Lobby": [
-  "id",
-  "application_id",
-  "metadata",
-  "members",
-  "linked_channel",
-  "flags",
-  "override_event_webhooks_url"
- ],
- "LobbyEdit": [
-  "idle_timeout_seconds",
-  "metadata",
-  "members",
-  "flags",
-  "override_event_webhooks_url",
-  "name"
- ],
- "LobbyInvite": [
-  "code"
- ],
- "LobbyJoin": [
-  "idle_timeout_seconds",
-  "lobby_metadata",
-  "member_metadata",
-  "secret",
-  "flags",
-  "name"
- ],
- "LobbyLink": [
-  "channel_id"
- ],
- "LobbyMember": [
-  "id",
-  "metadata",
-  "flags",
-  "additional_name"
- ],
- "LobbyMemberOptions": [
-  "id",
-  "metadata",
-  "flags",
-  "additional_name"
- ],
- "LobbyMemberUpdate": [
-  "id",
-  "metadata",
-  "flags",
-  "additional_name",
-  "remove_member"
- ],
- "LobbyMessage": [
-  "id",
-  "type",
-  "content",
-  "lobby_id",
-  "channel_id",
-  "author",
-  "lobby_member",
-  "metadata",
-  "moderation_metadata",
-  "flags",
-  "application_id"
  ],
  "Member": [
   "user",
@@ -1001,6 +950,46 @@
   "title",
   "is_spoiler"
  ],
+ "NewAutoModerationRule": [
+  "name",
+  "event_type",
+  "actions",
+  "enabled",
+  "exempt_roles",
+  "exempt_channels",
+  "trigger_type",
+  "trigger_metadata"
+ ],
+ "NewChannel": [
+  "type",
+  "name",
+  "position",
+  "topic",
+  "bitrate",
+  "user_limit",
+  "nsfw",
+  "rate_limit_per_user",
+  "parent_id",
+  "permission_overwrites",
+  "rtc_region",
+  "video_quality_mode",
+  "default_auto_archive_duration",
+  "default_reaction_emoji",
+  "default_thread_rate_limit_per_user",
+  "default_sort_order",
+  "default_forum_layout",
+  "default_tag_setting",
+  "available_tags"
+ ],
+ "NewEmoji": [
+  "name",
+  "image",
+  "roles"
+ ],
+ "NewGuildTemplate": [
+  "name",
+  "description"
+ ],
  "NewInvite": [
   "max_age",
   "max_uses",
@@ -1012,28 +1001,13 @@
   "target_user_id",
   "target_application_id"
  ],
- "NewLobby": [
-  "idle_timeout_seconds",
-  "members",
-  "metadata",
-  "flags",
-  "override_event_webhooks_url",
-  "name"
- ],
- "NewLobbyMessage": [
-  "content",
-  "embeds",
-  "allowed_mentions",
-  "sticker_ids",
-  "components",
-  "flags",
-  "attachments",
-  "poll",
-  "shared_client_theme",
-  "message_reference",
-  "nonce",
-  "enforce_nonce",
-  "tts"
+ "NewMember": [
+  "nick",
+  "roles",
+  "mute",
+  "deaf",
+  "access_token",
+  "flags"
  ],
  "NewMemberAction": [
   "channel_id",
@@ -1052,6 +1026,34 @@
  "NewPollAnswer": [
   "poll_media"
  ],
+ "NewRole": [
+  "name",
+  "permissions",
+  "color",
+  "colors",
+  "hoist",
+  "mentionable",
+  "icon",
+  "unicode_emoji"
+ ],
+ "NewScheduledEvent": [
+  "name",
+  "description",
+  "image",
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "privacy_level",
+  "entity_type",
+  "channel_id",
+  "recurrence_rule",
+  "entity_metadata"
+ ],
+ "NewScheduledEventException": [
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "original_scheduled_start_time",
+  "is_canceled"
+ ],
  "NewSound": [
   "name",
   "sound",
@@ -1059,12 +1061,23 @@
   "emoji_id",
   "emoji_name"
  ],
+ "NewStageInstance": [
+  "topic",
+  "channel_id",
+  "privacy_level",
+  "guild_scheduled_event_id",
+  "send_start_notification"
+ ],
  "NewThread": [
   "name",
   "type",
   "auto_archive_duration",
   "rate_limit_per_user",
   "invitable"
+ ],
+ "NewWebhook": [
+  "name",
+  "avatar"
  ],
  "NthWeekday": [
   "n",
@@ -1117,12 +1130,6 @@
   "picture",
   "locale"
  ],
- "Overwrite": [
-  "id",
-  "type",
-  "allow",
-  "deny"
- ],
  "Pin": [
   "pinned_at",
   "message"
@@ -1130,14 +1137,6 @@
  "Pins": [
   "items",
   "has_more"
- ],
- "PlayerToken": [
-  "provisional_user_id",
-  "external_user_id",
-  "preferred_global_name"
- ],
- "PlayerUnmerge": [
-  "external_user_id"
  ],
  "Poll": [
   "question",
@@ -1182,16 +1181,6 @@
   "identity_enabled",
   "tag",
   "badge"
- ],
- "ProvisionalToken": [
-  "token_type",
-  "access_token",
-  "expires_in",
-  "scope",
-  "id_token",
-  "refresh_token",
-  "scopes",
-  "expires_at_s"
  ],
  "PurchaseNotification": [
   "type",
@@ -1272,7 +1261,7 @@
   "name",
   "description"
  ],
- "RoleOptions": [
+ "RoleEdit": [
   "name",
   "permissions",
   "colors",
@@ -1309,24 +1298,7 @@
   "recurrence_rule",
   "entity_id"
  ],
- "ScheduledEventException": [
-  "event_id",
-  "event_exception_id",
-  "scheduled_start_time",
-  "scheduled_end_time",
-  "is_canceled"
- ],
- "ScheduledEventExceptionOptions": [
-  "scheduled_start_time",
-  "scheduled_end_time",
-  "is_canceled"
- ],
- "ScheduledEventInterest": [
-  "guild_scheduled_event_id",
-  "user_id",
-  "guild_id"
- ],
- "ScheduledEventOptions": [
+ "ScheduledEventEdit": [
   "name",
   "description",
   "channel_id",
@@ -1338,6 +1310,23 @@
   "image",
   "recurrence_rule",
   "privacy_level"
+ ],
+ "ScheduledEventException": [
+  "event_id",
+  "event_exception_id",
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "is_canceled"
+ ],
+ "ScheduledEventExceptionEdit": [
+  "scheduled_start_time",
+  "scheduled_end_time",
+  "is_canceled"
+ ],
+ "ScheduledEventInterest": [
+  "guild_scheduled_event_id",
+  "user_id",
+  "guild_id"
  ],
  "ScheduledEventPlace": [
   "location"
@@ -1407,6 +1396,10 @@
   "channel_id",
   "topic",
   "guild_scheduled_event_id"
+ ],
+ "StageInstanceEdit": [
+  "topic",
+  "privacy_level"
  ],
  "Sticker": [
   "id",
@@ -1576,6 +1569,10 @@
   "suppress",
   "request_to_speak_timestamp"
  ],
+ "VoiceStateEdit": [
+  "suppress",
+  "channel_id"
+ ],
  "Webhook": [
   "id",
   "type",
@@ -1643,5 +1640,9 @@
  "WidgetSettings": [
   "enabled",
   "channel_id"
+ ],
+ "WidgetSettingsEdit": [
+  "channel_id",
+  "enabled"
  ]
 }

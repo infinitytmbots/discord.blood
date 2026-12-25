@@ -28,7 +28,9 @@ fn Picture.between(p: Picture, x: f32, y: f32) -> u32 {
     let (u, v) = (x - left.to_f32(), y - top.to_f32())
     let out: u32 = 0
     for shift in [16u32, 8, 0] {
-        let at = [p.px[top * p.w + left], p.px[top * p.w + right], p.px[bottom * p.w + left], p.px[bottom * p.w + right]]
+        let at = [
+            p.px[top * p.w + left], p.px[top * p.w + right], p.px[bottom * p.w + left], p.px[bottom * p.w + right],
+        ]
         let upper = channel(at[0], shift) * (1.0 - u) + channel(at[1], shift) * u
         let lower = channel(at[2], shift) * (1.0 - u) + channel(at[3], shift) * u
         out |= (upper * (1.0 - v) + lower * v + 0.5).to_u32() << shift
@@ -63,7 +65,11 @@ fn sentence(mut c: Canvas, x: f32, y: f32, parts: Vec<str>, size: f32, is_ink: b
         let ink = if i % 2 == 0 { plain } else { marked }
         let w = c.width(parts[i], ink)
         if i % 2 == 1 {
-            if is_ink { c.quad(at, y - size * 0.68, w + 2.0 * pad, size * 1.32, Look { fill: INK, radius: 3.0 }) } else { let _ = c.write(at + pad, y, parts[i], ink) }
+            if is_ink {
+                c.quad(at, y - size * 0.68, w + 2.0 * pad, size * 1.32, Look { fill: INK, radius: 3.0 })
+            } else {
+                let _ = c.write(at + pad, y, parts[i], ink)
+            }
             at += w + 2.0 * pad
         } else {
             if !is_ink { let _ = c.write(at, y, parts[i], ink) }
@@ -76,10 +82,16 @@ fn sentence(mut c: Canvas, x: f32, y: f32, parts: Vec<str>, size: f32, is_ink: b
 struct Layout { w: f32, h: f32, left: f32, logo_y: f32, logo: f32, text_y: f32, text: f32, small: Option<f32> }
 
 /// The picture for links and for the settings of the repository.
-fn card() -> Layout { Layout { w: 1280.0, h: 640.0, left: 88.0, logo_y: 100.0, logo: 112.0, text_y: 332.0, text: 68.0, small: .Some(556.0) } }
+fn card() -> Layout {
+    Layout {
+        w: 1280.0, h: 640.0, left: 88.0, logo_y: 100.0, logo: 112.0, text_y: 332.0, text: 68.0, small: .Some(556.0),
+    }
+}
 
 /// The same for the top of the README, where there is less room.
-fn strip() -> Layout { Layout { w: 1280.0, h: 400.0, left: 72.0, logo_y: 52.0, logo: 92.0, text_y: 224.0, text: 64.0, small: .None } }
+fn strip() -> Layout {
+    Layout { w: 1280.0, h: 400.0, left: 72.0, logo_y: 52.0, logo: 92.0, text_y: 224.0, text: 64.0, small: .None }
+}
 
 fn lines(mut c: Canvas, l: Layout, is_ink: bool) needs { ui.WindowHost } {
     sentence(mut c, l.left, l.text_y, ["the ", "AGENT-FIRST", " library"], l.text, is_ink)
@@ -94,7 +106,10 @@ fn banner(l: Layout, assets: str) -> Vec<u8> needs { ui.WindowHost } fails { NoC
     c.font(LOGO, "$assets/fonts/anton.woff2")?
     c.quad(0.0, 0.0, l.w, l.h, Look { fill: 0x090909 })
     drop(mut c, l.left, l.logo_y, l.logo)
-    let _ = c.write(l.left + l.logo * 0.9, l.logo_y + l.logo * 0.52, "DISCORD.BLOOD", Ink { rgb: INK, size: l.logo * 1.16, face: LOGO })
+    let _ = c.write(
+        l.left + l.logo * 0.9, l.logo_y + l.logo * 0.52, "DISCORD.BLOOD",
+        Ink { rgb: INK, size: l.logo * 1.16, face: LOGO },
+    )
     lines(mut c, l, true)
     let ink = c.finish()?.brushed(5.5, 0.03)
     c.lay(ink)

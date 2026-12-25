@@ -12,6 +12,108 @@ struct Package {
     about: str
     /// Where to read about it before looking things up.
     guide: str
+    /// The parts of a long page, with what goes into each.
+    parts: Vec<Part> = []
+}
+
+/// A part of a page: the names that end with one of `ends`, or else start with one of `starts`. A name that more
+/// than one part starts goes to the one that names more of it, so `IntegrationType` isn't in the part of `Integration`.
+struct Part { title: str, starts: Vec<str>, ends: Vec<str> = [] }
+
+/// The parts of the types page, by what they are about on Discord.
+fn type_parts() -> Vec<Part> {
+    [
+        Part {
+            title: "Commands, buttons and forms",
+            starts: [
+                "Interaction", "Command", "Option", "Choice", "Component", "Button", "StringSelect", "SelectOption",
+                "EntitySelect", "EntityKind", "TextInput", "Modal", "MediaItem", "MediaMetadata", "Collapsible", "Menu",
+                "FileUpload", "Resolved", "DefaultValue",
+            ],
+        },
+        Part {
+            title: "Messages",
+            starts: [
+                "Message", "Embed", "Attachment", "NewAttachment", "Poll", "NewPoll", "Reaction", "AllowedMention",
+                "File", "IntoMessage", "IntoEdit", "Pin", "ForwardedMessage", "ChannelMention", "Sticker", "NewSticker",
+                "Emoji", "NewEmoji", "IntoEmoji", "ContentScan",
+            ],
+        },
+        Part {
+            title: "Channels, threads and voice",
+            starts: [
+                "Channel", "NewChannel", "Thread", "NewThread", "Overwrite", "Forum", "NewForumPost", "ArchiveAfter",
+                "DefaultReaction", "Stage", "NewStageInstance", "FollowedChannel", "Voice", "CurrentVoiceStateEdit",
+                "VideoQuality", "SourceChannel", "ResourceChannel",
+            ],
+        },
+        Part {
+            title: "Servers, members and roles",
+            starts: [
+                "Guild", "NewGuild", "Role", "NewRole", "Member", "NewMember", "CurrentMemberEdit", "Ban", "BulkBan",
+                "Invite", "NewInvite", "ScheduledEvent", "NewScheduledEvent", "Recurrence", "NthWeekday", "Weekday",
+                "Month", "Frequency", "Welcome", "Widget", "widget_image_url", "Onboarding", "AutoModeration",
+                "NewAutoModeration", "Integration", "AuditLog", "Incident", "Sound", "NewSound", "VerificationLevel",
+                "MfaLevel", "NsfwLevel", "NotificationLevel", "ContentFilter", "BoostLevel", "AfkTimeout",
+                "ServerGuide", "JoinRequest", "FormField", "SourceGuild", "OnlyGuild", "ExpireBehavior",
+                "ExpireGracePeriod", "TargetJobStatus",
+            ],
+        },
+        Part {
+            title: "Users and presence",
+            starts: [
+                "User", "CurrentUserEdit", "Presence", "Activit", "ClientStatus", "ClientTheme", "Status", "Connection",
+                "ConnectedAccount", "AvatarDecoration", "Collectibles", "Nameplate", "PrimaryGuild", "NitroType",
+                "OpenIdUser", "BaseTheme",
+            ],
+        },
+        Part {
+            title: "Apps, payments and webhooks",
+            starts: [
+                "Application", "AccessToken", "invite_url", "authorization_url", "OAuth2", "Authorization", "Team",
+                "Entitlement", "Sku", "Subscription", "Purchase", "GuildProductPurchase", "PurchaseNotification",
+                "FulfillmentStatus", "Install", "IntegrationType", "Webhook", "NewWebhook", "parse_webhook_url",
+                "Verifier", "EventWebhooks", "Gateway", "SessionStartLimit", "RoleConnection", "MetadataItemType",
+            ],
+        },
+        Part {
+            title: "Events",
+            starts: [
+                "Event", "GuildCreate", "Ready", "intent", "Intent", "GuildEmojis", "GuildStickers", "GuildSounds",
+                "GuildRoleDelete", "GuildMembersChunk", "GuildJoinRequests", "IntegrationDelete", "InviteCreate",
+                "InviteDelete", "MessageDelete", "MessageReactionRemove", "PresenceUpdate", "SoundDelete",
+                "ThreadListSync", "ThreadMembersUpdate", "TypingStart", "VoiceChannelEffect", "VoiceServerUpdate",
+                "WebhooksUpdate", "ChannelPins", "AutoModerationExecution", "PollVote",
+            ],
+        },
+        Part {
+            title: "Permissions and flags",
+            starts: ["Permission", "permissions_in", "is_timed_out"],
+            ends: ["Flag", "Flags"],
+        },
+        Part {
+            title: "Ids, mentions and text",
+            starts: ["Snowflake", "Token", "TimeStyle", "escape_markdown", "data_uri", "bot_id_of"],
+            ends: ["Id", "_mention"],
+        },
+        Part { title: "Changes and errors", starts: ["Patch", "Error", "NotSent", "ApiError"] },
+    ]
+}
+
+/// Which part takes a name, or `parts.len()` if none does.
+priv fn part_of(name: str, parts: Vec<Part>) -> u64 {
+    for i in 0..parts.len() { if parts[i].ends.any({ end => name.ends_with(end) }) { return i } }
+    let best = parts.len()
+    let longest: u64 = 0
+    for i in 0..parts.len() {
+        for start in parts[i].starts {
+            if name.starts_with(start) && start.len() > longest {
+                best = i
+                longest = start.len()
+            }
+        }
+    }
+    best
 }
 
 fn packages() -> Vec<Package> {
@@ -27,6 +129,7 @@ fn packages() -> Vec<Package> {
             title: "discord types",
             about: "messages, embeds, components, events and permissions",
             guide: "[Options](../commands.html) · [Replies](../messages.html) · [Events](../events.html)",
+            parts: type_parts(),
         },
         Package {
             folders: ["discord/rest", "discord/rest/generated"],
@@ -40,7 +143,10 @@ fn packages() -> Vec<Package> {
             about: "one gateway shard with login, heartbeats and resuming",
             guide: "[The parts alone](../parts.html)",
         },
-        Package { folders: ["discord/store"], title: "discord.store", about: "what a bot remembers, in memory", guide: "[Scaling](../scaling.html)" },
+        Package {
+            folders: ["discord/store"], title: "discord.store", about: "what a bot remembers, in memory",
+            guide: "[Scaling](../scaling.html)",
+        },
         Package {
             folders: ["redis"],
             title: "discord.redis",
@@ -115,7 +221,10 @@ priv fn signature(lines: Vec<str>) -> str {
     while i < text.len() {
         let c = text.byte(i)
         if c == '{' && depth == 0 {
-            if !opens_list(text[0..i].clone()) { return std.text.join(text[0..i].split_whitespace(), " ") }
+            if !opens_list(text[0..i].clone()) {
+                // Written on one line, also if the code has one argument on each.
+                return std.text.join(text[0..i].split_whitespace(), " ").replace("( ", "(").replace(", )", ")")
+            }
             i = next(text, "}", i) ?? text.len()
         } else if has_byte("([{", c) {
             depth += 1
@@ -168,7 +277,11 @@ priv fn declaration(lines: Vec<str>) -> str {
 /// `struct A { priv b: C }` as `struct A {}`.
 priv fn without_private(line: str) -> str {
     let .Some(open) = next(line, "{ priv ", 0) else { return line.clone() }
-    if line.ends_with(" }") && line.len() >= open + 9 { "${line[0..open].clone()}{}  // private fields" } else { line.clone() }
+    if line.ends_with(" }") && line.len() >= open + 9 {
+        "${line[0..open].clone()}{}  // private fields"
+    } else {
+        line.clone()
+    }
 }
 
 /// `text` with each `[[name]]` written by `write`.
@@ -190,12 +303,20 @@ priv fn with_links(text: str, write: (str) -> str) -> str {
     out
 }
 
-/// A name as an address: `Client.new` as `client-new`.
+/// A name as an address on its page: `Client.new` as `client-new`, and `wait_for` as `fn-wait_for`. A
+/// function without a type starts with `fn-`, so that it differs from a type of the same name.
+priv fn address(name: str) -> str {
+    let alone = !name.is_empty() && name.byte(0) >= 'a' && name.byte(0) <= 'z' && !name.contains(".")
+    "${if alone { "fn-" } else { "" }}${slug(name)}"
+}
+
+/// A name in lower case, with `-` between its words: `Client.new` as `client-new`. A `_` stays, so that
+/// `user_mention` and `User.mention` differ.
 priv fn slug(text: str) -> str {
     let words: Vec<str> = []
     let at: u64 = 0
     while at < text.len() {
-        let end = text.skip_bytes(at, { b => std.text.is_ascii_alnum(b) })
+        let end = text.skip_bytes(at, { b => std.text.is_ascii_alnum(b) || b == '_' })
         if end > at { words.push(text[at..end].lower()) }
         at = end + 1
     }
@@ -205,7 +326,7 @@ priv fn slug(text: str) -> str {
 /// A comment as Markdown, with links to the names on the same page.
 priv fn prose(comment: str, names: Set<str>) -> str {
     let text = comment.trim().replace("```blood", "```rust")
-    with_links(text, { name => if names.contains(name) { "[`$name`](#${slug(name)})" } else { "`$name`" } })
+    with_links(text, { name => if names.contains(name) { "[`$name`](#${address(name)})" } else { "`$name`" } })
 }
 
 /// The files that a page is about: `client` first, and no tests.
@@ -251,9 +372,29 @@ priv fn package_page(root: str, package: Package, order: u64) -> str needs { std
         }
     }
     let names: Set<str> = Set.new()
-    for item in found { if !names.insert(item.name.clone()) { fail Trouble { text: "${package.title} has two public items with one name" } } }
+    for item in found {
+        if !names.insert(item.name.clone()) {
+            fail Trouble { text: "${package.title} has two public items with one name" }
+        }
+    }
     let groups = grouped(found)
-    let contents = groups.keys().map { name => "[`$name`](#${slug(name)})" }
+    let shelves: Vec<(str, Vec<Vec<Item>>)> = []
+    if package.parts.is_empty() { shelves.push(("Contents", groups.values())) }
+    for i in 0..package.parts.len() + if package.parts.is_empty() { 0 } else { 1 } {
+        let title = if i < package.parts.len() { package.parts[i].title.clone() } else { "More" }
+        let taken = groups.values().filter { group => part_of(group[0].name.split(".")[0], package.parts) == i }
+        if !taken.is_empty() { shelves.push((title, taken)) }
+    }
+    // Each group leads to its first item, which is the group's own one unless the group is a namespace.
+    let contents: Vec<str> = []
+    for (title, shelf) in shelves {
+        let line: Vec<str> = []
+        for group in shelf {
+            let first = group[0].name.clone()
+            line.push("[`${first.split(".")[0]}`](#${address(first)})")
+        }
+        contents.push("**$title:** ${std.text.join(line, ", ")}")
+    }
     let text: Vec<str> = [
         "---\ntitle: ${package.title}\ndescription: \"Reference for ${package.title} in Blood: ${package.about}.\"\nparent: Reference\nnav_order: $order\n---",
         "<!-- Written by tools/api. Change the comments in the code instead. -->",
@@ -261,13 +402,17 @@ priv fn package_page(root: str, package: Package, order: u64) -> str needs { std
         "# ${package.title}",
         "Guide: ${package.guide}",
         if intro.is_empty() { "${capitalized(package.about)}." } else { prose(intro, names) },
-        "**Contents:** ${std.text.join(contents, ", ")}",
+        std.text.join(contents, "\n\n"),
     ]
-    for group in groups.values_view() {
-        for item in group {
-            let level = if item.name.contains(".") { "h3" } else { "h2" }
-            text.push("<$level id=\"${slug(item.name)}\">${item.name}</$level>\n\n```rust\n${item.code}\n```")
-            if !item.comment.is_empty() { text.push(prose(std.text.join(item.comment, "\n"), names)) }
+    let deeper: u64 = if package.parts.is_empty() { 0 } else { 1 }
+    for (title, shelf) in shelves {
+        if deeper > 0 { text.push("<h2 id=\"part-${slug(title)}\">$title</h2>") }
+        for group in shelf {
+            for item in group {
+                let level = "h${2 + deeper + if item.name.contains(".") { 1 } else { 0 }}"
+                text.push("<$level id=\"${address(item.name)}\">${item.name}</$level>\n\n```rust\n${item.code}\n```")
+                if !item.comment.is_empty() { text.push(prose(std.text.join(item.comment, "\n"), names)) }
+            }
         }
     }
     text.push("{% endraw %}")
@@ -278,8 +423,50 @@ priv fn package_page(root: str, package: Package, order: u64) -> str needs { std
 priv fn grouped(found: Vec<Item>) -> Map<str, Vec<Item>> {
     let groups: Map<str, Vec<Item>> = Map.new()
     for item in found { if !item.name.contains(".") { groups.push_entry(item.name.clone(), item.clone()) } }
-    for item in found { if item.name.contains(".") { groups.push_entry(item.name.split(".")[0].clone(), item.clone()) } }
+    for item in found {
+        if item.name.contains(".") { groups.push_entry(item.name.split(".")[0].clone(), item.clone()) }
+    }
     groups
+}
+
+/// Every public item on one line: its whole name, the reference page and place that has it, and its first sentence.
+fn symbol_index(root: str) -> File needs { std.sys.Fs } fails { Trouble } {
+    let lines: Vec<str> = [
+        "# Every public item of discord.blood",
+        "",
+        "One on each line: the name, where it is under https://discord.bloodpkgs.org/reference/, and what it is for.",
+        "Written by tools/api from the comments in the code.",
+    ]
+    for package in packages() {
+        let space = package.title.replace(" types", "")
+        let page = "${slug(package.title)}.html"
+        lines.push("\n## $space")
+        for path in sources_of(root, package.folders)? {
+            for item in items_of(read(root, path)?) {
+                if !item.name.is_empty() {
+                    lines.push("${full_name(space, item.name)} $page#${address(item.name)} ${first_sentence(item.comment)}")
+                }
+            }
+        }
+    }
+    File { path: SYMBOLS, text: "${std.text.join(lines, "\n")}\n" }
+}
+
+/// `discord.Client.run`. Some items have their namespace in their name already, such as `discord.cli.run`.
+fn full_name(space: str, name: str) -> str { if name.starts_with("$space.") { name.clone() } else { "$space.$name" } }
+
+/// The first sentence of a comment, on one line, with names as they are written. It ends with the first
+/// paragraph, so it has no code.
+fn first_sentence(comment: Vec<str>) -> str {
+    let paragraph: Vec<str> = []
+    for line in comment {
+        if line.trim().is_empty() || line.trim().starts_with("```") { break }
+        paragraph.push(line.trim())
+    }
+    let text = std.text.join(paragraph, " ").replace("[[", "`").replace("]]", "`")
+    let end = text.find(". ") ?? text.len()
+    let sentence = text[0..end].clone()
+    if sentence.ends_with(".") { sentence[0..sentence.len() - 1].clone() } else { sentence }
 }
 
 /// The pages by their names.
@@ -316,24 +503,40 @@ priv fn reference_pages(root: str) -> Map<str, str> needs { std.sys.Fs } fails {
     out
 }
 
-/// Writes the reference and the files for AI tools. With `check` it changes nothing, and returns 1 if one is out of
-/// date, an item has no comment, or a guide has code that no test runs.
+/// Writes the reference and the files for AI tools, and returns 1 if a link leads nowhere. With `check` it changes
+/// nothing, and also returns 1 if a file is out of date, an item has no comment, or a guide has code that no test runs.
 fn reference(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let pages = reference_pages(root)?
-    let extra = for_agents(root, pages)?
+    let agents = for_agents(root, pages)?
+    let symbols = symbol_index(root)?
     if check {
-        let problems = reference_problems(root, pages, extra)?
+        let problems = reference_problems(root, pages, agents)?
+        if !is_current(root, symbols) { problems.push("$SYMBOLS is out of date: run `blood run -- reference` in tools/api") }
         std.sys.Stdio.write_out("${if problems.is_empty() { "docs are up to date" } else { std.text.join(problems, "\n") }}\n")?
         return if problems.is_empty() { 0 } else { 1 }
     }
+    let dead = dead_links(site(root, pages)?)
     pages.for_each { name, text => write(root, "$REFERENCE/$name", text)? }
-    for path in files_in(root, REFERENCE, ".md")? { if !pages.contains(file_name(path)) { std.sys.Fs.remove(std.path.join(root, path))? } }
-    for file in extra { write(root, file.path, file.text)? }
+    for path in files_in(root, REFERENCE, ".md")? {
+        if !pages.contains(file_name(path)) { std.sys.Fs.remove(std.path.join(root, path))? }
+    }
+    write(root, agents.path, agents.text)?
+    write(root, symbols.path, symbols.text)?
     std.sys.Stdio.write_out("wrote ${pages.len()} pages\n")?
-    0
+    for line in dead { std.sys.Stdio.write_out("$line leads nowhere\n")? }
+    if dead.is_empty() { 0 } else { 1 }
 }
 
-priv fn reference_problems(root: str, pages: Map<str, str>, extra: Vec<File>) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+/// The guides, and the reference as it will be written, by their paths.
+priv fn site(root: str, pages: Map<str, str>) -> Map<str, str> needs { std.sys.Fs } fails { Trouble } {
+    let out: Map<str, str> = Map.new()
+    for path in files_in(root, "docs", ".md")? { out.insert(path.clone(), read(root, path)?) }
+    for name in pages.keys() { out.insert("$REFERENCE/$name", pages.get_cloned(name) ?? "") }
+    out
+}
+
+priv fn reference_problems(root: str, pages: Map<str, str>, agents: File) -> Vec<str>
+    needs { std.sys.Fs } fails { Trouble } {
     let problems: Vec<str> = []
     let names = files_in(root, REFERENCE, ".md")?.map { path => file_name(path) }
     names.append_move(pages.keys())
@@ -341,19 +544,25 @@ priv fn reference_problems(root: str, pages: Map<str, str>, extra: Vec<File>) ->
     names.dedup()
     for name in names {
         let file = File { path: "$REFERENCE/$name", text: pages.get_cloned(name) ?? "" }
-        if !pages.contains(name) || !is_current(root, file) { problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api") }
+        if !pages.contains(name) || !is_current(root, file) {
+            problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api")
+        }
     }
-    for file in extra { if !is_current(root, file) { problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api") } }
+    if !is_current(root, agents) {
+        problems.push("${agents.path} is out of date: run `blood run -- reference` in tools/api")
+    }
     for line in untested(root)? { problems.push("no test has this code from $line") }
+    for line in dead_links(site(root, pages)?) { problems.push("$line leads nowhere") }
     for package in packages() {
         for folder in package.folders {
             for path in described_files(root, folder)? {
-                for item in items_of(read(root, path)?) { if !item.name.is_empty() && item.comment.is_empty() { problems.push("${item.name} needs a comment") } }
+                for item in items_of(read(root, path)?) {
+                    if !item.name.is_empty() && item.comment.is_empty() {
+                        problems.push("${item.name} needs a comment")
+                    }
+                }
             }
         }
     }
-    for file in extra { if file.path == FULL && !is_whole(file.text) { problems.push("llms-full.txt must preserve balanced code blocks, the starter and the runtime warning") } }
     problems
 }
-
-priv fn is_whole(text: str) -> bool { text.count("```") % 2 == 0 && text.contains("pub fn main()") && text.contains("Not for production yet") }

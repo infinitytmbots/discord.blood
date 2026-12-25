@@ -1,0 +1,187 @@
+/// The limits that the fake enforces, so that `try` and tests notice a violation. The real API has more.
+namespace discord.rest
+
+/// Discord counts characters, not bytes.
+priv fn characters(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
+/// What the components of a message or form have in all.
+priv struct Tally { parts: u64 = 0, letters: u64 = 0, ids: Set<str> = Set.new() }
+
+/// Fails if Discord wouldn't take these suggestions.
+priv fn check_suggestions(list: Vec<discord.Choice>) fails { discord.Error } {
+    if list.len() > 25 { fail .Invalid("Discord takes 25 suggestions, not ${list.len()}") }
+    for c in list {
+        let too_long = if c.value is .String(v) { v.is_empty() || characters(v) > 100 } else { false }
+        if c.name.is_empty() || characters(c.name) > 100 || too_long {
+            fail .Invalid("a suggestion has 1 to 100 characters: `${c.name}`")
+        }
+    }
+}
+
+/// Fails if Discord wouldn't take the message. It `may_be_empty` if it is an edit, or has something besides what `m`
+/// holds, such as files.
+priv fn check_message(m: discord.MessageOptions, may_be_empty: bool) fails { discord.Error } {
+    let is_empty = m.content.is_empty() && m.embeds.is_empty() && m.components.is_empty() && m.sticker_ids.is_empty() && m.poll is .None
+    if is_empty && !may_be_empty { fail .Invalid("the message is empty") }
+    if characters(m.content) > 2000 { fail .Invalid("the content has more than 2000 characters") }
+    if m.embeds.len() > 10 || m.sticker_ids.len() > 3 {
+        fail .Invalid("a message has at most 10 embeds and 3 stickers")
+    }
+    let total: u64 = 0
+    for e in m.embeds { total += embed_size(e)? }
+    if total > 6000 { fail .Invalid("the texts of the embeds have more than 6000 characters in all") }
+    if m.poll is .Some(p) {
+        if p.answers.is_empty() || p.answers.len() > 10 { fail .Invalid("a poll has 1 to 10 answers") }
+        if p.duration == 0 || p.duration > 768 { fail .Invalid("a poll takes 1 to 768 hours") }
+    }
+    let tally = Tally {}
+    for part in m.components { check_outer(part, false, mut tally)? }
+    if m.flags & (1 << discord.MessageFlag.IsComponentsV2.bit()) == 0 {
+        if m.components.len() > 5 { fail .Invalid("a message has at most five rows, unless it is a layout") }
+        return
+    }
+    if !m.content.is_empty() || !m.embeds.is_empty() || m.poll is .Some(_) || !m.sticker_ids.is_empty() {
+        fail .Invalid("a layout has its texts in components, and no content, embeds, poll or stickers")
+    }
+    if tally.parts > 40 { fail .Invalid("a layout has at most 40 components in all") }
+    if tally.letters > 4000 { fail .Invalid("a layout has at most 4000 characters in all") }
+}
+
+/// Fails if Discord wouldn't open the form.
+priv fn check_modal(m: discord.Modal) fails { discord.Error } {
+    between(m.title, "the title of a form", 1, 45)?
+    between(m.custom_id, "the id of a form", 1, 100)?
+    if m.components.is_empty() || m.components.len() > 5 { fail .Invalid("a form has 1 to 5 parts") }
+    let tally = Tally {}
+    for part in m.components {
+        match part {
+            .Label { label, description, component } => {
+                between(label, "a label", 1, 45)?
+                between(description.clone() ?? "", "the text under a label", 0, 100)?
+                check_part(component, mut tally)?
+            },
+            _ => check_part(part, mut tally)?,
+        }
+    }
+}
+
+priv fn between(text: str, what: str, least: u64, most: u64) fails { discord.Error } {
+    let n = characters(text)
+    if n < least || n > most { fail .Invalid("$what has $least to $most characters, not $n") }
+}
+
+/// The characters that count, without the spaces around each text, which Discord takes away.
+priv fn embed_size(e: discord.Embed) -> u64 fails { discord.Error } {
+    let total: u64 = 0
+    if e.fields.len() > 25 { fail .Invalid("an embed has at most 25 fields") }
+    let texts: Vec<(str, str, u64, u64)> = [
+        ("the title of an embed", e.title.clone() ?? "", 0, 256),
+        ("the description of an embed", e.description.clone() ?? "", 0, 4096),
+    ]
+    if e.footer is .Some(f) { texts.push(("the footer of an embed", f.text.clone(), 0, 2048)) }
+    if e.author is .Some(a) { texts.push(("the author of an embed", a.name.clone(), 0, 256)) }
+    for f in e.fields {
+        texts.push(("the name of a field", f.name.clone(), 1, 256))
+        texts.push(("the value of a field", f.value.clone(), 1, 1024))
+    }
+    for (what, text, least, most) in texts {
+        between(text.trim(), what, least, most)?
+        total += characters(text.trim())
+    }
+    total
+}
+
+/// A component that isn't inside a row, label or section.
+priv fn check_outer(part: discord.Component, in_container: bool, mut t: Tally) fails { discord.Error } {
+    match part {
+        .Button(_) | .StringSelect(_) | .EntitySelect(_) | .OverflowMenu(_) => {
+            fail .Invalid("a button or menu needs a row: put it into `.ActionRow([..])`")
+        },
+        .Container { .. } if in_container => fail .Invalid("a container can't be inside another"),
+        _ => check_part(part, mut t)?,
+    }
+}
+
+priv fn check_part(part: discord.Component, mut t: Tally) fails { discord.Error } {
+    t.parts += 1
+    match part {
+        .ActionRow(children) => {
+            if children.is_empty() || children.len() > 5 {
+                fail .Invalid("a row has at least one component, and at most five")
+            }
+            for child in children {
+                match child {
+                    .StringSelect(_) | .EntitySelect(_) => if children.len() != 1 {
+                        fail .Invalid("a menu needs a row of its own")
+                    },
+                    .Button(_) | .OverflowMenu(_) | .Other { .. } => (),
+                    _ => fail .Invalid("a row holds buttons or one menu"),
+                }
+                check_part(child, mut t)?
+            }
+        },
+        .Button(b) => {
+            between(b.label, "the label of a button", 0, 80)?
+            match b.style {
+                .Link => between(b.url, "the address of a link button", 1, 512)?,
+                .Premium => if b.sku_id is .None { fail .Invalid("a premium button needs a `sku_id`") },
+                _ => claim(mut t, b.custom_id)?,
+            }
+        },
+        .OverflowMenu(groups) => for g in groups {
+            for a in g.actions {
+                t.parts += 1
+                if a.url.is_empty() { claim(mut t, a.custom_id)? }
+            }
+        },
+        .StringSelect(s) => {
+            claim(mut t, s.custom_id)?
+            if s.options.is_empty() || s.options.len() > 25 { fail .Invalid("a menu has 1 to 25 options") }
+            for o in s.options {
+                between(o.label, "the label of an option", 1, 100)?
+                between(o.value, "the value of an option", 1, 100)?
+            }
+            check_amount(s.min_values, s.max_values)?
+        },
+        .EntitySelect(s) => {
+            claim(mut t, s.custom_id)?
+            check_amount(s.min_values, s.max_values)?
+        },
+        .TextInput(input) => claim(mut t, input.custom_id)?,
+        .TextDisplay(text) => {
+            if text.trim().is_empty() { fail .Invalid("a text display needs a text") }
+            t.letters += characters(text)
+        },
+        .Section { texts, accessory } => {
+            if texts.is_empty() || texts.len() > 3 { fail .Invalid("a section has 1 to 3 texts") }
+            for text in texts { check_part(.TextDisplay(text.clone()), mut t)? }
+            check_part(accessory, mut t)?
+        },
+        .MediaGallery(items) => if items.is_empty() || items.len() > 10 {
+            fail .Invalid("a gallery has 1 to 10 pictures")
+        },
+        .Container { components, .. } => {
+            if components.is_empty() { fail .Invalid("a container needs a component") }
+            for child in components { check_outer(child, true, mut t)? }
+        },
+        .Collapsible(items) => for i in items { for child in i.components { check_part(child, mut t)? } },
+        _ => (),
+    }
+}
+
+/// How many can be picked in a menu.
+priv fn check_amount(least: u64, most: u64) fails { discord.Error } {
+    if most == 0 || most > 25 || least > most {
+        fail .Invalid("people can pick 1 to 25 in a menu, and `min_values` can't be above `max_values`")
+    }
+}
+
+/// Notes an id. Discord wouldn't know which part of the message a second one is about.
+priv fn claim(mut t: Tally, custom_id: str) fails { discord.Error } {
+    between(custom_id, "a `custom_id`", 1, 100)?
+    if !t.ids.insert(custom_id.clone()) { fail .Invalid("two parts have the id `$custom_id`") }
+}

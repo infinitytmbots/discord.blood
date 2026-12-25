@@ -1,0 +1,34 @@
+/// Sending what has changed.
+namespace discord
+
+/// A part of a change that Discord can remove: [[Patch.Set]] gives it a value and [[Patch.Clear]] removes
+/// it. At [[Patch.Keep]] it stays as it is.
+///
+/// ```blood
+/// discord.ChannelEdit { topic: .Clear }
+/// ```
+@derive(Copy, Eq, Show)
+pub enum Patch<T> { Keep, Set(T), Clear }
+
+/// Writes a part of a change, unless it stays.
+pub fn discord.internal.write_patch<T: std.Json>(mut w: std.json.Writer, key: str, p: Patch<T>) {
+    match p {
+        .Keep => (),
+        .Set(v) => w.field(key, v),
+        .Clear => w.field_null(key),
+    }
+}
+
+/// Writes a time of a change as Discord takes it, in ISO 8601.
+pub fn discord.internal.write_time(mut w: std.json.Writer, key: str, p: Patch<std.time.Timestamp>) {
+    match p {
+        .Keep => (),
+        .Set(t) => w.field(key, std.time.format_rfc3339(t)),
+        .Clear => w.field_null(key),
+    }
+}
+
+/// A change is only sent, and never read.
+pub fn discord.internal.unread<T>() -> T fails { std.json.Bad } {
+    fail std.json.Bad { at: 0, expected: "nothing: a change is only sent", found: .Null }
+}

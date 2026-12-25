@@ -1,155 +1,155 @@
-/// Channels, invites to them, and threads.
+/// Channels, and what people may do in them.
 namespace discord.rest
 
 @derive(Copy, std.Json)
 priv struct WirePermissions { permissions: discord.Permissions }
 
-@derive(std.Json)
-priv struct WireVoters { users: Vec<discord.User> = [] }
+/// The channel.
+pub fn Client.get_channel(c: Client, channel: discord.ChannelId) -> discord.Channel
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/channels/$channel")?
+}
 
-/// `before` is a time here, not an id.
-priv fn archived(path: str, limit: u64, before: str) -> str {
-    if before.is_empty() { "$path?limit=$limit" } else { "$path?limit=$limit&before=${encoded(before)}" }
+/// The server's channels, without threads.
+pub fn Client.get_channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel>
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/channels")?
+}
+
+/// Creates a channel.
+pub fn Client.create_channel(
+    c: Client,
+    guild: discord.GuildId,
+    options: discord.NewChannel,
+    reason: str = "",
+) -> discord.Channel needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/guilds/$guild/channels"), json: std.json.encode(options), reason: reason.clone())?
 }
 
 /// Changes a channel or thread.
-pub fn Client.edit_channel(c: Client, channel: discord.ChannelId, options: discord.ChannelOptions, reason: str = "") -> discord.Channel
+pub fn Client.edit_channel(
+    c: Client,
+    channel: discord.ChannelId,
+    edit: discord.ChannelEdit,
+    reason: str = "",
+) -> discord.Channel needs { Io } fails { discord.Error } {
+    change(c, route_of(.Patch, "/channels/$channel"), json: std.json.encode(edit), reason: reason.clone())?
+}
+
+/// Deletes a channel or thread for good, or closes a direct message.
+pub fn Client.delete_channel(c: Client, channel: discord.ChannelId, reason: str = "")
     needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/channels/$channel"), std.json.encode(options), reason, true)?
+    tell(c, route_of(.Delete, "/channels/$channel"), reason: reason.clone())?
+}
+
+/// Moves channels in the list.
+pub fn Client.set_channel_positions(
+    c: Client,
+    guild: discord.GuildId,
+    positions: Vec<discord.ChannelPosition>,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Patch, "/guilds/$guild/channels"), json: std.json.encode(positions), reason: reason.clone())?
 }
 
 /// What a member may do in a channel, worked out by Discord. See `permissions_in` to do it without a request.
-pub fn Client.get_channel_member_permissions(c: Client, channel: discord.ChannelId, user: discord.UserId) -> discord.Permissions
-    needs { Io } fails { discord.Error } {
+pub fn Client.get_channel_member_permissions(
+    c: Client,
+    channel: discord.ChannelId,
+    user: discord.UserId,
+) -> discord.Permissions needs { Io } fails { discord.Error } {
     fetch<WirePermissions>(c, "/channels/$channel/permissions/member/$user")?.permissions
 }
 
-/// Returns the channel role permissions.
-pub fn Client.get_channel_role_permissions(c: Client, channel: discord.ChannelId, role: discord.RoleId) -> discord.Permissions
-    needs { Io } fails { discord.Error } {
+/// What a role may do in a channel, worked out by Discord.
+pub fn Client.get_channel_role_permissions(
+    c: Client,
+    channel: discord.ChannelId,
+    role: discord.RoleId,
+) -> discord.Permissions needs { Io } fails { discord.Error } {
     fetch<WirePermissions>(c, "/channels/$channel/permissions/role/$role")?.permissions
 }
 
 /// Sets what one role or member may do in a channel.
-pub fn Client.edit_channel_overwrite(c: Client, channel: discord.ChannelId, overwrite: discord.Overwrite, reason: str = "")
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/channels/$channel/permissions/${overwrite.id}"), "{\"type\":${overwrite.kind.code()},\"allow\":\"${overwrite.allow}\",\"deny\":\"${overwrite.deny}\"}", reason, true)?
+pub fn Client.set_channel_overwrite(
+    c: Client,
+    channel: discord.ChannelId,
+    overwrite: discord.Overwrite,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/channels/$channel/permissions/${overwrite.id()}"),
+        json: std.json.encode(overwrite), reason: reason.clone())?
 }
 
 /// Goes back to what the server's roles allow, for one role or member.
-pub fn Client.delete_channel_overwrite(c: Client, channel: discord.ChannelId, id: discord.Snowflake, reason: str = "")
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/channels/$channel/permissions/$id"), "", reason, true)?
+pub fn Client.delete_channel_overwrite(
+    c: Client,
+    channel: discord.ChannelId,
+    who: discord.OverwriteTarget,
+    reason: str = "",
+) needs { Io } fails { discord.Error } {
+    let id = discord.Overwrite { who }.id()
+    tell(c, route_of(.Delete, "/channels/$channel/permissions/$id"), reason: reason.clone())?
 }
 
 /// Sets the text under a voice channel's name. An empty one removes it.
-pub fn Client.set_voice_channel_status(c: Client, channel: discord.ChannelId, status: str, reason: str = "") needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/channels/$channel/voice-status"), "{\"status\":${std.json.encode(status)}}", reason, true)?
+pub fn Client.set_voice_channel_status(c: Client, channel: discord.ChannelId, status: str, reason: str = "")
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/channels/$channel/voice-status"),
+        json: "{\"status\":${std.json.encode(status)}}", reason: reason.clone())?
 }
 
 /// Copies the channel's published messages to `target` from now on.
-pub fn Client.follow_announcement_channel(c: Client, channel: discord.ChannelId, target: discord.ChannelId, reason: str = "") -> discord.FollowedChannel
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/channels/$channel/followers"), "{\"webhook_channel_id\":\"$target\"}", reason, false)?
+pub fn Client.follow_announcement_channel(
+    c: Client,
+    channel: discord.ChannelId,
+    target: discord.ChannelId,
+    reason: str = "",
+) -> discord.FollowedChannel needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/channels/$channel/followers"),
+        json: "{\"webhook_channel_id\":\"$target\"}", reason: reason.clone())?
 }
 
-/// Returns the channel invites.
-pub fn Client.get_channel_invites(c: Client, channel: discord.ChannelId) -> Vec<discord.Invite> needs { Io } fails { discord.Error } {
+/// The invites to a channel.
+pub fn Client.get_channel_invites(c: Client, channel: discord.ChannelId) -> Vec<discord.Invite>
+    needs { Io } fails { discord.Error } {
     fetch(c, "/channels/$channel/invites")?
 }
 
 /// Makes an invite to a channel, for one day unless the options say otherwise.
-pub fn Client.create_invite(c: Client, channel: discord.ChannelId, options: discord.NewInvite = discord.NewInvite {}, reason: str = "") -> discord.Invite
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/channels/$channel/invites"), std.json.encode(options), reason, false)?
+pub fn Client.create_invite(
+    c: Client,
+    channel: discord.ChannelId,
+    options: discord.NewInvite = discord.NewInvite {},
+    reason: str = "",
+) -> discord.Invite needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/channels/$channel/invites"), json: std.json.encode(options), reason: reason.clone())?
+}
+
+/// Shows "is typing" for ten seconds, or until the bot sends a message.
+pub fn Client.trigger_typing(c: Client, channel: discord.ChannelId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/channels/$channel/typing"), repeats: .Some(true))?
+}
+
+/// Opens the direct message channel with a user. Send to its id.
+pub fn Client.create_dm(c: Client, user: discord.UserId) -> discord.Channel needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/users/@me/channels"), json: "{\"recipient_id\":\"$user\"}", repeats: .Some(true))?
 }
 
 /// Needs an access token of the user with the `gdm.join` scope.
-pub fn Client.add_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId, access_token: discord.Token, nick: str = "")
+pub fn Client.add_group_dm_recipient(
+    c: Client,
+    channel: discord.ChannelId,
+    user: discord.UserId,
+    access_token: discord.Token,
+    nick: str = "",
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/channels/$channel/recipients/$user"),
+        json: "{\"access_token\":${std.json.encode(access_token)},\"nick\":${std.json.encode(nick)}}")?
+}
+
+/// Takes someone out of a group.
+pub fn Client.remove_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId)
     needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/channels/$channel/recipients/$user"), "{\"access_token\":${std.json.encode(access_token)},\"nick\":${std.json.encode(nick)}}", "", true)?
-}
-
-/// Removes the group DM recipient.
-pub fn Client.remove_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/channels/$channel/recipients/$user"), "", "", true)?
-}
-
-/// Starts a thread without a message. See also `start_thread`.
-pub fn Client.create_thread(c: Client, channel: discord.ChannelId, options: discord.NewThread, reason: str = "") -> discord.Channel
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/channels/$channel/threads"), std.json.encode(options), reason, false)?
-}
-
-/// Makes the bot join a thread.
-pub fn Client.join_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/channels/$thread/thread-members/@me"), "", "", true)?
-}
-
-/// Makes the bot leave a thread.
-pub fn Client.leave_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/channels/$thread/thread-members/@me"), "", "", true)?
-}
-
-/// Adds someone to a thread.
-pub fn Client.add_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/channels/$thread/thread-members/$user"), "", "", true)?
-}
-
-/// Removes someone from a thread.
-pub fn Client.remove_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/channels/$thread/thread-members/$user"), "", "", true)?
-}
-
-/// Returns the thread member.
-pub fn Client.get_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) -> discord.ThreadMember
-    needs { Io } fails { discord.Error } {
-    fetch(c, "/channels/$thread/thread-members/$user?with_member=true")?
-}
-
-/// Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
-pub fn Client.get_thread_members(c: Client, thread: discord.ChannelId, page: Page = Page {}) -> Vec<discord.ThreadMember>
-    needs { Io } fails { discord.Error } {
-    fetch(c, paged("/channels/$thread/thread-members", page, "with_member=true"))?
-}
-
-/// Hidden threads, latest first. For the next ones pass the last `archive_timestamp` as `before`.
-pub fn Client.get_public_archived_threads(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.ThreadList
-    needs { Io } fails { discord.Error } {
-    fetch(c, archived("/channels/$channel/threads/archived/public", limit, before))?
-}
-
-/// Returns the private archived threads.
-pub fn Client.get_private_archived_threads(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.ThreadList
-    needs { Io } fails { discord.Error } {
-    fetch(c, archived("/channels/$channel/threads/archived/private", limit, before))?
-}
-
-/// Those the bot is in.
-pub fn Client.get_joined_private_archived_threads(c: Client, channel: discord.ChannelId, page: Page = Page {}) -> discord.ThreadList
-    needs { Io } fails { discord.Error } {
-    fetch(c, paged("/channels/$channel/users/@me/threads/archived/private", page))?
-}
-
-/// All threads of the server that aren't hidden.
-pub fn Client.get_active_threads(c: Client, guild: discord.GuildId) -> discord.ThreadList needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/threads/active")?
-}
-
-/// Plays a sound in the voice channel the bot is in. `source` is the server of the sound, if it is another one.
-pub fn Client.send_soundboard_sound(c: Client, channel: discord.ChannelId, sound: discord.SoundId, source: Option<discord.GuildId> = .None)
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/channels/$channel/send-soundboard-sound"), match source { .Some(g) => "{\"sound_id\":\"$sound\",\"source_guild_id\":\"$g\"}", .None => "{\"sound_id\":\"$sound\"}" }, "", false)?
-}
-
-/// Who voted for an answer of a poll.
-pub fn Client.get_poll_voters(c: Client, channel: discord.ChannelId, message: discord.MessageId, answer: u64, page: Page = Page {}) -> Vec<discord.User>
-    needs { Io } fails { discord.Error } {
-    fetch<WireVoters>(c, paged("/channels/$channel/polls/$message/answers/$answer", page))?.users
-}
-
-/// Ends one of the bot's polls now.
-pub fn Client.end_poll(c: Client, channel: discord.ChannelId, message: discord.MessageId) -> discord.Message
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/channels/$channel/polls/$message/expire"), "", "", true)?
+    tell(c, route_of(.Delete, "/channels/$channel/recipients/$user"))?
 }

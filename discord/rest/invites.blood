@@ -2,7 +2,8 @@
 namespace discord.rest
 
 /// The users that an invite is for, if it is only for some.
-pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserId> needs { Io } fails { discord.Error } {
+pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserId>
+    needs { Io } fails { discord.Error } {
     // Discord answers with a CSV file here: a header, then one id per line.
     let text = c.request(.Get, "/invites/${encoded(code)}/target-users")?
     let users: Vec<discord.UserId> = []
@@ -11,44 +12,50 @@ pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserI
     users
 }
 
-/// Returns the invite.
+/// The invite.
 pub fn Client.get_invite(c: Client, code: str) -> discord.Invite needs { Io } fails { discord.Error } {
     fetch(c, "/invites/${encoded(code)}?with_counts=true")?
 }
 
 /// Deletes the invite.
 pub fn Client.delete_invite(c: Client, code: str, reason: str = "") needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/invites/${encoded(code)}"), "", reason, true)?
+    tell(c, route_of(.Delete, "/invites/${encoded(code)}"), reason: reason.clone())?
 }
 
 /// Lets another user accept an invite that is only for some.
 pub fn Client.add_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/invites/${encoded(code)}/target-users/$user"), "", "", true)?
+    tell(c, route_of(.Put, "/invites/${encoded(code)}/target-users/$user"))?
 }
 
-/// Removes the invite target user.
-pub fn Client.remove_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/invites/${encoded(code)}/target-users/$user"), "", "", true)?
+/// Takes a user off an invite that is only for some.
+pub fn Client.remove_invite_target_user(c: Client, code: str, user: discord.UserId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/invites/${encoded(code)}/target-users/$user"))?
 }
 
 /// Up to 1000 users.
-pub fn Client.bulk_add_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-add"), "{\"user_ids\":${std.json.encode(users)}}", "", true)?
+pub fn Client.bulk_add_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-add"),
+        json: "{\"user_ids\":${std.json.encode(users)}}", repeats: .Some(true))?
 }
 
-/// Deletes the invite target users.
-pub fn Client.bulk_delete_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-delete"), "{\"user_ids\":${std.json.encode(users)}}", "", true)?
+/// Up to 1000 users.
+pub fn Client.bulk_remove_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, "/invites/${encoded(code)}/target-users/bulk-delete"),
+        json: "{\"user_ids\":${std.json.encode(users)}}", repeats: .Some(true))?
 }
 
 /// Replaces the invite's target users with a single-column CSV of user IDs.
-/// Check [[Client.get_invite_target_users_job_status]] for progress.
-pub fn Client.update_invite_target_users(c: Client, code: str, csv: discord.File) needs { Io } fails { discord.Error } {
+/// Check [[Client.get_invite_target_job]] for progress.
+pub fn Client.set_invite_target_users(c: Client, code: str, csv: discord.File) needs { Io } fails { discord.Error } {
     let r = route_of(.Put, "/invites/${encoded(code)}/target-users")
-    let _ = client_send(c, r, Payload { files: [csv.clone()], file_field: "target_users_file" }, false)?
+    tell(c, r, files: [csv.clone()], file_field: "target_users_file", repeats: .Some(false))?
 }
 
-/// Returns the invite target users job status.
-pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> discord.InviteTargetJob needs { Io } fails { discord.Error } {
+/// How far Discord is with the users from [[Client.set_invite_target_users]].
+pub fn Client.get_invite_target_job(c: Client, code: str) -> discord.InviteTargetJob
+    needs { Io } fails { discord.Error } {
     fetch(c, "/invites/${encoded(code)}/target-users/job-status")?
 }

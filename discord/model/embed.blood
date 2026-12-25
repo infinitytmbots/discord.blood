@@ -17,7 +17,9 @@ pub fn Embed.with_url(move e: Embed, url: str) -> Embed { e.url = .Some(url.clon
 pub fn Embed.with_color(move e: Embed, color: u64) -> Embed { e.color = .Some(color); e }
 
 /// Shows a time next to the footer.
-pub fn Embed.with_timestamp(move e: Embed, at: std.time.Timestamp) -> Embed { e.timestamp = .Some(std.time.format_rfc3339(at)); e }
+pub fn Embed.with_timestamp(move e: Embed, at: std.time.Timestamp) -> Embed {
+    e.timestamp = .Some(std.time.format_rfc3339(at)); e
+}
 
 /// Sets the small text at the bottom.
 pub fn Embed.with_footer(move e: Embed, text: str) -> Embed { e.footer = .Some(EmbedFooter { text: text.clone() }); e }
@@ -29,7 +31,9 @@ pub fn Embed.with_author(move e: Embed, name: str) -> Embed { e.author = .Some(E
 pub fn Embed.with_image(move e: Embed, url: str) -> Embed { e.image = .Some(EmbedImage { url: url.clone() }); e }
 
 /// A small image in the corner.
-pub fn Embed.with_thumbnail(move e: Embed, url: str) -> Embed { e.thumbnail = .Some(EmbedImage { url: url.clone() }); e }
+pub fn Embed.with_thumbnail(move e: Embed, url: str) -> Embed {
+    e.thumbnail = .Some(EmbedImage { url: url.clone() }); e
+}
 
 /// Up to three `inline` fields share a row.
 pub fn Embed.with_field(move e: Embed, name: str, value: str, inline: bool = false) -> Embed {
@@ -48,7 +52,8 @@ priv fn outgoing_image(image: Option<EmbedImage>) -> Option<EmbedImage> {
 priv fn outgoing_embed(e: Embed) -> Embed {
     Embed {
         title: e.title.clone(), description: e.description.clone(), url: e.url.clone(), timestamp: e.timestamp.clone(),
-        color: e.color, fields: e.fields.clone(), image: outgoing_image(e.image), thumbnail: outgoing_image(e.thumbnail),
+        color: e.color, fields: e.fields.clone(), image: outgoing_image(e.image),
+        thumbnail: outgoing_image(e.thumbnail),
         author: match move e.author.clone() { .Some(a) => { a.proxy_icon_url = .None; .Some(a) }, .None => .None },
         footer: match move e.footer.clone() { .Some(f) => { f.proxy_icon_url = .None; .Some(f) }, .None => .None },
     }

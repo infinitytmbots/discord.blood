@@ -13,34 +13,21 @@ pub struct Endpoint {
     pub public: bool = false,
 }
 
-/// Runs a bot that gets its commands, clicks and forms over HTTP. It needs no connection to Discord's
-/// gateway, and gets no other events. Everything else is as with [[run]]:
-///
-/// ```blood
-/// discord.serve(discord.Endpoint { public_key }) { ctx, command => try on_command(ctx, command) }
-/// ```
-///
-/// Then set the address, such as `https://example.com/interactions`, as **Interactions Endpoint URL** in
-/// the Developer Portal. Discord needs `https://`, so put a server with a certificate in front.
+/// Gets commands, clicks and forms over HTTP instead of the gateway, and calls your function for each until
+/// [[Client.stop]]. The bot gets no other events. Set the address, such as `https://example.com/interactions`,
+/// as **Interactions Endpoint URL** in the Developer Portal. Discord needs `https://`, so put a server with
+/// a certificate in front.
 ///
 /// Requests that Discord didn't sign are refused, and so is one that comes again. If several processes
-/// share the work, give them a store that they share.
-pub fn serve<A: Events, E: Failure + std.Show>(endpoint: Endpoint, options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8
-    needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll } { exit_code(try serve_from_env(endpoint, options, on)) }
-
-priv fn serve_from_env<A: Events, E: Failure + std.Show>(endpoint: Endpoint, options: Options, on: (Context, A) -> Result<(), E>)
-    needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll } fails { Error } {
-    let client = Client.new(token_from_env()?, options)?
-    defer client.close()
-    client.serve(endpoint, on)?
-}
-
-/// [[serve]] with a client of your own. It returns after [[Client.stop]].
-pub fn Client.serve<A: Events, E: Failure + std.Show>(c: Client, endpoint: Endpoint, on: (Context, A) -> Result<(), E>)
+/// share the work, give them a store that they share. [[cli.serve]] does this for a program of its own.
+pub fn Client.serve<A: Events, E: std.Show>(c: Client, endpoint: Endpoint, on: (Context, A) -> Result<(), E>)
     needs { Io, std.sys.Net, std.sys.Poll } fails { Error } {
+    // Before `prepare`, which can change the commands on Discord.
+    let key = Verifier.new(endpoint.public_key)?
+    if !endpoint.path.starts_with("/") { fail .Config("`${endpoint.path}` can't be a path: it starts with a slash") }
     c.prepare<A>()?
     let ended: Result<(), Error> = scope {
-        let server = fork { listen(c, endpoint)? }
+        let server = fork { listen(c, endpoint, key)? }
         c.work(on)
         server.join()
     }
@@ -51,11 +38,12 @@ pub fn Client.serve<A: Events, E: Failure + std.Show>(c: Client, endpoint: Endpo
 }
 
 /// Takes requests until the client stops.
-priv fn listen(c: Client, endpoint: Endpoint) needs { Io, std.sys.Net, std.sys.Poll } fails { Error } {
+priv fn listen(c: Client, endpoint: Endpoint, key: Verifier) needs { Io, std.sys.Net, std.sys.Poll } fails { Error } {
     // Lets the handlers end, also if the port is taken.
     defer std.sync.Channel.close(c.events)
-    let options = http.ServeOptions { addr: if endpoint.public { http.ANY_ADDR } else { http.LOOPBACK }, tick_ms: .Some(LOOK_MS) }
-    let key = Verifier.new(endpoint.public_key)?
+    let options = http.ServeOptions {
+        addr: if endpoint.public { http.ANY_ADDR } else { http.LOOPBACK }, tick_ms: .Some(LOOK_MS),
+    }
     provide { Web(c, key, endpoint.path.clone()) } {
         http.serve_with(endpoint.port, options, { _ => if c.stopping.load(.Acquire) { http.TickAction.Stop } else { http.TickAction.Continue } }) catch {
             std.sys.IoError { .. } => fail .Config("can't listen on port ${endpoint.port}, because another program does or it isn't allowed"),
@@ -66,7 +54,8 @@ priv fn listen(c: Client, endpoint: Endpoint) needs { Io, std.sys.Net, std.sys.P
 
 /// The endpoint as a part of your own web server. It puts what Discord sends into the client's queue, and
 /// [[Client.work]] handles it. See [[Client.receive]] to do the same in a route of your own.
-pub layer Web(client: view Client, key: Verifier, move path: str): http.App needs { discord.store.Store, std.sys.Clock } {
+pub layer Web(client: view Client, key: Verifier, move path: str): http.App
+    needs { discord.store.Store, std.sys.Clock, std.sys.Random, Observer } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, path, 0)? }
     fn handle(mut req: http.Request) -> http.Response { http.unmatched_response(req) ?? client.receive(key, req) }
 }
@@ -78,18 +67,29 @@ priv fn claim_key(c: Client, id: InteractionId) -> str { "${c.prefix}:interactio
 
 /// Marks an interaction as taken. False if it was already, in any process that shares the store. Other
 /// events can't be told apart, and are always new.
-pub fn Client.claim(c: Client, event: Event) -> bool needs { discord.store.Store } fails { Error } {
+pub fn Client.claim(c: Client, event: Event) -> bool
+    needs { discord.store.Store, std.sys.Clock, std.sys.Random } fails { Error } {
     let .InteractionCreate(i) = event else { return true }
-    discord.store.Store.set_if_absent(claim_key(c, i.id), "1", CLAIM_MS) catch { e => fail .Store(e.reason) }
+    let (key, mine) = (claim_key(c, i.id), "${discord.internal.random_u64()}")
+    let taken = discord.store.Store.set_if_absent(key, mine, CLAIM_MS) catch { e => fail .Store(e.reason) }
+    // If the first answer of the store got lost, it is this claim that was in the way of its own repetition.
+    taken || (discord.store.Store.get(key) catch { e => fail .Store(e.reason) }) == .Some(mine)
 }
 
 /// Checks a request with an interaction, and puts it into the queue for [[Client.work]]. The answer goes to
 /// Discord on its own, so the request gets status 202 at once.
-pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Response needs { discord.store.Store, std.sys.Clock } {
+pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Response
+    needs { discord.store.Store, std.sys.Clock, std.sys.Random, Observer } {
+    // Discord's three seconds go on while the store is asked below.
+    let arrived = std.sys.Clock.now()
     let signature = req.header("x-signature-ed25519") ?? ""
     let timestamp = req.header("x-signature-timestamp") ?? ""
-    if !key.verify_at(signature, timestamp, req.body_bytes(), std.sys.Clock.wall()) { return http.Response.status_json(401) }
-    let i = Interaction.from_json(req.body_bytes()) catch { std.json.Bad { .. } => return http.Response.status_json(400) }
+    if !key.verify_at(signature, timestamp, req.body_bytes(), std.sys.Clock.wall()) {
+        return http.Response.status_json(401)
+    }
+    let i = Interaction.from_json(req.body_bytes()) catch {
+        std.json.Bad { .. } => return http.Response.status_json(400)
+    }
     if i.data is .Ping { return http.Response.text(200, "{\"type\":1}").with_content_type("application/json") }
     if c.is_stopping() { return http.Response.status_json(503) }
     let id = i.id
@@ -97,11 +97,19 @@ pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Respo
     match (try c.claim(event)) {
         .Ok(true) => (),
         .Ok(false) => return http.Response.status_json(409),
-        .Err(_) => return http.Response.status_json(503),
+        .Err(e) => {
+            if e is .Store(reason) { noted(c, .Err(discord.store.Error { reason: reason.clone() })) }
+            return http.Response.status_json(503)
+        },
     }
-    if try_give(c, Queued { event, bytes: 0 }) is .Some(_) {
+    let bytes = req.body_bytes().len()
+    let item = Queued { event, bytes, at: arrived }
+    // Counted first: a handler can take the event before `publish` returns.
+    let _ = c.queued_bytes.fetch_add(bytes, .Relaxed)
+    if !publish(c, mut item) {
+        let _ = c.queued_bytes.fetch_sub(bytes, .Relaxed)
         // Nothing was accepted. Let another delivery try again while the signature is fresh.
-        discord.store.Store.delete(claim_key(c, id)) ?? ()
+        noted(c, try discord.store.Store.delete(claim_key(c, id)))
         return http.Response.status_json(503)
     }
     http.Response.empty(202)

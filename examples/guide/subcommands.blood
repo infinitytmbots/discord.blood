@@ -1,25 +1,35 @@
 namespace guide.subcommands
 
-@derive(discord.Commands)
-enum Slash {
-    /// Notes of this server
-    Note(Note),
+/// Notes of this server
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+enum Note { Show(ShowNote), List(ListNotes) }
+
+/// Shows a note
+@derive(discord.SlashCommand)
+struct ShowNote {
+    /// Its name
+    name: str,
 }
 
-@derive(discord.Commands)
-enum Note {
-    /// Shows a note
-    Show {
-        /// Its name
-        name: str,
-    },
-    /// Lists all notes
-    List,
+fn ShowNote.run(c: ShowNote, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("This is the note ${c.name}.")?
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Note(.Show { name }) => ctx.reply("This is the note $name.")?,
-        .Note(.List) => ctx.reply("There are no notes yet.")?,
+/// Lists all notes
+@derive(discord.SlashCommand, Copy)
+struct ListNotes {}
+
+fn ListNotes.run(_: ListNotes, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("There are no notes yet.")?
+}
+
+@derive(discord.Events)
+enum Bot { Note(Note) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Note(.Show(c)) => c.run(ctx)?,
+        .Note(.List(c)) => c.run(ctx)?,
     }
 }

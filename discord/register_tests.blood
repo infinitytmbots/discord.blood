@@ -4,24 +4,29 @@ namespace discord.register_tests
 @derive(discord.Choices, Copy)
 enum Unit { Minutes, Hours }
 
-@derive(discord.Commands)
-enum Slash {
-    /// Replies with Pong!
-    Ping,
-    /// Mutes someone
-    @discord.Commands(permission: .ModerateMembers)
-    Mute {
-        /// Who
-        who: discord.User,
-        /// How long
-        @discord.Commands(min: 1, max: 60)
-        time: i64,
-        /// Minutes or hours
-        unit: Option<Unit>,
-    },
-    @discord.Commands(menu: .User, name: "Show avatar")
-    Avatar { user: discord.User },
+/// Replies with Pong!
+@derive(discord.SlashCommand, Copy)
+struct Ping {}
+
+/// Mutes someone
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ModerateMembers)
+struct Mute {
+    /// Who
+    who: discord.User,
+    /// How long
+    @discord.SlashCommand(min: 1, max: 60)
+    time: i64,
+    /// Minutes or hours
+    unit: Option<Unit>,
 }
+
+@derive(discord.SlashCommand)
+@discord.SlashCommand(menu: .User, name: "Show avatar")
+struct Avatar { user: discord.User }
+
+@derive(discord.Events)
+enum Slash { Ping(Ping), Mute(Mute), Avatar(Avatar) }
 
 /// The commands as Discord returns them, with what it adds by itself.
 const KNOWN: str = """
@@ -51,7 +56,9 @@ test "new and changed commands are sent together when there are no others" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.api().reply(LIST, .Json(known().replace("Replies with Pong!", "Old").replace(r#""max_value":60"#, r#""max_value":59"#)))
+        f.api().reply(
+            LIST, .Json(known().replace("Replies with Pong!", "Old").replace(r#""max_value":60"#, r#""max_value":59"#)),
+        )
         let r = f.client().register(discord.commands<Slash>(), .Global)?
         assert r.changed == ["ping", "mute"] && r.removed.is_empty() && f.sent()[2].route == "PUT /applications/1/commands"
         assert discord.Client.register(f.client(), [], .No)? == discord.Registration {}
@@ -78,7 +85,10 @@ test "they go if the bot says so, but never the entry point of an activity" {
         f.api().reply(LIST, .Json(known(old)))
         let r = f.client().register(discord.commands<Slash>(), .Global, true)?
         assert r.removed == ["old"] && r.others.is_empty() && f.sent()[2].route == "PUT /applications/1/commands" && !f.sent()[2].body.contains("old")
-        f.api().reply(LIST, .Json(known("$old,{\"id\":\"15\",\"type\":4,\"name\":\"launch\",\"description\":\"\",\"handler\":2}")))
+        f.api().reply(
+            LIST,
+            .Json(known("$old,{\"id\":\"15\",\"type\":4,\"name\":\"launch\",\"description\":\"\",\"handler\":2}")),
+        )
         let kept = f.client().register(discord.commands<Slash>(), .Global, true)?
         assert kept.removed == ["old"] && f.sent()[4].route == "DELETE /applications/1/commands/14" && f.sent().len() == 5
     }
@@ -111,7 +121,9 @@ test "a translation file names commands, options, choices and descriptions" {
         for (locale, key, text) in [("de", "pong", "x"), ("de", "mute time", "Zu Lang"), ("de", "ping.description", ""), ("xx", "ping", "x"), ("de", "mute unit=days", "x")] {
             let one: Map<str, str> = Map.new()
             one.insert(key.clone(), text.clone())
-            assert (try discord.translate(mut list, discord.Translation { locale: locale.clone(), commands: one })) is .Err(.Config(_))
+            assert (try discord.translate(
+                mut list, discord.Translation { locale: locale.clone(), commands: one },
+            )) is .Err(.Config(_))
         }
         // A changed translation is a changed command.
         let f = discord.Fake.new()?
@@ -125,7 +137,9 @@ test "a command that Discord would refuse isn't sent" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        assert (try f.client().register([discord.Command.new("Bad Name", "x")], .Global)) is .Err(.Config(_)) && f.sent().is_empty()
+        assert (try f.client().register(
+            [discord.Command.new("Bad Name", "x")], .Global,
+        )) is .Err(.Config(_)) && f.sent().is_empty()
         let long = discord.Command.new("long", "x")
         for n in 0..25 {
             let o = discord.CommandOption.new(.String, "o$n", "d".repeat(100))
@@ -133,5 +147,57 @@ test "a command that Discord would refuse isn't sent" {
             long.options.push(o)
         }
         assert (try f.client().register([long], .Global)) is .Err(.Config(why)) && why.contains("8000")
+        let menu = [discord.Command { name: "Show $n", description: "", kind: .User } for n in 0..16]
+        assert (try f.client().register(menu, .Global)) is .Err(.Config(why)) && why.contains("menu of users")
+    }
+}
+
+test "old commands go before new ones come, because Discord counts both" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply(
+            LIST,
+            .Json(r#"[{"id":"14","type":1,"name":"old","description":"x"},{"id":"15","type":4,"name":"launch","description":"","handler":2}]"#),
+        )
+        let _ = f.client().register(discord.commands<Slash>(), .Global, true)?
+        assert f.sent()[2].route == "DELETE /applications/1/commands/14" && f.sent()[3].route == "POST /applications/1/commands"
+    }
+}
+
+test "the choices of a number can be translated" {
+    let list = [discord.Command.new("roll", "Rolls").with_option(discord.CommandOption.new(.Integer, "sides", "Sides").with_choice("Six", .Integer(6)))].to_vec()
+    let texts: Map<str, str> = Map.new()
+    texts.insert("roll sides=6", "Sechs")
+    discord.translate(mut list, discord.Translation { locale: "de", commands: texts })?
+    assert (list[0].options[0].choices[0].name_localizations.clone() ?? Map.new()).lookup("de") == .Some("Sechs")
+}
+
+test "settings are checked before anything is sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { shards: .Count(0), register: .Global })?
+        defer f.close()
+        assert (try f.client().prepare<Slash>()) is .Err(.Config(_)) && f.sent().is_empty()
+    }
+}
+
+@derive(discord.Events, Copy)
+enum Older { Ping(Ping) }
+
+test "two versions that start during a rollout leave the commands to the step that registers" {
+    provide { discord.Live } {
+        let older = discord.Fake.new()?
+        defer older.close()
+        let newer = discord.Fake.new()?
+        defer newer.close()
+        older.client().prepare<Older>()?
+        newer.client().prepare<Slash>()?
+        assert older.sent().is_empty() && newer.sent().is_empty()
+        newer.api().reply(LIST, .Json("[]"))
+        assert newer.client().register(discord.commands<Slash>(), .Global)?.changed == ["ping", "mute", "Show avatar"]
+        // A second time, Discord has them all, and nothing is written.
+        newer.api().reply(LIST, .Json(known()))
+        assert newer.client().register(discord.commands<Slash>(), .Global)? == discord.Registration {}
+        assert [1u64 for s in newer.sent() if !s.route.starts_with("GET ")].len() == 1
     }
 }

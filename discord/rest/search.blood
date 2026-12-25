@@ -68,9 +68,10 @@ priv struct WireSearch {
 ///
 /// The first search in a server can fail with code 110000, because Discord makes its index then. Try
 /// again after a few seconds.
-pub fn Client.search_messages(c: Client, guild: discord.GuildId, search: MessageSearch) -> MessageSearchResult needs { Io } fails { discord.Error } {
+pub fn Client.search_messages(c: Client, guild: discord.GuildId, search: MessageSearch) -> MessageSearchResult
+    needs { Io } fails { discord.Error } {
     let r = route_of(.Get, "/guilds/$guild/messages/search?${search_query(search)}")
-    let a = client_send(c, r, Payload {}, true)?
+    let a = client_send(c, r)?
     if a.status == 202 { fail .Api(api_error(r, a)) }
     let found: WireSearch = read(r, a)?
     let messages: Vec<discord.Message> = []
@@ -106,39 +107,4 @@ priv fn search_query(s: MessageSearch) -> str {
     if s.oldest_first { q.push("&sort_order=asc") }
     if s.include_nsfw { q.push("&include_nsfw=true") }
     q
-}
-
-/// Search threads in a channel, including forum posts.
-@derive(Eq, Show)
-pub struct ThreadSearch {
-    pub name: str = "",
-    pub slop: Option<u64> = .None,
-    pub min_id: Option<discord.ChannelId> = .None,
-    pub max_id: Option<discord.ChannelId> = .None,
-    pub tags: Vec<discord.ForumTagId> = [],
-    pub match_all: bool = false,
-    pub archived: Option<bool> = .None,
-    /// `relevance`, `creation_time`, `last_message_time` or `archive_time`.
-    pub sort_by: str = "",
-    pub oldest_first: bool = false,
-    pub limit: u64 = 25,
-    pub offset: u64 = 0,
-}
-
-/// A 202 while Discord builds its search index is reported as an API error.
-pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> discord.ThreadSearchResult needs { Io } fails { discord.Error } {
-    let path = "/channels/$channel/threads/search?limit=${search.limit}&offset=${search.offset}"
-    if !search.name.is_empty() { path.push("&name=${encoded(search.name)}") }
-    if search.slop is .Some(slop) { path.push("&slop=$slop") }
-    if search.min_id is .Some(id) { path.push("&min_id=$id") }
-    if search.max_id is .Some(id) { path.push("&max_id=$id") }
-    for tag in search.tags { path.push("&tag=$tag") }
-    if !search.tags.is_empty() { path.push(if search.match_all { "&tag_setting=match_all" } else { "&tag_setting=match_some" }) }
-    if search.archived is .Some(archived) { path.push("&archived=$archived") }
-    if !search.sort_by.is_empty() { path.push("&sort_by=${encoded(search.sort_by)}") }
-    if search.oldest_first { path.push("&sort_order=asc") }
-    let r = route_of(.Get, path)
-    let answer = client_send(c, r, Payload {}, true)?
-    if answer.status == 202 { fail .Api(api_error(r, answer)) }
-    read(r, answer)?
 }

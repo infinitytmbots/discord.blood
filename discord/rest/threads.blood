@@ -1,0 +1,185 @@
+/// Threads and forum posts.
+namespace discord.rest
+
+/// Starts a thread that doesn't belong to a message, which is public unless `options` say otherwise.
+pub fn Client.create_thread(
+    c: Client,
+    channel: discord.ChannelId,
+    options: discord.NewThread,
+    reason: str = "",
+) -> discord.Channel needs { Io } fails { discord.Error } {
+    let thread = discord.NewThread { kind: .Some(options.kind ?? .PublicThread), ..options.clone() }
+    change(c, route_of(.Post, "/channels/$channel/threads"), json: std.json.encode(thread), reason: reason.clone())?
+}
+
+/// Starts a thread from a message. It is as public as its channel, so `options` can't have a `kind`.
+pub fn Client.create_thread_from_message(
+    c: Client,
+    channel: discord.ChannelId,
+    message: discord.MessageId,
+    options: discord.NewThread,
+    reason: str = "",
+) -> discord.Channel needs { Io } fails { discord.Error } {
+    // A message has one thread at most, so a second try can't start another.
+    change(c, route_of(.Post, "/channels/$channel/messages/$message/threads"),
+        json: std.json.encode(options), reason: reason.clone(), repeats: .Some(true))?
+}
+
+/// Starts a post in a forum or media channel. The post is a thread, which this returns.
+pub fn Client.create_forum_post(
+    c: Client,
+    channel: discord.ChannelId,
+    post: discord.NewForumPost,
+    reason: str = "",
+) -> discord.Channel needs { Io } fails { discord.Error } {
+    let p = discord.NewForumPost { message: with_mentions(c, post.message.clone()), ..post.clone() }
+    change(c, route_of(.Post, "/channels/$channel/threads"),
+        json: p.to_body(), files: p.message.files.clone(), reason: reason.clone())?
+}
+
+/// Makes the bot join a thread.
+pub fn Client.join_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/channels/$thread/thread-members/@me"))?
+}
+
+/// Makes the bot leave a thread.
+pub fn Client.leave_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/channels/$thread/thread-members/@me"))?
+}
+
+/// Adds someone to a thread.
+pub fn Client.add_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Put, "/channels/$thread/thread-members/$user"))?
+}
+
+/// Removes someone from a thread.
+pub fn Client.remove_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId)
+    needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Delete, "/channels/$thread/thread-members/$user"))?
+}
+
+/// Someone in a thread.
+pub fn Client.get_thread_member(
+    c: Client,
+    thread: discord.ChannelId,
+    user: discord.UserId,
+    query: ThreadMemberQuery = ThreadMemberQuery {},
+) -> discord.ThreadMember needs { Io } fails { discord.Error } {
+    fetch(c, "/channels/$thread/thread-members/$user${if query.with_member { "?with_member=true" } else { "" }}")?
+}
+
+/// Up to 100 people in a thread. For the next ones pass the last user as `after`. Needs the privileged `GuildMembers`
+/// intent to be on in the Developer Portal.
+pub fn Client.get_thread_members(
+    c: Client,
+    thread: discord.ChannelId,
+    query: ThreadMembersQuery = ThreadMembersQuery {},
+) -> Vec<discord.ThreadMember> needs { Io } fails { discord.Error } {
+    let page = UserPage { limit: query.limit, after: query.after }
+    let path = user_page("/channels/$thread/thread-members", page, 100)
+    fetch(c, "$path${if query.with_member { "&with_member=true" } else { "" }}")?
+}
+
+/// How [[Client.get_thread_member]] gets someone.
+@derive(Copy, Eq, Show)
+pub struct ThreadMemberQuery {
+    /// Also get their `member` in the server.
+    pub with_member: bool = true,
+}
+
+/// Which people in a thread [[Client.get_thread_members]] gets.
+@derive(Copy, Eq, Show)
+pub struct ThreadMembersQuery {
+    /// How many at most, up to 100.
+    pub limit: Option<u64> = .None,
+    /// The last one of the part before.
+    pub after: Option<discord.UserId> = .None,
+    /// Also get each one's `member` in the server. Without it, Discord returns everyone at once, and ignores `limit`
+    /// and `after`.
+    pub with_member: bool = true,
+}
+
+/// All threads of the server that aren't hidden.
+pub fn Client.get_active_threads(c: Client, guild: discord.GuildId) -> discord.ThreadList
+    needs { Io } fails { discord.Error } {
+    fetch(c, "/guilds/$guild/threads/active")?
+}
+
+/// Hidden threads, latest first. For the next ones pass the last `archive_timestamp` as `before`.
+pub fn Client.get_public_archived_threads(
+    c: Client,
+    channel: discord.ChannelId,
+    page: TimePage = TimePage {},
+) -> discord.ThreadList needs { Io } fails { discord.Error } {
+    fetch(c, time_page("/channels/$channel/threads/archived/public", page))?
+}
+
+/// Like [[Client.get_public_archived_threads]], for private threads.
+pub fn Client.get_private_archived_threads(
+    c: Client,
+    channel: discord.ChannelId,
+    page: TimePage = TimePage {},
+) -> discord.ThreadList needs { Io } fails { discord.Error } {
+    fetch(c, time_page("/channels/$channel/threads/archived/private", page))?
+}
+
+/// Which threads [[Client.get_joined_private_archived_threads]] returns. Discord only goes back.
+@derive(Copy, Eq, Show)
+pub struct JoinedThreads {
+    /// How many at most. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// For the next ones, the last thread of the part before.
+    pub before: Option<discord.ChannelId> = .None,
+}
+
+/// Like [[Client.get_private_archived_threads]], for those that the bot is in.
+pub fn Client.get_joined_private_archived_threads(
+    c: Client,
+    channel: discord.ChannelId,
+    page: JoinedThreads = JoinedThreads {},
+) -> discord.ThreadList needs { Io } fails { discord.Error } {
+    let all: Page<discord.ChannelId> = Page { limit: page.limit, before: page.before }
+    fetch(c, paged("/channels/$channel/users/@me/threads/archived/private", all))?
+}
+
+/// Search threads in a channel, including forum posts.
+@derive(Eq, Show)
+pub struct ThreadSearch {
+    pub name: str = "",
+    pub slop: Option<u64> = .None,
+    pub min_id: Option<discord.ChannelId> = .None,
+    pub max_id: Option<discord.ChannelId> = .None,
+    pub tags: Vec<discord.ForumTagId> = [],
+    pub match_all: bool = false,
+    pub archived: Option<bool> = .None,
+    /// `relevance`, `creation_time`, `last_message_time` or `archive_time`.
+    pub sort_by: str = "",
+    pub oldest_first: bool = false,
+    pub limit: u64 = 25,
+    pub offset: u64 = 0,
+}
+
+/// A 202 while Discord builds its search index is reported as an API error.
+pub fn Client.search_threads(
+    c: Client,
+    channel: discord.ChannelId,
+    search: ThreadSearch = ThreadSearch {},
+) -> discord.ThreadSearchResult needs { Io } fails { discord.Error } {
+    let path = "/channels/$channel/threads/search?limit=${search.limit}&offset=${search.offset}"
+    if !search.name.is_empty() { path.push("&name=${encoded(search.name)}") }
+    if search.slop is .Some(slop) { path.push("&slop=$slop") }
+    if search.min_id is .Some(id) { path.push("&min_id=$id") }
+    if search.max_id is .Some(id) { path.push("&max_id=$id") }
+    for tag in search.tags { path.push("&tag=$tag") }
+    if !search.tags.is_empty() {
+        path.push(if search.match_all { "&tag_setting=match_all" } else { "&tag_setting=match_some" })
+    }
+    if search.archived is .Some(archived) { path.push("&archived=$archived") }
+    if !search.sort_by.is_empty() { path.push("&sort_by=${encoded(search.sort_by)}") }
+    if search.oldest_first { path.push("&sort_order=asc") }
+    let r = route_of(.Get, path)
+    let answer = client_send(c, r)?
+    if answer.status == 202 { fail .Api(api_error(r, answer)) }
+    read(r, answer)?
+}

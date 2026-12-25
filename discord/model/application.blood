@@ -14,7 +14,11 @@ pub struct AccessToken {
 }
 
 /// Where someone adds the bot to a server. `scopes` are usually `bot` and `applications.commands`.
-pub fn invite_url(app: ApplicationId, permissions: Permissions, scopes: Vec<str> = ["bot", "applications.commands"]) -> str {
+pub fn invite_url(
+    app: ApplicationId,
+    permissions: Permissions,
+    scopes: Vec<str> = ["bot", "applications.commands"],
+) -> str {
     let url = "https://discord.com/oauth2/authorize?client_id=$app&permissions=$permissions"
     push_param(mut url, "scope", std.text.join(scopes, " "))
     url
@@ -26,12 +30,20 @@ pub fn invite_url(app: ApplicationId, permissions: Permissions, scopes: Vec<str>
 /// `state` must be random and tied to the user's browser session. Check it when they come back, or
 /// someone else could slip in their own login. `code_challenge` is for PKCE: the SHA-256 of a random
 /// `code_verifier`, in URL-safe Base64 without padding.
-pub fn authorization_url(app: ApplicationId, redirect_uri: str, scopes: Vec<str>, state: str, code_challenge: str = "") -> str {
+pub fn authorization_url(
+    app: ApplicationId,
+    redirect_uri: str,
+    scopes: Vec<str>,
+    state: str,
+    code_challenge: str = "",
+) -> str {
     let url = "https://discord.com/oauth2/authorize?response_type=code&client_id=$app"
     push_param(mut url, "redirect_uri", redirect_uri)
     push_param(mut url, "scope", std.text.join(scopes, " "))
     push_param(mut url, "state", state)
-    if !code_challenge.is_empty() { push_param(mut url, "code_challenge", code_challenge); url.push("&code_challenge_method=S256") }
+    if !code_challenge.is_empty() {
+        push_param(mut url, "code_challenge", code_challenge); url.push("&code_challenge_method=S256")
+    }
     url
 }
 

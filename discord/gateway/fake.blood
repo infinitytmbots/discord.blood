@@ -18,7 +18,7 @@ pub struct FakeGateway { priv script: Script }
 pub enum Fault {
     /// Closes the connection with this code.
     Close(u64),
-    /// The connection breaks without a word.
+    /// The connection drops without a close frame.
     Break,
     /// Heartbeats aren't acknowledged any more, until the shard reconnects.
     GoSilent,
@@ -30,6 +30,8 @@ pub enum Fault {
     AskToReconnect,
     /// Refuses the next login with this code, such as 4014 for an intent that isn't turned on.
     RefuseLogin(u64),
+    /// Each frame that the shard sends takes this many milliseconds, as on a slow connection.
+    SlowWrites(u64),
 }
 
 /// One shard's place at the fake.
@@ -46,12 +48,16 @@ priv struct Desk {
     /// The code that the next login is refused with.
     refuse_login: Option<u64> = .None,
     logged_in: bool = false,
+    /// How long each frame from the shard takes.
+    write_ms: u64 = 0,
 }
 
 @derive(Eq)
 priv enum Outgoing { Frame(str), Packed(Vec<u8>), Close(u64), Break }
 
-priv struct ScriptState { desks: Map<u64, Desk> = Map.new(), sent: Vec<str> = [], heard: Vec<(u64, str)> = [], interval_ms: u64 = 41_250 }
+priv struct ScriptState {
+    desks: Map<u64, Desk> = Map.new(), sent: Vec<str> = [], heard: Vec<(u64, str)> = [], interval_ms: u64 = 41_250,
+}
 
 priv struct Script { priv shared: std.sync.Shared<std.sync.Mutex<ScriptState>> }
 
@@ -62,13 +68,17 @@ priv struct FakeLine { script: Script, shard: u64 }
 priv const FAKE_TOKEN: str = "MQ.fake.token"
 
 /// Makes a fake gateway.
-pub fn FakeGateway.new() -> FakeGateway { FakeGateway { script: Script { shared: std.sync.Shared.new_mutex(ScriptState {}) } } }
+pub fn FakeGateway.new() -> FakeGateway {
+    FakeGateway { script: Script { shared: std.sync.Shared.new_mutex(ScriptState {}) } }
+}
 
 /// A second handle to the same fake.
 pub fn FakeGateway.share(f: FakeGateway) -> FakeGateway { FakeGateway { script: share_script(f.script) } }
 
 /// A shard that talks to this fake.
-pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.Error } { f.shard_at(config, config.shard)? }
+pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discord.Error } {
+    f.shard_at(config, config.shard)?
+}
 
 /// A shard that has another number at this fake than for Discord. When a bot grows, its new shards count
 /// from 1000, after that from 2000, and so on.
@@ -82,11 +92,10 @@ pub fn FakeGateway.emit(f: FakeGateway, name: str, json: str, shard: u64 = 0) {
     f.at_desk(shard) { mut d => push_event(mut d, name, json) }
 }
 
-/// Sends any text as a frame.
-pub fn FakeGateway.emit_raw(f: FakeGateway, text: str, shard: u64 = 0) { f.at_desk(shard) { mut d => d.outgoing.push(.Frame(text.clone())) } }
-
 /// Sends a compressed frame, as it is.
-priv fn emit_packed(f: FakeGateway, packed: [u8]) { f.at_desk(0) { mut d => d.outgoing.push(.Packed(packed.to_vec())) } }
+priv fn emit_packed(f: FakeGateway, packed: [u8]) {
+    f.at_desk(0) { mut d => d.outgoing.push(.Packed(packed.to_vec())) }
+}
 
 /// Makes something go wrong, after what was sent before.
 pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0) {
@@ -99,12 +108,15 @@ pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0) {
             .RefuseConnection => d.refusals += 1,
             .RefuseLogin(code) => d.refuse_login = .Some(code),
             .AskToReconnect => d.outgoing.push(.Frame("{\"op\":7,\"d\":null}")),
+            .SlowWrites(ms) => d.write_ms = ms,
         }
     }
 }
 
 /// Every frame that shards sent, oldest first, as JSON.
-pub fn FakeGateway.sent(f: FakeGateway) -> Vec<str> { std.sync.Shared.with_mutex(f.script.shared) { mut s => s.sent.clone() } }
+pub fn FakeGateway.sent(f: FakeGateway) -> Vec<str> {
+    std.sync.Shared.with_mutex(f.script.shared) { mut s => s.sent.clone() }
+}
 
 /// What one shard sent.
 pub fn FakeGateway.said(f: FakeGateway, shard: u64) -> Vec<str> {
@@ -168,54 +180,62 @@ priv struct Heard {
 priv struct HeardLogin { shard: Vec<u64> = [], session_id: str = "", seq: u64 = 0 }
 
 /// Takes in a frame from the shard, and gets the answer ready.
-priv fn fake_hear(mut line: FakeLine, frame: str) -> bool {
+priv fn fake_hear(mut line: FakeLine, frame: str) -> bool needs { std.sys.Clock } {
     let shard = line.shard
-    std.sync.Shared.with_mutex(line.script.shared) { mut s =>
-        s.sent.push(frame.clone())
-        s.heard.push((shard, frame.clone()))
-        let d = s.desks.remove(shard) ?? Desk {}
-        let heard = std.json.decode<Heard>(frame) catch { std.json.Bad { .. } => Heard { op: 99 } }
-        let login = std.json.decode<HeardLogin>(heard.d) catch { std.json.Bad { .. } => HeardLogin {} }
-        match heard.op {
-            1 => if !d.silent { d.outgoing.push(.Frame("{\"op\":11}")) },
-            2 if d.refuse_login is .Some(_) => {
-                d.outgoing.push(.Close(d.refuse_login ?? 4004))
-                d.refuse_login = .None
-            },
-            2 => {
-                d.sessions += 1
-                d.session = "session-${shard}-${d.sessions}"
-                d.logged_in = true
-                // What a test sent earlier follows after READY.
-                let early = std.mem.replace(mut d.log, [])
-                d.seq += 1
-                let ready = "{\"v\":10,\"user\":{\"id\":\"1\",\"username\":\"fake\",\"bot\":true},\"guilds\":[],\"session_id\":\"${d.session}\",\"resume_gateway_url\":\"wss://resume.discord.gg\",\"shard\":${std.json.encode(login.shard)},\"application\":{\"id\":\"1\",\"flags\":0}}"
-                d.outgoing.push(.Frame("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":$ready}"))
-                let next: u64 = 1
-                for e in early {
-                    next += 1
-                    let moved = renumber(e.1, e.0, next)
-                    d.log.push((next, moved.clone()))
-                    d.outgoing.push(.Frame(moved))
-                }
-                d.seq = next
-            },
-            6 => {
-                if d.session.is_empty() || login.session_id != d.session { d.outgoing.push(.Frame("{\"op\":9,\"d\":false}")) } else {
-                    d.logged_in = true
-                    for e in d.log { if e.0 > login.seq { d.outgoing.push(.Frame(e.1.clone())) } }
-                    d.seq += 1
-                    d.outgoing.push(.Frame("{\"op\":0,\"s\":${d.seq},\"t\":\"RESUMED\",\"d\":{}}"))
-                }
-            },
-            _ => (),
-        }
-        s.desks.insert(shard, d)
-    }
+    let write_ms: u64 = std.sync.Shared.with_mutex(line.script.shared) { mut s => hear(mut s, shard, frame) }
+    if write_ms > 0 { std.sys.Clock.sleep(std.time.nanos(write_ms * 1_000_000)) }
     true
 }
 
-priv fn renumber(frame: str, from: u64, to: u64) -> str { "{\"op\":0,\"s\":$to${frame["{\"op\":0,\"s\":$from".len()..].clone()}" }
+/// Notes a frame, and returns how long it takes.
+priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
+    s.sent.push(frame.clone())
+    s.heard.push((shard, frame.clone()))
+    let d = s.desks.remove(shard) ?? Desk {}
+    let heard = std.json.decode<Heard>(frame) catch { std.json.Bad { .. } => Heard { op: 99 } }
+    let login = std.json.decode<HeardLogin>(heard.d) catch { std.json.Bad { .. } => HeardLogin {} }
+    match heard.op {
+        1 => if !d.silent { d.outgoing.push(.Frame("{\"op\":11}")) },
+        2 if d.refuse_login is .Some(_) => {
+            d.outgoing.push(.Close(d.refuse_login ?? 4004))
+            d.refuse_login = .None
+        },
+        2 => {
+            d.sessions += 1
+            d.session = "session-${shard}-${d.sessions}"
+            d.logged_in = true
+            // What a test sent earlier follows after READY.
+            let early = std.mem.replace(mut d.log, [])
+            d.seq += 1
+            let ready = "{\"v\":10,\"user\":{\"id\":\"1\",\"username\":\"fake\",\"bot\":true},\"guilds\":[],\"session_id\":\"${d.session}\",\"resume_gateway_url\":\"wss://resume.discord.gg\",\"shard\":${std.json.encode(login.shard)},\"application\":{\"id\":\"1\",\"flags\":0}}"
+            d.outgoing.push(.Frame("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":$ready}"))
+            let next: u64 = 1
+            for e in early {
+                next += 1
+                let moved = renumber(e.1, e.0, next)
+                d.log.push((next, moved.clone()))
+                d.outgoing.push(.Frame(moved))
+            }
+            d.seq = next
+        },
+        6 => {
+            if d.session.is_empty() || login.session_id != d.session { d.outgoing.push(.Frame("{\"op\":9,\"d\":false}")) } else {
+                d.logged_in = true
+                for e in d.log { if e.0 > login.seq { d.outgoing.push(.Frame(e.1.clone())) } }
+                d.seq += 1
+                d.outgoing.push(.Frame("{\"op\":0,\"s\":${d.seq},\"t\":\"RESUMED\",\"d\":{}}"))
+            }
+        },
+        _ => (),
+    }
+    let write_ms = d.write_ms
+    s.desks.insert(shard, d)
+    write_ms
+}
+
+priv fn renumber(frame: str, from: u64, to: u64) -> str {
+    "{\"op\":0,\"s\":$to${frame["{\"op\":0,\"s\":$from".len()..].clone()}"
+}
 
 /// How often a fake looks for something new to say, since tests can add it from another task.
 priv const FAKE_LOOK_NS: u64 = 5_000_000

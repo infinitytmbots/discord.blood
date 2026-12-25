@@ -1,0 +1,77 @@
+/// When the bot's commands are the same as those that Discord has, so that [[Client.register]] can leave them.
+namespace discord
+
+/// True if one of them is the entry point of an activity.
+priv fn has_entry_point(has: Vec<Command>) -> bool {
+    for h in has { if h.kind is .PrimaryEntryPoint { return true } }
+    false
+}
+
+/// Commands of one server have no contexts of their own.
+priv fn for_place(c: Command, place: Register) -> Command {
+    if place is .Guild(_) { Command { contexts: .None, integration_types: .None, ..c.clone() } } else { c.clone() }
+}
+
+priv fn is_named(h: Command, list: Vec<Command>) -> bool {
+    for w in list { if w.name == h.name && w.kind == h.kind { return true } }
+    false
+}
+
+priv fn is_known(w: Command, has: Vec<Command>) -> bool {
+    for h in has { if w.name == h.name && w.kind == h.kind { return outline(w, w) == outline(h, w) } }
+    false
+}
+
+/// Everything about a command that matters, in one form for both sides, because Discord adds ids and
+/// defaults and has its own order. What `asked` leaves open is left out. Each part is JSON, so that no
+/// text can pass for two.
+priv fn outline(c: Command, asked: Command) -> str {
+    let parts: Vec<str> = [
+        c.name.clone(), c.description.clone(), "${c.nsfw}",
+        if c.default_member_permissions is .Some(p) { "$p" } else { "" },
+    ]
+    if asked.contexts.is_some() { parts.push(numbers([x.code() for x in c.contexts.clone() ?? []])) }
+    if asked.integration_types.is_some() { parts.push(numbers([x.code() for x in c.integration_types.clone() ?? []])) }
+    parts.push(texts(c.name_localizations, c.name))
+    parts.push(texts(c.description_localizations, c.description))
+    for o in c.options { parts.push(outline_option(o)) }
+    std.json.encode(parts)
+}
+
+/// The options stay in their order, which people see.
+priv fn outline_option(o: CommandOption) -> str {
+    let parts: Vec<str> = [
+        "${o.kind}", o.name.clone(), o.description.clone(), "${o.required}", "${o.autocomplete}",
+        texts(o.name_localizations, o.name), texts(o.description_localizations, o.description),
+        bound(o.min_value), bound(o.max_value), "${o.min_length ?? 0}", "${o.max_length ?? 0}",
+        numbers([t.code() for t in o.channel_types]), std.json.encode(o.file_types),
+    ]
+    for x in o.choices {
+        let choice: Vec<str> = [x.name.clone(), value_text(x.value), texts(x.name_localizations, x.name)]
+        parts.push(std.json.encode(choice))
+    }
+    for inner in o.options { parts.push(outline_option(inner)) }
+    std.json.encode(parts)
+}
+
+priv fn bound(v: Option<ChoiceValue>) -> str { if v is .Some(x) { value_text(x) } else { "" } }
+
+/// 1 and 1.0 are the same to Discord.
+priv fn value_text(v: ChoiceValue) -> str {
+    match v { .String(s) => std.json.encode(s), .Integer(n) => "${n.to_f64()}", .Number(n) => "$n" }
+}
+
+priv fn numbers(list: Vec<u64>) -> str {
+    let sorted = list.clone()
+    sorted.sort()
+    std.text.join(["$n" for n in sorted], ",")
+}
+
+/// Translations by language. One that says the same as `default` says nothing.
+priv fn texts(m: Option<Map<str, str>>, default: str) -> str {
+    let .Some(map) = m else { return "[]" }
+    let keys = [k.clone() for k in map.keys() if (map.lookup(k) ?? "") != default]
+    keys.sort()
+    let pairs: Vec<Vec<str>> = [[k.clone(), map.lookup(k) ?? ""].to_vec() for k in keys]
+    std.json.encode(pairs)
+}

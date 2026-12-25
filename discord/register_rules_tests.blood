@@ -1,0 +1,56 @@
+/// What registration compares and checks, from the inside.
+namespace discord
+
+test "translations that read the same in another order aren't taken for each other" {
+    let a = Map.new<str, str>()
+    a.insert("de", "eine;fr=deux")
+    let b = Map.new<str, str>()
+    b.insert("de", "eine")
+    b.insert("fr", "deux")
+    let before = Command { name: "roll", description: "roll a die", description_localizations: .Some(a) }
+    let wanted = Command { name: "roll", description: "roll a die", description_localizations: .Some(b) }
+    assert !is_known(wanted, [before])
+    // A translation that says the same as the default says nothing, so it isn't a change.
+    let same = Map.new<str, str>()
+    same.insert("de", "ping")
+    assert is_known(Command { name: "ping", description: "Ping", name_localizations: .Some(same) }, [Command { name: "ping", description: "Ping" }])
+    // People see the options in their order.
+    let one = Command.new("roll", "roll")
+    one.options = [CommandOption.new(.String, "a", "a"), CommandOption.new(.String, "b", "b")]
+    let other = Command.new("roll", "roll")
+    other.options = [one.options[1].clone(), one.options[0].clone()]
+    assert !is_known(one, [other])
+}
+
+test "a translated command is checked like the original" {
+    let names = Map.new<str, str>()
+    names.insert("roll", "roll👍")
+    let commands: Vec<Command> = [Command { name: "roll", description: "d" }]
+    assert (try translate(mut commands, Translation { locale: "fr", commands: names })) is .Err(.Config(_))
+    let c = Command.new("roll", "roll")
+    let local = Map.new<str, str>()
+    local.insert("fr", std.text.join(["a" for _ in 0..100], ""))
+    for i in 0..4 {
+        let o = CommandOption.new(.String, "a$i", "a")
+        for j in 0..25 { o.choices.push(Choice { name: "x$j", value: .String("x$j"), name_localizations: .Some(local.clone()) }) }
+        c.options.push(o)
+    }
+    // Discord counts each field in its longest language: 10,000 characters of French names.
+    assert (try check_commands([c])) is .Err(.Config(_))
+    let mixed = Command.new("plan", "plan")
+    mixed.options.push(CommandOption.new(.SubCommand, "show", "show"))
+    mixed.options.push(CommandOption.new(.String, "text", "text"))
+    assert (try mixed.validate()) is .Err(.Config(_))
+    assert is_command_name("größe") && is_command_name("नमस्ते") && !is_command_name("Roll") && !is_command_name("a b")
+}
+
+test "a group can't hold another group" {
+    let show = CommandOption { kind: .SubCommand, name: "show", description: "d" }
+    let inner = CommandOption { kind: .SubCommandGroup, name: "inner", description: "d", options: [show.clone()] }
+    let outer = CommandOption { kind: .SubCommandGroup, name: "outer", description: "d", options: [inner] }
+    let nested = Command { options: [outer], ..Command.new("note", "d") }
+    assert (try nested.validate()) is .Err(.Config(_))
+    let group = CommandOption { kind: .SubCommandGroup, name: "outer", description: "d", options: [show] }
+    let fine = Command { options: [group], ..Command.new("note", "d") }
+    assert (try fine.validate()).is_ok()
+}

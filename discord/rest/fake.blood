@@ -14,8 +14,9 @@ namespace discord.rest
 /// assert client.get_user(discord.UserId.new(5))?.username == "ada"
 /// ```
 ///
-/// Without a reply, sending or editing a message returns that message, and requests that change
-/// something succeed. Reading something fails with a hint, and so does a body that isn't JSON.
+/// Without a reply, sending or editing a message returns that message, and other requests that change
+/// something succeed with an empty answer. Methods that return something else need a reply. Reading something fails with a hint. A body that isn't JSON, and a message or form that is
+/// over Discord's limits, fail with Discord's error.
 pub struct FakeApi { priv script: Script }
 
 /// What a [[FakeApi]] answers.
@@ -35,7 +36,7 @@ pub enum FakeReply {
     Unreachable,
 }
 
-/// A request that a [[FakeApi]] received.
+/// A request that a [[FakeApi]] received. A request that is tried again is there once for each try.
 @derive(Eq, Show)
 pub struct SentRequest {
     /// Such as `POST /channels/1/messages`.
@@ -48,14 +49,38 @@ pub struct SentRequest {
     pub files: Vec<str>,
     /// For the audit log.
     pub reason: str,
+    /// What became of it.
+    pub delivery: Delivery,
+    /// Which use of the fake it belongs to. Each of `discord.Fake`'s `run`, `handle` and `context` starts
+    /// one, and only counts what came after.
+    pub run: u64 = 0,
+}
+
+/// What became of a request that a [[FakeApi]] got.
+@derive(Copy, Eq, Show)
+pub enum Delivery {
+    /// The fake answered with this status: 200 and the like if it took the request, or Discord's refusal,
+    /// such as 400 for a message that is too long or 404 for an interaction without a first answer.
+    Answered(u64),
+    /// The connection broke after the request was sent, so the client can't know whether Discord got it.
+    Lost,
+    /// The connection couldn't be opened, so the request never left.
+    NotSent,
+}
+
+/// True if the fake took the request.
+pub fn SentRequest.is_accepted(r: SentRequest) -> bool {
+    r.delivery is .Answered(status) && status >= 200 && status < 300
 }
 
 priv struct ScriptState {
     replies: Vec<(str, FakeReply)> = [],
     sent: Vec<SentRequest> = [],
     last_id: u64 = 1000,
-    strict: bool = false,
+    /// The tokens of interactions with a first answer.
     answered: Set<str> = Set.new(),
+    /// See [[SentRequest.run]].
+    run: u64 = 0,
 }
 
 /// What a fake and its clients share.
@@ -64,8 +89,10 @@ priv struct Script { priv shared: std.sync.Shared<std.sync.Mutex<ScriptState>> }
 /// Looks like a token, and is for the user with id 1.
 priv const FAKE_TOKEN: str = "MQ.fake.token"
 
-/// With `strict`, a second default answer to one interaction fails with Discord code 40060.
-pub fn FakeApi.new(strict: bool = false) -> FakeApi { FakeApi { script: Script { shared: std.sync.Shared.new_mutex(ScriptState { strict }) } } }
+/// Makes one that knows nothing yet.
+pub fn FakeApi.new() -> FakeApi {
+    FakeApi { script: Script { shared: std.sync.Shared.new_mutex(ScriptState {}) } }
+}
 
 /// A client that talks to this fake.
 pub fn FakeApi.client(f: FakeApi, config: Config = Config {}) -> Client fails { discord.Error } {
@@ -79,7 +106,9 @@ pub fn FakeApi.reply(f: FakeApi, route: str, reply: FakeReply) {
 }
 
 /// Every request so far, oldest first, repeated ones included.
-pub fn FakeApi.sent(f: FakeApi) -> Vec<SentRequest> { std.sync.Shared.with_mutex(f.script.shared) { mut s => s.sent.clone() } }
+pub fn FakeApi.sent(f: FakeApi) -> Vec<SentRequest> {
+    std.sync.Shared.with_mutex(f.script.shared) { mut s => s.sent.clone() }
+}
 
 /// Frees the fake.
 pub fn FakeApi.close(move f: FakeApi) {
@@ -98,24 +127,46 @@ priv fn script_answer(script: Script, r: Route, p: Payload) -> Answer fails { Lo
     let parts = r.path.split("?")
     let route = "${method_name(r.method)} ${parts[0]}"
     let query = if parts.len() > 1 { parts[1].clone() } else { "" }
-    let is_json = p.json.is_empty() || (try std.json.Value.parse(p.json)).is_ok()
+    let refusal = refusal_of(r, p)
     let reply = std.sync.Shared.with_mutex(script.shared) { mut s =>
-        s.sent.push(SentRequest { route: route.clone(), query: query.clone(), body: if p.form.is_empty() { p.json.clone() } else { form_body(p.form) }, files: [f.name.clone() for f in p.files], reason: p.reason.clone() })
-        if !is_json { return FakeReply.Status { status: 400, json: r#"{"code":50109,"message":"The request body contains invalid JSON."}"# } }
-        let at: Option<u64> = for i in 0..s.replies.len() { if s.replies[i].0 == route { break Option<u64>.Some(i) } } else { Option<u64>.None }
-        match at {
-            .Some(i) => match (try s.replies.remove(i)) {
-                .Ok(found) => found.1.clone(),
-                .Err(_) => FakeReply.Disconnect,
-            },
-            .None => default_reply(mut s, r, p),
+        let picked = if refusal is .Some(json) {
+            FakeReply.Status { status: 400, json: json.clone() }
+        } else {
+            let at: Option<u64> = for i in 0..s.replies.len() {
+                if s.replies[i].0 == route { break Option<u64>.Some(i) }
+            } else {
+                Option<u64>.None
+            }
+            match at {
+                .Some(i) => match (try s.replies.remove(i)) {
+                    .Ok(found) => found.1.clone(),
+                    .Err(_) => FakeReply.Disconnect,
+                },
+                .None => default_reply(mut s, r, p),
+            }
         }
+        let delivery: Delivery = match picked {
+            .Json(_) | .Limited { .. } => .Answered(200),
+            .Status { status, .. } => .Answered(status),
+            .TooManyRequests { .. } => .Answered(429),
+            .Disconnect => .Lost,
+            .Unreachable => .NotSent,
+        }
+        s.sent.push(SentRequest {
+            route: route.clone(), query: query.clone(),
+            body: if p.form.is_empty() { p.json.clone() } else { form_body(p.form) },
+            files: [f.name.clone() for f in p.files], reason: p.reason.clone(), delivery, run: s.run,
+        })
+        if r.exempt && s.sent[s.sent.len() - 1].is_accepted() { let _ = s.answered.insert(token_of(r)) }
+        picked
     }
     match reply {
         .Json(json) => Answer { status: 200, body: std.bytes.of_str(json) },
         .Status { status, json } => Answer { status, body: std.bytes.of_str(json) },
         .Limited { json, bucket, limit, remaining, reset_after_ms } => Answer {
-            status: 200, body: std.bytes.of_str(json), seen: .Some(Seen { bucket: bucket.clone(), limit, remaining, reset_after_ns: reset_after_ms * MS }),
+            status: 200, body: std.bytes.of_str(json), seen: .Some(Seen {
+                bucket: bucket.clone(), limit, remaining, reset_after_ns: reset_after_ms * MS,
+            }),
         },
         .TooManyRequests { retry_after_ms, global } => {
             let body = std.bytes.of_str("{\"message\":\"You are being rate limited.\",\"retry_after\":${retry_after_ms.to_f64() / 1000.0},\"global\":$global}")
@@ -126,17 +177,56 @@ priv fn script_answer(script: Script, r: Route, p: Payload) -> Answer fails { Lo
     }
 }
 
+/// The error with which Discord would refuse the body.
+priv fn refusal_of(r: Route, p: Payload) -> Option<str> {
+    if p.json.is_empty() { return .None }
+    if (try std.json.Value.parse(p.json)).is_err() {
+        return .Some(r#"{"code":50109,"message":"The request body contains invalid JSON."}"#)
+    }
+    let checked = if creates_message(r) { try check_sent(p, p.json, true) }
+        else if edits_message(r) { try check_sent(p, p.json, false) }
+        else if r.exempt {
+            let answer = std.json.decode<Callback>(p.json) catch { std.json.Bad { .. } => return .None }
+            match answer.kind {
+                4 => try check_sent(p, answer.data, true),
+                7 => try check_sent(p, answer.data, false),
+                8 => try check_suggestions((std.json.decode<Suggested>(answer.data) catch { std.json.Bad { .. } => return .None }).choices),
+                9 => try check_modal(std.json.decode<discord.Modal>(answer.data) catch { std.json.Bad { .. } => return .None }),
+                _ => return .None,
+            }
+        } else { return .None }
+    let .Err(e) = checked else { return .None }
+    .Some("{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"_errors\":[{\"message\":${std.json.encode(std.text.show(e))}}]}}")
+}
+
+priv fn check_sent(p: Payload, json: str, is_new: bool) fails { discord.Error } {
+    let e = std.json.decode<Echo>(json) catch { std.json.Bad { .. } => return }
+    let m = discord.MessageOptions {
+        content: e.content ?? "", embeds: e.embeds, components: e.components, poll: e.poll, sticker_ids: e.sticker_ids,
+        flags: e.flags,
+    }
+    check_message(m, !is_new || !p.files.is_empty() || e.message_reference is .Some(_))?
+}
+
+priv fn creates_message(r: Route) -> bool {
+    r.key == "POST /channels/:id/messages" || r.key == "POST /webhooks/:id/:token"
+}
+priv fn edits_message(r: Route) -> bool { r.method is .Patch && r.key.contains("/messages/") }
+
 /// The answer when a test has set none.
 priv fn default_reply(mut s: ScriptState, r: Route, p: Payload) -> FakeReply {
-    let creates_message = r.key == "POST /channels/:id/messages" || r.key == "POST /webhooks/:id/:token"
-    let edits_message = r.method is .Patch && r.key.contains("/messages/")
-    if creates_message || edits_message {
-        s.last_id += 1
-        return .Json(fake_message(if creates_message { "${s.last_id}" } else { edited_id(r.path) }, r.major.split("/")[0], p.json))
+    if r.answers && !s.answered.contains(token_of(r)) {
+        return .Status { status: 404, json: r#"{"code":10015,"message":"Unknown Webhook"}"# }
     }
-    if r.exempt && s.strict {
-        if s.answered.contains(r.shown) { return .Status { status: 400, json: r#"{"code":40060,"message":"Interaction already acknowledged"}"# } }
-        let _ = s.answered.insert(r.shown.clone())
+    if creates_message(r) || edits_message(r) {
+        s.last_id += 1
+        return .Json(fake_message(
+            if creates_message(r) { "${s.last_id}" } else { edited_id(r.path) }, r.major.split("/")[0], p.json,
+        ))
+    }
+    let is_answered = s.answered.contains(token_of(r))
+    if r.exempt && is_answered {
+        return .Status { status: 400, json: r#"{"code":40060,"message":"Interaction already acknowledged"}"# }
     }
     if r.exempt && r.path.contains("with_response=true") {
         s.last_id += 1
@@ -148,12 +238,73 @@ priv fn default_reply(mut s: ScriptState, r: Route, p: Payload) -> FakeReply {
         "POST /applications/:id/commands" | "POST /applications/:id/guilds/:id/commands" => return .Json(p.json.clone()),
         "GET /gateway/bot" => return .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":1}}"#),
         "GET /applications/:id/commands" | "GET /applications/:id/guilds/:id/commands" => return .Json("[]"),
+        "PUT /guilds/:id/incident-actions" => return .Json(p.json.clone()),
         // All privileged intents are turned on: 1 << 12 | 1 << 14 | 1 << 18.
         "GET /applications/@me" => return .Json(r#"{"id":"1","flags":282624}"#),
         _ => (),
     }
+    if makes_something(r, p) {
+        s.last_id += 1
+        let sent = std.json.decode<std.json.Value>(p.json) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let more = ""
+        for (key, value) in always(r) { if sent.get_view(key) is .None { more.push("\"$key\":$value,") } }
+        let id = if r.method is .Post { "${s.last_id}" } else { edited_id(r.path) }
+        // `$more` ends with a comma, so the id comes last if nothing was sent.
+        if p.json == "{}" { return .Json("{$more\"id\":\"$id\"}") }
+        return .Json("{\"id\":\"$id\",$more${p.json[1..]}")
+    }
     if !(r.method is .Get) { return .Status { status: 204, json: "" } }
-    .Status { status: 404, json: "{\"message\":\"the pretend Discord doesn't know `${r.shown}`. In a test, tell it with `fake.api().reply(..)`\",\"code\":0}" }
+    .Status {
+        status: 404,
+        json: "{\"message\":\"the fake has no response for `${r.shown}`. In a test, set one with `fake.api().reply(..)`\",\"code\":0}",
+    }
+}
+
+/// What Discord always returns after a change, and the change can leave out, with ids from the path.
+priv fn always(r: Route) -> Vec<(str, str)> {
+    let parts = r.path.split("?")[0].split("/")
+    let last = "\"${parts[parts.len() - 1]}\""
+    let guild = if parts.len() > 2 { "\"${parts[2]}\"" } else { "\"1\"" }
+    if r.method is .Patch && r.key.ends_with("/commands/:id") { return [("name", "\"command\"")] }
+    if r.key.starts_with("PATCH /guilds/:id/templates/") { return [("source_guild_id", guild)] }
+    match r.key {
+        "PATCH /guilds/:id/soundboard-sounds/:id" => [("sound_id", last)],
+        "PATCH /guilds/:id/auto-moderation/rules/:id" => [("guild_id", guild), ("creator_id", "\"1\"")],
+        "PATCH /guilds/:id/scheduled-events/:id" => [("guild_id", guild)],
+        "PATCH /guilds/:id/scheduled-events/:id/exceptions/:id" => [
+            ("event_id", "\"${parts[4]}\""), ("event_exception_id", last),
+        ],
+        "PATCH /stage-instances/:id" => [("guild_id", "\"1\""), ("channel_id", last)],
+        _ => [],
+    }
+}
+
+/// True if Discord returns what was made or changed, which is what was sent, with an id.
+priv fn makes_something(r: Route, p: Payload) -> bool {
+    // An edit that changes nothing.
+    if r.method is .Patch && p.json == "{}" { return true }
+    (r.method is .Post | .Patch) && !r.exempt && p.json.starts_with("{\"") && !p.json.starts_with("{\"id\"")
+}
+
+/// The secret in the address of an answer to an interaction.
+priv fn token_of(r: Route) -> str {
+    let parts = r.path.split("?")[0].split("/")
+    if (r.exempt || r.answers) && parts.len() > 3 { parts[3].clone() } else { "" }
+}
+
+/// Lets the interaction be answered as if it were new.
+pub fn discord.internal.forget_answer(f: FakeApi, token: str) {
+    std.sync.Shared.with_mutex(f.script.shared) { mut s => { let _ = s.answered.remove(token) } }
+}
+
+/// Starts another use of the fake. See [[SentRequest.run]].
+pub fn discord.internal.next_run(f: FakeApi) { std.sync.Shared.with_mutex(f.script.shared) { mut s => s.run += 1 } }
+
+/// The requests of the latest use of the fake that it took, oldest first.
+pub fn discord.internal.accepted(f: FakeApi) -> Vec<SentRequest> {
+    std.sync.Shared.with_mutex(f.script.shared) { mut s =>
+        [r.clone() for r in s.sent if r.run == s.run && r.is_accepted()]
+    }
 }
 
 /// The id at the end of a path. The first answer to an interaction has none.
@@ -164,17 +315,24 @@ priv fn edited_id(path: str) -> str {
 }
 
 @derive(std.Json)
-priv struct Callback { @std.Json(raw: true) data: str = "{}" }
+priv struct Suggested { choices: Vec<discord.Choice> = [] }
+
+@derive(std.Json)
+priv struct Callback { @std.Json(rename: "type") kind: u64 = 0, @std.Json(raw: true) data: str = "{}" }
 
 @derive(std.Json)
 priv struct Echo {
-    content: str = "",
+    content: Option<str> = .None,
     embeds: Vec<discord.Embed> = [],
     components: Vec<discord.Component> = [],
+    poll: Option<discord.NewPoll> = .None,
+    sticker_ids: Vec<discord.StickerId> = [],
+    flags: u64 = 0,
+    message_reference: Option<discord.MessageReference> = .None,
 }
 
 /// The message Discord would return for `json`, as far as tests care.
 priv fn fake_message(id: str, channel: str, json: str) -> str {
     let e = std.json.decode<Echo>(json) catch { std.json.Bad { .. } => Echo {} }
-    "{\"id\":\"$id\",\"channel_id\":\"$channel\",\"author\":{\"id\":\"1\",\"username\":\"fake\",\"bot\":true},\"content\":${std.json.encode(e.content)},\"embeds\":${std.json.encode(e.embeds)},\"components\":${std.json.encode(e.components)}}"
+    "{\"id\":\"$id\",\"channel_id\":\"$channel\",\"author\":{\"id\":\"1\",\"username\":\"fake\",\"bot\":true},\"content\":${std.json.encode(e.content.clone() ?? "")},\"embeds\":${std.json.encode(e.embeds)},\"components\":${std.json.encode(e.components)}}"
 }

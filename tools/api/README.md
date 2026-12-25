@@ -16,17 +16,19 @@ blood test
 
 `.github/workflows/discord-api.yml` runs `update` every day and opens a pull request. If the job fails, its log says which question a person has to answer, usually with a line in `rules.toml`. Add it to the branch `discord-api` if a pull request is open: the next run takes it over.
 
-The generator also writes tests, in `types_tests.blood` and `requests_tests.blood`. `samples.blood` fills in everything that Discord's description allows. Each type has to read that, also with each value as an unexpected `null`, and each request has to arrive where Discord expects it. A request that is written by hand needs a test by hand: `coverage_tests.blood` fails without one.
+The generator also writes tests, in `types_tests.blood` and `requests_tests.blood`. `samples.blood` fills in what the OpenAPI file describes. Each type from there has to read that, also with each value as an unexpected `null`, and each request has to arrive where Discord expects it. A request that is written by hand needs a test by hand: `coverage_tests.blood` fails without one.
 
 | File | |
 |---|---|
 | `rules.toml` | Our names for Discord's schemas, and everything that isn't as the generator would do it |
-| `comments.json` | Our comments on types and fields. Without one, a field gets the spec's description. An empty one leaves it out |
+| `comments.json` | Our comments on types and fields. Without one, a field gets the spec's description. An empty one leaves it out. The fields of a type come in the order they have here, which is also the order of their JSON |
 | `first_fields.json` | The fields that each type had at first. A field that came later is never required. The generator adds to it |
 
 ## Common changes
 
 - **Another name for a type:** a line in `[types]` or `[enums]`.
 - **A field should have another type or default:** a line in `[fields.Type]`, such as `name = 'str = ""'`.
+- **Another name for a generated request:** a line in `[request_names]`, and for an id in its address in `[arguments]`.
+- **A type to make or change something:** call it `New..` or `..Edit`. The generator then knows what needs an `Option`, and that empty text removes a text.
 - **A request needs more than its address and options,** such as files or a reason: write the method in `discord/rest`, and add the operation to `by_hand` in `[requests]`.
 - **A kind of component is new:** it arrives as `Component.Other` until somebody adds it to `discord/model/component.blood`. Components, messages to send and interactions are written by hand.

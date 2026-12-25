@@ -1,33 +1,33 @@
 namespace club
 
-@derive(discord.Commands)
-enum Slash {
-    @discord.Commands(flatten)
-    Music(club.music.Command),
-    @discord.Commands(flatten)
-    Games(club.games.Command),
+@derive(discord.Events)
+enum Bot {
+    Play(club.music.Play),
+    Stop(club.music.Stop),
+    Quiz(club.games.Quiz),
+    Other(discord.CommandData),
 }
 
-@derive(discord.Events)
-enum Action { Command(Slash), Other(discord.CommandData) }
-
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    if ctx.command() is .Some(name) { check(ctx, name)? }
-    match action {
-        .Command(.Music(command)) => club.music.on_command(ctx, command)?,
-        .Command(.Games(command)) => club.games.on_command(ctx, command)?,
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    if ctx.command() is .Some(name) && !is_open(ctx, name)? {
+        return ctx.reply("`/$name` is only in our own server for now.")?
+    }
+    match event {
+        .Play(c) => c.run(ctx)?,
+        .Stop(c) => c.run(ctx)?,
+        .Quiz(c) => c.run(ctx)?,
         .Other(data) => ctx.reply("Nobody has told me yet what /${data.name} does.")?,
     }
 }
 
 /// Runs before every command.
-fn check(ctx: discord.Context, name: str) fails { discord.Error } {
+fn is_open(ctx: discord.Context, name: str) -> bool fails { discord.Error } {
     let is_new = name == "quiz"
-    if is_new && ctx.guild_id()? != discord.GuildId.new(200) { fail .Refused("`/$name` is only in our own server for now.") }
+    !is_new || ctx.interaction()?.guild_id == .Some(discord.GuildId.new(200))
 }
 
 pub fn main() -> u8 {
     provide { discord.Live } {
-        discord.run { ctx, action => try on_action(ctx, action) }
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     }
 }

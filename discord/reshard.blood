@@ -28,7 +28,7 @@ priv enum Growth {
     /// Stop the old ones first.
     InsteadOfTheOld(u64),
     /// It is time, but this process can't do it. The bot goes on as it is.
-    Report(str),
+    Report(Unresharded),
     /// Discord refuses the bot as it is, and this process can't do better.
     GiveUp(Error),
 }
@@ -63,16 +63,24 @@ priv fn growth(options: Options, total: u64, bot: GatewayBot, refused: bool) -> 
     // Discord doesn't say how many servers there are, but it recommends a shard for each 1000.
     let full = count * RECOMMENDED * 100 >= total * ALLOWED * options.reshard.at_percent
     if !refused && (count <= total || !full) { return .Stay }
-    if options.shards is .Range { .. } { return .Report("Discord recommends $count shards, and the bot has $total. Restart all of its processes with a larger `total`.") }
+    if options.shards is .Range { .. } {
+        return .Report(.NeedsRestart)
+    }
     if count > MAX_SHARDS || count + options.concurrency > MAX_THREADS {
-        let why = "the bot needs $count shards, which are too many for one process next to ${options.concurrency} handlers. Split them over several processes with `Shards.Range`."
-        return if refused { .GiveUp(.Config(why)) } else { .Report(why) }
+        if refused {
+            return .GiveUp(.Config("the bot needs $count shards, which are too many for one process next to ${options.concurrency} handlers: split them over several processes with `Shards.Range`"))
+        }
+        return .Report(.TooMany)
     }
     if bot.session_start_limit.remaining < count {
         if refused { return .GiveUp(.SessionLimit { reset_after_ms: bot.session_start_limit.reset_after }) }
-        return .Report("the bot should grow to $count shards, but has only ${bot.session_start_limit.remaining} logins left today. It tries again later.")
+        return .Report(.NoLogins { left: bot.session_start_limit.remaining })
     }
-    if refused || total + count + options.concurrency > MAX_THREADS { .InsteadOfTheOld(count) } else { .BesideTheOld(count) }
+    if refused || total + count + options.concurrency > MAX_THREADS {
+        .InsteadOfTheOld(count)
+    } else {
+        .BesideTheOld(count)
+    }
 }
 
 /// How many shards the bot has, over all of its processes.
@@ -84,8 +92,8 @@ priv fn standing_of(s: ClientState, set: u64) -> Standing {
     .Retired
 }
 
-/// Puts a set of shards in charge.
-priv fn put_in_charge(mut s: ClientState, set: u64, first: u64, count: u64, total: u64) {
+/// Puts a set of shards in charge. Returns the commands that no shard of this process can send now.
+priv fn put_in_charge(mut s: ClientState, set: u64, first: u64, count: u64, total: u64) -> Vec<str> {
     let waiting: Vec<str> = []
     for id in s.running {
         let list = s.commands.remove(id) ?? continue
@@ -98,11 +106,34 @@ priv fn put_in_charge(mut s: ClientState, set: u64, first: u64, count: u64, tota
     s.running = [first + i for i in 0..count]
     s.commands = Map.new()
     s.latency_ms = Map.new()
-    // The new shards logged in with the status from the options.
-    if s.presence.clone() is .Some(command) { for id in s.running.clone() { let _ = queue_command(mut s, id, command) } }
-    for command in waiting {
-        if server_in(command) is .Some(guild) { let _ = queue_command(mut s, shard_of(guild, total), command) }
+    // The new shards logged in with the last status, so a status that waited is done.
+    if s.presence.clone() is .Some(command) {
+        for id in s.running.clone() { let _ = requeue_command(mut s, id, command) }
     }
+    requeue_all(mut s, waiting)
+}
+
+/// Gives commands that a retired shard hasn't sent to those that have their servers now. What no shard of
+/// this process can send is given up, and the [[Observer]] hears about it.
+priv fn pass_on(c: Client, commands: Vec<str>) needs { Observer } {
+    dropped(c.state.with { mut s => requeue_all(mut s, commands) })
+}
+
+/// Tells the [[Observer]] about commands that no shard here can send.
+priv fn dropped(commands: Vec<str>) needs { Observer } {
+    for command in commands { Observer.observe(.Dropped { command: command.clone(), reason: .NoShard }) }
+}
+
+/// Requeues commands that were accepted. Returns those that no shard here can send.
+priv fn requeue_all(mut s: ClientState, commands: Vec<str>) -> Vec<str> {
+    let lost: Vec<str> = []
+    for command in commands {
+        // A status is replaced by the one in `s.presence`.
+        if is_presence(command) { continue }
+        let at = if server_in(command) is .Some(guild) { shard_of(guild, s.total_shards) } else { std.u64.MAX }
+        if requeue_command(mut s, at, command) is .Err(_) { lost.push(command.clone()) }
+    }
+    lost
 }
 
 @derive(std.Json)
@@ -114,7 +145,13 @@ priv struct AboutServer { guild_id: Option<GuildId> = .None, guild_ids: Vec<Guil
 /// The server that a gateway command is about, if it is about one.
 priv fn server_in(command: str) -> Option<GuildId> {
     let .Ok(about) = try std.json.decode<CommandAbout>(command) else { return .None }
-    if about.d.guild_id.is_some() { about.d.guild_id } else if about.d.guild_ids.is_empty() { .None } else { .Some(about.d.guild_ids[0]) }
+    if about.d.guild_id.is_some() {
+        about.d.guild_id
+    } else if about.d.guild_ids.is_empty() {
+        .None
+    } else {
+        .Some(about.d.guild_ids[0])
+    }
 }
 
 /// Whether the bot gets what this set of shards receives.
@@ -137,7 +174,7 @@ priv const RARELY_MS: u64 = 1_000
 priv fn watch_growth(c: Client) needs { Io } {
     let every = c.options.reshard.check_every_ms
     let next_check = std.sys.Clock.now().saturating_add(every.saturating_mul(1_000_000))
-    let last_report = ""
+    let last_report: Option<Unresharded> = .None
     scope {
         let later: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         while !c.stopping.load(.Acquire) {
@@ -150,13 +187,17 @@ priv fn watch_growth(c: Client) needs { Io } {
                     .Ok(bot) => match growth(c.options, c.shard_count(), bot, refused) {
                         .Stay => (),
                         .Report(why) => {
-                            if why != last_report { std.sys.Stdio.eprintln(why) }
-                            last_report = why
+                            if last_report != .Some(why.clone()) {
+                                Observer.observe(.NotResharded { shards: bot.shards, why: why.clone() })
+                            }
+                            last_report = .Some(why)
                         },
                         .GiveUp(e) => give_up(c, e),
                         .InsteadOfTheOld(count) => {
                             let plan = plan_for(bot, count)
-                            if retire_all(c, plan) is .Some(set) { for id in 0..count { later.push_linear(move fork { run_shard(c, id, set) }) } }
+                            if retire_all(c, plan) is .Some(set) {
+                                for id in 0..count { later.push_linear(move fork { run_shard(c, id, set) }) }
+                            }
                         },
                         .BesideTheOld(count) => {
                             let plan = plan_for(bot, count)
@@ -183,20 +224,22 @@ priv fn plan_for(bot: GatewayBot, count: u64) -> Plan {
     let limit = bot.session_start_limit
     Plan {
         url: bot.url.clone(), first: 0, count, total: count, max_concurrency: limit.max_concurrency,
-        daily_logins: limit.total, used_logins: limit.total.saturating_sub(limit.remaining), reset_after_ms: limit.reset_after,
+        daily_logins: limit.total, used_logins: limit.total.saturating_sub(limit.remaining),
+        reset_after_ms: limit.reset_after,
     }
 }
 
 /// Stops the old shards. Returns the number of the set that takes their place, once their threads are
 /// free, or `.None` if the client stops meanwhile.
 priv fn retire_all(c: Client, plan: Plan) -> Option<u64> needs { Io } {
-    std.sys.Stdio.eprintln("The bot reconnects with ${plan.count} shards.")
-    let set = c.state.with { mut s =>
+    let (set, lost) = c.state.with { mut s =>
         s.last_set += 1
         s.plans.insert(s.last_set, plan.clone())
-        put_in_charge(mut s, s.last_set, 0, plan.count, plan.total)
-        s.last_set
+        let lost = put_in_charge(mut s, s.last_set, 0, plan.count, plan.total)
+        (s.last_set, lost)
     }
+    dropped(lost)
+    Observer.observe(.Resharded { shards: plan.count })
     while c.open_shards.load(.Acquire) > 0 { if !rest(c, SOON_MS) { return .None } }
     .Some(set)
 }
@@ -209,33 +252,35 @@ priv fn take_over(c: Client, plan: Plan, set: u64) needs { Io } {
     // Each login waits for its turn. Then a shard gets its servers.
     let patience = (plan.count / std.num.max(plan.max_concurrency, 1) + 1) * 6_000 + 60_000 + 2 * c.options.reshard.settle_ms
     let deadline = std.sys.Clock.now().saturating_add(patience * 1_000_000)
-    let why = "they took too long"
+    let why: Unresharded = .TookTooLong
     let ready_at: Option<u64> = .None
     while std.sys.Clock.now() < deadline {
         // Somebody who waits for members would never get those that the old shards haven't received.
         let now = std.sys.Clock.now()
         let fetching = is_fetching(c) && now.saturating_sub(ready_at ?? now) < FETCH_NS
-        let (ready, failed) = c.state.with { mut s =>
-            let .Some(next) = s.next else { return (false, Option<Error>.None) }
-            if next.failed.is_some() || next.settled.len() != plan.count { return (false, next.failed.clone()) }
+        let (ready, failed, lost) = c.state.with { mut s =>
+            let .Some(next) = s.next else { return (false, Option<Error>.None, Vec<str>.new()) }
+            if next.failed.is_some() || next.settled.len() != plan.count { return (false, next.failed.clone(), []) }
+            let lost: Vec<str> = []
             if !fetching {
                 s.next = .None
-                put_in_charge(mut s, set, 0, plan.count, plan.total)
+                lost = put_in_charge(mut s, set, 0, plan.count, plan.total)
             }
-            (true, Option<Error>.None)
+            (true, Option<Error>.None, lost)
         }
+        dropped(lost)
         if ready && ready_at is .None { ready_at = .Some(now) }
         if ready && !fetching {
             if c.options.resume_after_restart { for id in 0..plan.count { save_identity(c, id) } }
-            std.sys.Stdio.eprintln("The bot has grown to ${plan.count} shards.")
+            Observer.observe(.Resharded { shards: plan.count })
             return
         }
         if failed is .Some(e) {
-            why = "$e"
+            why = .Failed(e.clone())
             break
         }
         if !rest(c, SOON_MS) { return }
     }
     c.state.with { mut s => s.next = .None }
-    std.sys.Stdio.eprintln("The bot couldn't grow to ${plan.count} shards: $why. It goes on with the old ones, and tries again later.")
+    Observer.observe(.NotResharded { shards: plan.count, why })
 }

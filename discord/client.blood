@@ -2,9 +2,10 @@
 ///
 /// Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
 ///
-/// - [[run]] starts a bot and hands events to your function.
-/// - [[Commands]], [[Components]] and [[Modals]] describe commands, buttons and forms with enums.
-/// - [[Context]] answers them.
+/// - [[cli.run]] starts a bot and hands events to your function.
+/// - [[SlashCommand]] makes a struct a command. [[Components]] and [[Modals]] describe buttons and forms.
+/// - [[Events]] makes an enum the list of everything the bot handles.
+/// - [[Context]] answers, and [[Context.api]] does everything else on Discord.
 /// - [[Fake]] stands in for Discord, to test bots without a network.
 ///
 /// The parts can be used alone: `discord.rest` is the HTTP API, and `discord.gateway` one event
@@ -13,44 +14,42 @@ namespace discord
 
 /// Everything a bot may use: Discord, the clock, random numbers and standard error. Write
 /// `needs { discord.Io }` on functions that answer someone or call the client.
-pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter }
+pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter, Observer }
 
 /// The real thing, for `provide` in `main`. What the bot remembers is kept in memory.
-pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll }
+pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll, Observer.Log }
 
 /// [[Live]] without a store, for use with another one, such as `discord.redis.Live(url)`.
-pub bundle Host = { http.Client.Host, CacheFilter.KeepAll }
+pub bundle Host = { http.Client.Host, CacheFilter.KeepAll, Observer.Log }
 
 /// How a bot behaves.
 @derive(Eq, Show)
 pub struct Options {
     /// Which events to get.
     pub intents: Intents = .Auto,
-    /// How many events are handled at once. They start in the order in which they arrive, and may
-    /// end in any. With 1, each waits for the one before it.
+    /// How many events are handled at once. They are taken in the order in which they arrive, but one
+    /// taken later can start or end first. With 1, each waits for the one before it.
     ///
     /// Each takes a thread for as long as your function runs, and Blood gives a process about 256, of
     /// which every shard takes one too.
     pub concurrency: u64 = 32,
-    /// Where to tell Discord about the commands when the bot starts. Only changes are sent.
-    pub register: Register = .Global,
+    /// Where to tell Discord about the commands when the bot starts. Only changes are sent. Give this to one
+    /// process of the bot only, or to none and call [[Client.register]] in a step of your own: two versions
+    /// that both register undo each other's commands.
+    pub register: Register = .No,
     /// When registering, also deletes the commands that Discord has and the bot doesn't.
     pub remove_other_commands: bool = false,
-    /// What the bot says by itself, such as for a cooldown.
-    pub words: Words = Words {},
-    /// Commands and the bot's own words in other languages.
+    /// The commands in other languages.
     pub translations: Vec<Translation> = [],
-    /// Who may use what is `owner_only`, besides the app's owner, or the admins and developers of the
-    /// team that owns it.
-    pub owners: Vec<UserId> = [],
     pub shards: Shards = .Auto,
     /// How the bot adds shards while it runs.
     pub reshard: Reshard = Reshard {},
     /// What to show next to the bot's name from the start.
     pub presence: Option<discord.Presence> = .None,
-    /// What to keep in the store, so that `guild`, `channel` and the like rarely ask Discord. Each kind
-    /// needs an intent, which [[Intents.Auto]] adds: see [[Cached]].
-    pub cache: Vec<Cached> = [.Guilds, .Channels],
+    /// What to keep in the store, so that `guild`, `channel` and the like rarely ask Discord. Nothing, unless
+    /// you say: then they ask Discord each time. Each kind needs an intent, which [[Intents.Auto]] adds: see
+    /// [[Cached]].
+    pub cache: Vec<Cached> = [],
     /// How to keep a kind, if it shouldn't be whole or for a day. To decide about each item, provide a
     /// [[CacheFilter]].
     pub cache_rules: Vec<CacheRule> = [],
@@ -118,12 +117,12 @@ pub enum Shards {
     Range { first: u64, count: u64, total: u64 },
 }
 
-/// A bot. [[run]] makes one for you. Make it yourself if something else needs it, too:
+/// A bot. [[cli.run]] makes one for you. Make it yourself if something else needs it, too:
 ///
 /// ```blood
 /// let client = discord.Client.new(token, discord.Options { register: .Global })?
 /// defer client.close()
-/// client.run { ctx, command => try on_command(ctx, command) }?
+/// client.run { ctx, event => try on_event(ctx, event) }?
 /// ```
 ///
 /// Tasks can share one client.
@@ -145,7 +144,17 @@ pub struct Client {
     priv gateway: Option<discord.gateway.FakeGateway>,
 }
 
-priv struct Queued { event: discord.Event, bytes: u64 }
+/// An event that waits for a handler.
+priv struct Queued {
+    event: discord.Event,
+    bytes: u64,
+    /// When it was queued.
+    at: u64,
+    /// See [[Context.before]].
+    before: Option<CacheItem> = .None,
+    /// Its number in the [[Log]], counted from 1, or 0 if nobody was collecting.
+    number: u64 = 0,
+}
 
 /// Soft limit in uncompressed wire bytes. A frame already being read can cross it.
 priv const QUEUE_BYTES: u64 = 64 * 1024 * 1024
@@ -153,8 +162,6 @@ priv const QUEUE_BYTES: u64 = 64 * 1024 * 1024
 priv struct ClientState {
     user: Option<discord.User> = .None,
     application: Option<discord.ApplicationId> = .None,
-    /// Who may use what is `owner_only`, once Discord has said it.
-    owners: Option<Vec<UserId>> = .None,
     /// Discord's names for the events that the bot handles, once [[Client.prepare]] has seen them.
     wants: Option<Vec<str>> = .None,
     /// What the client asked for when it connected.
@@ -196,10 +203,18 @@ pub fn Client.new(token: std.Redacted<str>, options: Options) -> Client fails { 
     assemble(token, options, id, move discord.rest.Client.new(token, options.rest)?, .None)
 }
 
-priv fn assemble(token: std.Redacted<str>, options: Options, id: discord.UserId, move api: discord.rest.Client, move gateway: Option<discord.gateway.FakeGateway>) -> Client {
+priv fn assemble(
+    token: std.Redacted<str>,
+    options: Options,
+    id: discord.UserId,
+    move api: discord.rest.Client,
+    move gateway: Option<discord.gateway.FakeGateway>,
+) -> Client {
     Client {
-        token: std.Redacted.new(token.expose().to_owned()), options: options.clone(), prefix: "discord:$id", api, events: std.sync.Channel.new(QUEUE), queued_bytes: std.sync.Atomic.new(0u64),
-        state: std.sync.Mutex.new(ClientState {}), stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(), open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}), gateway,
+        token: std.Redacted.new(token.expose().to_owned()), options: options.clone(), prefix: "discord:$id", api,
+        events: std.sync.Channel.new(QUEUE), queued_bytes: std.sync.Atomic.new(0u64),
+        state: std.sync.Mutex.new(ClientState {}), stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(),
+        open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}), gateway,
     }
 }
 
@@ -256,7 +271,9 @@ pub fn Client.connect(c: Client) needs { Io } fails { discord.Error } {
         let shards: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         for i in 0..plan.count { shards.push_linear(move fork { run_shard(c, plan.first + i, 0) }) }
         // Shards that are added later belong to this task.
-        if c.options.shards is .Auto || (c.options.shards is .Range { .. } && c.options.reshard.check_every_ms > 0) { shards.push_linear(move fork { watch_growth(c) }) }
+        if c.options.shards is .Auto || (c.options.shards is .Range { .. } && c.options.reshard.check_every_ms > 0) {
+            shards.push_linear(move fork { watch_growth(c) })
+        }
         std.Vec.drain_with(move shards) { move shard => shard.join_ok() }
     }
     c.state.with { mut s => s.running.clear(); s.commands = Map.new() }
@@ -264,13 +281,16 @@ pub fn Client.connect(c: Client) needs { Io } fails { discord.Error } {
 }
 
 /// Waits for the next event. `.None` once the client has stopped.
-pub fn Client.next_event(c: Client) -> Option<discord.Event> {
+pub fn Client.next_event(c: Client) -> Option<discord.Event> { if next_queued(c) is .Some(item) { .Some(item.event) } else { .None } }
+
+/// The next event, with when it was queued.
+priv fn next_queued(c: Client) -> Option<Queued> {
     let next = match (try c.events.recv()) {
         .Ok(item) => item,
         .Err(_) => c.state.with({ mut s => s.tail.pop_front() }) ?? return .None,
     }
     let _ = c.queued_bytes.fetch_sub(next.bytes, .Relaxed)
-    .Some(next.event)
+    .Some(next)
 }
 
 /// Makes [[Client.run]] return, after handling the events that are already waiting. The bot goes offline.
@@ -279,7 +299,10 @@ pub fn Client.stop(c: Client) {
     c.quit.notify_all()
     // Active shards drain held events before connect closes the queue. Standalone workers
     // have no gateway to wake a blocked reader.
-    if c.state.with({ mut s => s.running.is_empty() }) { std.sync.Channel.close(c.events) }
+    if c.state.with({ mut s => s.running.is_empty() }) {
+        std.sync.Channel.close(c.events)
+        end_collecting(c)
+    }
 }
 
 /// True after [[Client.stop]].
@@ -288,7 +311,10 @@ pub fn Client.is_stopping(c: Client) -> bool { c.stopping.load(.Acquire) }
 /// What the client was made with.
 pub fn Client.options(c: Client) -> view Options from { c } { c.options }
 
-priv struct Plan { url: str, first: u64, count: u64, total: u64, max_concurrency: u64, daily_logins: u64, used_logins: u64, reset_after_ms: u64 }
+priv struct Plan {
+    url: str, first: u64, count: u64, total: u64, max_concurrency: u64, daily_logins: u64, used_logins: u64,
+    reset_after_ms: u64,
+}
 
 /// Each shard keeps a thread, and Blood gives a process about 256 of them.
 priv const MAX_SHARDS: u64 = 200
@@ -304,14 +330,37 @@ priv fn Client.plan(c: Client) -> Plan needs { Io } fails { discord.Error } {
         .Count(n) => (0u64, n, n),
         .Range { first, count, total } => (first, count, total),
     }
-    if count == 0 || first >= total || count > total - first { fail .Config("shards $first to ${first.saturating_add(count)} of $total don't exist: they count from 0") }
-    if count > MAX_SHARDS { fail .Config("one process can run $MAX_SHARDS shards, not $count: split them over several with `Shards.Range`") }
-    if count + c.options.concurrency > MAX_THREADS { fail .Config("$count shards and ${c.options.concurrency} handlers at once are too many for one process: together they can be $MAX_THREADS") }
+    check_shards(first, count, total, c.options.concurrency)?
     let limit = bot.session_start_limit
-    if !c.options.resume_after_restart && limit.remaining < count { fail .SessionLimit { reset_after_ms: limit.reset_after } }
+    if !c.options.resume_after_restart && limit.remaining < count {
+        fail .SessionLimit { reset_after_ms: limit.reset_after }
+    }
     Plan {
         url: bot.url, first, count, total, max_concurrency: limit.max_concurrency,
-        daily_logins: limit.total, used_logins: limit.total.saturating_sub(limit.remaining), reset_after_ms: limit.reset_after,
+        daily_logins: limit.total, used_logins: limit.total.saturating_sub(limit.remaining),
+        reset_after_ms: limit.reset_after,
+    }
+}
+
+/// Checks what can be checked before anything is sent to Discord.
+priv fn check_settings(options: Options) fails { discord.Error } {
+    check_cache_rules(options)?
+    match options.shards {
+        .Auto => check_shards(0, 1, 1, options.concurrency)?,
+        .Count(n) => check_shards(0, n, n, options.concurrency)?,
+        .Range { first, count, total } => check_shards(first, count, total, options.concurrency)?,
+    }
+}
+
+priv fn check_shards(first: u64, count: u64, total: u64, concurrency: u64) fails { discord.Error } {
+    if count == 0 || first >= total || count > total - first {
+        fail .Config("shards $first to ${first.saturating_add(count)} of $total don't exist: they count from 0")
+    }
+    if count > MAX_SHARDS {
+        fail .Config("one process can run $MAX_SHARDS shards, not $count: split them over several with `Shards.Range`")
+    }
+    if count + concurrency > MAX_THREADS {
+        fail .Config("$count shards and $concurrency handlers at once are too many for one process: together they can be $MAX_THREADS")
     }
 }
 
@@ -324,11 +373,18 @@ priv fn run_shard(c: Client, id: u64, set: u64) needs { Io } {
     let _ = c.open_shards.fetch_add(1, .AcqRel)
     defer { let _ = c.open_shards.fetch_sub(1, .AcqRel) }
     let config = discord.gateway.Config {
-        shard: id, shards: plan.total, intents: c.intents(), presence: c.options.presence.clone(), url: plan.url.clone(),
-        max_concurrency: plan.max_concurrency, daily_logins: plan.daily_logins, used_logins: plan.used_logins, reset_after_ms: plan.reset_after_ms,
-        resume_after_restart: c.options.resume_after_restart, compress: c.options.compress, raw: c.options.raw, ignore_events: c.options.ignore_events.clone(), large_threshold: c.options.large_threshold,
+        shard: id, shards: plan.total, intents: c.intents(), presence: c.options.presence.clone(),
+        url: plan.url.clone(),
+        max_concurrency: plan.max_concurrency, daily_logins: plan.daily_logins, used_logins: plan.used_logins,
+        reset_after_ms: plan.reset_after_ms,
+        resume_after_restart: c.options.resume_after_restart, compress: c.options.compress, raw: c.options.raw,
+        ignore_events: c.options.ignore_events.clone(), large_threshold: c.options.large_threshold,
     }
-    let made = if c.gateway is .Some(fake) { try fake.shard_at(config, set * 1000 + id) } else { try discord.gateway.Shard.new(c.token, config) }
+    let made = if c.gateway is .Some(fake) {
+        try fake.shard_at(config, set * 1000 + id)
+    } else {
+        try discord.gateway.Shard.new(c.token, config)
+    }
     match move made {
         .Ok(shard) => {
             let failed = try serve_shard(c, mut shard, id, set)
@@ -367,7 +423,8 @@ priv fn give_up(c: Client, e: discord.Error) {
 /// would never see it if the shard stopped reading because of that handler.
 priv const MAX_HELD: u64 = 4096
 
-priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u64) needs { Io } fails { discord.Error } {
+priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u64)
+    needs { Io } fails { discord.Error } {
     let held = std.VecDeque.new<Queued>()
     defer c.drain(mut held)
     if c.options.resume_after_restart && set == 0 { restore_identity(c, id) }
@@ -378,10 +435,18 @@ priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u
         let room = shard.command_space()
         let (standing, batch) = c.state.with { mut s =>
             let standing = standing_of(s, set)
-            (standing, if standing is .InCharge && room > 0 { take_commands(mut s, id, room) } else { std.VecDeque.new<str>() })
+            (
+                standing,
+                if standing is .InCharge && room > 0 {
+                    take_commands(mut s, id, room)
+                } else {
+                    std.VecDeque.new<str>()
+                },
+            )
         }
         while batch.pop_front() is .Some(command) { shard.send(command)? }
         if standing is .Retired {
+            pass_on(c, shard.take_waiting())
             // The bot still gets what this shard has taken in.
             while !held.is_empty() && !c.stopping.load(.Acquire) {
                 c.hand_over(mut held)
@@ -400,10 +465,20 @@ priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u
             continue
         }
         let event = shard.next_event(if is_early { EARLY_LOOK_MS } else if held.is_empty() { LOOK_MS } else { 10 })?
+        if shard.take_store_error() is .Some(e) { discord.internal.store_failed(c.api, e) }
+        if event is .Some(.Disconnected { code, reason, .. }) {
+            Observer.observe(.Disconnected { shard: id, code, reason: reason.clone() })
+        }
         if is_early { last_news = settle(c, id, set, event, last_news) }
         let .Some(e) = event else { continue }
         if !in_charge(c, set, id, shard.latency_ms()) { continue }
-        collecting = take_in(c, Queued { event: e, bytes: shard.last_frame_bytes() }, id, mut held)
+        // A new session starts with the status from the options.
+        if e.name() == "READY" {
+            c.state.with { mut s =>
+                if s.presence.clone() is .Some(command) { let _ = requeue_command(mut s, id, command) }
+            }
+        }
+        collecting = take_in(c, Queued { event: e, bytes: shard.last_frame_bytes(), at: std.sys.Clock.now() }, id, mut held)
     }
 }
 
@@ -412,8 +487,10 @@ priv const EARLY_LOOK_MS: u64 = 20
 
 /// Learns from an event, and holds it for the bot. Returns whether somebody collects events.
 priv fn take_in(c: Client, move item: Queued, id: u64, mut held: std.VecDeque<Queued>) -> bool needs { Io } {
+    mark_new(c, mut item)
+    item.before = look_before(c, item.event)
     remember(c, item.event, id)
-    let (active, claimed) = collect(c, item)
+    let (active, claimed) = collect(c, mut item)
     if !claimed {
         let _ = c.queued_bytes.fetch_add(item.bytes, .Relaxed)
         held.push_back(item)
@@ -423,7 +500,8 @@ priv fn take_in(c: Client, move item: Queued, id: u64, mut held: std.VecDeque<Qu
 
 /// Notes whether a new shard is ready to take over: it is logged in, and has got its servers, which come
 /// right after that. Returns when there was last news about this.
-priv fn settle(c: Client, id: u64, set: u64, event: Option<discord.Event>, last_news: Option<u64>) -> Option<u64> needs { std.sys.Clock } {
+priv fn settle(c: Client, id: u64, set: u64, event: Option<discord.Event>, last_news: Option<u64>) -> Option<u64>
+    needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     let news = last_news
     if event is .Some(e) {
@@ -433,7 +511,11 @@ priv fn settle(c: Client, id: u64, set: u64, event: Option<discord.Event>, last_
             _ => (),
         }
     }
-    let is_settled = if news is .Some(at) { now.saturating_sub(at) >= c.options.reshard.settle_ms.saturating_mul(1_000_000) } else { false }
+    let is_settled = if news is .Some(at) {
+        now.saturating_sub(at) >= c.options.reshard.settle_ms.saturating_mul(1_000_000)
+    } else {
+        false
+    }
     c.state.with { mut s =>
         let .Some(next) = s.next.clone() else { return }
         if next.number != set || next.settled.contains(id) == is_settled { return }
@@ -463,7 +545,10 @@ priv fn Client.hand_over(c: Client, mut held: std.VecDeque<Queued>) {
 
 /// Returns the event if there is no room for it.
 priv fn try_give(c: Client, move event: Queued) -> Option<Queued> {
-    match c.events.try_send(move event) { .Err(.Full { item }) | .Err(.Closed { item }) => .Some(item), .Ok(_) => .None }
+    match c.events.try_send(move event) {
+        .Err(.Full { item }) | .Err(.Closed { item }) => .Some(item),
+        .Ok(_) => .None,
+    }
 }
 
 /// The bot itself, once it has connected.
@@ -480,59 +565,77 @@ pub fn Client.latency_ms(c: Client) -> Option<u64> {
     }
 }
 
-/// The HTTP API, for everything the client has no method for.
-pub fn Client.rest(c: Client) -> view discord.rest.Client from { c } { c.api }
+/// Everything a bot can ask of Discord, under the names that Discord's documentation has.
+pub fn Client.api(c: Client) -> view discord.rest.Client from { c } { c.api }
 
-/// Changes what people see next to the bot's name. As with the request methods,
-/// false means a shard isn't running, the command is too large or a queue is full.
-pub fn Client.set_presence(c: Client, presence: discord.Presence) -> bool {
-    let command = discord.gateway.presence_command(presence)
-    c.state.with { mut s =>
-        if s.running.is_empty() || command.len() > discord.gateway.MAX_COMMAND { return false }
-        for id in s.running { if !has_room(s, id) { return false } }
-        for id in s.running.clone() { let _ = queue_command(mut s, id, command) }
-        s.presence = .Some(command.clone())
-        true
+@derive(Copy, std.Json)
+priv struct OnlyId { id: discord.ApplicationId }
+
+/// The bot's application id. Asks Discord if the bot isn't connected yet.
+pub fn Client.application_id(c: Client) -> discord.ApplicationId needs { Io } fails { discord.Error } {
+    if c.state.with({ mut s => s.application }) is .Some(id) { return id }
+    let told = c.api.request(.Get, "/applications/@me")?
+    let found = std.json.decode<OnlyId>(told) catch { bad =>
+        fail .Decode { route: "GET /applications/@me", reason: bad.format() }
     }
+    c.state.with { mut s => s.application = .Some(found.id) }
+    found.id
 }
 
-/// Asks for members of a server. They arrive as `Event.GuildMembersChunk`. See
-/// [[Client.fetch_members]] to wait for them.
-pub fn Client.request_guild_members(c: Client, guild: discord.GuildId, request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {}) -> bool {
-    if (try request.validate()).is_err() { return false }
-    c.send_command(guild, discord.gateway.guild_members_command(guild, request))
+/// Changes what people see next to the bot's name, on every shard of this process. A change that hasn't gone
+/// out yet is replaced by a newer one. Fails with [[Error.NotSent]] if no shard is running or the
+/// command is too large.
+pub fn Client.set_presence(c: Client, presence: discord.Presence) fails { discord.Error } {
+    let command = discord.internal.presence_command(presence)
+    if command.len() > discord.gateway.MAX_COMMAND { fail .NotSent(.TooLarge) }
+    let refused: Option<NotSent> = c.state.with { mut s =>
+        if s.running.is_empty() { return .Some(.NoShard) }
+        // A status that waits makes room for this one.
+        for id in s.running {
+            let waiting: u64 = 0
+            if (try s.commands.get(id)) is .Ok(q) {
+                for i in 0..q.len() { if q.get(i) is .Some(x) && !is_presence(x) { waiting += 1 } }
+            }
+            if waiting >= discord.gateway.MAX_WAITING { return .Some(.QueueFull) }
+        }
+        s.presence = .Some(command.clone())
+        for id in s.running.clone() { let _ = queue_command(mut s, id, command) }
+        .None
+    }
+    if refused is .Some(why) { fail .NotSent(why) }
+}
+
+/// Asks for members of a server. They arrive as `Event.GuildMembersChunk`. See [[Client.fetch_members]]
+/// to wait for them. Fails with [[Error.Invalid]] for a request that Discord would refuse, and with
+/// [[Error.NotSent]] if the server's shard isn't running here or has too many commands waiting.
+pub fn Client.request_guild_members(
+    c: Client,
+    guild: discord.GuildId,
+    request: discord.gateway.MemberRequest = discord.gateway.MemberRequest {},
+) fails { discord.Error } {
+    request.validate()?
+    c.send_command(guild, discord.internal.guild_members_command(guild, request))?
 }
 
 /// Asks for a server's soundboard sounds. They arrive as `Event.SoundboardSounds`.
-pub fn Client.request_soundboard_sounds(c: Client, guild: discord.GuildId) -> bool { c.send_command(guild, discord.gateway.soundboard_sounds_command([guild])) }
+pub fn Client.request_soundboard_sounds(c: Client, guild: discord.GuildId) fails { discord.Error } {
+    c.send_command(guild, discord.internal.soundboard_sounds_command([guild]))?
+}
 
 /// Asks for the status of a server's voice channels. It arrives as `Event.ChannelInfo`.
-pub fn Client.request_channel_info(c: Client, guild: discord.GuildId) -> bool { c.send_command(guild, discord.gateway.channel_info_command(guild)) }
+pub fn Client.request_channel_info(c: Client, guild: discord.GuildId) fails { discord.Error } {
+    c.send_command(guild, discord.internal.channel_info_command(guild))?
+}
 
 /// The servers that the bot is in, on the shards of this process.
-pub fn Client.guild_ids(c: Client) -> Vec<discord.GuildId> { c.state.with { mut s => [discord.GuildId.new(id) for id in s.guilds.keys()] } }
-
-priv fn Client.send_command(c: Client, guild: discord.GuildId, command: str) -> bool { c.state.with { mut s => queue_command(mut s, shard_of(guild, s.total_shards), command) } }
-
-priv fn has_room(s: ClientState, shard: u64) -> bool {
-    if (try s.commands.get(shard)) is .Ok(q) { q.len() < discord.gateway.MAX_WAITING } else { true }
+pub fn Client.guild_ids(c: Client) -> Vec<discord.GuildId> {
+    c.state.with { mut s => [discord.GuildId.new(id) for id in s.guilds.keys()] }
 }
 
-priv fn queue_command(mut s: ClientState, shard: u64, command: str) -> bool {
-    if command.len() > discord.gateway.MAX_COMMAND || !s.running.contains(shard) || !has_room(s, shard) { return false }
-    let list = s.commands.remove(shard) ?? std.VecDeque.new<str>()
-    list.push_back(command.clone())
-    s.commands.insert(shard, list)
-    true
-}
-
-priv fn take_commands(mut s: ClientState, shard: u64, room: u64) -> std.VecDeque<str> {
-    let out = std.VecDeque.new<str>()
-    let list = s.commands.remove(shard) ?? return out
-    if list.len() <= room { return list }
-    while out.len() < room { if list.pop_front() is .Some(item) { out.push_back(item) } }
-    s.commands.insert(shard, list)
-    out
+priv fn Client.send_command(c: Client, guild: discord.GuildId, command: str) fails { discord.Error } {
+    if command.len() > discord.gateway.MAX_COMMAND { fail .NotSent(.TooLarge) }
+    let queued = c.state.with { mut s => queue_command(mut s, shard_of(guild, s.total_shards), command) }
+    if queued is .Err(why) { fail .NotSent(why) }
 }
 
 /// The shard that gets a server's events.

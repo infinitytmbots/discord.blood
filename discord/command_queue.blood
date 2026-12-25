@@ -1,0 +1,43 @@
+/// The commands that wait for a shard to send them to Discord, such as a new status or a request for members, and
+/// which are refused because too many wait.
+namespace discord
+
+priv fn has_room(s: ClientState, shard: u64) -> bool {
+    if (try s.commands.get(shard)) is .Ok(q) { q.len() < discord.gateway.MAX_WAITING } else { true }
+}
+
+/// Queues a new command for a shard. A status replaces one that waits.
+priv fn queue_command(mut s: ClientState, shard: u64, command: str) -> Result<(), NotSent> {
+    if !s.running.contains(shard) { return .Err(.NoShard) }
+    let list = s.commands.remove(shard) ?? std.VecDeque.new<str>()
+    if is_presence(command) {
+        let kept = std.VecDeque.new<str>()
+        while list.pop_front() is .Some(x) { if !is_presence(x) { kept.push_back(x) } }
+        list = kept
+    }
+    let room = list.len() < discord.gateway.MAX_WAITING
+    if room { list.push_back(command.clone()) }
+    s.commands.insert(shard, list)
+    if room { .Ok(()) } else { .Err(.QueueFull) }
+}
+
+/// Queues a command that was accepted before, for the shard that has its server now. It may go over the
+/// limit, which only holds back new ones, so that accepted work isn't lost.
+priv fn requeue_command(mut s: ClientState, shard: u64, command: str) -> Result<(), NotSent> {
+    if !s.running.contains(shard) { return .Err(.NoShard) }
+    let list = s.commands.remove(shard) ?? std.VecDeque.new<str>()
+    list.push_back(command.clone())
+    s.commands.insert(shard, list)
+    .Ok(())
+}
+
+priv fn is_presence(command: str) -> bool { command.starts_with("{\"op\":3,") }
+
+priv fn take_commands(mut s: ClientState, shard: u64, room: u64) -> std.VecDeque<str> {
+    let out = std.VecDeque.new<str>()
+    let list = s.commands.remove(shard) ?? return out
+    if list.len() <= room { return list }
+    while out.len() < room { if list.pop_front() is .Some(item) { out.push_back(item) } }
+    s.commands.insert(shard, list)
+    out
+}

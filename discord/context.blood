@@ -4,25 +4,30 @@ namespace discord
 /// What happened, and the way to answer it.
 ///
 /// ```blood
-/// fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-///     match command {
-///         .Ping => ctx.reply("Pong!")?,
-///         .Report => {
-///             ctx.defer_reply()?
-///             ctx.reply(write_report()?)?
-///         },
-///     }
+/// fn Report.run(_: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+///     ctx.defer_reply()?
+///     ctx.reply(write_report())?
 /// }
 /// ```
 ///
+/// The context answers the person. [[Context.api]] does everything else on Discord.
+///
 /// Discord wants the first answer to a command or click within 3 seconds, and only one. The context
-/// remembers whether there was one, so that [[Context.reply]] always does the right thing. Its methods
-/// return nothing. Those of [[Context.client]] with the same names return the message.
+/// remembers whether there was one, so that [[Context.reply]] always does the right thing, and refuses
+/// what Discord would refuse before anything is sent. [[Context.answer]] says what Discord has been told,
+/// and [[Context.sent]] the message that the bot sent or changed. Only one task at a time should use it.
 pub struct Context {
     pub client: view Client,
     pub event: view Event,
     /// See [[Answer]].
     priv answer: std.sync.Atomic<u8>,
+    /// See [[Context.sent]].
+    priv sent: std.sync.Atomic<u64>,
+    /// When the event arrived, by [[std.sys.Clock]], or 0 if nobody knows. Discord's three seconds for the
+    /// first answer count from then.
+    priv arrived: u64 = 0,
+    /// See [[Context.before]].
+    priv before: Option<view CacheItem>,
 }
 
 /// What Discord has been told.
@@ -34,37 +39,71 @@ priv const DEFERRED_PRIVATELY: u8 = 2
 /// A click was accepted, and its message may still change.
 priv const ACCEPTED: u8 = 3
 priv const ANSWERED: u8 = 4
-/// A form or suggestions, after which there is nothing to change.
-priv const CLOSED: u8 = 5
+/// A form, after which nothing can follow.
+priv const MODAL: u8 = 5
+/// The message that was clicked on has changed, and may change again.
+priv const UPDATED: u8 = 6
+/// Suggestions, after which nothing can follow.
+priv const SUGGESTED: u8 = 7
 
 /// The context of an event, for tests and for handling events yourself. See [[Client.handle]].
-pub fn Client.context(c: Client, event: Event) -> Context from { c, event } { Context { client: c, event, answer: std.sync.Atomic.new(WAITING) } }
+pub fn Client.context(c: Client, event: Event) -> Context from { c, event } { context_since(c, event, 0) }
+
+/// The context of an event that arrived at `arrived`, by [[std.sys.Clock]].
+priv fn context_since(c: Client, event: Event, arrived: u64) -> Context from { c, event } {
+    Context {
+        client: c, event, answer: std.sync.Atomic.new(WAITING), sent: std.sync.Atomic.new(0), arrived, before: .None,
+    }
+}
+
+/// Everything a bot can ask of Discord besides answering, such as `ctx.api().ban_member(guild, user)?`.
+pub fn Context.api(ctx: Context) -> view discord.rest.Client from { ctx } { ctx.client.api }
 
 /// The command, click or form. Fails for other events.
 pub fn Context.interaction(ctx: Context) -> view Interaction from { ctx } fails { Error } {
     match ctx.event {
         .InteractionCreate(i) => i,
-        _ => fail .Config("only a command, click or form can be answered this way"),
+        _ => fail .Missing("only a command, click or form can be answered this way"),
     }
 }
 
-/// Who used the command, clicked, or wrote the message. Fails for events without a person.
+/// Who used the command, clicked, wrote the message, joined or left. Fails for events without a person.
 pub fn Context.user(ctx: Context) -> view User from { ctx } fails { Error } {
     match ctx.event {
         .InteractionCreate(i) => i.user,
         .MessageCreate(m) => m.author,
-        _ => fail .Config("this event doesn't come from a person"),
+        .GuildMemberAdd(Member { user: .Some(user), .. }) | .GuildMemberUpdate(Member { user: .Some(user), .. }) => user,
+        .GuildMemberRemove(m) => m.user,
+        _ => fail .Missing("this event doesn't come from a person"),
     }
 }
 
-/// The server. Outside of one, the person is told that this only works there.
+/// The server. Fails outside of one: put `guild_only` on the command, or ask the event itself.
 pub fn Context.guild_id(ctx: Context) -> GuildId fails { Error } {
     let id = match ctx.event {
         .InteractionCreate(i) => i.guild_id,
         .MessageCreate(m) => m.guild_id,
-        _ => fail .Config("ask the event itself for its server"),
+        .GuildMemberAdd(m) | .GuildMemberUpdate(m) => m.guild_id,
+        .GuildMemberRemove(m) => Option.Some(m.guild_id),
+        _ => fail .Missing("ask the event itself for its server"),
     }
-    id ?? fail .Refused(words_for(ctx, .GuildOnly))
+    id ?? fail .Missing("this didn't happen in a server")
+}
+
+/// What the cache had of the server, channel, member, message, voice state or presence that this event has
+/// changed or taken away:
+///
+/// ```blood
+/// .MessageUpdate(now) => if ctx.before() is .Some(.Message(old)) {
+///     log("${old.content} is now ${now.content}")
+/// },
+/// ```
+///
+/// After a change to a role, an emoji or a sticker it is the whole server. `.None` if the cache had nothing, if
+/// [[Options.cache]] doesn't have the kind, and in a process that gets its events from Redis. The cache itself
+/// can't tell: when your function runs, it knows this change and maybe later ones.
+pub fn Context.before(ctx: Context) -> Option<CacheItem> {
+    if ctx.before is .Some(item) { .Some(item.to_owned()) } else { .None }
 }
 
 /// The command as people type it, such as `ban` or `tag show`. `.None` for other events.
@@ -75,9 +114,42 @@ pub fn Context.command(ctx: Context) -> Option<str> {
 /// The channel. Fails for events that aren't a command, click, form or message.
 pub fn Context.channel_id(ctx: Context) -> ChannelId fails { Error } {
     match ctx.event {
-        .InteractionCreate(i) => i.channel_id ?? fail .Config("Discord didn't say which channel this is"),
+        .InteractionCreate(i) => i.channel_id ?? fail .Missing("Discord didn't say which channel this is"),
         .MessageCreate(m) => m.channel_id,
-        _ => fail .Config("ask the event itself for its channel"),
+        _ => fail .Missing("ask the event itself for its channel"),
+    }
+}
+
+/// What Discord has been told about an interaction so far. See [[Context.answer]].
+@derive(Copy, Eq, Show)
+pub enum Answer {
+    /// Nothing yet. Discord waits 3 seconds for the first answer.
+    Waiting,
+    /// "Thinking…", for everyone or only for the person.
+    Deferred { ephemeral: bool },
+    /// A message, and maybe more after it.
+    Replied,
+    /// A click was accepted, and its message may still change.
+    DeferredUpdate,
+    /// The message with the button or menu has changed.
+    Updated,
+    /// A form was opened. Nothing else can follow.
+    Modal,
+    /// Suggestions were sent. Nothing else can follow.
+    Suggestions,
+}
+
+/// What Discord has been told so far.
+pub fn Context.answer(ctx: Context) -> Answer {
+    match answer_of(ctx) {
+        DEFERRED => .Deferred { ephemeral: false },
+        DEFERRED_PRIVATELY => .Deferred { ephemeral: true },
+        ACCEPTED => .DeferredUpdate,
+        ANSWERED => .Replied,
+        UPDATED => .Updated,
+        MODAL => .Modal,
+        SUGGESTED => .Suggestions,
+        _ => .Waiting,
     }
 }
 
@@ -86,81 +158,176 @@ priv fn set_answer(ctx: Context, state: u8) { ctx.answer.store(state, .Release) 
 
 priv fn is_answered_already(e: Error) -> bool { e.code() == .Some(40060) }
 
+/// What the bot wants to do with the interaction.
+@derive(Copy)
+priv enum Want { Message { ephemeral: bool }, Defer, Edit, Update, DeferUpdate, Form, Suggestions }
+
+/// The request that does it.
+@derive(Copy, Eq)
+priv enum Step { First, Original, Followup }
+
+/// The one place that decides how the context answers: from the kind of interaction, what Discord has
+/// been told so far and whether only the person should see it. Nothing has been sent when this fails.
+priv fn step(ctx: Context, want: Want) -> Step fails { Error } {
+    let i = ctx.interaction()?
+    let now = answer_of(ctx)
+    if now == MODAL { fail .Interaction("the answer was a form, and nothing can follow it") }
+    if now == SUGGESTED { fail .Interaction("the answer was suggestions, and nothing can follow them") }
+    if i.data is .Autocomplete(_) {
+        if want is .Suggestions { return .First }
+        fail .Interaction("someone is typing an option: the only answer is `respond` with suggestions")
+    }
+    let has_message = i.data is .Component(_) || i.message is .Some(_)
+    match want {
+        .Suggestions => fail .Interaction("only someone who is typing an option gets suggestions"),
+        .Message { ephemeral } => match now {
+            WAITING => .First,
+            DEFERRED => {
+                if ephemeral { fail .Interaction("everyone would see this: call `defer_reply(ephemeral: true)` if only the person should") }
+                .Original
+            },
+            DEFERRED_PRIVATELY => .Original,
+            _ => .Followup,
+        },
+        .Defer => if now == WAITING { .First } else { fail .Interaction("only the first answer can be `defer_reply`") },
+        .Form => {
+            if i.data is .ModalSubmit(_) { fail .Interaction("a form can't open another one: `reply` with a button that does") }
+            if now != WAITING { fail .Interaction("only the first answer can open a form") }
+            .First
+        },
+        .Edit => {
+            if now == WAITING { fail .Interaction("there is no answer to change yet: `reply` or `defer_reply` first") }
+            .Original
+        },
+        .Update | .DeferUpdate => {
+            if !has_message { fail .Interaction("a command has no message to update: use `reply`") }
+            match now {
+                WAITING => .First,
+                ACCEPTED | UPDATED if want is .Update => .Original,
+                _ => fail .Interaction("the bot has answered with a message of its own, and this would change that one: call `update` or `defer_update` first"),
+            }
+        },
+    }
+}
+
 /// Sends the first answer. Discord takes only one, so this can't post anything twice.
 priv fn answer_first(ctx: Context, response: discord.rest.Response, then: u8) needs { Io } fails { Error } {
-    let _ = ctx.client.api.create_response(ctx.interaction()?, response, false) catch {
+    let made = discord.internal.create_response_by(ctx.client.api, ctx.interaction()?, response, ctx.arrived) catch {
         e => {
             if is_answered_already(e) { set_answer(ctx, ANSWERED) }
             fail e
         },
     }
     set_answer(ctx, then)
+    if made is .Some(m) { keep(ctx, m) }
+}
+
+/// Changes the first answer, or fills in a deferred one. It has changed also if Discord's reply can't be read.
+priv fn change_answer<M: IntoEdit>(ctx: Context, edit: M, then: u8) needs { Io } fails { Error } {
+    let m = ctx.client.api.edit_response(ctx.interaction()?, edit) catch {
+        e => {
+            if e is .Decode { .. } { set_answer(ctx, then) }
+            fail e
+        },
+    }
+    set_answer(ctx, then)
+    keep(ctx, m)
+}
+
+priv fn keep(ctx: Context, m: Message) { ctx.sent.store(m.id.get(), .Release) }
+
+/// The id of the message that the latest [[Context.reply]], [[Context.edit_reply]] or [[Context.update]]
+/// sent or changed, if Discord said which. It costs no request of its own:
+/// `ctx.api().get_response(ctx.interaction()?)?` asks for the first answer.
+pub fn Context.sent(ctx: Context) -> Option<MessageId> {
+    let id = ctx.sent.load(.Acquire)
+    if id == 0 { .None } else { .Some(MessageId.new(id)) }
+}
+
+/// How to answer, as in `ctx.reply("Only for you", ephemeral: true)?`.
+@derive(Copy, Eq, Show)
+pub struct ReplyOptions {
+    /// Only the person who used the command sees the answer.
+    pub ephemeral: bool = false,
 }
 
 /// Answers a command, click or form with a message, or replies to a message.
 ///
 /// After [[Context.defer_reply]] this fills in the answer, and after an answer it adds another message.
-/// The message is a text, an [[Embed]] or [[MessageOptions]].
-pub fn Context.reply<M: IntoMessage>(ctx: Context, message: M) needs { Io } fails { Error } {
-    let m = IntoMessage.into_message(message)
+/// The message is a text, an [[Embed]] or [[MessageOptions]]. Whether only the person sees it is
+/// `ephemeral`, or the same bit in [[MessageOptions.flags]].
+pub fn Context.reply<M: IntoMessage>(ctx: Context, message: M, options: ReplyOptions = ReplyOptions {})
+    needs { Io } fails { Error } {
+    let m = with_visibility(IntoMessage.into_message(message))
+    if options.ephemeral { m.ephemeral = true }
     if ctx.event is .MessageCreate(to) {
-        let _ = ctx.client.reply(to, m)?
+        if m.ephemeral {
+            fail .Interaction("everyone would see this: only an answer to a command, click or form can be `ephemeral`")
+        }
+        m.reply_to = .Some(to.id)
+        keep(ctx, ctx.client.api.create_message(to.channel_id, m)?)
         return
     }
     let i = ctx.interaction()?
-    match answer_of(ctx) {
-        WAITING => answer_first(ctx, .Message(m), ANSWERED)?,
-        DEFERRED | DEFERRED_PRIVATELY => {
-            if m.ephemeral && answer_of(ctx) == DEFERRED { fail .Config("everyone would see this: call `defer_reply(true)` if only the person should") }
-            let _ = ctx.client.api.edit_response(i, as_edit(m))?
-            set_answer(ctx, ANSWERED)
-        },
-        _ => { let _ = ctx.client.api.create_followup(i, m)? },
+    match step(ctx, .Message { ephemeral: m.ephemeral })? {
+        .First => answer_first(ctx, .Message(m), ANSWERED)?,
+        .Original => change_answer(ctx, as_edit(m)?, ANSWERED)?,
+        .Followup => keep(ctx, ctx.client.api.create_followup(i, m)?),
     }
 }
 
 /// Shows "thinking…", and gives you 15 minutes for [[Context.reply]]. Call it first if the work may
 /// take longer than 3 seconds. If only the person should see the answer, `ephemeral` must be true here.
-pub fn Context.defer_reply(ctx: Context, ephemeral: bool = false) needs { Io } fails { Error } {
+pub fn Context.defer_reply(ctx: Context, options: ReplyOptions = ReplyOptions {}) needs { Io } fails { Error } {
+    let _ = step(ctx, .Defer)?
+    let ephemeral = options.ephemeral
     answer_first(ctx, .DeferredMessage { ephemeral }, if ephemeral { DEFERRED_PRIVATELY } else { DEFERRED })?
 }
 
 /// Changes the answer.
 pub fn Context.edit_reply<M: IntoEdit>(ctx: Context, edit: M) needs { Io } fails { Error } {
-    let _ = ctx.client.api.edit_response(ctx.interaction()?, edit)?
-    set_answer(ctx, ANSWERED)
+    let _ = step(ctx, .Edit)?
+    change_answer(ctx, edit, match answer_of(ctx) {
+        DEFERRED | DEFERRED_PRIVATELY => ANSWERED,
+        ACCEPTED => UPDATED,
+        same => same,
+    })?
 }
 
 /// Deletes the answer.
 pub fn Context.delete_reply(ctx: Context) needs { Io } fails { Error } {
+    let _ = step(ctx, .Edit)?
     ctx.client.api.delete_response(ctx.interaction()?)?
     set_answer(ctx, ANSWERED)
 }
 
-/// Sends another message after the answer.
-pub fn Context.follow_up<M: IntoMessage>(ctx: Context, message: M) needs { Io } fails { Error } {
-    if answer_of(ctx) == DEFERRED || answer_of(ctx) == DEFERRED_PRIVATELY { return ctx.reply(message)? }
-    let _ = ctx.client.api.create_followup(ctx.interaction()?, message)?
-}
-
-/// Changes the message with the button or menu that was used.
+/// Changes the message with the button or menu that was used. Do this before [[Context.reply]], or call
+/// [[Context.defer_update]] first: once the bot has answered with a message of its own, Discord only lets it change
+/// that one.
 pub fn Context.update<M: IntoEdit>(ctx: Context, edit: M) needs { Io } fails { Error } {
-    if answer_of(ctx) == WAITING { return answer_first(ctx, .Update(IntoEdit.into_edit(edit)), ANSWERED)? }
-    let _ = ctx.client.api.edit_response(ctx.interaction()?, edit)?
+    match step(ctx, .Update)? {
+        .First => answer_first(ctx, .Update(IntoEdit.into_edit(edit)), UPDATED)?,
+        _ => change_answer(ctx, edit, UPDATED)?,
+    }
 }
 
 /// Accepts a click without a visible answer, and gives you 15 minutes for [[Context.update]].
-pub fn Context.defer_update(ctx: Context) needs { Io } fails { Error } { answer_first(ctx, .DeferredUpdate, ACCEPTED)? }
+pub fn Context.defer_update(ctx: Context) needs { Io } fails { Error } {
+    let _ = step(ctx, .DeferUpdate)?
+    answer_first(ctx, .DeferredUpdate, ACCEPTED)?
+}
 
 /// Opens a form: a [[Modal]], or an enum with [[Modals]]. It must be the first answer.
-pub fn Context.show_modal<M: IntoModal>(ctx: Context, form: M) needs { Io } fails { Error } { answer_first(ctx, .Modal(IntoModal.into_modal(form)), CLOSED)? }
+pub fn Context.show_modal<M: IntoModal>(ctx: Context, form: M) needs { Io } fails { Error } {
+    let _ = step(ctx, .Form)?
+    answer_first(ctx, .Modal(IntoModal.into_modal(form)), MODAL)?
+}
 
-/// Answers an [[Autocomplete]] with up to 25 suggestions: texts, or [[Choice]]s with a value that differs
-/// from what people read.
+/// Answers an [[Autocomplete]] with up to 25 suggestions of up to 100 characters: texts, or [[Choice]]s with a
+/// value that differs from what people read. Discord refuses more.
 pub fn Context.respond<C: IntoChoice>(ctx: Context, choices: [C]) needs { Io } fails { Error } {
-    let list: Vec<Choice> = []
-    for c in choices { if list.len() < 25 { list.push(C.into_choice(c)) } }
-    answer_first(ctx, .Suggestions(list), CLOSED)?
+    let _ = step(ctx, .Suggestions)?
+    answer_first(ctx, .Suggestions([C.into_choice(c) for c in choices]), SUGGESTED)?
 }
 
 /// What can be suggested: a text, or a [[Choice]].

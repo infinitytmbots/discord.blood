@@ -1,0 +1,114 @@
+/// The derive of [[Events]]: the enum that holds the commands, buttons, forms and events of a bot.
+namespace discord
+
+priv const EVENTS_HOW: str = "`@derive(discord.Events)` goes on an enum whose variants hold commands, buttons, forms and events, as in `Ban(Ban), Click(Click), MessageCreate(discord.Message)`"
+
+@budget(max_steps: 50000000)
+pub fn discord.internal.derive_events(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { events_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let variants = variants_of(s, EVENTS_HOW)?
+    let b = std.meta.builder(s)
+    let this = s.trait_def
+    let all = std.meta.declared_use(s, "discord.internal.all_commands")?
+    let lists: Vec<std.meta.Expr> = []
+    let ids: Vec<std.meta.Expr> = []
+    let completes: std.meta.Expr = quote { false }
+    let access: Vec<std.meta.Expr> = []
+    let rules: Vec<std.meta.MatchArm> = []
+    let read: std.meta.Expr = quote { std.Option.None }
+    let wants: Vec<std.meta.Expr> = []
+    let payload = std.meta.declared_use(s, "discord.internal.Payload")?
+    let blocked: std.meta.Expr = quote { std.Option.None }
+    let invalid: std.meta.Expr = quote { std.Option.None }
+    // The variants that take what the library hands over itself, such as `Blocked(discord.Blocked)`.
+    let own_blocked: Option<str> = .None
+    let own_invalid: Option<str> = .None
+    for n in 0..variants.len() {
+        // From the last one, as each is what happens if those before it don't fit.
+        let v = variants[variants.len() - 1 - n]
+        if !v.positional || v.fields.len() != 1 { fail refuse(v.name, EVENTS_HOW) }
+        let ty = v.fields[0].ty
+        let named = std.meta.ty_node(s, ty)
+        let path = if named is std.meta.TyNode.Named { def, .. } { std.meta.def_info(s, def).path } else { "" }
+        if path == "discord.Blocked" || path == "discord.Invalid" {
+            let seen = if path == "discord.Blocked" { own_blocked.is_some() } else { own_invalid.is_some() }
+            if seen { fail refuse(v.name, "only one variant can hold a `$path`") }
+            if path == "discord.Blocked" {
+                own_blocked = .Some(v.name.clone())
+            } else {
+                own_invalid = .Some(v.name.clone())
+            }
+            continue
+        }
+        if n > 0 && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } && std.meta.def_info(s, def).path == "discord.Event" {
+            fail refuse(v.name, "put the variant with `discord.Event` last, because it takes everything")
+        }
+        // `MessageCreate(discord.Message)` takes one kind of event.
+        if event_called(v.name) is .Some(called) && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } {
+            let path = std.meta.def_info(s, def).path
+            if path == called.1 {
+                let event = std.meta.param(mut b, 0)
+                let name = std.meta.str_lit(mut b, called.0)
+                read = wrap_found(mut b, s, quote { $payload.take::<$ty>($event, $name) }, v.name, read)?
+                wants.push(quote { [$name] })
+                continue
+            }
+            if path == "discord.Event" || is_payload(path) {
+                fail refuse(v.name, "the event with this name holds a `${called.1}`")
+            }
+        } else if std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } && is_payload(std.meta.def_info(s, def).path) {
+            fail refuse(v.name, "there is no event with this name: see `discord.Event` for all of them")
+        }
+        let data = std.meta.param(mut b, 0)
+        let level = std.meta.param(mut b, 1)
+        wants.push(quote { $this.wants::<$ty>() })
+        access.push(quote { $this.autocomplete_rules::<$ty>($data, $level) })
+        lists.push(quote { $this.commands::<$ty>() })
+        ids.push(quote { $this.ids::<$ty>() })
+        completes = quote { $completes || $this.completes::<$ty>() }
+        let held = std.meta.local(mut b, "g_inner")
+        rules.push(holding_arm(mut b, s, v.name, quote { $this.rules::<$ty>($held) }))
+        let i = std.meta.param(mut b, 0)
+        let found: std.meta.Expr = quote { $this.read::<$ty>($i)? }
+        read = wrap_found(mut b, s, found, v.name, read)?
+        // An enum inside this one can have such a variant, too.
+        let why = std.meta.param(mut b, 0)
+        blocked = wrap_found(mut b, s, quote { $this.blocked::<$ty>($why) }, v.name, blocked)?
+        let what = std.meta.param(mut b, 0)
+        invalid = wrap_found(mut b, s, quote { $this.invalid::<$ty>($what) }, v.name, invalid)?
+    }
+    // A variant of this enum itself comes first.
+    if own_blocked is .Some(name) {
+        let why = std.meta.param(mut b, 0)
+        blocked = wrap_found(mut b, s, quote { std.Option.Some { value: $why.clone() } }, name, blocked)?
+    }
+    if own_invalid is .Some(name) {
+        let what = std.meta.param(mut b, 0)
+        invalid = wrap_found(mut b, s, quote { std.Option.Some { value: $what.clone() } }, name, invalid)?
+    }
+    access.reverse()
+    wants.reverse()
+    let all_names = std.meta.declared_use(s, "discord.internal.all_ids")?
+    let every_want: std.meta.Expr = quote { $all_names([..$wants]) }
+    let first = std.meta.declared_use(s, "discord.internal.first_rules")?
+    let autocomplete: std.meta.Expr = quote { $first([..$access]) }
+    lists.reverse()
+    let commands: std.meta.Expr = quote { $all([..$lists]) }
+    let all_ids = std.meta.declared_use(s, "discord.internal.all_ids")?
+    let every_id: std.meta.Expr = quote { $all_ids([..$ids]) }
+    let rules_body = rules_match(mut b, s, move rules, variants.len())?
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "commands", overflow: .Default, body: commands },
+        std.meta.ImplFn { name: "ids", overflow: .Default, body: every_id },
+        std.meta.ImplFn { name: "wants", overflow: .Default, body: every_want },
+        std.meta.ImplFn { name: "autocomplete_rules", overflow: .Default, body: autocomplete },
+        std.meta.ImplFn { name: "completes", overflow: .Default, body: completes },
+        std.meta.ImplFn { name: "read", overflow: .Default, body: read },
+        std.meta.ImplFn { name: "rules", overflow: .Default, body: rules_body },
+        std.meta.ImplFn { name: "blocked", overflow: .Default, body: blocked },
+        std.meta.ImplFn { name: "invalid", overflow: .Default, body: invalid },
+    ])
+}

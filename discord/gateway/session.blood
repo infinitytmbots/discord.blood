@@ -9,6 +9,8 @@ priv struct Saved {
     seq: u64,
     /// Where Discord wants the shard to resume. Empty to use the usual address.
     url: str,
+    /// What the bot asked for when it logged in, as bits. A resumed session keeps these.
+    intents: u64 = 0,
 }
 
 /// One shard's side of the conversation. It outlives connections.
@@ -21,6 +23,8 @@ priv struct Session {
     saved: Option<Saved> = .None,
     /// Nanoseconds between heartbeats. 0 before Hello.
     interval: u64 = 0,
+    /// When the connection opened, until there is another.
+    opened_at: Option<u64> = .None,
     next_beat: u64 = 0,
     /// When the last heartbeat went out, if it wasn't acknowledged yet.
     beat_sent: Option<u64> = .None,
@@ -33,6 +37,8 @@ priv struct Session {
     commands: std.VecDeque<str> = std.VecDeque.new(),
     /// When the recent frames went out.
     sent_at: Vec<u64> = [],
+    /// When the recent changes of the bot's status went out, which have a limit of their own.
+    presence_at: Vec<u64> = [],
 }
 
 /// What follows from a frame or from time passing.
@@ -49,8 +55,15 @@ priv enum Step {
 priv const MS: u64 = 1_000_000
 priv const SECOND: u64 = 1_000_000_000
 
+/// How long a new connection may stay silent. Discord greets at once.
+priv const GREETING_NS: u64 = 20 * SECOND
+
 /// Discord allows 120 frames a minute. The rest is for heartbeats and logging in.
 priv const COMMANDS_PER_MINUTE: u64 = 110
+
+/// Discord takes five changes of the bot's status in 20 seconds.
+priv const PRESENCES: u64 = 5
+priv const PRESENCE_WINDOW: u64 = 20 * SECOND
 
 /// The largest frame Discord accepts.
 pub const MAX_COMMAND: u64 = 4096
@@ -66,7 +79,7 @@ priv struct WireFrame {
 }
 
 @derive(std.Json)
-priv struct WireReady { session_id: str, resume_gateway_url: str = "" }
+priv struct WireReady { session_id: str = "", resume_gateway_url: Option<str> = .None }
 
 @derive(Copy, std.Json)
 priv struct WireHello { heartbeat_interval: u64 }
@@ -74,10 +87,12 @@ priv struct WireHello { heartbeat_interval: u64 }
 /// Starts over on a new connection.
 priv fn session_opened(mut s: Session) {
     s.interval = 0
+    s.opened_at = .None
     s.beat_sent = .None
     s.wants_identify = false
     s.ready_at = .None
     s.sent_at.clear()
+    s.presence_at.clear()
 }
 
 /// Handles one frame. `jitter` is random, and spreads the first heartbeats of many bots.
@@ -94,7 +109,9 @@ priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Ste
             .Reconnect { reason: "the session is no longer valid", pause: true }
         },
         10 => {
-            let hello = std.json.decode<WireHello>(f.d) catch { bad => return .Reconnect { reason: "unexpected greeting: ${bad.format()}", pause: true } }
+            let hello = std.json.decode<WireHello>(f.d) catch { bad =>
+                return .Reconnect { reason: "unexpected greeting: ${bad.format()}", pause: true }
+            }
             // A tiny interval would make the shard send without end, and a huge one never.
             s.interval = std.num.clamp(hello.heartbeat_interval, 1000, 600_000) * MS
             s.next_beat = now + jitter % s.interval
@@ -114,14 +131,22 @@ priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Ste
 priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
     let name = f.t.clone() ?? ""
     if name == "READY" {
-        let ready = std.json.decode<WireReady>(f.d) catch { bad => return .Reconnect { reason: "unexpected READY: ${bad.format()}", pause: true } }
-        s.saved = .Some(Saved { id: ready.session_id.clone(), seq: f.s ?? 0, url: if is_gateway_url(ready.resume_gateway_url) { ready.resume_gateway_url.clone() } else { "" } })
+        let ready = std.json.decode<WireReady>(f.d) catch { bad =>
+            return .Reconnect { reason: "unexpected READY: ${bad.format()}", pause: true }
+        }
+        // A session without an id is of no use. Without the address, it is resumed where the shard connected.
+        if ready.session_id.is_empty() { return .Reconnect { reason: "READY has no session", pause: true } }
+        let url = ready.resume_gateway_url.clone() ?? ""
+        let resume_at = if is_gateway_url(url) { url } else { "" }
+        s.saved = .Some(Saved { id: ready.session_id.clone(), seq: f.s ?? 0, url: resume_at })
         s.ready_at = .Some(now)
     } else if f.s is .Some(seq) && s.saved is .Some(old) {
         s.saved = .Some(Saved { seq, ..old.clone() })
     }
     if name == "RESUMED" { s.ready_at = .Some(now) }
-    if !s.ignore_events.is_empty() && name != "READY" && name != "RESUMED" && name != "GUILD_CREATE" && name != "GUILD_DELETE" && s.ignore_events.contains(name) { return .Nothing }
+    if !s.ignore_events.is_empty() && name != "READY" && name != "RESUMED" && name != "GUILD_CREATE" && name != "GUILD_DELETE" && s.ignore_events.contains(name) {
+        return .Nothing
+    }
     if s.raw { return .Event(.Other { name, json: f.d.clone() }) }
     if name == "RESUMED" {
         return .Event(.Resumed { shard: s.shard })
@@ -141,21 +166,52 @@ priv fn session_tick(mut s: Session, now: u64, reading: bool = true) -> Step {
     // An ACK can be waiting unread during backpressure. Start watching again on
     // the first scheduled heartbeat after the receive loop resumes.
     if !reading { s.beat_sent = .None }
-    if s.interval == 0 || now < s.next_beat { return .Nothing }
+    if s.interval == 0 {
+        if s.opened_at is .Some(at) && now.saturating_sub(at) >= GREETING_NS {
+            return .Reconnect { reason: "Discord didn't greet", pause: true }
+        }
+        return .Nothing
+    }
+    if now < s.next_beat { return .Nothing }
     if s.beat_sent is .Some(_) { return .Reconnect { reason: "Discord stopped answering", pause: false } }
     s.next_beat = now + s.interval
     if reading { s.beat_sent = .Some(now) }
     .Send(heartbeat(s))
 }
 
-/// The next command, if one is waiting and the limit allows it.
+/// The next command, if one is waiting and the limit allows it. A status waits for its own limit without
+/// holding up the rest, and only the newest one is sent.
 priv fn session_command(mut s: Session, now: u64) -> Option<str> {
     if s.commands.is_empty() || s.ready_at is .None { return .None }
     let recent = [at for at in s.sent_at if now.saturating_sub(at) < 60 * SECOND]
     s.sent_at = recent
     if s.sent_at.len() >= COMMANDS_PER_MINUTE { return .None }
-    s.sent_at.push(now)
-    s.commands.pop_front()
+    let changes = [at for at in s.presence_at if now.saturating_sub(at) < PRESENCE_WINDOW]
+    s.presence_at = changes
+    let may_change = s.presence_at.len() < PRESENCES
+    let kept: std.VecDeque<str> = std.VecDeque.new()
+    let next: Option<str> = .None
+    let newest: Option<str> = .None
+    while s.commands.pop_front() is .Some(c) {
+        if c.starts_with("{\"op\":3,") {
+            newest = .Some(c)
+        } else if next.is_none() {
+            next = .Some(c)
+        } else {
+            kept.push_back(c)
+        }
+    }
+    if may_change && newest.is_some() {
+        if next is .Some(other) { kept.push_front(other.clone()) }
+        s.commands = kept
+        s.presence_at.push(now)
+        s.sent_at.push(now)
+        return newest
+    }
+    if newest is .Some(status) { kept.push_back(status.clone()) }
+    s.commands = kept
+    if next.is_some() { s.sent_at.push(now) }
+    next
 }
 
 /// What a close code means. `.None` if the shard should reconnect.
@@ -167,7 +223,7 @@ priv fn session_closed(mut s: Session, code: Option<u64>) -> Option<discord.Erro
         4011 => "the bot is in too many servers for this many shards",
         4012 => "this gateway version is no longer supported",
         4013 => "the intents are invalid",
-        4014 => "an intent isn't turned on for the bot. Turn on the privileged intents you use on the Bot page of the Developer Portal",
+        4014 => "a privileged intent that the bot asks for isn't turned on",
         _ => {
             // These sessions can't be resumed.
             if c == 4003 || c == 4007 || c == 4009 { s.saved = .None }
@@ -184,10 +240,18 @@ priv fn heartbeat(s: Session) -> str {
     }
 }
 
-priv fn os_name() -> str { match std.os.target() { .Linux => "linux", .MacOs => "macos", .Windows => "windows", .Wasm => "wasm" } }
+priv fn os_name() -> str {
+    match std.os.target() { .Linux => "linux", .MacOs => "macos", .Windows => "windows", .Wasm => "wasm" }
+}
 
 /// Asks for a new session.
-priv fn identify(s: Session, token: std.Redacted<str>, intents: u64, presence: Option<discord.Presence>, large_threshold: Option<u64>) -> str {
+priv fn identify(
+    s: Session,
+    token: std.Redacted<str>,
+    intents: u64,
+    presence: Option<discord.Presence>,
+    large_threshold: Option<u64>,
+) -> str {
     let shown = match presence { .Some(p) => ",\"presence\":${p.to_body()}", .None => "" }
     let large = match large_threshold { .Some(n) => ",\"large_threshold\":${std.num.clamp(n, 50, 250)}", .None => "" }
     "{\"op\":2,\"d\":{\"token\":${std.json.encode(token.expose().to_owned())},\"intents\":$intents,\"shard\":[${s.shard},${s.shards}],\"properties\":{\"os\":\"${os_name()}\",\"browser\":\"discord.blood\",\"device\":\"discord.blood\"}$shown$large}}"

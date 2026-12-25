@@ -10,7 +10,9 @@ fn Picture.rgba(p: Picture) -> Vec<u8> {
     out
 }
 
-fn Picture.png(p: Picture) -> Vec<u8> fails { image.Error } { image.png_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: p.rgba() })? }
+fn Picture.png(p: Picture) -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w: p.w.to_u32(), h: p.h.to_u32(), pixels: p.rgba() })?
+}
 
 /// The colours of the whole film. A GIF picture can have 256, and one of them stands for "as before".
 struct Palette { colors: Vec<u32> = [], nearest: Map<u32, u32> = Map.new() }
@@ -104,7 +106,11 @@ fn Movie.show(mut m: Movie, next: Vec<u32>, time: u64) fails { image.Error } {
         for x in left..right {
             let i = y * m.w + x
             let c = next[i]
-            if !first && c == m.shown[i] { px.push_bytes([0, 0, 0, 0]) } else { px.push_bytes([(c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255]) }
+            if !first && c == m.shown[i] {
+                px.push_bytes([0, 0, 0, 0])
+            } else {
+                px.push_bytes([(c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255])
+            }
         }
     }
     let one = image.gif_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: px })?

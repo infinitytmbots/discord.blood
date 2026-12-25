@@ -38,13 +38,20 @@ test "what is received has defaults" {
 }
 
 test "only changes can clear a part" {
-    let body = r#"{"requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": ["string", "null"]}}}}}}, "responses": {"204": {}}}"#
-    let given = given_of(source_of("{}", [operation("change", "patch", "/change", body)?, operation("make", "patch", "/make", body)?])?)?
+    let body = r#"{"requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"name": {"type": ["string", "null"]}, "topic": {"type": ["string", "null"]}, "on": {"type": ["boolean", "null"]}, "size": {"type": ["integer", "null"]}}}}}}, "responses": {"204": {}}}"#
+    let given = given_of(source_of(
+        "{}", [operation("change", "patch", "/change", body)?, operation("make", "patch", "/make", body)?],
+    )?)?
     given.rules.types.insert("ThingEdit", "body: change")
     given.rules.types.insert("NewThing", "body: make")
     let m = Model.build(given)?
-    assert fields_of(m, "ThingEdit") == "name: Option<Option<str>> = .None"
-    assert fields_of(m, "NewThing") == "name: Option<str> = .None"
+    assert fields_of(m, "ThingEdit") == "name: Option<str> = .None\ntopic: Patch<str> = .Keep\non: Option<bool> = .None\nsize: Patch<i64> = .Keep"
+    assert fields_of(m, "NewThing") == "name: str = \"\"\ntopic: str = \"\"\non: Option<bool> = .None\nsize: Option<i64> = .None"
+    let .Some(edit) = m.structs.get_view("ThingEdit") else { fail Problem { text: "there is no ThingEdit" } }
+    let text = edit.write([])
+    assert text.contains("@derive(Eq, Show)\npub struct ThingEdit {") && text.contains("/// `.Clear` removes it.")
+    assert text.contains("        discord.internal.write_patch(mut w, \"topic\", x.topic)\n")
+    assert text.contains("        if x.name is .Some(v) { w.field(\"name\", v) }\n")
 }
 
 test "several schemas become one type" {
@@ -102,15 +109,21 @@ test "every operation has a place" {
     assert question(given).contains("Discord has no get_gone any more")
 }
 
-test "a request is only repeated if that is safe" {
+test "a request has its address and nothing it doesn't need" {
     let user = "[{\"in\": \"path\", \"name\": \"user_id\", \"schema\": ${refers_to("SnowflakeType")}}]"
     let nothing = r#"{"responses": {"204": {}}}"#
-    let given = given_of(source_of("{}", [operation("make", "post", "/users/{user_id}/things", nothing, user)?, operation("place", "put", "/things", nothing)?])?)?
+    let given = given_of(source_of(
+        "{}",
+        [
+            operation("make", "post", "/users/{user_id}/things", nothing, user)?,
+            operation("place", "put", "/things", nothing)?,
+        ],
+    )?)?
     let m = Model.build(given)?
     let made = m.requests[0].write(given.rules)?
-    assert made.contains("tell(c, route_of(.Post, \"/users/$$user/things\"), \"\", \"\", false)?")
+    assert made.contains("tell(c, route_of(.Post, \"/users/$$user/things\"))?")
     assert made.contains("user: discord.UserId")
-    assert m.requests[1].write(given.rules)?.contains(", true)?")
+    assert m.requests[1].write(given.rules)?.contains("tell(c, route_of(.Put, \"/things\"))?")
 }
 
 test "text in an address is encoded" {
@@ -123,7 +136,9 @@ test "text in an address is encoded" {
 
 test "an answer can be missing" {
     let about = "{\"responses\": {\"200\": ${answer("ThingResponse")}, \"204\": {}}}"
-    let given = given_of(source_of("{\"ThingResponse\": ${thing(r#"["id"]"#)}}", [operation("maybe", "get", "/maybe", about)?])?)?
+    let given = given_of(source_of(
+        "{\"ThingResponse\": ${thing(r#"["id"]"#)}}", [operation("maybe", "get", "/maybe", about)?],
+    )?)?
     assert Model.build(given)?.requests[1].write(given.rules)?.contains("-> Option<discord.Thing>")
 }
 

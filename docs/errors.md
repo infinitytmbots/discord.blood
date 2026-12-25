@@ -1,79 +1,91 @@
 ---
-title: 6. Checks and errors
-description: "Permissions, cooldowns and error messages for Discord commands in Blood."
-nav_order: 7
+title: 7. Permissions and errors
+description: "Permissions and errors in Discord commands in Blood: who may do what, and what happens when something fails."
+nav_order: 8
 ---
 
-# Checks and errors
+# Permissions and errors
 
-At the end of this page, `/clear` removes messages, but only for those who may, and not all the time.
+At the end of this page, `/clear` removes messages, but only for members with Manage Messages.
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Removes messages from this channel
-    @discord.Commands(permission: .ManageMessages, bot_permission: .ManageMessages, cooldown: 10)
-    Clear {
-        /// How many
-        @discord.Commands(min: 2, max: 100)
-        count: u64,
-        /// Shown in the audit log
-        reason: Option<str>,
-    },
+/// Removes messages from this channel
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageMessages)
+struct Clear {
+    /// How many
+    @discord.SlashCommand(min: 2, max: 100)
+    count: u64 = 10,
+    /// Shown in the audit log
+    reason: Option<str>,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Clear { count, reason } => {
-            ctx.defer_reply(true)?
-            let channel = ctx.channel_id()?
-            let messages = ctx.client.rest().get_messages(channel, discord.rest.MessageQuery { limit: count })?
-            if messages.len() < 2 { fail .Refused("There is nothing to remove.") }
-            ctx.client.rest().bulk_delete_messages(channel, [m.id for m in messages], reason ?? "")?
-            ctx.reply("Removed ${messages.len()} messages.")?
-        },
-    }
+fn Clear.run(c: Clear, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    let channel = ctx.channel_id()?
+    let messages = ctx.api().get_messages(channel, discord.rest.MessageQuery { limit: c.count })?
+    // Discord removes many at once only if none is older than two weeks.
+    let oldest = std.sys.Clock.wall().ns - 14 * 86_400_000_000_000
+    let recent = [m.id for m in messages if m.id.created_at().ns > oldest]
+    if recent.len() < 2 { return ctx.reply("There is nothing to remove.")? }
+    ctx.api().bulk_delete_messages(channel, recent, c.reason ?? "")?
+    ctx.reply("Removed ${recent.len()} messages.")?
 }
 ```
 
 ## Checks
 
-These go on a command, button or form. If one doesn't hold, your function isn't called, and the person is told why.
+These go over a command, a subcommand, a button or a form:
 
 | | |
 |---|---|
-| `permission: .ManageMessages` | What the person needs |
-| `bot_permission: .ManageMessages` | What the bot needs |
-| `cooldown: 10` | How many seconds a person waits before using it again |
+| `permission: .ManageMessages` | The permission a member needs. Implies `guild_only` |
 | `guild_only`, `dm_only` | Only in servers, or only in direct messages |
-| `owner_only` | Only you, or the admins and developers of your team |
-| `nsfw` | Only in channels for adults |
+| `nsfw` | Only for commands: only in channels for adults |
 
-If it takes several permissions, write `permissions` or `bot_permissions` with a text: `permissions: "BanMembers | KickMembers"`.
+For several permissions, write `permissions: "BanMembers | KickMembers"`.
 
-## Say no
+**Where a permission is enforced depends on what it is on.** On a top-level command it is Discord's `default_member_permissions`: Discord enforces it, and server admins can override it under **Server Settings → Integrations**. On subcommands, buttons and forms, which Discord doesn't check, the library enforces it.
 
-For everything else, check it yourself:
+If a command must never be open to others, whatever an admin decides, look at the `permissions` in `ctx.interaction()?.member` yourself.
+
+## Respond to failed checks
+
+If a check doesn't hold, or the bot can't read a click, your function isn't called. The reason is logged, and the user sees "The application did not respond". To respond instead, add `Blocked(discord.Blocked)` and `Invalid(discord.Invalid)` to `Bot`, and these lines to `match`:
 
 ```rust
-fail .Refused("There is nothing to remove.")
+.Blocked(.MissingPermissions(_)) => ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
+.Blocked(.GuildOnly) => ctx.reply("This works only in a server.", ephemeral: true)?,
+.Blocked(.DmOnly) => ctx.reply("This works only in direct messages.", ephemeral: true)?,
+.Invalid(.NotAMember(_)) => ctx.reply("They aren't in this server.", ephemeral: true)?,
+.Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
 ```
 
-Only the person sees the text. Your function ends there. If you already called `ctx.defer_reply()?`, the bot deletes the public loading message before sending the reason privately. Use `ctx.defer_reply(true)?` when the answer should always be private.
+`NotAMember` occurs when an option of type `discord.Member` gets a user who isn't in the server. `_` covers the rest, mostly components from an older version of the bot. `MissingPermissions` never occurs for a top-level command.
 
-## When something goes wrong
+## The bot's permissions
 
-If your function fails in any other way, the bot goes on. The person reads "Something went wrong", and the reason is printed where the bot runs, often with what to do about it:
+The bot needs permissions as well: for `/clear`, **Manage Messages**. You choose them [for the install link](setup.html#4-create-the-app-on-discord), and a server's admins can change them later in the bot's role. Without them, the request fails. To know before, look at `ctx.interaction()?.app_permissions`.
+
+**The role hierarchy applies as well.** The bot can't kick, ban or edit members whose highest role is at or above its own, nor assign such roles. Move the bot's role up under **Server Settings → Roles**.
+
+Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. The [moderation bot](examples.html) shows how.
+
+## Error handling
+
+If a handler fails, the error is logged and the bot continues with the next event:
 
 ```text
-/clear failed: GET /channels/5/messages failed: Missing Access (status 403, code 50001). The bot can't see this channel or server. Invite it, or let its role view the channel.
+/clear failed: GET /channels/5/messages failed: Missing Access (status 403, code 50001)
 ```
 
-To do something about an error yourself, use `try`:
+[Something doesn't work](troubleshooting.html#while-it-runs) explains the most common codes. The user sees "The application did not respond", or after `ctx.defer_reply` a permanent "thinking…".
+
+To handle an error where it happens, write `try` before the call instead of `?` after it. You get `.Ok` with the result, or `.Err` with the error:
 
 ```rust
 fn clean_up(client: discord.Client, message: discord.Message) -> str needs { discord.Io } {
-    match (try client.delete(message)) {
+    match (try client.api().delete_message(message.channel_id, message.id)) {
         .Ok(_) => "deleted",
         .Err(e) if e.is_not_found() => "already gone",
         .Err(e) if e.is_missing_permissions() => "I'm not allowed to do that",
@@ -82,40 +94,25 @@ fn clean_up(client: discord.Client, message: discord.Message) -> str needs { dis
 }
 ```
 
-## One place for all errors
+## A global error handler
 
-Put a function around yours, and call it in `main` instead:
+To respond to every failure, wrap `on_event` and call the wrapper in `main`:
 
 ```rust
-/// Catches what goes wrong in `on_command`, for example to send it to a log of your own.
-fn handle(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    on_command(ctx, command) catch {
-        discord.Error.Refused(why) => fail .Refused(why),
+/// Catches what goes wrong in `on_event`, for example to send it to a log of your own.
+fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    on_event(ctx, event) catch {
         e => {
             std.sys.Stdio.eprintln("for my log: $e")
-            fail .Refused("That didn't work, and we know about it.")
+            ctx.reply("That didn't work, and we know about it.")?
         },
     }
 }
 ```
 
-## Your own words
+## Retries and rate limits
 
-The texts can be changed, and `translations` has them in other languages:
-
-```rust
-discord.run(discord.Options { words: discord.Words { cooldown: "Slow down! {}" } }) { ctx, command => try on_command(ctx, command) }
-```
-
-<details markdown="block">
-<summary>What the library does by itself</summary>
-
-- **Rate limits:** Discord allows only so many requests. The library waits when it has to, up to a minute.
-- **Broken connections:** it reconnects and catches up. A request is sent again only if that can't do anything twice.
-- **Too many refusals:** Discord blocks programs that keep sending requests it refuses. The library stops before that and waits.
-- `e.is_outcome_unknown()` is true if a request may have worked although it failed. Check before you repeat it.
-
-</details>
+The library waits for rate limits, reconnects, and retries idempotent requests. If the connection breaks during any other request, such as creating a message, it may or may not have been executed. `e.is_outcome_unknown()` is true in that case, so check before you retry.
 
 [All errors](reference/discord-types.html#error)
 

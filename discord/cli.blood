@@ -1,0 +1,314 @@
+/// The command line of a bot: `try`, `check`, the token, and what the developer can do about an error.
+/// The rest of the library writes nothing for people to read, except the log of [[Observer.Log]].
+namespace discord
+
+/// Runs a bot. It logs in with the token in the environment variable `DISCORD_TOKEN`, and calls your
+/// function for every event until [[Client.stop]]:
+///
+/// ```blood
+/// pub fn main() -> u8 {
+///     provide { discord.Live } {
+///         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+///     }
+/// }
+/// ```
+///
+/// The program can also be started with `try`, to use a command without Discord, or with `check`, to
+/// test the login: see [[cli.try_out]] and [[cli.check]]. The result is the program's exit status: 0 after
+/// [[Client.stop]], or 1, with the reason and what to do about it on standard error.
+///
+/// A bot that is part of a bigger program, which has arguments of its own, uses [[Client.run]] instead.
+pub fn discord.cli.run<A: Events, E: std.Show>(options: Options = Options {}, on: (Context, A) -> Result<(), E>) -> u8
+    needs { Io, std.sys.Env } {
+    match std.sys.Env.arg(0) ?? "" {
+        "try" => discord.cli.try_out(options, arguments_after(0), on),
+        "check" => discord.cli.exit_code(try check_from_env<A>(options)),
+        _ => discord.cli.exit_code(try run_from_env(options, on)),
+    }
+}
+
+priv fn run_from_env<A: Events, E: std.Show>(options: Options, on: (Context, A) -> Result<(), E>)
+    needs { Io, std.sys.Env } fails { Error } {
+    let client = Client.new(discord.cli.token()?, options)?
+    defer client.close()
+    client.run(on)?
+}
+
+priv fn check_from_env<A: Events>(options: Options) needs { Io, std.sys.Env } fails { Error } {
+    let client = Client.new(discord.cli.token()?, options)?
+    defer client.close()
+    discord.cli.check<A>(client)?
+}
+
+/// Runs a bot that gets its commands, clicks and forms over HTTP: see [[Client.serve]]. Started with `try`,
+/// it uses a command without Discord, as [[cli.run]] does.
+///
+/// ```blood
+/// discord.cli.serve(discord.Endpoint { public_key }) { ctx, event => try on_event(ctx, event) }
+/// ```
+pub fn discord.cli.serve<A: Events, E: std.Show>(
+    endpoint: Endpoint,
+    options: Options = Options {},
+    on: (Context, A) -> Result<(), E>,
+) -> u8 needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
+    if std.sys.Env.arg(0) is .Some(word) && word == "try" { return discord.cli.try_out(options, arguments_after(0), on) }
+    discord.cli.exit_code(try serve_from_env(endpoint, options, on))
+}
+
+priv fn serve_from_env<A: Events, E: std.Show>(endpoint: Endpoint, options: Options, on: (Context, A) -> Result<(), E>)
+    needs { Io, std.sys.Env, std.sys.Net, std.sys.Poll } fails { Error } {
+    let client = Client.new(discord.cli.token()?, options)?
+    defer client.close()
+    client.serve(endpoint, on)?
+}
+
+priv fn arguments_after(first: u64) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    while std.sys.Env.arg(first + 1 + out.len()) is .Some(word) { out.push(word) }
+    out
+}
+
+/// Turns a result into an exit status for `main`. An error is printed, with what to do about it if that
+/// is known.
+pub fn discord.cli.exit_code(result: Result<(), Error>) -> u8 needs { std.sys.Stdio } {
+    let .Err(e) = result else { return 0 }
+    std.sys.Stdio.eprintln("The bot stopped: $e")
+    if !hint(e).is_empty() { std.sys.Stdio.eprintln(hint(e)) }
+    1
+}
+
+/// The token in the environment variable `DISCORD_TOKEN`.
+pub fn discord.cli.token() -> std.Redacted<str> needs { std.sys.Env } fails { Error } {
+    let token = (std.sys.Env.var("DISCORD_TOKEN") ?? "").trim()
+    if token.is_empty() {
+        fail .Config("there is no token. Set the environment variable DISCORD_TOKEN to the one from the Bot page of $PORTAL. To try a command without a token, run: blood run -- try")
+    }
+    let token = std.Redacted.new(token)
+    let _ = bot_id_of(token) catch {
+        _ => fail .Config("DISCORD_TOKEN isn't a bot token. Copy it from the Bot page of $PORTAL, without \"Bot \" in front"),
+    }
+    token
+}
+
+priv const PORTAL: str = "https://discord.com/developers/applications"
+
+/// What the bot's developer can do about an error, or nothing if that isn't known.
+priv fn hint(e: Error) -> str {
+    match e {
+        .Unauthorized => "Copy the token again from the Bot page of $PORTAL, and set DISCORD_TOKEN to it. After \"Reset Token\", the old one doesn't work any more.",
+        .IntentOff { intent, .. } => "Turn on the ${switch_of(intent)} on the Bot page of $PORTAL, under Privileged Gateway Intents.",
+        .Closed { code, .. } => match code {
+            4014 => "Turn on the intents that the bot uses on the Bot page of $PORTAL, under Privileged Gateway Intents, or leave them out of `intents`.",
+            4010 | 4011 => "Leave `shards` at `.Auto`, or give every process the same `total`.",
+            _ => "",
+        },
+        .TooLate { .. } => LATE,
+        .Api(a) => match a.code {
+            10062 => LATE,
+            40060 => "Only the first answer can be `defer_reply`, `defer_update` or `show_modal`. If this was the first, the bot is running twice.",
+            50001 => "The bot can't see this channel or server. Invite it, or let its role view the channel.",
+            50013 => "Give the bot's role the permission in the server settings, and put that role above those it should manage.",
+            50007 => "This person doesn't take direct messages from the bot.",
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+priv const LATE: str = "Discord waits 3 seconds for the first answer. Call `ctx.defer_reply()?` before slow work."
+
+/// The name of the switch for a privileged intent in the Developer Portal.
+priv fn switch_of(i: Intent) -> str {
+    match i {
+        .GuildPresences => "Presence Intent",
+        .GuildMembers => "Server Members Intent",
+        .MessageContent => "Message Content Intent",
+        _ => std.text.show(i),
+    }
+}
+
+/// Uses one command without Discord and without a token, and prints what the bot says. [[cli.run]] does
+/// this if the program is started with `try`:
+///
+/// ```sh
+/// blood run -- try "/roll sides:20"
+/// ```
+///
+/// The person has all permissions, unlike in a new [[Fake]], where they have none. Without a command, this
+/// lists them all. Everything else your function does is real, such as writing to your database.
+///
+/// The result is 0 if the command was handled, and 1 if it failed, was blocked or doesn't exist.
+pub fn discord.cli.try_out<A: Events, E: std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>)
+    -> u8 needs { Io } {
+    match (try try_command(options, std.text.join(words, " ").trim(), on)) {
+        .Ok(handled) => if handled { 0 } else { 1 },
+        .Err(e) => {
+            std.sys.Stdio.eprintln("$e")
+            if !hint(e).is_empty() { std.sys.Stdio.eprintln(hint(e)) }
+            1
+        },
+    }
+}
+
+/// Whether the command was handled. What wasn't is in the log already.
+priv fn try_command<A: Events, E: std.Show>(options: Options, typed: str, on: (Context, A) -> Result<(), E>) -> bool
+    needs { Io } fails { Error } {
+    if typed.is_empty() {
+        for c in check_events<A>()? { for line in usage(c) { std.sys.Stdio.eprintln(line) } }
+        return true
+    }
+    let f = Fake.new(options)?
+    defer f.close()
+    f.allow(std.Variants.values<Permission>())
+    // This prints what became of the command itself, after what the bot said.
+    let outcome = provide { Observer.Quiet } { f.run(if typed.starts_with("/") { typed.clone() } else { "/$typed" }, on)? }
+    if f.form() is .Some(form) { print_form(form) } else { for line in spoken(f.reply()) { std.sys.Stdio.eprintln(line) } }
+    let shown: Outcome<str> = match outcome {
+        .Handled | .Ignored => return true,
+        .Failed { error, answer } => .Failed { error: std.text.show(error), answer },
+        .Unknown => .Unknown,
+        .Invalid(why) => .Invalid(why.clone()),
+        .Blocked(why) => .Blocked(why.clone()),
+    }
+    std.sys.Stdio.eprintln(log_line(.Dispatched { event: typed_name(typed), outcome: shown }))
+    false
+}
+
+/// `/tag show` for `/tag show name:x`.
+priv fn typed_name(typed: str) -> str {
+    let words = [w.clone() for w in typed.replace("/", "").split(" ") if !w.is_empty() && !w.contains(":")]
+    "/${std.text.join(words, " ")}"
+}
+
+/// `/roll [sides]  Rolls a die`, once for each subcommand.
+priv fn usage(c: Command) -> Vec<str> {
+    if !(c.kind is .ChatInput) {
+        return ["${c.name}  (in the menu of ${if c.kind is .User { "users" } else { "messages" }})"]
+    }
+    let out: Vec<str> = []
+    add_usage("/${c.name}", c.description, c.options, mut out)
+    out
+}
+
+priv fn add_usage(path: str, description: str, options: Vec<CommandOption>, mut out: Vec<str>) {
+    if !options.is_empty() && options[0].kind is .SubCommand | .SubCommandGroup {
+        for o in options { add_usage("$path ${o.name}", o.description, o.options, mut out) }
+        return
+    }
+    let line = path.clone()
+    for o in options { line.push(if o.required { " ${o.name}" } else { " [${o.name}]" }) }
+    out.push("$line  $description")
+}
+
+priv fn print_form(form: Modal) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Form: ${form.title}")
+    for c in form.components { if c is .Label { label, .. } { std.sys.Stdio.eprintln("- $label") } }
+}
+
+/// A message as lines of text.
+priv fn spoken(said: Said) -> Vec<str> {
+    let out: Vec<str> = []
+    if !said.content.is_empty() { out.push(said.content.clone()) }
+    for e in said.embeds {
+        for part in [e.title.clone() ?? "", e.description.clone() ?? ""] { if !part.is_empty() { out.push("| $part") } }
+        for f in e.fields { out.push("| ${f.name}: ${f.value}") }
+    }
+    for c in said.components { out.append_move(drawn(c)) }
+    for name in said.files { if !out.contains(file_line(name)) { out.push(file_line(name)) } }
+    if out.is_empty() { out.push("The bot said nothing.") }
+    if said.ephemeral { out.push("(only visible to the person)") }
+    out
+}
+
+priv fn file_line(name: str) -> str { "(file: $name)" }
+
+/// A part of a message as lines of text.
+priv fn drawn(c: Component) -> Vec<str> {
+    let out: Vec<str> = []
+    match c {
+        .ActionRow(parts) => out.push(std.text.join([std.text.join(drawn(part), " ") for part in parts], " ")),
+        .Button(b) => out.push("[${b.label}]"),
+        .StringSelect(s) => out.push("[${std.text.join([o.label.clone() for o in s.options], " | ")}]"),
+        .OverflowMenu(groups) => for g in groups {
+            out.push("[${std.text.join([a.label.clone() for a in g.actions], " | ")}]")
+        },
+        .TextDisplay(text) => out.push(text.clone()),
+        .Section { texts, accessory } => {
+            out.append_cloned(texts)
+            out.append_move(drawn(accessory))
+        },
+        .Thumbnail(item) => out.push(picture_line(item)),
+        .MediaGallery(items) => for item in items { out.push(picture_line(item)) },
+        .File { url, .. } => out.push(file_line(url.replace("attachment://", ""))),
+        .Separator { divider, .. } => if divider { out.push("---") },
+        .Container { components, .. } => for inner in components { out.append_move(drawn(inner)) },
+        .Collapsible(items) => for item in items {
+            out.push("> ${item.label}")
+            for inner in item.components { out.append_move(drawn(inner)) }
+        },
+        .Other { kind, .. } => out.push("(a component of type $kind)"),
+        _ => out.push("[menu]"),
+    }
+    out
+}
+
+priv fn picture_line(item: MediaItem) -> str { "(picture: ${item.description ?? item.url})" }
+
+/// Checks the token, the intents and the connection, and prints what it finds. It changes nothing on
+/// Discord, and uses up one of the bot's daily logins for each shard. [[cli.run]] does this if the program
+/// is started with `check`:
+///
+/// ```sh
+/// blood run -- check
+/// ```
+///
+/// A client connects once, so make a new one afterwards.
+pub fn discord.cli.check<A: Events>(c: Client) needs { Io } fails { Error } {
+    let commands = check_events<A>()?
+    c.state.with { mut s => s.wants = .Some(A.wants()) }
+    let me = c.api.get_current_user()?
+    std.sys.Stdio.eprintln("The token is right: this is ${me.username}.")
+    let app = c.api.get_current_application()?
+    for t in c.options.translations { translate(mut commands, t)? }
+    c.state.with { mut s => s.application = .Some(app.id) }
+    let place = if c.options.register is .No { Register.Global } else { c.options.register }
+    let d = compare(c, commands, place)?
+    let changed = [w.name.clone() for w in d.changed if !d.new.contains(w.name)]
+    if !d.new.is_empty() { std.sys.Stdio.eprintln("Not registered yet: ${std.text.join(d.new, ", ")}.") }
+    if !changed.is_empty() { std.sys.Stdio.eprintln("Changed since they were registered: ${std.text.join(changed, ", ")}.") }
+    if !d.others.is_empty() {
+        let names = std.text.join([h.name.clone() for h in d.others], ", ")
+        std.sys.Stdio.eprintln("Discord also has these, which the bot doesn't: $names. `remove_other_commands` deletes them.")
+    }
+    if d.changed.is_empty() && d.others.is_empty() { std.sys.Stdio.eprintln("All commands are registered.") }
+    else if c.options.register is .No {
+        std.sys.Stdio.eprintln("The bot doesn't register them: set `register: .Global` for one process, or call `client.register` when you deploy.")
+    } else {
+        std.sys.Stdio.eprintln("They are registered when the bot starts.")
+    }
+    let trouble: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(.None)
+    // What goes wrong is the result, so it needn't be in the log as well.
+    let ended = provide { Observer.Quiet } { try c.for_each_event { event => watch_login(c, event, trouble) } }
+    let reason = std.sync.Mutex.into_inner(move trouble)
+    if ended is .Err(e) { fail e.clone() }
+    if reason is .Some(why) { fail .Network { reason: why.clone(), sent: false } }
+    std.sys.Stdio.eprintln(match app.approximate_guild_count {
+        .Some(0) => "Connected. The bot is in no server yet: open the link under Installation in the Developer Portal to invite it.",
+        .Some(1) => "Connected. The bot is in one server.",
+        .Some(n) => "Connected. The bot is in $n servers.",
+        .None => "Connected.",
+    })
+}
+
+/// Stops the client as soon as the first shard is logged in, or isn't.
+priv fn watch_login(c: Client, event: Event, trouble: std.sync.Mutex<Option<str>>) {
+    match event {
+        .Ready(_) | .Resumed { .. } => c.stop(),
+        .Other { name, .. } if c.options.raw && (name == "READY" || name == "RESUMED") => c.stop(),
+        .Disconnected { reason, .. } => {
+            if !c.is_stopping() { trouble.with { mut t => t = .Some(reason.clone()) } }
+            c.stop()
+        },
+        _ => (),
+    }
+}

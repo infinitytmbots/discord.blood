@@ -27,10 +27,10 @@ pub shareable service Store {
     fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { Error }
     /// Returns false, and changes nothing, if the key is there.
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { Error }
-    /// Adds one and returns the result. The first call starts at 1, and sets when the key disappears.
-    fn increment(key: str, ttl_ms: u64) -> u64 fails { Error }
-    /// Like `increment`, counting from at least `used`, without extending the window.
-    fn increment_from(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error }
+    /// Adds one to the count, or to `used` if that is more, and returns the result. A key has one value, so a
+    /// number that was set counts on. Only the call that makes the key sets when it disappears. Fails if
+    /// the key holds something that isn't a number.
+    fn increment(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error }
     fn delete(key: str) fails { Error }
     /// Like `delete` for each. They may be pipelined.
     fn delete_many(keys: Vec<str>) fails { Error }

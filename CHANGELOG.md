@@ -2,6 +2,135 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.4.0
+
+For Blood 0.0.23. This release breaks most 0.3.0 code. Commands are structs with a handler each, all requests are in `ctx.api()`, and the library no longer sends any text of its own: the bot decides what users see. [The migration guide](docs/migrating.md) maps the old API to the new one, and the compiler finds almost all of the places.
+
+### Breaking changes
+
+**Commands and events**
+
+- `@derive(discord.SlashCommand)` on a struct replaces `discord.Commands` and `flatten`. Its fields are the options. An enum of such structs is a command with subcommands.
+- One enum with `@derive(discord.Events)` lists the commands, components, forms and events of a bot.
+- `GuildMemberAdd` and `GuildMemberUpdate` hold a `Member`. `GuildMember` is gone.
+- The `permission` of a top-level command is only its `default_member_permissions`, which server admins can override. The library still enforces it on subcommands, buttons and forms.
+- A type with `FromOption` fails with `discord.Invalid`, not `discord.Error`.
+
+**Requests**
+
+- `ctx.api()` and `client.api()` replace `Client.rest`, and the client's own `send`, `reply`, `edit`, `delete`, `react`, `set_commands` and `set_guild_commands`.
+- Creating takes a `New..` type and editing an `..Edit` type. Nullable fields of an edit are a `Patch`: `.Set(x)`, `.Clear`, or left out.
+- All requests follow one naming scheme and argument order. The migration guide lists the renames.
+- `Overwrite { who: .Member(user.id), .. }` replaces a raw id and kind. `guild.everyone()` is the `@everyone` role.
+- `edit_member` with `communication_disabled_until` replaces `timeout_member`. `edit_command` takes a `CommandEdit`.
+- `get_bans` and other paged requests take typed ids. `get_current_user_guilds` takes a `GuildQuery`, and `get_guild_join_requests` a `JoinRequestQuery`.
+- `create_thread` creates a public thread by default. Before, it was private.
+
+**Startup and defaults**
+
+- `discord.cli.run` and `discord.cli.serve` replace `discord.run` and `discord.serve`.
+- **Commands are registered only with `register: .Global` or `.Guild(id)`.** Before, every start registered them globally.
+- **The cache is off by default.** For the old behaviour, set `cache: [.Guilds, .Channels]`. In a server with 100 channels and 20 roles, that keeps 102 entries, about 95 KB, and saves 101 requests for 101 lookups.
+
+**Results and errors**
+
+- `Client.handle`, `Fake.handle` and `Fake.run` return an `Outcome`: handled, ignored, unknown, invalid, blocked or failed.
+- `Error.Config` is split into `Invalid`, `Interaction`, `Missing`, `NotSent`, `IntentOff` and `TooLate`.
+- `set_presence`, `request_guild_members`, `request_soundboard_sounds` and `request_channel_info` fail with a reason instead of returning `false`.
+- `Event.Disconnected` has a `code`. `Interaction.context`, `ButtonStyle` and `ComponentType` are generated types.
+- `client.message` no longer returns deleted messages. Use `client.deleted_message` or `ctx.before()`.
+- In a custom store, a key holds one value, and `increment` fails on text.
+
+### Added
+
+- `Blocked(discord.Blocked)` and `Invalid(discord.Invalid)` as variants of the bot's enum, to respond to failed checks and unreadable input. `Invalid` is `.NotAMember(user)`, `.Outdated(name)`, `.Refused(why)` or `.Malformed(why)`.
+- `discord.Observer`, which receives what the library would otherwise do silently: failed and slow handlers, lost connections, store failures, retries, rate limits, dropped gateway commands, registration, resharding and Redis redeliveries. `Observer.Log`, part of `discord.Live`, writes them to standard error.
+- `ctx.before()`: the cached state before an update or delete, such as the previous voice channel.
+- `GuildCreate.is_new`: whether the bot has just joined, or already was in the server at startup.
+- Default values for options, such as `count: u64 = 1`, and `@discord.Choices(number: 60)` for numeric choices.
+- `ctx.reply("..", ephemeral: true)`, and the same for `ctx.defer_reply`.
+- `ctx.answer()` and `ctx.sent()`: the response so far, and the id of the last message.
+- `blood run -- check` reports commands that aren't registered.
+- `Config.timeout_total_ms`, a deadline for a whole request including retries.
+- `ApiError.earlier_unanswered`, `sent` on `RateLimited` and `TooLate`, and `Delivery.tries` for Redis.
+- `request_to_speak_timestamp` for stages, `with_member` for thread members, and the `kind` and `id` of a clicked component.
+- More compile-time checks: option limits that don't fit the type, `autocomplete` on fixed choices, invalid command names and unknown events. More than 15 context menu commands, and command groups inside groups, are refused at startup.
+
+### Removed
+
+- `Error.Refused`, `Failure`, `Refusal` and `Words`, with all built-in user-facing text. Failures go to `discord.Observer`.
+- The attributes `cooldown`, `owner_only`, `bot_permission` and `bot_permissions`, `Options.owners`, `Client.owners` and `Client.can_ban_member`. These are the bot's policy.
+- The client's `defer_reply`, `edit_reply`, `delete_reply`, `follow_up`, `update`, `defer_update`, `show_modal` and `respond`, and `Context.follow_up`. Use the methods of the context.
+- `Command.for_user`, `Command.for_message`, `Permission.label`, `FakeGateway.emit_raw`, `Subscriber.dropped`, and `validate` of messages and components.
+- Lobbies and the partner SDK, and `get_application` and `update_application`, which duplicated the requests for the current application.
+
+### Security
+
+- An example in the button guide let anyone with **Manage Roles** give themselves any role below the bot's. If you copied it, compare the roles before you assign one.
+
+### Fixed
+
+**Interactions**
+
+- The three seconds for the first response count from when the event arrived, including time in the queue. A late response fails with `TooLate` and isn't sent.
+- `ctx.answer()` is right after a response that Discord accepted but whose message can't be decoded, and after `defer_update` followed by `update`.
+- `ctx.update` after `ctx.reply` edited the reply instead of the message with the component. It fails now.
+- An outdated selection in a menu or form was dropped silently. It is `Invalid` now.
+- `ephemeral` on a message that can't be ephemeral, and `silent` or `tts` after `defer_reply`, had no effect. They are errors now.
+- Polls and file descriptions were lost after `defer_reply`.
+- Editing a message into a layout clears the text and embeds that you leave out. If you pass them explicitly, they are sent, and Discord rejects the edit.
+- `ctx.respond` no longer truncates suggestions to 25. Discord rejects longer lists.
+- Errors such as `ctx.guild_id()` in a direct message ended a handler silently. They are reported to the observer now.
+- A followup that overtook the first response broke all later ones.
+- `wait_for` and collectors work with `discord.cli.serve`, and receive only interactions that the endpoint accepted. An invalid public key or path fails before commands are registered.
+
+**Requests**
+
+- `is_outcome_unknown()` is true if any attempt may have been executed, also when a later one is refused.
+- A broken TLS connection could repeat a request that isn't idempotent. A bulk ban is no longer retried.
+- A delete that succeeded before its connection broke no longer fails.
+- An unknown webhook no longer blocks other requests, and followups no longer wait for the global limit.
+- `client.request` refuses ambiguous paths, and tokens in a path are redacted.
+- Renaming an emoji removed its role restrictions. `edit_incident_actions` can change one part, and `SoundEdit` can clear a value.
+
+**Types**
+
+- An unexpected `null` is tolerated per field, also inside buttons and menus.
+- `max_participants` of an application can be `-1`.
+- `permissions_in` handles threads.
+
+**Registration**
+
+- Changed translations count as a change. Commands over Discord's size limit are refused.
+- With `remove_other_commands`, old commands are deleted before new ones are created. Numeric choices can be translated.
+
+**Gateway and cache**
+
+- A heartbeat that is due goes before queued commands. Presence updates have their own limit, and only the latest is sent.
+- A connection without a greeting is dropped after 20 seconds. A READY without a resume URL or session is handled.
+- The presence survives a new session. Queued commands survive reconnects and resharding. A saved session isn't resumed with different intents.
+- Entities that disappeared while the bot was offline are evicted from the cache.
+
+**Redis**
+
+- New events aren't blocked by a crashed worker's backlog, and an event that crashes every worker doesn't take others with it.
+- A worker backs off when it can't claim, and the response deadline counts from when the event was published.
+- An interaction isn't lost if the reply to its claim is. A command is handled at most once, and other events at least once.
+- The store reconnects after a failover and pauses for five seconds after a timeout. `stop` returns promptly. `increment` keeps an existing expiry.
+
+### Testing
+
+- `fake.run` fails for a command that Discord would hide from the user: call `fake.allow` first. It validates the options like a real start.
+- `fake.reply()` belongs to the last command only, also after a failure, and its `ephemeral` is right after `defer_reply`.
+- Every create and edit request has a default response. Reads need a stub.
+- The fake enforces Discord's documented limits and refuses a second first response.
+- `fake.typing` accepts values with spaces, `fake.message` and `fake.context` respect `leave_server`, and `Fault.SlowWrites(ms)` simulates a slow gateway.
+
+### Documentation
+
+- The guides are rewritten, with a new page about channels, roles and messages. The type reference is grouped by resource.
+- [`symbols.txt`](https://discord.bloodpkgs.org/symbols.txt) lists every public item on one line. `llms-full.txt` is gone.
+
 ## 0.3.0
 
 For Blood 0.0.22. The types come from Discord's own description now, and follow it by themselves. This breaks some code written for 0.2.0. For example, `m.kind == 19` is now `m.kind is .Reply`. The compiler finds these places, and [the migration guide](docs/migrating.md) shows what to write instead.

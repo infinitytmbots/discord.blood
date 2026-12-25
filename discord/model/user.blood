@@ -24,10 +24,14 @@ pub fn Member.display_name(m: Member) -> str {
 }
 
 /// Where the picture for a hash is. Hashes of animated ones start with `a_`.
-priv fn cdn_url(place: str, hash: str) -> str { "https://cdn.discordapp.com/$place/$hash.${if hash.starts_with("a_") { "gif" } else { "png" }}" }
+priv fn cdn_url(place: str, hash: str) -> str {
+    "https://cdn.discordapp.com/$place/$hash.${if hash.starts_with("a_") { "gif" } else { "png" }}"
+}
 
 /// The address of a picture, if there is one.
-priv fn picture(place: str, hash: Option<str>) -> Option<str> { match hash { .Some(h) => .Some(cdn_url(place, h)), .None => .None } }
+priv fn picture(place: str, hash: Option<str>) -> Option<str> {
+    match hash { .Some(h) => .Some(cdn_url(place, h)), .None => .None }
+}
 
 /// The banner for this server's profile, or else the user's own.
 pub fn Member.banner_url(m: Member, guild: GuildId) -> Option<str> {
@@ -39,5 +43,8 @@ pub fn Member.banner_url(m: Member, guild: GuildId) -> Option<str> {
 /// if `user` is missing.
 pub fn Member.avatar_url(m: Member, guild: GuildId) -> Option<str> {
     let .Some(u) = m.user else { return .None }
-    match m.avatar { .Some(hash) => .Some(cdn_url("guilds/$guild/users/${u.id}/avatars", hash)), .None => .Some(u.avatar_url()) }
+    match m.avatar {
+        .Some(hash) => .Some(cdn_url("guilds/$guild/users/${u.id}/avatars", hash)),
+        .None => .Some(u.avatar_url()),
+    }
 }

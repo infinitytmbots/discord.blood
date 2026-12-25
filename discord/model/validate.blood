@@ -1,5 +1,5 @@
-/// Optional checks for common mistakes before sending a request. Discord is the
-/// final authority, including for newer component types and localized fields.
+/// Checks for common mistakes. Discord is the final authority, including for newer component types and
+/// localized fields.
 namespace discord
 
 priv fn characters(text: str) -> u64 {
@@ -8,9 +8,24 @@ priv fn characters(text: str) -> u64 {
     count
 }
 
+priv const NAME_RULE: str = "use 1 to 32 lower case letters, digits, `-` and `_`"
+
+/// What Discord allows as the name of a slash command or option: letters and digits of any language, `-` and `_`.
+/// Hindi and Thai also need marks that aren't letters by themselves.
+priv fn is_command_name(name: str) -> bool {
+    if name.is_empty() || characters(name) > 32 || name != std.text.lower(name) { return false }
+    for c in name.chars() {
+        let has_marks = c >= 0x900 && c <= 0x97F || c >= 0xE00 && c <= 0xE7F
+        if !(has_marks || std.text.is_alphanumeric(c) || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
 priv fn check_label(name: str, description: str) fails { Error } {
-    if name.is_empty() || characters(name) > 32 || name.contains(" ") || name != std.text.lower(name) { fail .Config("use a lowercase slash command or option name of 1 to 32 characters without spaces") }
-    if description.is_empty() || characters(description) > 100 { fail .Config("use a description of 1 to 100 characters") }
+    if !is_command_name(name) { fail .Config("Discord doesn't allow the name `$name`: $NAME_RULE") }
+    if description.is_empty() || characters(description) > 100 {
+        fail .Config("use a description of 1 to 100 characters")
+    }
 }
 
 /// Checks slash command names, descriptions, option order, nesting and choice counts.
@@ -24,71 +39,34 @@ pub fn Command.validate(command: Command) fails { Error } {
 }
 
 priv fn check_options(options: Vec<CommandOption>, depth: u64) fails { Error } {
-    if options.len() > 25 || depth > 2 { fail .Config("use at most 25 options per level and two levels of subcommands") }
+    if options.len() > 25 || depth > 2 {
+        fail .Config("use at most 25 options per level and two levels of subcommands")
+    }
     let names: Set<str> = Set.new()
     let optional = false
+    let groups = [0u64 for o in options if o.kind is .SubCommand | .SubCommandGroup].len()
+    if groups > 0 && groups < options.len() {
+        fail .Config("a command has subcommands or options, not both on one level")
+    }
     for option in options {
         check_label(option.name, option.description)?
         if names.contains(option.name) { fail .Config("option names must be unique") }
         let _ = names.insert(option.name.clone())
         if optional && option.required { fail .Config("put required options first") }
         if !option.required { optional = true }
-        if option.choices.len() > 25 || (option.autocomplete && !option.choices.is_empty()) { fail .Config("choose autocomplete or up to 25 fixed choices") }
+        if option.choices.len() > 25 || (option.autocomplete && !option.choices.is_empty()) {
+            fail .Config("choose autocomplete or up to 25 fixed choices")
+        }
         if !option.options.is_empty() {
-            if !(option.kind is .SubCommand | .SubCommandGroup) { fail .Config("only subcommands and groups can contain options") }
+            if !(option.kind is .SubCommand | .SubCommandGroup) {
+                fail .Config("only subcommands and groups can contain options")
+            }
+            if option.kind is .SubCommandGroup {
+                for inner in option.options {
+                    if !(inner.kind is .SubCommand) { fail .Config("a group of subcommands only contains subcommands") }
+                }
+            }
             check_options(option.options, depth + 1)?
         }
-    }
-}
-
-/// Checks common message, embed, row and layout limits without making a request.
-pub fn MessageOptions.validate(m: MessageOptions) fails { Error } {
-    if characters(m.content) > 2000 { fail .Config("message content exceeds 2000 characters") }
-    if m.embeds.len() > 10 || m.files.len() > 10 || m.sticker_ids.len() > 3 { fail .Config("use at most 10 embeds, 10 files and 3 stickers") }
-    let total: u64 = 0
-    for e in m.embeds {
-        let title = characters(e.title.clone() ?? "")
-        let description = characters(e.description.clone() ?? "")
-        if title > 256 || description > 4096 || e.fields.len() > 25 { fail .Config("an embed exceeds its title, description or field limit") }
-        total += title + description
-        if e.footer is .Some(f) { total += characters(f.text) }
-        if e.author is .Some(a) { total += characters(a.name) }
-        for field in e.fields {
-            let name = characters(field.name)
-            let value = characters(field.value)
-            if name == 0 || name > 256 || value == 0 || value > 1024 { fail .Config("embed field names need 1 to 256 characters and values 1 to 1024") }
-            total += name + value
-        }
-    }
-    if total > 6000 { fail .Config("combined embed text exceeds 6000 characters") }
-    if has_layout(m.components) {
-        if !m.content.is_empty() || !m.embeds.is_empty() || m.poll.is_some() || !m.sticker_ids.is_empty() { fail .Config("use text displays inside a layout and omit embeds, polls and stickers") }
-    } else if m.components.len() > 5 { fail .Config("use at most five action rows") }
-    for part in m.components { part.validate()? }
-}
-
-/// Checks the size of rows, buttons, select menus and sections.
-pub fn Component.validate(part: Component) fails { Error } {
-    match part {
-        .ActionRow(children) => {
-            if children.is_empty() || children.len() > 5 { fail .Config("an action row needs 1 to 5 components") }
-            for child in children {
-                if child is .StringSelect(_) | .EntitySelect(_) {
-                    if children.len() != 1 { fail .Config("a select menu needs its own row") }
-                } else if !(child is .Button(_) | .OverflowMenu(_) | .Other { .. }) { fail .Config("invalid component inside an action row") }
-                child.validate()?
-            }
-        },
-        .Button(b) => {
-            if characters(b.label) > 80 || characters(b.custom_id) > 100 { fail .Config("a button label allows 80 characters and a custom ID allows 100") }
-            if !(b.style is .Link | .Premium) && b.custom_id.is_empty() { fail .Config("an interactive button needs a custom ID") }
-        },
-        .StringSelect(s) => if s.options.is_empty() || s.options.len() > 25 || s.max_values > s.options.len() || s.min_values > s.max_values { fail .Config("check select menu choices and selection limits") },
-        .Section { texts, accessory } => {
-            if texts.is_empty() || texts.len() > 3 { fail .Config("a section needs 1 to 3 text displays") }
-            accessory.validate()?
-        },
-        .Container { components, .. } => for child in components { child.validate()? },
-        _ => (),
     }
 }

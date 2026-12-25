@@ -1,36 +1,47 @@
 namespace guide.replies
 
-@derive(discord.Commands)
-enum Slash {
-    /// Shows someone's profile
-    Profile {
-        /// Whose
-        who: discord.User,
-    },
-    /// Tells you a secret
-    Secret,
-    /// Writes a long report
-    Report,
+/// Shows someone's profile
+@derive(discord.SlashCommand)
+struct Profile {
+    /// Whose
+    who: discord.User,
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Profile { who } => ctx.reply(profile(who))?,
-        .Secret => ctx.reply(discord.MessageOptions { content: "Only you can read this.", ephemeral: true })?,
-        .Report => {
-            ctx.defer_reply()?
-            ctx.reply(write_report())?
-        },
-    }
+fn Profile.run(c: Profile, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.Embed.new()
+        .with_title(c.who.display_name())
+        .with_description("On Discord since ${discord.time_mention(c.who.id.created_at(), .LongDate)}")
+        .with_thumbnail(c.who.avatar_url())
+        .with_color(0x5865F2))?
 }
 
-fn profile(who: discord.User) -> discord.Embed {
-    discord.Embed.new()
-        .with_title(who.display_name())
-        .with_description("On Discord since ${discord.time_mention(who.id.created_at(), .LongDate)}")
-        .with_thumbnail(who.avatar_url())
-        .with_color(0x5865F2)
+/// Tells you a secret
+@derive(discord.SlashCommand, Copy)
+struct Secret {}
+
+fn Secret.run(_: Secret, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Only you can read this.", ephemeral: true)?
+}
+
+/// Writes a long report
+@derive(discord.SlashCommand, Copy)
+struct Report {}
+
+fn Report.run(_: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply()?
+    ctx.reply(write_report())?
 }
 
 /// This may take longer than three seconds.
 fn write_report() -> str { "The report is ready." }
+
+@derive(discord.Events)
+enum Bot { Profile(Profile), Secret(Secret), Report(Report) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Profile(c) => c.run(ctx)?,
+        .Secret(c) => c.run(ctx)?,
+        .Report(c) => c.run(ctx)?,
+    }
+}

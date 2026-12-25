@@ -43,13 +43,17 @@ priv fn needed(wants: Vec<str>, cache: Vec<Cached>, rules: Vec<CacheRule> = []) 
         let free = [i for i in found if !i.is_privileged()]
         chosen.append_cloned(if free.is_empty() { found } else { free })
     }
+    // Without it, nobody says when the bot joins or leaves a server: see [[Client.guild_ids]].
+    chosen.push(.Guilds)
     for kind in cache { if intent_of(kind) is .Some(i) { chosen.push(i) } }
     if cache.contains(.Guilds) && keeps_expressions(rules) { chosen.push(.GuildExpressions) }
     [i for i in std.Variants.values<Intent>() if chosen.contains(i)]
 }
 
 /// Whether the bot reads messages, and so has a use for their text.
-priv fn reads_messages(wants: Vec<str>) -> bool { wants.contains("*") || wants.contains("MESSAGE_CREATE") || wants.contains("MESSAGE_UPDATE") }
+priv fn reads_messages(wants: Vec<str>) -> bool {
+    wants.contains("*") || wants.contains("MESSAGE_CREATE") || wants.contains("MESSAGE_UPDATE")
+}
 
 /// Whether a privileged intent is turned on. Apps in few servers have it in the limited form.
 priv fn is_turned_on(app: Application, i: Intent) -> bool {
@@ -61,13 +65,6 @@ priv fn is_turned_on(app: Application, i: Intent) -> bool {
     }
     app.flags.contains(full) || app.flags.contains(limited)
 }
-
-/// What the Developer Portal calls it.
-priv fn switch_of(i: Intent) -> str {
-    match i { .GuildPresences => "Presence Intent", .GuildMembers => "Server Members Intent", .MessageContent => "Message Content Intent", _ => std.text.show(i) }
-}
-
-priv const WHERE: str = "in the Developer Portal, on the Bot page of your app, under Privileged Gateway Intents"
 
 /// Why the client needs a privileged intent.
 priv fn reason_for(i: Intent, wants: Vec<str>, cache: Vec<Cached>) -> str {
@@ -83,6 +80,17 @@ priv fn variant_of(name: str) -> str {
     out
 }
 
+/// Discord's names of the events in `wants` that need an intent that `chosen` leaves out.
+priv fn unreachable(wants: Vec<str>, chosen: Vec<Intent>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in wants {
+        let needs = intents_for(name)
+        if needs.is_empty() { continue }
+        if [i for i in needs if chosen.contains(i)].is_empty() { out.push(name.clone()) }
+    }
+    out
+}
+
 /// Decides on the intents before the first login. Asks Discord what is turned on, if that matters.
 priv fn settle_intents(c: Client) needs { Io } fails { Error } {
     let list = c.intents()
@@ -93,11 +101,11 @@ priv fn settle_intents(c: Client) needs { Io } fails { Error } {
             // Without an answer the bot would run without the text of messages, and nobody would know why.
             let app = c.api.get_current_application()?
             for i in privileged {
-                if !is_turned_on(app, i) { fail .Config("${reason_for(i, wants, c.options.cache)} needs the ${switch_of(i)}. Turn it on $WHERE") }
+                if !is_turned_on(app, i) { fail .IntentOff { intent: i, needed_by: reason_for(i, wants, c.options.cache) } }
             }
             if reads_messages(wants) {
                 if is_turned_on(app, .MessageContent) { list.push(.MessageContent) }
-                else { std.sys.Stdio.eprintln("Most messages will come without their text. To get it, turn on the Message Content Intent $WHERE.") }
+                else { Observer.observe(.WithoutText) }
             }
         }
         list = [i for i in std.Variants.values<Intent>() if list.contains(i)]

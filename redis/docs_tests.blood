@@ -7,7 +7,8 @@ fn forward(events: discord.redis.Publisher, event: discord.Event) needs { discor
     }
 }
 
-fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
+fn handle_next(events: discord.redis.Subscriber, client: discord.Client)
+    needs { discord.Io, discord.redis.Io, std.sys.Stdio } fails { discord.store.Error } {
     let delivery = events.next(5000)? ?? return
     let event = discord.Event.from_json(delivery.name, std.bytes.of_str(delivery.json))
     match (try handle(client, event)) {
@@ -20,20 +21,24 @@ fn handle_next(events: discord.redis.Subscriber, client: discord.Client) needs {
 }
 
 fn handle(client: discord.Client, event: discord.Event) needs { discord.Io } fails { discord.Error } {
-    if event is .MessageCreate(message) && message.content == "!ping" { let _ = client.reply(message, "Pong!")? }
+    if event is .MessageCreate(message) && message.content == "!ping" { client.context(event).reply("Pong!")? }
 }
 
 test "a message goes from the gateway through Redis to a worker, which answers" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.Observer.Quiet } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:${std.sys.Clock.now()}"
         provide { discord.Host, discord.redis.Live(url) } {
             defer discord.store.Store.delete(stream) ?? ()
-            let front = discord.Fake.new(discord.Options { intents: .Only([.GuildMessages, .MessageContent]), raw: true })?
+            let front = discord.Fake.new(discord.Options {
+                intents: .Only([.GuildMessages, .MessageContent]), raw: true,
+            })?
             defer front.close()
             let out = discord.redis.Publisher.new(url, stream)
             defer out.close()
-            front.gateway().emit("MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#)
+            front.gateway().emit(
+                "MESSAGE_CREATE", r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#,
+            )
             front.client().for_each_event { event =>
                 forward(out, event)
                 if event is .Other { name: "MESSAGE_CREATE", .. } { front.client().stop() }
@@ -41,7 +46,9 @@ test "a message goes from the gateway through Redis to a worker, which answers" 
             // As in another process: this client never connects.
             let back = discord.Fake.new()?
             defer back.close()
-            let events = discord.redis.Subscriber.new(url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() })
+            let events = discord.redis.Subscriber.new(
+                url, "worker-1", discord.redis.SubscriberOptions { stream: stream.clone() },
+            )
             defer events.close()
             for _ in 0..2 { handle_next(events, back.client())? }
             let sent = back.sent()
@@ -51,7 +58,7 @@ test "a message goes from the gateway through Redis to a worker, which answers" 
 }
 
 test "worker example retains failed handling for redelivery" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.Observer.Quiet } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:retry:${std.sys.Clock.now()}"
         provide { discord.Host, discord.redis.Live(url) } {

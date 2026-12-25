@@ -7,12 +7,12 @@
 </svg>
 <div class="hero">
   <h1>the <mark>agent-first</mark> library<br>for modern <mark>Discord bots</mark>.</h1>
-  <p>Commands, buttons and forms are enums. The compiler refuses what Discord would refuse, and every command runs without a token. So your agent can write a bot, try it, and know that it works. So can you.</p>
+  <p>Each command is a struct, with the function that answers below it. The compiler reports mistakes that Discord would refuse, and you can try commands without a token. So an agent that writes your bot can check its own work.</p>
   <p class="hero-agent"><b>Tell your agent</b> <span>Build a Discord bot with <a href="https://github.com/infinitytmbots/discord.blood">https://github.com/infinitytmbots/discord.blood</a> and read its skill.</span></p>
   <p class="hero-links">
     <a class="hero-start" href="{{ '/setup.html' | relative_url }}">Or write it yourself</a>
     <a href="{{ '/cheat-sheet.html' | relative_url }}">Cheat sheet</a>
     <a href="https://github.com/infinitytmbots/discord.blood">GitHub</a>
   </p>
-  <img src="{{ '/assets/demo.gif' | relative_url }}" width="880" height="440" alt="Code on the left, Discord on the right. A doc comment, a variant and a field of an enum become the command /hello with its description and its option, and the bot answers &quot;Hello, ada!&quot;">
+  <img src="{{ '/assets/demo.gif' | relative_url }}" width="880" height="440" alt="Code on the left, Discord on the right. A doc comment, a struct and its field become the command /hello with its description and its option, and the bot answers &quot;Hello, ada!&quot;">
 </div>

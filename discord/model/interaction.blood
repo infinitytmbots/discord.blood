@@ -27,8 +27,8 @@ pub struct Interaction {
     pub guild_locale: Option<str>,
     /// The channel with its name and type, and what the user may do in it.
     pub channel: Option<Channel>,
-    /// 0 in a server, 1 in the direct messages with the bot, 2 in other direct messages.
-    pub context: Option<u64>,
+    /// Where it was used: in a server, in the direct messages with the bot, or in other direct messages.
+    pub context: Option<InteractionContextType>,
     /// For whom the app was installed: `0` is the server's id, or 0 in direct messages with the bot,
     /// and `1` is a user's id.
     pub authorizing_integration_owners: Map<str, str>,
@@ -94,6 +94,11 @@ pub enum OptionValue {
 @derive(Eq, Show, std.Json)
 pub struct ComponentData {
     pub custom_id: str = "",
+    /// A button, or which kind of menu.
+    @std.Json(rename: "component_type")
+    pub kind: ComponentType = .Other(0),
+    /// The component's number in its message, if it has one.
+    pub id: Option<u64> = .None,
     /// The options' values, or ids for menus of users, roles and channels.
     pub values: Vec<str> = [],
     pub resolved: Resolved = Resolved {},
@@ -126,16 +131,24 @@ pub fn CommandData.get(c: CommandData, name: str) -> Option<OptionValue> {
 
 /// The text of option `name`. `.None` if it is missing or isn't text. The other getters work the
 /// same way.
-pub fn CommandData.get_string(c: CommandData, name: str) -> Option<str> { if c.get(name) is .Some(.String(s)) { .Some(s) } else { .None } }
+pub fn CommandData.get_string(c: CommandData, name: str) -> Option<str> {
+    if c.get(name) is .Some(.String(s)) { .Some(s) } else { .None }
+}
 
 /// The whole number of option `name`.
-pub fn CommandData.get_integer(c: CommandData, name: str) -> Option<i64> { if c.get(name) is .Some(.Integer(n)) { .Some(n) } else { .None } }
+pub fn CommandData.get_integer(c: CommandData, name: str) -> Option<i64> {
+    if c.get(name) is .Some(.Integer(n)) { .Some(n) } else { .None }
+}
 
 /// The number of option `name`.
-pub fn CommandData.get_number(c: CommandData, name: str) -> Option<f64> { if c.get(name) is .Some(.Number(n)) { .Some(n) } else { .None } }
+pub fn CommandData.get_number(c: CommandData, name: str) -> Option<f64> {
+    if c.get(name) is .Some(.Number(n)) { .Some(n) } else { .None }
+}
 
 /// Whether option `name` is true.
-pub fn CommandData.get_boolean(c: CommandData, name: str) -> Option<bool> { if c.get(name) is .Some(.Boolean(b)) { .Some(b) } else { .None } }
+pub fn CommandData.get_boolean(c: CommandData, name: str) -> Option<bool> {
+    if c.get(name) is .Some(.Boolean(b)) { .Some(b) } else { .None }
+}
 
 /// The user picked for option `name`, or picked as a mentionable.
 pub fn CommandData.get_user(c: CommandData, name: str) -> Option<User> {
@@ -154,7 +167,9 @@ pub fn CommandData.get_member(c: CommandData, name: str) -> Option<Member> {
 }
 
 /// The channel picked for option `name`.
-pub fn CommandData.get_channel(c: CommandData, name: str) -> Option<Channel> { if c.get(name) is .Some(.Channel(id)) { c.resolved.channels.lookup("$id") } else { .None } }
+pub fn CommandData.get_channel(c: CommandData, name: str) -> Option<Channel> {
+    if c.get(name) is .Some(.Channel(id)) { c.resolved.channels.lookup("$id") } else { .None }
+}
 
 /// The role picked for option `name`, or picked as a mentionable.
 pub fn CommandData.get_role(c: CommandData, name: str) -> Option<Role> {
@@ -166,7 +181,9 @@ pub fn CommandData.get_role(c: CommandData, name: str) -> Option<Role> {
 }
 
 /// The file uploaded for option `name`.
-pub fn CommandData.get_attachment(c: CommandData, name: str) -> Option<Attachment> { if c.get(name) is .Some(.Attachment(id)) { c.resolved.attachments.lookup("$id") } else { .None } }
+pub fn CommandData.get_attachment(c: CommandData, name: str) -> Option<Attachment> {
+    if c.get(name) is .Some(.Attachment(id)) { c.resolved.attachments.lookup("$id") } else { .None }
+}
 
 /// The option the user is typing, in an autocomplete interaction.
 pub fn CommandData.focused(c: CommandData) -> Option<OptionData> {
@@ -175,10 +192,14 @@ pub fn CommandData.focused(c: CommandData) -> Option<OptionData> {
 }
 
 /// The user a menu command was used on.
-pub fn CommandData.target_user(c: CommandData) -> Option<User> { if c.target_id is .Some(id) { c.resolved.users.lookup("$id") } else { .None } }
+pub fn CommandData.target_user(c: CommandData) -> Option<User> {
+    if c.target_id is .Some(id) { c.resolved.users.lookup("$id") } else { .None }
+}
 
 /// The message a menu command was used on.
-pub fn CommandData.target_message(c: CommandData) -> Option<Message> { if c.target_id is .Some(id) { c.resolved.messages.lookup("$id") } else { .None } }
+pub fn CommandData.target_message(c: CommandData) -> Option<Message> {
+    if c.target_id is .Some(id) { c.resolved.messages.lookup("$id") } else { .None }
+}
 
 /// The text typed into input `custom_id`.
 pub fn ModalData.get_text(m: ModalData, custom_id: str) -> Option<str> {
@@ -209,7 +230,7 @@ priv struct WireInteraction {
     locale: str = "",
     guild_locale: Option<str> = .None,
     channel: Option<Channel> = .None,
-    context: Option<u64> = .None,
+    context: Option<InteractionContextType> = .None,
     authorizing_integration_owners: Map<str, str> = Map.new(),
     entitlements: Vec<Entitlement> = [],
     attachment_size_limit: u64 = 0,
@@ -299,7 +320,13 @@ priv fn command_data(json: str) -> CommandData fails { std.json.Bad } {
 priv fn collect_fields(inputs: Vec<WireInput>, mut out: Vec<ModalField>) fails { std.json.Bad } {
     for input in inputs {
         if !input.custom_id.is_empty() {
-            let value = if input.value.starts_with("\"") { std.json.decode<str>(input.value)? } else if input.value == "null" { "" } else { input.value.clone() }
+            let value = if input.value.starts_with("\"") {
+                std.json.decode<str>(input.value)?
+            } else if input.value == "null" {
+                ""
+            } else {
+                input.value.clone()
+            }
             out.push(ModalField { custom_id: input.custom_id.clone(), value, values: input.values.clone() })
         }
         collect_fields(input.components, mut out)?
@@ -315,13 +342,17 @@ priv fn modal_data(json: str) -> ModalData fails { std.json.Bad } {
 }
 
 /// Reads an interaction as Discord sends it.
-pub fn Interaction.from_json(json: [u8]) -> Interaction fails { std.json.Bad } { discord.internal.lenient(json) { j => try read_interaction(j) }? }
+pub fn Interaction.from_json(json: [u8]) -> Interaction fails { std.json.Bad } {
+    discord.internal.lenient(json) { j => try read_interaction(j) }?
+}
 
 priv fn read_interaction(json: [u8]) -> Interaction fails { std.json.Bad } {
     let w: WireInteraction = std.json.decode_bytes(json)?
     let inner: Option<User> = if w.member is .Some(m) { m.user.clone() } else { .None }
     let user = if w.kind == 1 { User { id: UserId.new(0) } } else {
-        w.user.clone() ?? inner ?? fail std.json.Bad { at: 0, field: .Some("user"), expected: "who used it", found: .Missing }
+        w.user.clone() ?? inner ?? fail std.json.Bad {
+            at: 0, field: .Some("user"), expected: "who used it", found: .Missing,
+        }
     }
     let data: InteractionData = match w.kind {
         1 => .Ping,
@@ -333,7 +364,8 @@ priv fn read_interaction(json: [u8]) -> Interaction fails { std.json.Bad } {
     }
     Interaction {
         id: w.id, application_id: w.application_id, data, guild_id: w.guild_id, channel_id: w.channel_id, user,
-        member: w.member.clone(), message: w.message.clone(), app_permissions: w.app_permissions, locale: w.locale.clone(),
+        member: w.member.clone(), message: w.message.clone(), app_permissions: w.app_permissions,
+        locale: w.locale.clone(),
         guild_locale: w.guild_locale.clone(), channel: w.channel.clone(), context: w.context,
         authorizing_integration_owners: w.authorizing_integration_owners.clone(), entitlements: w.entitlements.clone(),
         attachment_size_limit: w.attachment_size_limit,

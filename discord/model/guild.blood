@@ -1,6 +1,9 @@
 /// Servers, which Discord's API calls guilds, and what they contain.
 namespace discord
 
+/// The `@everyone` role, which has the same id as its server.
+pub fn GuildId.everyone(guild: GuildId) -> RoleId { RoleId.new(guild.get()) }
+
 /// What a role belongs to.
 @derive(Copy, Eq, Show)
 pub struct RoleTags {
@@ -43,7 +46,8 @@ priv fn wire_tags(t: RoleTags) -> WireRoleTags {
 priv fn role_tags(w: WireRoleTags) -> RoleTags {
     RoleTags {
         bot_id: w.bot_id, integration_id: w.integration_id, subscription_listing_id: w.subscription_listing_id,
-        premium_subscriber: !w.premium_subscriber.is_empty(), available_for_purchase: !w.available_for_purchase.is_empty(),
+        premium_subscriber: !w.premium_subscriber.is_empty(),
+        available_for_purchase: !w.available_for_purchase.is_empty(),
         guild_connections: !w.guild_connections.is_empty(),
     }
 }
@@ -51,7 +55,9 @@ priv fn role_tags(w: WireRoleTags) -> RoleTags {
 impl std.Json for RoleTags {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { wire_tags(x).to_json(mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { role_tags(std.Json.from_json_at(bytes, mut at, depth)?) }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        role_tags(std.Json.from_json_at(bytes, mut at, depth)?)
+    }
     fn absent() -> Self fails { std.json.Bad } { RoleTags {} }
 }
 
@@ -60,6 +66,12 @@ pub fn Role.mention(r: Role) -> str { role_mention(r.id) }
 
 /// The address of the role's icon, if it has one.
 pub fn Role.icon_url(r: Role) -> Option<str> { picture("role-icons/${r.id}", r.icon) }
+
+/// An emoji: a character such as `"👍"`, or an [[Emoji]].
+pub trait IntoEmoji { fn into_emoji(x: Self) -> Emoji; }
+
+impl IntoEmoji for str { fn into_emoji(x: Self) -> Emoji { Emoji.unicode(x) } }
+impl IntoEmoji for Emoji { fn into_emoji(x: Self) -> Emoji { x.clone() } }
 
 /// A Unicode emoji, such as `Emoji.unicode("👍")`.
 pub fn Emoji.unicode(character: str) -> Emoji { Emoji { name: .Some(character.clone()) } }
@@ -131,7 +143,10 @@ priv struct WirePromptOption {
 }
 
 priv fn wire_option(o: OnboardingOption) -> WirePromptOption {
-    let w = WirePromptOption { id: o.id, title: o.title.clone(), description: o.description.clone(), channel_ids: o.channel_ids.clone(), role_ids: o.role_ids.clone() }
+    let w = WirePromptOption {
+        id: o.id, title: o.title.clone(), description: o.description.clone(), channel_ids: o.channel_ids.clone(),
+        role_ids: o.role_ids.clone(),
+    }
     if o.emoji is .Some(e) {
         w.emoji_id = e.id
         w.emoji_name = e.name.clone()
@@ -142,7 +157,9 @@ priv fn wire_option(o: OnboardingOption) -> WirePromptOption {
 
 /// The address of the picture that shows a server's widget. `style` is `shield`, or `banner1` to
 /// `banner4`.
-pub fn widget_image_url(guild: GuildId, style: str = "shield") -> str { "https://discord.com/api/guilds/$guild/widget.png?style=$style" }
+pub fn widget_image_url(guild: GuildId, style: str = "shield") -> str {
+    "https://discord.com/api/guilds/$guild/widget.png?style=$style"
+}
 
 /// The settings as Discord takes them. It sends emojis as objects, but wants them in three fields.
 pub fn Onboarding.to_body(o: Onboarding) -> str {
@@ -153,5 +170,7 @@ pub fn Onboarding.to_body(o: Onboarding) -> str {
             single_select: p.single_select, required: p.required, in_onboarding: p.in_onboarding,
         })
     }
-    std.json.encode(WireOnboarding { prompts, default_channel_ids: o.default_channel_ids.clone(), enabled: o.enabled, mode: o.mode.code() })
+    std.json.encode(WireOnboarding {
+        prompts, default_channel_ids: o.default_channel_ids.clone(), enabled: o.enabled, mode: o.mode.code(),
+    })
 }

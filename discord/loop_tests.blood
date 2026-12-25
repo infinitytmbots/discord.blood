@@ -1,23 +1,36 @@
 /// `run`: many events at once, registration at the start, and the end.
 namespace discord.loop_tests
 
-@derive(discord.Commands, Copy)
-enum Slash {
-    /// Waits for the other one
-    First,
-    /// Lets it go on
-    Second,
-    /// Ends the bot
-    Stop,
-}
+/// Waits for the other one
+@derive(discord.SlashCommand, Copy)
+struct First {}
+
+/// Lets it go on
+@derive(discord.SlashCommand, Copy)
+struct Second {}
+
+/// Ends the bot
+@derive(discord.SlashCommand, Copy)
+struct Stop {}
+
+@derive(discord.Events, Copy)
+enum Slash { First(First), Second(Second), Stop(Stop) }
 
 @derive(discord.Events)
 enum Action { Command(Slash), Message(discord.Event) }
 
 /// What the handlers of a test share.
-struct Board { gate: std.sync.Atomic<bool>, inside: std.sync.Atomic<u64>, most: std.sync.Atomic<u64>, done: std.sync.Atomic<u64>, order: std.sync.Mutex<Vec<u64>> }
+struct Board {
+    gate: std.sync.Atomic<bool>, inside: std.sync.Atomic<u64>, most: std.sync.Atomic<u64>, done: std.sync.Atomic<u64>,
+    order: std.sync.Mutex<Vec<u64>>,
+}
 
-fn new_board() -> Board { Board { gate: std.sync.Atomic.new(false), inside: std.sync.Atomic.new(0u64), most: std.sync.Atomic.new(0u64), done: std.sync.Atomic.new(0u64), order: std.sync.Mutex.new([]) } }
+fn new_board() -> Board {
+    Board {
+        gate: std.sync.Atomic.new(false), inside: std.sync.Atomic.new(0u64), most: std.sync.Atomic.new(0u64),
+        done: std.sync.Atomic.new(0u64), order: std.sync.Mutex.new([]),
+    }
+}
 
 fn close_board(move b: Board) -> Vec<u64> {
     let Board { order, .. } = move b
@@ -27,23 +40,26 @@ fn close_board(move b: Board) -> Vec<u64> {
 fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
 
 fn use_command(f: discord.Fake, id: u64, name: str) {
-    f.gateway().emit("INTERACTION_CREATE", "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}")
+    f.gateway().emit(
+        "INTERACTION_CREATE",
+        "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"user\":{\"id\":\"5\"},\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}",
+    )
 }
 
 fn on_action(ctx: discord.Context, action: Action, b: Board) needs { discord.Io } fails { discord.Error } {
     match action {
-        .Command(.First) => {
+        .Command(.First(_)) => {
             for _ in 0..200 {
                 if b.gate.load(.Acquire) { break }
                 nap(10)
             }
             ctx.reply(if b.gate.load(.Acquire) { "Together" } else { "Alone" })?
         },
-        .Command(.Second) => {
+        .Command(.Second(_)) => {
             b.gate.store(true, .Release)
             ctx.reply("Go on")?
         },
-        .Command(.Stop) => ctx.client.stop(),
+        .Command(.Stop(_)) => ctx.client.stop(),
         .Message(.MessageCreate(m)) => {
             let now = b.inside.fetch_add(1, .AcqRel) + 1
             if now > b.most.load(.Acquire) { b.most.store(now, .Release) }
@@ -78,7 +94,11 @@ fn messages(concurrency: u64) -> (u64, Vec<u64>) needs { discord.Io } fails { di
     let f = discord.Fake.new(discord.Options { concurrency })?
     defer f.close()
     let b = new_board()
-    for id in 0..40 { f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}") }
+    for id in 0..40 {
+        f.gateway().emit(
+            "MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}",
+        )
+    }
     let ended = try f.client().run { ctx, action => try on_action(ctx, action, b) }
     let most = b.most.load(.Acquire)
     let order = close_board(move b)
@@ -107,21 +127,24 @@ test "what is wrong with the token or the options ends the bot at once" {
     }
 }
 
-@derive(discord.Commands)
-enum Typing {
-    /// Finds a city
-    City {
-        /// Which
-        @discord.Commands(autocomplete)
-        name: str,
-    },
+/// Finds a city
+@derive(discord.SlashCommand)
+struct City {
+    /// Which
+    @discord.SlashCommand(autocomplete)
+    name: str,
 }
 
-@derive(discord.Commands, Copy)
-enum Again {
-    /// The same name
-    Stop,
-}
+@derive(discord.Events)
+enum Typing { City(City) }
+
+/// The same name
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(name: "stop")
+struct Halt {}
+
+@derive(discord.Events, Copy)
+enum Again { Halt(Halt) }
 
 @derive(discord.Events, Copy)
 enum Twice { One(Slash), Other(Again) }
@@ -163,6 +186,9 @@ test "commands are registered at the start if asked" {
         let ended = try f.client().run { ctx, action => try on_action(ctx, action, b) }
         let _ = close_board(move b)
         assert ended is .Ok(_)
-        assert [s.route.clone() for s in f.sent()][0..4].to_vec() == ["GET /applications/@me", "GET /applications/1/guilds/8/commands", "PUT /applications/1/guilds/8/commands", "GET /gateway/bot"]
+        assert [s.route.clone() for s in f.sent()][0..4].to_vec() == [
+            "GET /applications/@me", "GET /applications/1/guilds/8/commands", "PUT /applications/1/guilds/8/commands",
+            "GET /gateway/bot",
+        ]
     }
 }

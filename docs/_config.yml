@@ -1,6 +1,6 @@
 title: "discord.blood: the agent-first library for Discord bots"
-description: "Commands, buttons and forms are enums in Blood. The compiler refuses what Discord would refuse, and every command runs without a token, so an agent can check its own work."
-version: 0.3.0
+description: "Commands are structs, and buttons and forms are enums, in Blood. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work."
+version: 0.4.0
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
 url: https://discord.bloodpkgs.org

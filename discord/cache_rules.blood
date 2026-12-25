@@ -52,7 +52,7 @@ pub enum CacheItem {
 /// }
 /// ```
 ///
-/// Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.run { .. } } }`.
+/// Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
 /// Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
 /// The client asks Discord for what the cache doesn't have.
 pub shareable service CacheFilter { fn keeps(item: CacheItem) -> bool }
@@ -65,12 +65,30 @@ priv struct Shape { kind: Cached, without: Vec<str>, only: Vec<str>, keep_ms: Op
 
 priv fn shape_of(rule: CacheRule) -> Shape {
     match rule {
-        .Guilds { without, only, keep_ms } => Shape { kind: .Guilds, without: [guild_field_key(x) for x in without], only: [guild_field_key(x) for x in only], keep_ms },
-        .Channels { without, only, keep_ms } => Shape { kind: .Channels, without: [channel_field_key(x) for x in without], only: [channel_field_key(x) for x in only], keep_ms },
-        .Members { without, only, keep_ms } => Shape { kind: .Members, without: [member_field_key(x) for x in without], only: [member_field_key(x) for x in only], keep_ms },
-        .Messages { without, only, keep_ms } => Shape { kind: .Messages, without: [message_field_key(x) for x in without], only: [message_field_key(x) for x in only], keep_ms },
-        .VoiceStates { without, only, keep_ms } => Shape { kind: .VoiceStates, without: [voice_state_field_key(x) for x in without], only: [voice_state_field_key(x) for x in only], keep_ms },
-        .Presences { without, only, keep_ms } => Shape { kind: .Presences, without: [presence_field_key(x) for x in without], only: [presence_field_key(x) for x in only], keep_ms },
+        .Guilds { without, only, keep_ms } => Shape {
+            kind: .Guilds, without: [guild_field_key(x) for x in without], only: [guild_field_key(x) for x in only],
+            keep_ms,
+        },
+        .Channels { without, only, keep_ms } => Shape {
+            kind: .Channels, without: [channel_field_key(x) for x in without],
+            only: [channel_field_key(x) for x in only], keep_ms,
+        },
+        .Members { without, only, keep_ms } => Shape {
+            kind: .Members, without: [member_field_key(x) for x in without], only: [member_field_key(x) for x in only],
+            keep_ms,
+        },
+        .Messages { without, only, keep_ms } => Shape {
+            kind: .Messages, without: [message_field_key(x) for x in without],
+            only: [message_field_key(x) for x in only], keep_ms,
+        },
+        .VoiceStates { without, only, keep_ms } => Shape {
+            kind: .VoiceStates, without: [voice_state_field_key(x) for x in without],
+            only: [voice_state_field_key(x) for x in only], keep_ms,
+        },
+        .Presences { without, only, keep_ms } => Shape {
+            kind: .Presences, without: [presence_field_key(x) for x in without],
+            only: [presence_field_key(x) for x in only], keep_ms,
+        },
     }
 }
 
@@ -83,10 +101,16 @@ priv fn check_cache_rules(options: Options) fails { Error } {
     for rule in options.cache_rules {
         let s = shape_of(rule)
         let name = kind_name(s.kind)
-        if !options.cache.contains(s.kind) { fail .Config("`cache_rules` has a rule for $name, but `cache` doesn't have $name") }
+        if !options.cache.contains(s.kind) {
+            fail .Config("`cache_rules` has a rule for $name, but `cache` doesn't have $name")
+        }
         if seen.contains(s.kind) { fail .Config("`cache_rules` has two rules for $name") }
-        if !s.without.is_empty() && !s.only.is_empty() { fail .Config("the rule for $name needs `only` or `without`, not both") }
-        if s.keep_ms == .Some(0) { fail .Config("the rule for $name keeps nothing: take $name out of `cache`, or set a longer `keep_ms`") }
+        if !s.without.is_empty() && !s.only.is_empty() {
+            fail .Config("the rule for $name needs `only` or `without`, not both")
+        }
+        if s.keep_ms == .Some(0) {
+            fail .Config("the rule for $name keeps nothing: take $name out of `cache`, or set a longer `keep_ms`")
+        }
         seen.push(s.kind)
     }
 }
@@ -116,7 +140,11 @@ priv fn shaped(options: Options, kind: Cached, json: str) -> str {
         let s = shape_of(rule)
         if s.kind == kind && !(s.without.is_empty() && s.only.is_empty()) {
             let every = every_key(kind)
-            let gone = if s.only.is_empty() { s.without } else { [key.clone() for key in every if !s.only.contains(key)] }
+            let gone = if s.only.is_empty() {
+                s.without
+            } else {
+                [key.clone() for key in every if !s.only.contains(key)]
+            }
             return without_keys(json, gone) catch { std.json.Bad { .. } => json.clone() }
         }
     }

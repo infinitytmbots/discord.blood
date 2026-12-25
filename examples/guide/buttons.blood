@@ -1,46 +1,51 @@
 namespace guide.buttons
 
-@derive(discord.Commands)
-enum Slash {
-    /// Gives a role to someone, after asking you
-    @discord.Commands(permission: .ManageRoles)
-    Give {
-        /// Which role
-        role: discord.Role,
-        /// To whom
-        who: discord.Member,
-    },
+/// Lifts someone's ban, after asking you
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Unban {
+    /// Who may come back
+    who: discord.User,
+}
+
+fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Let ${c.who.mention()} come back?"
+        components: [.buttons([
+            discord.Button.new(.Success, Click.Unban { who: c.who.id }, "Yes"),
+            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+        ])]
+    })?
 }
 
 @derive(discord.Components, Copy)
 enum Click {
-    @discord.Components(permission: .ManageRoles)
-    Give { role: discord.RoleId, who: discord.UserId },
+    @discord.Components(permission: .BanMembers)
+    Unban { who: discord.UserId },
     Cancel,
 }
 
-@derive(discord.Events)
-enum Action { Command(Slash), Click(Click) }
-
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Give { role, who }) => {
-            let user = who.user ?? return
-            ctx.reply(discord.MessageOptions {
-                content: "Give ${role.name} to ${user.mention()}?"
-                components: [.buttons([
-                    discord.Button.new(.Success, Click.Give { role: role.id, who: user.id }, "Yes"),
-                    discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
-                ])]
-            })?
+fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match c {
+        .Unban { who } => {
+            ctx.api().unban_member(ctx.guild_id()?, who)?
+            ctx.update(done("${discord.user_mention(who)} may come back."))?
         },
-        .Click(.Give { role, who }) => {
-            ctx.client.rest().add_member_role(ctx.guild_id()?, who, role)?
-            ctx.update(done("${discord.user_mention(who)} has a new role."))?
-        },
-        .Click(.Cancel) => ctx.update(done("Nothing happened."))?,
+        .Cancel => ctx.update(done("Nothing happened."))?,
     }
 }
 
 /// Changes the question to its answer, and takes the buttons away.
-fn done(text: str) -> discord.MessageEdit { discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) } }
+fn done(text: str) -> discord.MessageEdit {
+    discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) }
+}
+
+@derive(discord.Events)
+enum Bot { Unban(Unban), Click(Click) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Unban(c) => c.run(ctx)?,
+        .Click(c) => c.run(ctx)?,
+    }
+}

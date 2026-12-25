@@ -1,5 +1,4 @@
-/// The compile-time side of `@derive(discord.Components)`, `@derive(discord.Modals)` and
-/// `@derive(discord.Events)`.
+/// The compile-time side of `@derive(discord.Components)` and `@derive(discord.Modals)`.
 namespace discord
 
 priv const COMPONENTS_HOW: str = "`@derive(discord.Components)` goes on an enum with a variant for each button or menu"
@@ -8,13 +7,19 @@ priv const COMPONENTS_HOW: str = "`@derive(discord.Components)` goes on an enum 
 priv struct StateSpec { field: str, ty: std.meta.Ty }
 
 /// How many characters a value can take up in an id, or 0 if that depends on it.
-priv fn room(kind: Kind) -> u64 { match kind { .Whole | .Natural | .Id => 20, .Flag => 1, _ => 0 } }
+priv fn room(kind: Kind) -> u64 {
+    match kind { .Whole | .Natural | .Id | .ChannelId | .OtherId => 20, .Flag => 1, _ => 0 }
+}
 
-priv fn state_spec(s: std.meta.Schema, at: str, f: std.meta.Field, mut length: u64) -> StateSpec fails { std.meta.Refused } {
+priv fn state_spec(s: std.meta.Schema, at: str, f: std.meta.Field, mut length: u64) -> StateSpec
+    fails { std.meta.Refused } {
     let (ty, is_optional) = optional(s, at, f.ty)?
     let kind = kind_of(s, at, ty)?
     if kind is .Decimal | .User | .Member | .Role | .Channel | .Message | .Attachment {
-        fail refuse(at, "an id has no room for this: keep a `str`, `i64`, `u64`, `bool`, an enum with `discord.Choices`, or an id such as `discord.UserId`")
+        fail refuse(
+            at,
+            "an id has no room for this: keep a `str`, `i64`, `u64`, `bool`, an enum with `discord.Choices`, or an id such as `discord.UserId`",
+        )
     }
     length += room(kind) + 1 + (if is_optional { 1 } else { 0 })
     if length > 100 { fail refuse(at, "an id has 100 characters, and with this field it can need $length") }
@@ -24,7 +29,9 @@ priv fn state_spec(s: std.meta.Schema, at: str, f: std.meta.Field, mut length: u
 /// The name that the id of a variant starts with.
 priv fn id_name_of(v: std.meta.Variant, mut seen: Set<str>) -> str fails { std.meta.Refused } {
     let name = std.meta.attr_str(v.attrs, "name", snake(v.name))?
-    if name.is_empty() || name.contains(":") || name.contains("/") || characters(name) > 100 { fail refuse(v.name, "the name has 1 to 100 characters, and no `:` or `/`") }
+    if name.is_empty() || name.contains(":") || name.contains("/") || characters(name) > 100 {
+        fail refuse(v.name, "the name has 1 to 100 characters, and no `:` or `/`")
+    }
     if !seen.insert(name.clone()) { fail refuse(v.name, "two variants are called `$name`") }
     name
 }
@@ -33,7 +40,9 @@ priv struct ClickSpec { variant: str, name: str, rules: RuleSpec, state: Vec<Sta
 
 @budget(max_steps: 200000000)
 pub fn discord.internal.derive_components(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { components_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+    try { components_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason }
+    }
 }
 
 priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
@@ -68,10 +77,10 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
         if c.picked is .Some(p) {
             let data = std.meta.param(mut b, 0)
             let ty = p.ty
-            inits.push(std.meta.FieldInit { name: p.field.clone(), value: quote { $picked_fn::<$ty>($data) } })
+            inits.push(std.meta.FieldInit { name: p.field.clone(), value: quote { $picked_fn::<$ty>($data)? } })
         }
         read.push(ReadArm { key: "${c.name}/${c.state.len()}", variant: c.variant.clone(), inits })
-        rule_arm(mut b, s, c.variant, c.rules, .None, mut rules)?
+        rule_arm(mut b, s, c.variant, c.rules, mut rules)?
         ids.push(id_arm(mut b, s, c.variant, c.name, c.state)?)
     }
     let this = s.trait_def
@@ -82,7 +91,7 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
     let ids_list = key_list(mut b, "click", ["${c.name}/${c.state.len()}" for c in specs])
     let read_component = std.meta.declared_use(s, "discord.internal.read_component")?
     let i = std.meta.param(mut b, 0)
-    let from: std.meta.Expr = quote { $read_component::<$own>($i) }
+    let from: std.meta.Expr = quote { $read_component::<$own>($i)? }
     std.meta.items(b, [
         implement(this, own, [("read", read_body), ("rules", rules_body)]),
         implement(std.meta.declared_use(s, "discord.CustomId")?, own, [("custom_id", id_body)]),
@@ -91,7 +100,13 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
 }
 
 /// [[Events]] for something that isn't a command.
-priv fn without_commands(mut b: std.meta.Builder, s: std.meta.Schema, own: std.meta.Ty, read: std.meta.Expr, ids: std.meta.Expr) -> std.meta.Item fails { std.meta.Refused } {
+priv fn without_commands(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    own: std.meta.Ty,
+    read: std.meta.Expr,
+    ids: std.meta.Expr,
+) -> std.meta.Item fails { std.meta.Refused } {
     let this = s.trait_def
     let no_commands = std.meta.declared_use(s, "discord.internal.no_commands")?
     let none: std.meta.Expr = quote { $no_commands() }
@@ -99,7 +114,13 @@ priv fn without_commands(mut b: std.meta.Builder, s: std.meta.Schema, own: std.m
     let no_rules: std.meta.Expr = quote { std.Option.None }
     let x = std.meta.param(mut b, 0)
     let held: std.meta.Expr = quote { $this.rules::<$own>($x) }
-    implement(std.meta.declared_use(s, "discord.Events")?, own, [("commands", none), ("ids", ids), ("completes", no), ("autocomplete_rules", no_rules), ("read", read), ("rules", held)])
+    implement(
+        std.meta.declared_use(s, "discord.Events")?, own,
+        [
+            ("commands", none), ("ids", ids), ("completes", no), ("autocomplete_rules", no_rules), ("read", read),
+            ("rules", held),
+        ],
+    )
 }
 
 /// The keys that [[read_by_id]] looks for, as a list of texts.
@@ -123,7 +144,8 @@ priv fn state_inits(mut b: std.meta.Builder, id_part: std.meta.Def, state: Vec<S
 priv struct ReadArm { key: str, variant: str, inits: Vec<std.meta.FieldInit> }
 
 /// `let parts = id_parts(data.custom_id); match id_name(parts) { "ban/1" => Click.Ban { .. }, _ => fail NotFound {} }`
-priv fn read_by_id(mut b: std.meta.Builder, s: std.meta.Schema, list: Vec<ReadArm>) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn read_by_id(mut b: std.meta.Builder, s: std.meta.Schema, list: Vec<ReadArm>) -> std.meta.Expr
+    fails { std.meta.Refused } {
     let arms: Vec<std.meta.MatchArm> = []
     let target = s.target
     for r in list {
@@ -143,12 +165,19 @@ priv fn read_by_id(mut b: std.meta.Builder, s: std.meta.Schema, list: Vec<ReadAr
     let id = std.meta.field_expr(mut b, data, "custom_id")
     let split: std.meta.Expr = quote { $id_parts($id) }
     let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
-    let list_ty = std.meta.push_ty(mut b, std.meta.TyNode.Named { def: std.meta.declared_use(s, "std.Vec")?, args: [str_ty] })
+    let list_ty = std.meta.push_ty(
+        mut b, std.meta.TyNode.Named { def: std.meta.declared_use(s, "std.Vec")?, args: [str_ty] },
+    )
     std.meta.let_expr(mut b, "parts", list_ty, split, picked)
 }
 
 /// Binds each field that the id keeps, and adds it to the id: `id_add(mut id, v_who)`.
-priv fn id_steps(mut b: std.meta.Builder, s: std.meta.Schema, state: Vec<StateSpec>, mut fields: Vec<std.meta.PatField>) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
+priv fn id_steps(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    state: Vec<StateSpec>,
+    mut fields: Vec<std.meta.PatField>,
+) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
     let add = std.meta.declared_use(s, "discord.internal.id_add")?
     let steps: Vec<std.meta.Expr> = []
     for f in state {
@@ -163,7 +192,13 @@ priv fn id_steps(mut b: std.meta.Builder, s: std.meta.Schema, state: Vec<StateSp
 }
 
 /// `.Ban { who: v_who, .. } => { let id = "ban"; id_add(mut id, v_who); id }`
-priv fn id_arm(mut b: std.meta.Builder, s: std.meta.Schema, variant: str, name: str, state: Vec<StateSpec>) -> std.meta.MatchArm fails { std.meta.Refused } {
+priv fn id_arm(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    variant: str,
+    name: str,
+    state: Vec<StateSpec>,
+) -> std.meta.MatchArm fails { std.meta.Refused } {
     let fields: Vec<std.meta.PatField> = []
     let steps = id_steps(mut b, s, state, mut fields)?
     let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: variant.clone(), fields })
@@ -183,9 +218,13 @@ priv const MODALS_HOW: str = "`@derive(discord.Modals)` goes on an enum with a v
 @derive(Copy, Eq)
 priv enum Count { One, Optional, Many }
 
-priv struct InputSpec { field: str, ty: std.meta.Ty, count: Count, label: str, description: str, placeholder: str, more: str }
+priv struct InputSpec {
+    field: str, ty: std.meta.Ty, count: Count, label: str, description: str, placeholder: str, more: Bounds,
+}
 
-priv struct FormSpec { variant: str, name: str, title: str, rules: RuleSpec, state: Vec<StateSpec>, inputs: Vec<InputSpec> }
+priv struct FormSpec {
+    variant: str, name: str, title: str, rules: RuleSpec, state: Vec<StateSpec>, inputs: Vec<InputSpec>,
+}
 
 /// The text under `key`, or the comment, with at most 45 characters.
 priv fn heading(at: str, attrs: Vec<std.meta.AttrArg>, key: str, doc: str) -> str fails { std.meta.Refused } {
@@ -213,36 +252,45 @@ priv fn input_spec(s: std.meta.Schema, at: str, f: std.meta.Field) -> InputSpec 
         .User | .Member | .Role => "$common placeholder min max required",
         .Channel => "$common placeholder min max required channels",
         .Attachment => "$common min max required file_types",
-        .Other => "$common placeholder min max required",
-        _ => fail refuse(at, "a form can't ask for this: mark it with `@discord.Modals(state)` to keep it in the form's id"),
+        .Choice | .Other => "$common placeholder min max required",
+        _ => fail refuse(
+            at, "a form can't ask for this: mark it with `@discord.Modals(state)` to keep it in the form's id",
+        ),
     }
     only_allows(at, f.attrs, keys, "an input of this type")?
     if kind is .Text | .Flag && count == .Many { fail refuse(at, "a form can't ask for a list of these") }
     if kind is .Flag && count == .Optional { fail refuse(at, "a checkbox is a `bool`: it is always on or off") }
-    if kind is .User | .Member | .Role | .Channel | .Attachment && count == .One { fail refuse(at, "a form opens before this is picked: write `Option<..>` or `Vec<..>`, with `required` if it can't stay empty") }
-    let more = ""
+    if kind is .User | .Member | .Role | .Channel | .Attachment && count == .One {
+        fail refuse(
+            at,
+            "a form opens before this is picked: write `Option<..>` or `Vec<..>`, with `required` if it can't stay empty",
+        )
+    }
+    let more = Bounds {}
     let must = std.meta.attr_bool(f.attrs, "required")?
-    if must || count == .One { more.push(";required") }
-    if std.meta.attr_bool(f.attrs, "paragraph")? { more.push(";paragraph") }
+    more.required = must || count == .One
+    more.paragraph = std.meta.attr_bool(f.attrs, "paragraph")?
     let shortest = natural(at, f.attrs, "min_length", 4000)?
     let longest = natural(at, f.attrs, "max_length", 4000)?
     if std.meta.has_attr(f.attrs, "max_length")? {
         if longest == 0 || shortest > longest { fail refuse(at, "no text fits between `min_length` and `max_length`") }
-        more.push(";max_length=$longest")
+        more.max_length = .Some(longest)
     }
-    if shortest > 0 { more.push(";min_length=$shortest") }
+    if shortest > 0 { more.min_length = .Some(shortest) }
     let limit: i64 = if kind is .Attachment { 10 } else { 25 }
     let least = natural(at, f.attrs, "min", limit)?
     let most = natural(at, f.attrs, "max", limit)?
     if count != .Many && (least > 0 || most > 0) { fail refuse(at, "`min` and `max` are for a `Vec`") }
     if most > 0 && least > most { fail refuse(at, "`min` is more than `max`") }
-    if count == .Many { more.push(";max=${if most > 0 { most } else { limit.to_u64() }}") }
-    more.push(";min=${std.num.max(least, if must || count == .One { 1 } else { 0 })}")
-    if std.meta.has_attr(f.attrs, "channels")? { more.push(channel_list(at, f.attrs)?) }
-    if std.meta.has_attr(f.attrs, "file_types")? { more.push(file_type_list(at, f.attrs)?) }
+    if count == .Many { more.max = .Some(if most > 0 { most.to_i64() } else { limit }) }
+    more.min = .Some(std.num.max(least, if must || count == .One { 1 } else { 0 }).to_i64())
+    if std.meta.has_attr(f.attrs, "channels")? { more.channels = channel_names(s, at, f.attrs)? }
+    if std.meta.has_attr(f.attrs, "file_types")? { more.file_types = file_types_of(at, f.attrs)? }
     InputSpec {
         field: f.name.clone(), ty, count, label: heading(at, f.attrs, "label", f.doc)?,
-        description: limited(at, f.attrs, "description", 0, 100)?, placeholder: limited(at, f.attrs, "placeholder", 0, if kind is .Text { 100 } else { 150 })?, more,
+        description: limited(at, f.attrs, "description", 0, 100)?, placeholder: limited(
+            at, f.attrs, "placeholder", 0, if kind is .Text { 100 } else { 150 },
+        )?, more,
     }
 }
 
@@ -269,7 +317,10 @@ priv fn modals_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
             } else { inputs.push(input_spec(s, at, f)?) }
         }
         if inputs.is_empty() || inputs.len() > 5 { fail refuse(v.name, "Discord wants 1 to 5 inputs in a form") }
-        specs.push(FormSpec { variant: v.name.clone(), name, title: heading(v.name, v.attrs, "title", v.doc)?, rules: rule_spec(v.name, v.attrs)?, state, inputs })
+        specs.push(FormSpec {
+            variant: v.name.clone(), name, title: heading(v.name, v.attrs, "title", v.doc)?,
+            rules: rule_spec(v.name, v.attrs)?, state, inputs,
+        })
     }
     let b = std.meta.builder(s)
     let own = std.meta.named_ty(mut b, s.target)
@@ -280,15 +331,21 @@ priv fn modals_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     for c in specs {
         let inits = state_inits(mut b, id_part, c.state)
         for i in c.inputs {
-            let sent = std.meta.declared_use(s, match i.count { .One => "discord.internal.sent_one", .Optional => "discord.internal.sent_optional", .Many => "discord.internal.sent_many" })?
+            let sent = std.meta.declared_use(
+                s,
+                match i.count {
+                    .One => "discord.internal.sent_one",
+                    .Optional => "discord.internal.sent_optional",
+                    .Many => "discord.internal.sent_many",
+                },
+            )?
             let data = std.meta.param(mut b, 0)
             let ty = i.ty
             let id = i.field.clone()
-            let value: std.meta.Expr = if i.count == .One { quote { $sent::<$ty>($data, $id)? } } else { quote { $sent::<$ty>($data, $id) } }
-            inits.push(std.meta.FieldInit { name: i.field.clone(), value })
+            inits.push(std.meta.FieldInit { name: i.field.clone(), value: quote { $sent::<$ty>($data, $id)? } })
         }
         read.push(ReadArm { key: "${c.name}/${c.state.len()}", variant: c.variant.clone(), inits })
-        rule_arm(mut b, s, c.variant, c.rules, .None, mut rules)?
+        rule_arm(mut b, s, c.variant, c.rules, mut rules)?
         made.push(form_arm(mut b, s, c)?)
     }
     let this = s.trait_def
@@ -308,7 +365,8 @@ priv fn modals_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
 }
 
 /// `.Report { who: v_who, what: v_what } => { let id = ..; let m = new_modal(id, title); input_one(mut m, v_what, ..); m }`
-priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> std.meta.MatchArm fails { std.meta.Refused } {
+priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> std.meta.MatchArm
+    fails { std.meta.Refused } {
     let new_modal = std.meta.declared_use(s, "discord.internal.new_modal")?
     let fields: Vec<std.meta.PatField> = []
     let steps = id_steps(mut b, s, c.state, mut fields)?
@@ -316,7 +374,14 @@ priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> st
     for i in c.inputs {
         let bound = std.meta.bind_pat(mut b, "v_${i.field}")
         fields.push(std.meta.PatField { name: i.field.clone(), pat: bound })
-        let input = std.meta.declared_use(s, match i.count { .One => "discord.internal.input_one", .Optional => "discord.internal.input_optional", .Many => "discord.internal.input_many" })?
+        let input = std.meta.declared_use(
+            s,
+            match i.count {
+                .One => "discord.internal.input_one",
+                .Optional => "discord.internal.input_optional",
+                .Many => "discord.internal.input_many",
+            },
+        )?
         let m = std.meta.local(mut b, "m")
         let value = std.meta.local(mut b, "v_${i.field}")
         let ty = i.ty
@@ -324,8 +389,10 @@ priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> st
         let label = i.label.clone()
         let description = i.description.clone()
         let placeholder = i.placeholder.clone()
-        let more = i.more.clone()
-        let looks: std.meta.Expr = quote { discord.internal.Look { label: $label, description: $description, placeholder: $placeholder, more: $more } }
+        let more = limits_expr(mut b, s, i.more)?
+        let looks: std.meta.Expr = quote {
+            discord.internal.Look { label: $label, description: $description, placeholder: $placeholder, limits: $more }
+        }
         inputs.push(quote { $input::<$ty>(mut $m, $value, $field, $looks) })
     }
     let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: c.variant.clone(), fields })
@@ -341,79 +408,4 @@ priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> st
     let name = std.meta.str_lit(mut b, c.name)
     let whole = std.meta.let_expr(mut b, "id", str_ty, name, body)
     std.meta.arm(mut b, pat, whole)
-}
-
-// The enum that holds the others.
-
-priv const EVENTS_HOW: str = "`@derive(discord.Events)` goes on an enum whose variants hold the others, as in `Command(Slash), Click(Click)`"
-
-@budget(max_steps: 50000000)
-pub fn discord.internal.derive_events(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { events_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
-}
-
-priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
-    let variants = variants_of(s, EVENTS_HOW)?
-    let b = std.meta.builder(s)
-    let this = s.trait_def
-    let all = std.meta.declared_use(s, "discord.internal.all_commands")?
-    let lists: Vec<std.meta.Expr> = []
-    let ids: Vec<std.meta.Expr> = []
-    let completes: std.meta.Expr = quote { false }
-    let access: Vec<std.meta.Expr> = []
-    let rules: Vec<std.meta.MatchArm> = []
-    let read: std.meta.Expr = quote { std.Option.None }
-    let wants: Vec<std.meta.Expr> = []
-    let payload = std.meta.declared_use(s, "discord.internal.Payload")?
-    for n in 0..variants.len() {
-        // From the last one, as each is what happens if those before it don't fit.
-        let v = variants[variants.len() - 1 - n]
-        if !v.positional || v.fields.len() != 1 { fail refuse(v.name, EVENTS_HOW) }
-        let ty = v.fields[0].ty
-        if n > 0 && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } && std.meta.def_info(s, def).path == "discord.Event" { fail refuse(v.name, "put the variant with `discord.Event` last, because it takes everything") }
-        // `MessageCreate(discord.Message)` takes one kind of event.
-        if event_called(v.name) is .Some(called) && std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, .. } {
-            let path = std.meta.def_info(s, def).path
-            if path == called.1 {
-                let event = std.meta.param(mut b, 0)
-                let name = std.meta.str_lit(mut b, called.0)
-                read = wrap_found(mut b, s, quote { $payload.take::<$ty>($event, $name) }, v.name, read)?
-                rule_arm(mut b, s, v.name, RuleSpec { flags: 0, permissions: 0, bot_permissions: 0, cooldown: 0 }, .None, mut rules)?
-                wants.push(quote { [$name] })
-                continue
-            }
-            if path == "discord.Event" || is_payload(path) { fail refuse(v.name, "the event with this name holds a `${called.1}`") }
-        }
-        let data = std.meta.param(mut b, 0)
-        let level = std.meta.param(mut b, 1)
-        wants.push(quote { $this.wants::<$ty>() })
-        access.push(quote { $this.autocomplete_rules::<$ty>($data, $level) })
-        lists.push(quote { $this.commands::<$ty>() })
-        ids.push(quote { $this.ids::<$ty>() })
-        completes = quote { $completes || $this.completes::<$ty>() }
-        rule_arm(mut b, s, v.name, RuleSpec { flags: 0, permissions: 0, bot_permissions: 0, cooldown: 0 }, .Some((this, ty)), mut rules)?
-        let i = std.meta.param(mut b, 0)
-        let found: std.meta.Expr = quote { $this.read::<$ty>($i)? }
-        read = wrap_found(mut b, s, found, v.name, read)?
-    }
-    access.reverse()
-    wants.reverse()
-    let all_names = std.meta.declared_use(s, "discord.internal.all_ids")?
-    let every_want: std.meta.Expr = quote { $all_names([..$wants]) }
-    let first = std.meta.declared_use(s, "discord.internal.first_rules")?
-    let autocomplete: std.meta.Expr = quote { $first([..$access]) }
-    lists.reverse()
-    let commands: std.meta.Expr = quote { $all([..$lists]) }
-    let all_ids = std.meta.declared_use(s, "discord.internal.all_ids")?
-    let every_id: std.meta.Expr = quote { $all_ids([..$ids]) }
-    let rules_body = rules_match(mut b, s, move rules, variants.len())?
-    std.meta.emit(b, [
-        std.meta.ImplFn { name: "commands", overflow: .Default, body: commands },
-        std.meta.ImplFn { name: "ids", overflow: .Default, body: every_id },
-        std.meta.ImplFn { name: "wants", overflow: .Default, body: every_want },
-        std.meta.ImplFn { name: "autocomplete_rules", overflow: .Default, body: autocomplete },
-        std.meta.ImplFn { name: "completes", overflow: .Default, body: completes },
-        std.meta.ImplFn { name: "read", overflow: .Default, body: read },
-        std.meta.ImplFn { name: "rules", overflow: .Default, body: rules_body },
-    ])
 }

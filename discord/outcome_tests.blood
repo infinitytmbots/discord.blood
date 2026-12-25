@@ -1,0 +1,466 @@
+/// What became of an event, the same through `Client.handle`, `Fake` and `try`.
+namespace discord.outcome_tests
+
+/// Bans someone
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(permission: .BanMembers)
+struct Ban {}
+
+/// Says nothing
+@derive(discord.SlashCommand, Copy)
+struct Quiet {}
+
+/// Goes wrong
+@derive(discord.SlashCommand)
+struct Broken {
+    /// When
+    after: str = "",
+}
+
+/// Greets someone
+@derive(discord.SlashCommand)
+struct Greet {
+    /// Whom
+    who: discord.User,
+}
+
+/// Only in direct messages
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(dm_only)
+struct Alone {}
+
+/// Empties the list
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(permission: .ManageGuild)
+struct ClearList {}
+
+/// The list of this server
+@derive(discord.SlashCommand, Copy)
+enum List { Show(Quiet), Clear(ClearList) }
+
+@derive(discord.Events)
+enum Bot { Ban(Ban), Quiet(Quiet), Broken(Broken), Greet(Greet), Alone(Alone), List(List) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Ban(_) | .Alone(_) | .List(_) => ctx.reply("Done.")?,
+        .Quiet(_) => (),
+        .Broken(b) => {
+            if b.after == "defer" { ctx.defer_reply()? }
+            fail .Config("on purpose")
+        },
+        .Greet(g) => ctx.reply("Hi ${g.who.display_name()}")?,
+    }
+}
+
+fn handle(f: discord.Fake, event: discord.Event) -> discord.Outcome<discord.Error> needs { discord.Io } {
+    f.client().handle(event) { ctx, e => try on_event(ctx, e) }
+}
+
+fn run(f: discord.Fake, typed: str) -> discord.Outcome<discord.Error> needs { discord.Io } fails { discord.Error } {
+    f.run(typed) { ctx, e => try on_event(ctx, e) }?
+}
+
+fn try_out(typed: str) -> u8 needs { discord.Io } { discord.cli.try_out(discord.Options {}, [typed.clone()]) { ctx, e => try on_event(ctx, e) } }
+
+/// `/list clear`, as Discord sends it.
+fn clear_list(f: discord.Fake) -> discord.Event { f.command("list", r#"[{"name":"clear","type":1}]"#) }
+
+test "a server's admins decide who uses a whole command, and the bot who uses a part of it" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            // An admin has given `/ban` to someone who may not ban, so Discord sends it.
+            assert handle(f, f.command("ban")) is .Handled && f.reply().content == "Done."
+            assert handle(f, clear_list(f)) == .Blocked(.MissingPermissions([.ManageGuild]))
+            f.allow([.ManageGuild])
+            assert handle(f, clear_list(f)) is .Handled
+        }
+    }
+}
+
+test "the fake doesn't let people type a command that Discord hides from them" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert (try run(f, "/ban")) is .Err(.Invalid(_)) && f.sent().is_empty()
+            assert run(f, "/list clear")? == .Blocked(.MissingPermissions([.ManageGuild]))
+            f.allow([.BanMembers])
+            assert run(f, "/ban")? is .Handled
+            f.allow([.Administrator])
+            assert run(f, "/ban")? is .Handled
+        }
+    }
+}
+
+test "direct dispatch tells each outcome apart" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert handle(f, f.command("quiet")) is .Handled && f.sent().is_empty()
+            assert handle(f, f.message("hello")) is .Ignored
+            assert handle(f, f.command("gone")) is .Unknown
+            assert handle(f, clear_list(f)) == .Blocked(.MissingPermissions([.ManageGuild])) && f.sent().is_empty()
+            assert handle(f, f.command("greet")) == .Invalid(.Outdated("who")) && f.sent().is_empty()
+            assert handle(f, f.command("broken")) == .Failed { error: .Config("on purpose"), answer: .Waiting }
+            let later = f.command("broken", r#"[{"name":"after","type":3,"value":"defer"}]"#)
+            assert handle(f, later) == .Failed { error: .Config("on purpose"), answer: .Deferred { ephemeral: false } }
+        }
+    }
+}
+
+test "the fake tells the same outcomes" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert run(f, "/quiet")? is .Handled
+            assert run(f, "/list clear")? == .Blocked(.MissingPermissions([.ManageGuild]))
+            assert run(f, "/broken")? == .Failed { error: .Config("on purpose"), answer: .Waiting }
+            assert run(f, "/broken after:defer")? is .Failed { answer: .Deferred { .. }, .. }
+            assert f.handle(f.command("gone")) { ctx, e: Bot => try on_event(ctx, e) } is .Unknown
+            assert f.handle(f.command("greet")) { ctx, e: Bot => try on_event(ctx, e) } == .Invalid(.Outdated("who"))
+            f.allow([.BanMembers])
+            assert run(f, "/ban")? is .Handled && f.reply().content == "Done."
+        }
+    }
+}
+
+test "try exits with 1 unless the command was handled" {
+    provide { discord.Live } {
+        provide { std.sys.Stdio.Capture } {
+            assert try_out("/quiet") == 0
+            assert std.sys.Stdio.Capture.stderr_text()?.ends_with("The bot said nothing.\n")
+            assert try_out("/broken") == 1
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("/broken failed: on purpose")
+            assert try_out("/alone") == 1
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("/alone was blocked: it only works in direct messages")
+            // `try` gives the person every permission.
+            assert try_out("/ban") == 0
+        }
+    }
+}
+
+@derive(discord.Components, Copy)
+enum Vote { Yes { count: u64 }, @discord.Components(permission: .KickMembers) Kick }
+
+@derive(discord.Events)
+enum Polite { Vote(Vote), Blocked(discord.Blocked), Invalid(discord.Invalid) }
+
+fn on_polite(ctx: discord.Context, event: Polite) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Vote(.Kick) => ctx.reply("Kicked.")?,
+        .Vote(.Yes { count }) => ctx.update("$count votes")?,
+        .Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permission.", ephemeral: true)?,
+        .Blocked(_) => (),
+        .Invalid(_) => ctx.reply("This button is too old.", ephemeral: true)?,
+    }
+}
+
+test "a bot can answer what was blocked or can't be read, with the same context" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert f.handle(f.click(Vote.Kick)) { ctx, e: Polite => try on_polite(ctx, e) } == .Blocked(.MissingPermissions([.KickMembers]))
+            assert f.reply() == discord.Said { content: "You need 1 more permission.", ephemeral: true }
+            assert f.handle(f.click("yes:many")) { ctx, e: Polite => try on_polite(ctx, e) } == .Invalid(.Outdated("yes"))
+            assert f.reply().content == "This button is too old."
+            assert f.handle(f.click(Vote.Yes { count: 2 })) { ctx, e: Polite => try on_polite(ctx, e) } is .Handled
+        }
+    }
+}
+
+/// A length of time, such as `5m`.
+@derive(Copy)
+struct Length { minutes: u64 }
+
+impl discord.FromOption for Length {
+    fn option_type() -> discord.OptionType { .String }
+    fn choices() -> Vec<discord.Choice> { [] }
+    fn from_option(data: discord.CommandData, name: str) -> Self fails { discord.Invalid } {
+        let text = data.get_string(name) ?? fail .Outdated(name.clone())
+        let minutes = std.num.parse_u64(text.replace("m", "")) catch { _ => fail .Refused("write a time like 5m") }
+        Length { minutes }
+    }
+}
+
+/// Mutes someone
+@derive(discord.SlashCommand)
+struct Mute {
+    /// Whom
+    who: discord.Member,
+    /// How long
+    time: Length,
+}
+
+@derive(discord.Events)
+enum Strict { Mute(Mute), Invalid(discord.Invalid) }
+
+fn on_strict(ctx: discord.Context, event: Strict) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Mute(m) => ctx.reply("Quiet for ${m.time.minutes} minutes.", ephemeral: true)?,
+        .Invalid(.NotAMember(user)) => ctx.reply("<@$user> isn't here any more.", ephemeral: true)?,
+        .Invalid(.Refused(why)) => ctx.reply(why, ephemeral: true)?,
+        .Invalid(_) => ctx.reply("Please try again.", ephemeral: true)?,
+    }
+}
+
+test "a bot can tell why something can't be read, without reading a text of the library" {
+    provide { discord.Live } {
+        provide { discord.Observer.Quiet } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert f.run("/mute who:7 time:5m") { ctx, e => try on_strict(ctx, e) }? is .Handled
+            assert f.run("/mute who:7 time:soon") { ctx, e => try on_strict(ctx, e) }? == .Invalid(.Refused("write a time like 5m"))
+            assert f.reply().content == "write a time like 5m"
+            // Discord lets people type the id of someone who has left.
+            let gone = f.command("mute", r#"[{"name":"who","type":6,"value":"7"}],"resolved":{"users":{"7":{"id":"7","username":"bo"}}}"#)
+            assert f.handle(gone) { ctx, e => try on_strict(ctx, e) } == .Invalid(.NotAMember(discord.UserId.new(7)))
+            assert f.reply().content == "<@7> isn't here any more."
+        }
+    }
+}
+
+/// `name`, as something that Discord doesn't send.
+fn broken(name: str) -> discord.Event { discord.Event.from_json(name, std.bytes.of_str(r#"{"id":"x"}"#)) }
+
+test "an event that can't be read is told, if the bot wants it" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert handle(f, broken("INTERACTION_CREATE")) is .Invalid(.Malformed(_))
+            assert handle(f, broken("MESSAGE_CREATE")) is .Ignored
+            let read = f.handle(broken("MESSAGE_CREATE")) { _, _: Watching => Result<(), discord.Error>.Ok(()) }
+            assert read is .Invalid(.Malformed(_))
+            // Nobody can answer it, so the bot's function doesn't get it as something to answer.
+            let strict = f.handle(broken("INTERACTION_CREATE")) { ctx, e => try on_strict(ctx, e) }
+            assert strict is .Invalid(.Malformed(_)) && f.sent().is_empty()
+            // A bot that takes every event gets it as one of them.
+            assert f.handle(broken("MESSAGE_CREATE")) { _, _: discord.Event => Result<(), discord.Error>.Ok(()) } is .Handled
+            let heard = [if n is .Dispatched { event, outcome: .Invalid(.Malformed(_)) } { event.clone() } else { "" } for n in discord.heard.Heard.all()]
+            assert heard == ["INTERACTION_CREATE", "MESSAGE_CREATE", "INTERACTION_CREATE"]
+        }
+    }
+}
+
+test "the observer hears what wasn't handled, and nobody else does" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            let _ = handle(f, f.command("quiet"))
+            let _ = handle(f, f.message("hello"))
+            let _ = handle(f, clear_list(f))
+            let _ = handle(f, f.command("broken"))
+            let _ = handle(f, f.command("gone"))
+            assert discord.heard.Heard.all() == [
+                .Dispatched { event: "/list clear", outcome: .Blocked(.MissingPermissions([.ManageGuild])) },
+                .Dispatched { event: "/broken", outcome: .Failed { error: "on purpose", answer: .Waiting } },
+                .Dispatched { event: "/gone", outcome: .Unknown },
+            ]
+            assert f.sent().is_empty()
+        }
+    }
+}
+
+test "the log tells the bot's developer, in a line each" {
+    provide { discord.Live } {
+        // The log writes where the `provide` that has it says, here into the capture.
+        provide { std.sys.Stdio.Capture } { provide { discord.Observer.Log } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            let _ = handle(f, clear_list(f))
+            let _ = handle(f, f.command("broken"))
+            let _ = handle(f, f.command("gone"))
+            assert std.sys.Stdio.Capture.stderr_text()? == "/list clear was blocked: the person lacks ManageGuild\n/broken failed: on purpose\n/gone: this bot doesn't have it\n"
+        } }
+    }
+}
+
+
+test "a bot that waits for events that its intents leave out is told which" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { register: .No, intents: .Only([]) })?
+            defer f.close()
+            f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"hi\"}")
+            f.client().run { ctx, _: Watching =>
+                ctx.client.stop()
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert discord.heard.Heard.all() == [.Unreachable { events: ["MESSAGE_CREATE"] }]
+        }
+    }
+}
+
+@derive(discord.Events)
+enum Watching { MessageCreate(discord.Message) }
+
+test "the observer hears what is sent again, and what waits for its rate limit" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            f.api().reply("GET /users/5", .Status { status: 500, json: "{}" })
+            f.api().reply("GET /users/5", .TooManyRequests { retry_after_ms: 10, global: false })
+            f.api().reply("GET /users/5", .Json(r#"{"id":"5","username":"eve"}"#))
+            assert f.client().api().get_user(discord.UserId.new(5))?.username == "eve"
+            let heard = discord.heard.Heard.all()
+            assert heard.len() == 2 && heard[0] == .Retried { route: "GET /users/5", attempt: 2, status: 500 }
+            assert heard[1] is .RateLimited { route, wait_ms } && route == "GET /users/5" && wait_ms >= 10
+        }
+    }
+}
+
+test "the observer hears about an event that waited long for a handler" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { register: .No, concurrency: 1 })?
+            defer f.close()
+            for text in ["slow", "stop"] {
+                f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"$text\"}")
+            }
+            f.client().run { ctx, event: Watching =>
+                if event is .MessageCreate(m) && m.content == "slow" { work_for_ms(1200) }
+                else { ctx.client.stop() }
+                Result<(), discord.Error>.Ok(())
+            }?
+            let heard = discord.heard.Heard.all()
+            assert heard.len() == 1 && heard[0] is .Waited { event, waited_ms } && event == "message_create" && waited_ms >= 1000
+        }
+    }
+}
+
+/// A store that can be read, but takes no changes any more.
+layer ReadOnly: discord.store.Store {
+    fn get(_key: str) -> Option<str> { .None }
+    fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { fail refused() }
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { fail refused() }
+    fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool { true }
+    fn increment(_key: str, _ttl_ms: u64, used: u64) -> u64 { used + 1 }
+    fn delete(_key: str) fails { discord.store.Error } { fail refused() }
+    fn delete_many(_keys: Vec<str>) fails { discord.store.Error } { fail refused() }
+}
+
+fn refused() -> discord.store.Error { discord.store.Error { reason: "read only" } }
+
+test "the observer hears that the store fails, and not again for each event" {
+    provide { discord.Host, discord.heard.Heard.Memory } {
+        provide { ReadOnly, discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { cache: [.Channels] })?
+            defer f.close()
+            let channel = r#"{"id":"100","type":0,"guild_id":"200","name":"general"}"#
+            for name in ["CHANNEL_CREATE", "CHANNEL_UPDATE", "CHANNEL_DELETE"] { f.gateway().emit(name, channel) }
+            f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"stop\"}")
+            f.client().run { ctx, _: Watching =>
+                ctx.client.stop()
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert discord.heard.Heard.all() == [.StoreFailed(refused())]
+        }
+    }
+}
+
+test "a store that goes on failing is told once a minute, also by requests" {
+    provide { discord.Host, discord.heard.Heard.Memory } {
+        provide { ReadOnly, std.sys.Clock.Test, discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { cache: [.Channels] })?
+            defer f.close()
+            for _ in 0..3 {
+                f.api().reply("GET /channels/9", .Json(r#"{"id":"9","type":0,"guild_id":"200"}"#))
+                f.api().reply("GET /channels/9", .Json(r#"{"id":"9","type":0,"guild_id":"200"}"#))
+                let _ = f.client().channel(discord.ChannelId.new(9))?
+                let _ = f.client().channel(discord.ChannelId.new(9))?
+                std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+            }
+            assert discord.heard.Heard.all() == [.StoreFailed(refused()), .StoreFailed(refused()), .StoreFailed(refused())]
+        }
+    }
+}
+
+/// A message in which someone says `text`.
+fn says(text: str) -> str {
+    "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"$text\"}"
+}
+
+test "the observer hears of each connection that is lost, with Discord's code" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            f.gateway().fail_with(.RefuseConnection)
+            f.gateway().emit("MESSAGE_CREATE", says("hang up"))
+            f.client().run { ctx, event: Watching =>
+                if event is .MessageCreate(m) && m.content == "hang up" {
+                    f.gateway().fail_with(.Close(4000))
+                    f.gateway().emit("MESSAGE_CREATE", says("stop"))
+                } else { ctx.client.stop() }
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert discord.heard.Heard.all() == [
+                .Disconnected { shard: 0, code: .None, reason: "connection refused" },
+                .Disconnected { shard: 0, code: .Some(4000), reason: "closed with code 4000" },
+            ]
+        }
+    }
+}
+
+/// A handler that takes its time.
+fn work_for_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+test "with one at a time, events are handled in their order, however long each takes" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { concurrency: 1 })?
+        defer f.close()
+        for text in ["slow", "quick", "stop"] {
+            f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"$text\"}")
+        }
+        f.client().run { ctx, event: Watching =>
+            if event is .MessageCreate(m) {
+                if m.content == "slow" { work_for_ms(300) }
+                if (try ctx.api().create_message(m.channel_id, m.content.clone())) is .Err(e) { return .Err(e) }
+                if m.content == "stop" { ctx.client.stop() }
+            }
+            Result<(), discord.Error>.Ok(())
+        }?
+        let said = [s.body.clone() for s in f.sent() if s.route == "POST /channels/1/messages"]
+        assert said.len() == 3 && said[0].contains("slow") && said[1].contains("quick") && said[2].contains("stop")
+    }
+}
+
+test "an answer that Discord took counts, also if what it returns can't be read" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply("POST /interactions/8999/token-8999/callback", .Json(r#"{"resource":{"message":{"id":"1"}}}"#))
+        let ctx = f.context()
+        ctx.reply("one")?
+        assert ctx.answer() is .Replied && ctx.sent() is .None
+        // So this is a second message, and not a second first answer.
+        ctx.reply("two")?
+        assert f.reply().content == "two" && f.sent()[1].route.starts_with("POST /webhooks/")
+        // The same for a deferred answer that is filled in.
+        let late = f.context()
+        late.defer_reply()?
+        f.api().reply("PATCH /webhooks/1/token-8999/messages/@original", .Json(r#"{"id":"1"}"#))
+        assert (try late.reply("three")) is .Err(.Decode { .. }) && late.answer() is .Replied
+    }
+}
+
+test "an update after a deferred one has changed the message" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let click = f.click("next")
+        let ctx = f.client().context(click)
+        ctx.defer_update()?
+        assert ctx.answer() is .DeferredUpdate
+        ctx.update("changed")?
+        assert ctx.answer() is .Updated
+    }
+}

@@ -12,7 +12,56 @@ struct Changes {
     by_hand: Vec<str> = []
 }
 
-fn Changes.is_empty(c: Changes) -> bool { c.breaking.is_empty() && c.values.is_empty() && c.added.is_empty() && c.by_hand.is_empty() }
+/// How much a release changes for those who use the library.
+@derive(Copy, Eq, Show)
+enum Release {
+    /// Nothing that worked stops working, and nothing is new.
+    Fix,
+    /// Something is new, and nothing that worked stops working.
+    Addition,
+    /// Code that compiled before may not, such as a `match` that lists every value without a `_`.
+    Break,
+}
+
+/// What these changes make of a release.
+fn Changes.release(c: Changes) -> Release {
+    if !c.breaking.is_empty() || !c.values.is_empty() { .Break } else if !c.added.is_empty() { .Addition } else { .Fix }
+}
+
+/// What the new files take away from their public items, change in them, or add, as their signatures say. A name
+/// that a line already has isn't named again, so this only adds what the comparison of the spec missed.
+fn Changes.compare_signatures(mut out: Changes, old: Vec<File>, new: Vec<File>) {
+    let was = signatures(old)
+    let now = signatures(new)
+    let known = out.breaking.clone()
+    for name in sorted(was.keys()) {
+        if known.any({ line => line.contains("`$name`") || line.contains("`$name.") }) { continue }
+        match (now.get_view(name), was.get_view(name)) {
+            (.None, _) => out.breaking.push("`$name` is gone."),
+            (.Some(code), .Some(before)) if code != before => out.breaking.push("`$name` is different now: `$code`"),
+            _ => (),
+        }
+    }
+    for name in sorted(now.keys()) {
+        if !was.contains(name) && !out.added.any({ line => line.contains("`$name`") }) { out.added.push("`$name`.") }
+    }
+}
+
+/// The public items of these files by their names, with their signatures on one line.
+priv fn signatures(files: Vec<File>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for file in files {
+        for item in items_of(file.text) {
+            if item.name.is_empty() { continue }
+            out.insert(item.name.clone(), std.text.join(item.code.split("\n").map { line => line.trim() }, " "))
+        }
+    }
+    out
+}
+
+fn Changes.is_empty(c: Changes) -> bool {
+    c.breaking.is_empty() && c.values.is_empty() && c.added.is_empty() && c.by_hand.is_empty()
+}
 
 fn compare(before: Api, after: Api) -> Changes fails { Problem } {
     let out = Changes {}
@@ -34,7 +83,9 @@ priv fn Changes.compare_names(mut out: Changes, old: Vec<str>, new: Vec<str>) {
 priv fn Changes.compare_structs(mut out: Changes, old: Model, new: Model) {
     out.compare_names(old.structs.keys(), new.structs.keys())
     for name in shared(old.structs.keys(), new.structs.keys()) {
-        if old.structs.get_view(name) is .Some(was) && new.structs.get_view(name) is .Some(now) { out.compare_fields(name, was.fields, now.fields) }
+        if old.structs.get_view(name) is .Some(was) && new.structs.get_view(name) is .Some(now) {
+            out.compare_fields(name, was.fields, now.fields)
+        }
     }
 }
 
@@ -62,7 +113,9 @@ priv fn Changes.compare_fields(mut out: Changes, name: str, old: Vec<Field>, new
 priv fn Changes.compare_enums(mut out: Changes, old: Model, new: Model) {
     out.compare_names(old.enums.keys(), new.enums.keys())
     for name in shared(old.enums.keys(), new.enums.keys()) {
-        if old.enums.get_view(name) is .Some(was) && new.enums.get_view(name) is .Some(now) { out.compare_values(was, now) }
+        if old.enums.get_view(name) is .Some(was) && new.enums.get_view(name) is .Some(now) {
+            out.compare_values(was, now)
+        }
     }
 }
 
@@ -73,7 +126,9 @@ priv fn Changes.compare_values(mut out: Changes, old: Choices, new: Choices) {
     for variant in shared(had, has) {
         let .Some(was) = old.values.find({ one => one.variant == variant }) else { continue }
         let .Some(now) = new.values.find({ one => one.variant == variant }) else { continue }
-        if was.value != now.value || old.is_text != new.is_text { out.breaking.push("`$name.$variant` changed from `${was.value}` to `${now.value}`.") }
+        if was.value != now.value || old.is_text != new.is_text {
+            out.breaking.push("`$name.$variant` changed from `${was.value}` to `${now.value}`.")
+        }
     }
     for variant in missing(had, has) { out.breaking.push("`$name.$variant` is gone.") }
     let more = missing(has, had)
@@ -132,7 +187,9 @@ priv fn Changes.compare_events(mut out: Changes, old: Vec<EventRow>, new: Vec<Ev
     for name in shared(had, has) {
         let .Some(was) = old.find({ one => one.variant == name }) else { continue }
         let .Some(now) = new.find({ one => one.variant == name }) else { continue }
-        if was.payload != now.payload { out.breaking.push("`Event.$name` holds `${now.payload}` instead of `${was.payload}`.") }
+        if was.payload != now.payload {
+            out.breaking.push("`Event.$name` holds `${now.payload}` instead of `${was.payload}`.")
+        }
     }
     let more = missing(has, had)
     if !more.is_empty() { out.values.push("`Event` has ${listed(quoted(more))}.") }
@@ -181,7 +238,9 @@ priv fn shape(one: Operation, generated: bool) -> str {
     if !generated && one.about.get_view("requestBody") is .Some(body) { push_schemas(mut out, body, true) }
     out.push_str("\n")
     if one.about.get_view("responses") is .Some(answers) {
-        for code in keys(answers) { if answers.get_view(code) is .Some(answer) { push_schemas(mut out, answer, false) } }
+        for code in keys(answers) {
+            if answers.get_view(code) is .Some(answer) { push_schemas(mut out, answer, false) }
+        }
     }
     out.to_str() ?? ""
 }
@@ -189,7 +248,9 @@ priv fn shape(one: Operation, generated: bool) -> str {
 priv fn push_schemas(mut out: std.bytes.Bytes, node: std.json.Value, plain: bool) {
     let .Some(content) = node.get_view("content") else { return }
     for media in keys(content) {
-        if content.get_view(media) is .Some(about) && about.get_view("schema") is .Some(schema) { push_canonical(mut out, schema, plain) }
+        if content.get_view(media) is .Some(about) && about.get_view("schema") is .Some(schema) {
+            push_canonical(mut out, schema, plain)
+        }
         out.push_str("\n")
     }
 }
@@ -225,7 +286,9 @@ priv fn push_canonical(mut out: std.bytes.Bytes, node: std.json.Value, plain: bo
 priv fn bullets(lines: Vec<str>) -> str { std.text.join(lines.map { line => "- $line\n" }, "") }
 
 /// For people who use the library, the worst first.
-fn changelog(changes: Changes) -> str { "Discord's API has changed. This version was made by `tools/api`.\n\n${changes.sections()}" }
+fn changelog(changes: Changes) -> str {
+    "Discord's API has changed. This version was made by `tools/api`.\n\n${changes.sections()}"
+}
 
 priv fn Changes.sections(changes: Changes) -> str {
     let parts: Vec<str> = []
@@ -242,11 +305,12 @@ priv fn Changes.sections(changes: Changes) -> str {
 fn report(changes: Changes, version: str, old: Pins, new: Pins) -> str {
     let out = ""
     if !changes.breaking.is_empty() {
-        out.push("> [!WARNING]\n> This breaks code that uses what is gone or different. Consider a larger version than a patch.\n\n")
+        out.push("> [!WARNING]\n> This breaks code that uses what is gone or different.\n\n")
     } else if !changes.values.is_empty() {
         out.push("> [!NOTE]\n> There are new enum values. They break a bot whose `match` lists every value without a `_`.\n\n")
     }
-    out.push("Discord changed its API. This is **$version**.\n\n${changes.sections()}")
+    let kind = match changes.release() { .Break => "a break", .Addition => "with additions", .Fix => "a fix" }
+    out.push("Discord changed its API. This is **$version**, $kind.\n\n${changes.sections()}")
     if !changes.by_hand.is_empty() {
         out.push("\n### For you to do\n\nThese requests have methods written by hand, which the generator doesn't change.\n\n")
         for line in changes.by_hand { out.push("- [ ] $line\n") }
@@ -262,7 +326,8 @@ fn report(changes: Changes, version: str, old: Pins, new: Pins) -> str {
 ///
 /// The report is the text of a pull request. It goes to `report_to`, or is printed. In GitHub Actions the new
 /// version is the output `version`, which is empty if nothing changed.
-fn update(root: str, report_to: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+fn update(root: str, report_to: Option<str>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
     let old = pins(root)?
     let new = Pins { spec: newest(SPEC)?, docs: newest(DOCS)? }
     let made = if old == new { "" } else { follow(root, old, new, report_to)? }
@@ -275,13 +340,21 @@ fn update(root: str, report_to: Option<str>) needs { std.sys.Env, std.sys.Fs, st
 }
 
 /// Goes from the old commits to the new ones, and returns the new version. It's empty if nothing changed.
-priv fn follow(root: str, old: Pins, new: Pins, report_to: Option<str>) -> str needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+priv fn follow(root: str, old: Pins, new: Pins, report_to: Option<str>) -> str
+    needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
     let after = Api.at(root, new)?
     let changes = compare(Api.at(root, old)?, after)?
-    if changes.is_empty() { return "" }
-    let next_version = version_after(version(root)?)
     // Before the first change, so that a question leaves everything as it was.
     let files = after.files()?
+    let before: Vec<File> = []
+    for file in files {
+        // A file that isn't there yet is new.
+        let there = std.sys.Fs.exists(std.path.join(root, file.path)) ?? false
+        before.push(File { path: file.path.clone(), text: if there { read(root, file.path)? } else { "" } })
+    }
+    changes.compare_signatures(before, files)
+    if changes.is_empty() { return "" }
+    let next_version = version_after(version(root)?, changes.release())
     write(root, PINS, new.text())?
     for file in files { write(root, file.path, file.text)? }
     bump(root, next_version, changelog(changes))?

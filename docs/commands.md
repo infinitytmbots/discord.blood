@@ -1,132 +1,176 @@
 ---
-title: 2. Options
-description: "Options for Discord slash commands in Blood: text, numbers, choices, limits, subcommands and suggestions."
+title: 2. Commands
+description: "Slash commands for Discord bots in Blood: options, choices, limits, subcommands, suggestions and menu commands."
 nav_order: 3
 ---
 
-# Options
+# Commands
 
-At the end of this page, your bot takes orders: `/order drink:Tea count:2 note:with milk`.
+At the end of this page, your bot has a second command, `/order`, with a choice, a number and a note.
 
-Put this into `main.blood`, in place of `Slash` and `on_command`. `main` stays as it is.
+## Options
+
+Put this into `main.blood`, under `Since.run`:
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Orders something to drink
-    Order {
-        /// What you want
-        drink: Drink,
-        /// How many
-        @discord.Commands(min: 1, max: 10)
-        count: u64,
-        /// Anything special?
-        @discord.Commands(max_length: 100)
-        note: Option<str>,
-    },
+/// Orders something to drink
+@derive(discord.SlashCommand)
+struct Order {
+    /// What you want
+    drink: Drink,
+    /// How many
+    @discord.SlashCommand(min: 1, max: 10)
+    count: u64 = 1,
+    /// Anything special?
+    @discord.SlashCommand(max_length: 100)
+    note: Option<str>,
 }
 
 @derive(discord.Choices, Copy)
 enum Drink { Coffee, Tea, @discord.Choices(name: "Hot chocolate") Chocolate }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Order { drink, count, note } => {
-            let name = match drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
-            ctx.reply("$count x $name, ${note ?? "nothing special"}")?
-        },
+fn Order.run(c: Order, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let name = match c.drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
+    ctx.reply("${c.count} x $name, ${c.note ?? "nothing special"}")?
+}
+```
+
+- `drink` has fixed choices, one for each variant of the enum. `name` changes the label. `Copy` makes the enum a value type that is copied implicitly.
+- `count` is optional and defaults to 1.
+- `note` is optional, too: `Option<str>` is `.None` if it isn't given, and `??` supplies a fallback.
+- `min`, `max` and `max_length` are validated by the Discord client.
+- Required options come before optional ones.
+
+## A second command
+
+With two commands, list them in an enum, and pick the right function in `on_event`:
+
+```rust
+@derive(discord.Events)
+enum Bot { Since(Since), Order(Order) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Since(c) => c.run(ctx)?,
+        .Order(c) => c.run(ctx)?,
     }
 }
 ```
 
-Try it: `blood run -- try /order drink:Tea count:2`
-
-- Each field of `Order` is an option. Its type decides what people can fill in.
-- `Option<str>` means that people can leave it out. `??` says what to use then. These options come last.
-- `min`, `max` and `max_length` are limits. Discord doesn't let people send anything else.
-- `Drink` is a list to pick from. `name` is for when people should read something other than the variant's name.
-
-If something is wrong, such as a missing comment, Blood says so when you build the bot, with the name of the command and option.
-
-## All types
-
-| Type | What people fill in |
-|---|---|
-| `str` | Text. Limits: `min_length`, `max_length` |
-| `i64`, `u64`, `f64` | A number. Limits: `min`, `max`. A `u64` is a whole number from 0. |
-| `bool` | True or false |
-| `discord.User` | Anyone |
-| `discord.Member` | Someone in the server, with their roles |
-| `discord.Role` | A role |
-| `discord.Channel` | A channel. `channels` offers only some kinds. |
-| `discord.Mentionable` | A user or a role |
-| `discord.Attachment` | A file. `file_types: "image .pdf"` offers only some. |
-| an enum with `@derive(discord.Choices)` | One of up to 25 choices |
-
-To name several kinds of channel, put `|` between them:
+Then let `main` call `on_event`:
 
 ```rust
-@discord.Commands(channels: "GuildText | PublicThread")
+pub fn main() -> u8 {
+    provide { discord.Live } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    }
+}
+```
+
+Try it:
+
+```sh
+blood run -- try /order drink:Tea count:2
+```
+
+```text
+2 x tea, nothing special
+```
+
+A command exists if it is in `Bot`, and `match` must have a line for each, or the program doesn't compile. **Most of the next pages leave this part out.** Add their commands to `Bot` and `on_event` in the same way.
+
+## Types of options
+
+| Type | Value |
+|---|---|
+| `str` | Text. Limits: `min_length`, `max_length` |
+| `i64`, `u64` | A whole number. A `u64` can't be negative. Limits: `min`, `max` |
+| `f64` | A number with decimals. Limits: `min`, `max`, which are whole numbers |
+| `bool` | True or false |
+| `discord.User` | Any user, also outside the server |
+| `discord.Member` | A member of the server, with roles and nickname |
+| `discord.Role` | A role |
+| `discord.Channel` | A channel. `channels` limits the kinds |
+| `discord.Mentionable` | A user or a role |
+| `discord.Attachment` | A file. `file_types: "image .pdf"` limits the kinds |
+| an enum with `@derive(discord.Choices)` | One of up to 25 choices |
+
+To allow several kinds of channel, put `|` between them:
+
+```rust
+@discord.SlashCommand(channels: "GuildText | PublicThread")
 channel: Option<discord.Channel>,
 ```
 
-The command's name is the variant's name in lower case, so `RollDice` is `/roll_dice`. `@discord.Commands(name: "roll")` changes it.
+The command is called like the struct, in lower case: `RollDice` is `/roll_dice`. To choose another name, write `@discord.SlashCommand(name: "roll")` over the struct.
 
 ## Subcommands
 
-A variant that holds another enum becomes a command with subcommands. These are `/note show` and `/note list`:
+An enum that holds commands is a command with subcommands. This makes `/note show` and `/note list`:
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Notes of this server
-    Note(Note),
+/// Notes of this server
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+enum Note { Show(ShowNote), List(ListNotes) }
+
+/// Shows a note
+@derive(discord.SlashCommand)
+struct ShowNote {
+    /// Its name
+    name: str,
 }
 
-@derive(discord.Commands)
-enum Note {
-    /// Shows a note
-    Show {
-        /// Its name
-        name: str,
-    },
-    /// Lists all notes
-    List,
+fn ShowNote.run(c: ShowNote, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("This is the note ${c.name}.")?
 }
 
-fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Note(.Show { name }) => ctx.reply("This is the note $name.")?,
-        .Note(.List) => ctx.reply("There are no notes yet.")?,
+/// Lists all notes
+@derive(discord.SlashCommand, Copy)
+struct ListNotes {}
+
+fn ListNotes.run(_: ListNotes, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("There are no notes yet.")?
+}
+
+@derive(discord.Events)
+enum Bot { Note(Note) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Note(.Show(c)) => c.run(ctx)?,
+        .Note(.List(c)) => c.run(ctx)?,
     }
 }
 ```
 
-An enum inside `Note` would be a group, as in `/note admin delete`. Discord allows nothing deeper.
+`_` stands for a value that you don't use, here a command without options.
+
+`guild_only` means that the command works only in servers, not in direct messages. What is over `Note` holds for all its subcommands. Another enum inside `Note` makes a group, as in `/note admin delete`. Discord allows nothing deeper.
 
 ## Suggestions while typing
 
-With `autocomplete`, Discord asks the bot for suggestions while someone types. The bot checks the command and subcommand permissions, owner and server restrictions before answering. Typing doesn't start a cooldown.
-
-Put the command and the request for suggestions in one enum. In `main`, use `discord.run { ctx, action => try on_action(ctx, action) }`.
+For a list that is longer than 25 or changes, mark a text option with `autocomplete`. Discord then sends an autocomplete interaction while the user types, which needs its own variant in `Bot`:
 
 ```rust
-@derive(discord.Commands)
-enum Slash {
-    /// Shows the weather
-    Weather {
-        /// Which city
-        @discord.Commands(autocomplete)
-        city: str,
-    },
+/// Shows the weather
+@derive(discord.SlashCommand)
+struct Weather {
+    /// Which city
+    @discord.SlashCommand(autocomplete)
+    city: str,
+}
+
+fn Weather.run(c: Weather, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("It is sunny in ${c.city}.")?
 }
 
 @derive(discord.Events)
-enum Action { Command(Slash), Autocomplete(discord.Autocomplete) }
+enum Bot { Weather(Weather), Autocomplete(discord.Autocomplete) }
 
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Weather { city }) => ctx.reply("It is sunny in $city.")?,
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Weather(c) => c.run(ctx)?,
         .Autocomplete(typing) => ctx.respond(cities(typing.text))?,
     }
 }
@@ -135,19 +179,22 @@ fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { 
 fn cities(start: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(start)] }
 ```
 
-People can still send something that you didn't suggest.
+`typing.text` is what is there so far, and `typing.option` the name of the option. Discord takes up to 25 suggestions.
+
+Suggestions aren't enforced: validate `c.city` in `run`.
 
 ## Commands in menus
 
-A command can also be in the menu that opens with a right click on a user or message. It has one field, for what was clicked, and needs no comment:
+A command can also appear in the menu that opens with a right click on a user or a message, under **Apps**. It has one field, for what was clicked, and no comments:
 
 ```rust
-@discord.Commands(menu: .User, name: "Show avatar")
-Avatar { user: discord.User },
+@derive(discord.SlashCommand)
+@discord.SlashCommand(menu: .User, name: "Show avatar")
+struct Avatar { user: discord.User }
 ```
 
-For messages, write `menu: .Message` and `message: discord.Message`.
+For messages, write `menu: .Message` and `message: discord.Message`. `try` lists these commands, but can't use them.
 
-[Everything `@discord.Commands` can say](reference/discord.html#commandsattrs)
+[Everything `@discord.SlashCommand` can say](reference/discord.html#slashcommandattrs)
 
 Next: [Replies](messages.html)

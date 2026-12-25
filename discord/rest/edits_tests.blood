@@ -1,0 +1,72 @@
+/// Every change, answered by the fake without a script.
+namespace discord.rest_tests
+
+/// Keeps why a change failed.
+fn note<T>(mut failed: Vec<str>, name: str, result: std.Result<T, discord.Error>) {
+    if result is .Err(e) { failed.push("$name: $e") }
+}
+
+test "the fake answers every change by itself, also one that changes a single part" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let c = api.client()?
+        defer c.close()
+        let app = discord.ApplicationId.new(1)
+        let guild = discord.GuildId.new(2)
+        let channel = discord.ChannelId.new(3)
+        let user = discord.UserId.new(4)
+        let command = discord.CommandId.new(5)
+        let emoji = discord.EmojiId.new(6)
+        let message = discord.MessageId.new(9)
+        let event = discord.ScheduledEventId.new(12)
+        let webhook = discord.WebhookId.new(14)
+        let token = discord.Token.new("tok")
+        let failed: Vec<str> = []
+        note(mut failed, "edit_current_application", try c.edit_current_application(.{ description: .Some("d") }))
+        note(mut failed, "edit_channel", try c.edit_channel(channel, .{ topic: .Clear }))
+        note(mut failed, "edit_global_command", try c.edit_global_command(app, command, .{ options: .Some([]) }))
+        let in_dms = discord.CommandEdit { dm_permission: .Some(true) }
+        note(mut failed, "edit_guild_command", try c.edit_guild_command(app, guild, command, in_dms))
+        note(mut failed, "edit_guild_emoji", try c.edit_guild_emoji(guild, emoji, .{ roles: .Some([]) }))
+        note(mut failed, "edit_application_emoji", try c.edit_application_emoji(app, emoji, .{ name: .Some("e") }))
+        let sticker = discord.StickerId.new(7)
+        note(mut failed, "edit_guild_sticker", try c.edit_guild_sticker(guild, sticker, .{ tags: .Some("t") }))
+        let sound = discord.SoundId.new(8)
+        note(mut failed, "edit_guild_sound", try c.edit_guild_sound(guild, sound, .{ volume: .Some(0.5) }))
+        note(mut failed, "edit_guild", try c.edit_guild(guild, .{ name: .Some("g") }))
+        note(mut failed, "edit_widget_settings", try c.edit_widget_settings(guild, .{ enabled: .Some(true) }))
+        note(mut failed, "edit_welcome_screen", try c.edit_welcome_screen(guild, .{ enabled: .Some(true) }))
+        note(mut failed, "edit_guild_template", try c.edit_guild_template(guild, "code", .{ name: .Some("t") }))
+        note(mut failed, "edit_member", try c.edit_member(guild, user, .{ nick: .Set("n") }))
+        note(mut failed, "edit_current_member", try c.edit_current_member(guild, .{ nick: .Set("n") }))
+        note(mut failed, "edit_message", try c.edit_message(channel, message, "changed"))
+        let invites = discord.IncidentActionsEdit { invites_disabled_until: .Clear }
+        note(mut failed, "edit_incident_actions", try c.edit_incident_actions(guild, invites))
+        let rule = discord.AutoModerationRuleId.new(10)
+        let off = discord.AutoModerationRuleEdit { enabled: .Some(false) }
+        note(mut failed, "edit_auto_moderation_rule", try c.edit_auto_moderation_rule(guild, rule, off))
+        note(mut failed, "edit_role", try c.edit_role(guild, discord.RoleId.new(11), .{ hoist: .Some(true) }))
+        note(mut failed, "edit_scheduled_event", try c.edit_scheduled_event(guild, event, .{ description: .Set("d") }))
+        let exception = discord.Snowflake.new(13)
+        let canceled = discord.ScheduledEventExceptionEdit { is_canceled: .Some(true) }
+        let result = try c.edit_scheduled_event_exception(guild, event, exception, canceled)
+        note(mut failed, "edit_scheduled_event_exception", result)
+        note(mut failed, "edit_current_user", try c.edit_current_user(.{ username: .Some("u") }))
+        note(mut failed, "edit_voice_state", try c.edit_voice_state(guild, user, .{ suppress: .Some(true) }))
+        let quiet = discord.CurrentVoiceStateEdit { suppress: .Some(true) }
+        note(mut failed, "edit_current_voice_state", try c.edit_current_voice_state(guild, quiet))
+        note(mut failed, "edit_stage_instance", try c.edit_stage_instance(channel, .{ topic: .Some("t") }))
+        note(mut failed, "edit_webhook_message", try c.edit_webhook_message(webhook, token, message, "changed"))
+        note(mut failed, "edit_webhook", try c.edit_webhook(webhook, .{ name: .Some("w") }))
+        let named = discord.WebhookEdit { name: .Some("w") }
+        note(mut failed, "edit_webhook_with_token", try c.edit_webhook_with_token(webhook, token, named))
+        let json = r#"{"id":"1","application_id":"6","type":2,"token":"tok","user":{"id":"4"},"#
+        let data = r#""data":{"id":"7","name":"x"}}"#
+        let i = discord.Interaction.from_json(std.bytes.of_str("$json$data"))?
+        let _ = c.create_response(i, .DeferredUpdate)?
+        note(mut failed, "edit_response", try c.edit_response(i, "changed"))
+        note(mut failed, "edit_followup", try c.edit_followup(i, message, "changed"))
+        assert failed.is_empty()
+    }
+}

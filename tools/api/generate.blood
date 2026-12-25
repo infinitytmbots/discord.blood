@@ -18,7 +18,9 @@ fn Api.at(root: str, at: Pins) -> Api needs { std.sys.Fs, http.Client } fails { 
     let rules = Rules.parse(read(root, "tools/api/rules.toml")?)?
     let comments = comments_of(read(root, "tools/api/comments.json")?)?
     let source = Source.at(root, at)?
-    let first: Map<str, Vec<str>> = std.json.decode(read(root, FIRST)?) catch { _ => fail Trouble { text: "$FIRST isn't lists of names" } }
+    let first: Map<str, Vec<str>> = std.json.decode(read(root, FIRST)?) catch { _ =>
+        fail Trouble { text: "$FIRST isn't lists of names" }
+    }
     let given = Given { source, rules, comments, first, taken: handwritten(root)? }
     let model = Model.build(given)?
     let events = given.events()?
@@ -43,14 +45,24 @@ fn blood_files(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { 
     let listed = std.sys.Fs.list(std.path.join(root, folder)) catch { e => fail Trouble { text: "$e" } }
     for entry in listed {
         let path = "$folder/${entry.name}"
-        if entry.kind is .Dir { out.append_move(blood_files(root, path)?) } else if path.ends_with(".blood") { out.push(path) }
+        if entry.kind is .Dir {
+            out.append_move(blood_files(root, path)?)
+        } else if path.ends_with(".blood") {
+            out.push(path)
+        }
     }
     sorted(out)
 }
 
 /// The name that a line declares, apart from functions.
 priv fn declared_name(line: str) -> Option<str> {
-    let rest = if line.starts_with("pub ") { drop_start(line, "pub ") } else if line.starts_with("priv ") { drop_start(line, "priv ") } else { return .None }
+    let rest = if line.starts_with("pub ") {
+        drop_start(line, "pub ")
+    } else if line.starts_with("priv ") {
+        drop_start(line, "priv ")
+    } else {
+        return .None
+    }
     rest = drop_start(rest, "linear ")
     for kind in ["struct ", "enum ", "trait ", "bundle ", "service ", "shareable service ", "layer ", "const "] {
         if !rest.starts_with(kind) { continue }
@@ -63,14 +75,21 @@ priv fn declared_name(line: str) -> Option<str> {
 /// The files that the model becomes.
 fn Api.files(api: Api) -> Vec<File> fails { Problem } {
     let structs: Vec<str> = []
-    for name in sorted(api.model.structs.keys()) { if api.model.structs.get_view(name) is .Some(one) { structs.push(one.write(api.given.rules.copy)) } }
+    for name in sorted(api.model.structs.keys()) {
+        if api.model.structs.get_view(name) is .Some(one) { structs.push(one.write(api.given.rules.copy)) }
+    }
     let requests: Vec<str> = []
     for one in api.model.requests { requests.push(one.write(api.given.rules)?) }
     let ids: Vec<str> = []
     api.given.rules.ids.for_each { name, text => ids.push(identifier(name, text)) }
     let cached: Vec<str> = []
-    api.given.rules.cached.for_each { name, one => if api.model.structs.get_view(one) is .Some(made) { cached.push(made.write_parts(name)) } }
-    let events: Vec<str> = [write_events(api.given, api.events), write_payloads(api.events, api.given.rules.copy), write_intents(api.model.intents)]
+    api.given.rules.cached.for_each { name, one =>
+        if api.model.structs.get_view(one) is .Some(made) { cached.push(made.write_parts(name)) }
+    }
+    let events: Vec<str> = [
+        write_events(api.given, api.events), write_payloads(api.events, api.given.rules.copy),
+        write_intents(api.model.intents),
+    ]
     [
         File { path: FIRST, text: api.first_fields() },
         typed("ids", "The ids of Discord's things.", ids),
@@ -78,17 +97,28 @@ fn Api.files(api: Api) -> Vec<File> fails { Problem } {
         typed("flags", "What Discord writes as the bits of a number.", api.choices(true)),
         typed("types", "What Discord sends and takes.", structs),
         typed("cached", "What the cache can leave out.", cached),
-        File { path: "$REQUESTS/requests.blood", text: page("The requests that need no more than their address and options.", "discord.rest", requests) },
+        File {
+            path: "$REQUESTS/requests.blood",
+            text: page("The requests that need no more than their address and options.", "discord.rest", requests),
+        },
         typed("events", "What happens on Discord while the bot is connected.", events),
         File {
             path: "$TYPES/types_tests.blood",
-            text: page("Reads what Discord's description allows, and each value of it as an unexpected `null`.", "discord.model_tests", type_tests(api.given, api.model)?),
+            text: page(
+                "Reads what Discord's description allows, and each value of it as an unexpected `null`.",
+                "discord.model_tests", type_tests(api.given, api.model)?,
+            ),
         },
-        File { path: "$REQUESTS/requests_tests.blood", text: page("Sends each generated request.", "discord.rest_tests", request_tests(api.given, api.model)?) },
+        File {
+            path: "$REQUESTS/requests_tests.blood",
+            text: page("Sends each generated request.", "discord.rest_tests", request_tests(api.given, api.model)?),
+        },
     ]
 }
 
-priv fn typed(name: str, about: str, parts: Vec<str>) -> File { File { path: "$TYPES/$name.blood", text: page(about, "discord", parts) } }
+priv fn typed(name: str, about: str, parts: Vec<str>) -> File {
+    File { path: "$TYPES/$name.blood", text: page(about, "discord", parts) }
+}
 
 /// The enums whose values are bits, or the others.
 priv fn Api.choices(api: Api, bits: bool) -> Vec<str> {
@@ -117,7 +147,9 @@ priv fn Given.events(given: Given) -> Vec<EventRow> fails { Problem } {
         if given.rules.not_events.contains(name) { continue }
         let payload = if given.rules.events.get_cloned(name) is .Some(ours) { ours } else {
             let link = event_type(page, name)? ?? ""
-            let .Some(known) = given.rules.doc_types.get_cloned(link) else { fail Problem { text: "$name is a new event: say what it holds in [events]" } }
+            let .Some(known) = given.rules.doc_types.get_cloned(link) else {
+                fail Problem { text: "$name is a new event: say what it holds in [events]" }
+            }
             known
         }
         out.push(EventRow { name: name.clone(), variant: pascal(name), payload })
@@ -126,11 +158,14 @@ priv fn Given.events(given: Given) -> Vec<EventRow> fails { Problem } {
 }
 
 /// Writes the files for the commits in `pins.json`. With `check` it changes nothing, and returns 1 if they are out of date.
-fn generate(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+fn generate(root: str, check: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
     let files = Api.at(root, pins(root)?)?.files()?
     let stale = files.filter { file => !is_current(root, file) }
     if check {
-        for file in stale { std.sys.Stdio.write_out("${file.path} is out of date: run `blood run -- generate` in tools/api\n")? }
+        for file in stale {
+            std.sys.Stdio.write_out("${file.path} is out of date: run `blood run -- generate` in tools/api\n")?
+        }
         return if stale.is_empty() { 0 } else { 1 }
     }
     for file in files { write(root, file.path, file.text)? }
@@ -138,4 +173,6 @@ fn generate(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, htt
     0
 }
 
-fn is_current(root: str, file: File) -> bool needs { std.sys.Fs } { (try read(root, file.path)) is .Ok(text) && text == file.text }
+fn is_current(root: str, file: File) -> bool needs { std.sys.Fs } {
+    (try read(root, file.path)) is .Ok(text) && text == file.text
+}

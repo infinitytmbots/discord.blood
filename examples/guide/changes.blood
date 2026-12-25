@@ -1,0 +1,16 @@
+/// Compares messages before and after an edit, and notices new servers.
+namespace guide.changes
+
+@derive(discord.Events)
+enum Bot { MessageUpdate(discord.Message), GuildCreate(discord.GuildCreate) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } {
+    match event {
+        .MessageUpdate(now) => if ctx.before() is .Some(.Message(old)) {
+            std.sys.Stdio.eprintln("${old.content} is now ${now.content}")
+        },
+        .GuildCreate(server) => if server.is_new {
+            std.sys.Stdio.eprintln("The bot was added to ${server.guild.name}")
+        },
+    }
+}

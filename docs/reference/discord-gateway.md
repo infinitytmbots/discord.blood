@@ -20,7 +20,7 @@ Discord's gateway.
 
 Most bots use the `discord` package, whose client runs the shards.
 
-**Contents:** [`FakeGateway`](#fakegateway), [`Fault`](#fault), [`MAX_COMMAND`](#max-command), [`Io`](#io), [`GATEWAY_URL`](#gateway-url), [`Config`](#config), [`Shard`](#shard), [`MemberRequest`](#memberrequest), [`guild_members_command`](#guild-members-command), [`soundboard_sounds_command`](#soundboard-sounds-command), [`channel_info_command`](#channel-info-command), [`presence_command`](#presence-command), [`MAX_WAITING`](#max-waiting)
+**Contents:** [`FakeGateway`](#fakegateway), [`Fault`](#fault), [`MAX_COMMAND`](#max_command), [`Io`](#io), [`GATEWAY_URL`](#gateway_url), [`Config`](#config), [`Shard`](#shard), [`MemberRequest`](#memberrequest), [`MAX_WAITING`](#max_waiting)
 
 <h2 id="fakegateway">FakeGateway</h2>
 
@@ -63,7 +63,7 @@ pub fn FakeGateway.shard(f: FakeGateway, config: Config) -> Shard fails { discor
 
 A shard that talks to this fake.
 
-<h3 id="fakegateway-shard-at">FakeGateway.shard_at</h3>
+<h3 id="fakegateway-shard_at">FakeGateway.shard_at</h3>
 
 ```rust
 pub fn FakeGateway.shard_at(f: FakeGateway, config: Config, number: u64) -> Shard fails { discord.Error }
@@ -81,15 +81,7 @@ pub fn FakeGateway.emit(f: FakeGateway, name: str, json: str, shard: u64 = 0)
 Sends an event to a shard, as soon as it is logged in. `name` is Discord's, such as
 `MESSAGE_CREATE`.
 
-<h3 id="fakegateway-emit-raw">FakeGateway.emit_raw</h3>
-
-```rust
-pub fn FakeGateway.emit_raw(f: FakeGateway, text: str, shard: u64 = 0)
-```
-
-Sends any text as a frame.
-
-<h3 id="fakegateway-fail-with">FakeGateway.fail_with</h3>
+<h3 id="fakegateway-fail_with">FakeGateway.fail_with</h3>
 
 ```rust
 pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0)
@@ -127,7 +119,7 @@ Frees the fake.
 pub enum Fault {
     /// Closes the connection with this code.
     Close(u64),
-    /// The connection breaks without a word.
+    /// The connection drops without a close frame.
     Break,
     /// Heartbeats aren't acknowledged any more, until the shard reconnects.
     GoSilent,
@@ -139,12 +131,14 @@ pub enum Fault {
     AskToReconnect,
     /// Refuses the next login with this code, such as 4014 for an intent that isn't turned on.
     RefuseLogin(u64),
+    /// Each frame that the shard sends takes this many milliseconds, as on a slow connection.
+    SlowWrites(u64),
 }
 ```
 
 What a [`FakeGateway`](#fakegateway) does wrong.
 
-<h2 id="max-command">MAX_COMMAND</h2>
+<h2 id="max_command">MAX_COMMAND</h2>
 
 ```rust
 pub const MAX_COMMAND: u64 = 4096
@@ -162,7 +156,7 @@ pub bundle Io = {
 
 Everything a shard may use. Write `needs { discord.gateway.Io }` on functions that call one.
 
-<h2 id="gateway-url">GATEWAY_URL</h2>
+<h2 id="gateway_url">GATEWAY_URL</h2>
 
 ```rust
 pub const GATEWAY_URL: str = "wss://gateway.discord.gg"
@@ -219,7 +213,7 @@ pub linear struct Shard {
 
 One connection to the gateway, for a part of the bot's servers.
 
-It logs in, sends heartbeats and reconnects by itself, all inside [`Shard.next_event`](#shard-next-event). Keep
+It logs in, sends heartbeats and reconnects by itself, all inside [`Shard.next_event`](#shard-next_event). Keep
 calling that: Discord drops a shard that is silent for about a minute.
 
 ```rust
@@ -235,21 +229,22 @@ while true {
 pub fn Shard.new(token: std.Redacted<str>, config: Config) -> Shard fails { discord.Error }
 ```
 
-Prepares a shard. It connects with the first call to [`Shard.next_event`](#shard-next-event).
+Prepares a shard. It connects with the first call to [`Shard.next_event`](#shard-next_event).
 
-<h3 id="shard-next-event">Shard.next_event</h3>
+<h3 id="shard-next_event">Shard.next_event</h3>
 
 ```rust
 pub fn Shard.next_event(mut s: Shard, wait_ms: u64) -> Option<discord.Event> needs { Io } fails { discord.Error }
 ```
 
-Waits for the next event, up to `wait_ms`. `.None` means nothing happened in that time.
+Waits for the next event, up to `wait_ms`. `.None` means nothing happened in that time. With 0 it only takes
+what is there.
 
 Broken connections aren't errors: they are reported as `Event.Disconnected`, and the shard
 connects again. This fails only if that can't help, such as when Discord refuses the token.
 After a failure the shard is of no more use.
 
-<h3 id="shard-keep-alive">Shard.keep_alive</h3>
+<h3 id="shard-keep_alive">Shard.keep_alive</h3>
 
 ```rust
 pub fn Shard.keep_alive(mut s: Shard) needs { Io }
@@ -258,7 +253,7 @@ pub fn Shard.keep_alive(mut s: Shard) needs { Io }
 Sends a heartbeat if one is due, without reading anything. For a bot that is too busy to take
 the next event yet.
 
-<h3 id="shard-request-guild-members">Shard.request_guild_members</h3>
+<h3 id="shard-request_guild_members">Shard.request_guild_members</h3>
 
 ```rust
 pub fn Shard.request_guild_members(mut s: Shard, guild: discord.GuildId, request: MemberRequest = MemberRequest {}) fails { discord.Error }
@@ -266,7 +261,7 @@ pub fn Shard.request_guild_members(mut s: Shard, guild: discord.GuildId, request
 
 Asks for members of a server. The answers are `Event.GuildMembersChunk`.
 
-<h3 id="shard-request-soundboard-sounds">Shard.request_soundboard_sounds</h3>
+<h3 id="shard-request_soundboard_sounds">Shard.request_soundboard_sounds</h3>
 
 ```rust
 pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.GuildId>) fails { discord.Error }
@@ -274,7 +269,7 @@ pub fn Shard.request_soundboard_sounds(mut s: Shard, guilds: Vec<discord.GuildId
 
 Asks for the soundboard sounds of servers. The answers are `Event.SoundboardSounds`.
 
-<h3 id="shard-request-channel-info">Shard.request_channel_info</h3>
+<h3 id="shard-request_channel_info">Shard.request_channel_info</h3>
 
 ```rust
 pub fn Shard.request_channel_info(mut s: Shard, guild: discord.GuildId) fails { discord.Error }
@@ -283,7 +278,7 @@ pub fn Shard.request_channel_info(mut s: Shard, guild: discord.GuildId) fails { 
 Asks for the status of a server's voice channels, and since when they are in use. The answer is
 `Event.ChannelInfo`.
 
-<h3 id="shard-set-presence">Shard.set_presence</h3>
+<h3 id="shard-set_presence">Shard.set_presence</h3>
 
 ```rust
 pub fn Shard.set_presence(mut s: Shard, presence: discord.Presence) fails { discord.Error }
@@ -297,10 +292,10 @@ Changes what people see next to the bot's name.
 pub fn Shard.send(mut s: Shard, json: str) fails { discord.Error }
 ```
 
-Queues a gateway command, as JSON. It goes out during [`Shard.next_event`](#shard-next-event), no faster than
+Queues a gateway command, as JSON. It goes out during [`Shard.next_event`](#shard-next_event), no faster than
 Discord allows.
 
-<h3 id="shard-command-space">Shard.command_space</h3>
+<h3 id="shard-command_space">Shard.command_space</h3>
 
 ```rust
 pub fn Shard.command_space(s: Shard) -> u64
@@ -308,7 +303,24 @@ pub fn Shard.command_space(s: Shard) -> u64
 
 Number of additional commands that fit in this shard's queue.
 
-<h3 id="shard-last-frame-bytes">Shard.last_frame_bytes</h3>
+<h3 id="shard-take_waiting">Shard.take_waiting</h3>
+
+```rust
+pub fn Shard.take_waiting(mut s: Shard) -> Vec<str>
+```
+
+Takes back the commands that haven't been sent yet, to send them on another shard.
+
+<h3 id="shard-take_store_error">Shard.take_store_error</h3>
+
+```rust
+pub fn Shard.take_store_error(mut s: Shard) -> Option<discord.store.Error>
+```
+
+How the store last failed since the previous call, if it did. Without it, the shard can't take its turn to
+log in, and doesn't keep its session for a restart.
+
+<h3 id="shard-last_frame_bytes">Shard.last_frame_bytes</h3>
 
 ```rust
 pub fn Shard.last_frame_bytes(s: Shard) -> u64
@@ -316,7 +328,7 @@ pub fn Shard.last_frame_bytes(s: Shard) -> u64
 
 Size in bytes of the most recent uncompressed gateway frame, for queue budgeting.
 
-<h3 id="shard-latency-ms">Shard.latency_ms</h3>
+<h3 id="shard-latency_ms">Shard.latency_ms</h3>
 
 ```rust
 pub fn Shard.latency_ms(s: Shard) -> Option<u64>
@@ -324,7 +336,7 @@ pub fn Shard.latency_ms(s: Shard) -> Option<u64>
 
 How long Discord took to acknowledge the last heartbeat, in milliseconds.
 
-<h3 id="shard-is-ready">Shard.is_ready</h3>
+<h3 id="shard-is_ready">Shard.is_ready</h3>
 
 ```rust
 pub fn Shard.is_ready(s: Shard) -> bool
@@ -368,39 +380,7 @@ pub fn MemberRequest.validate(request: MemberRequest) fails { discord.Error }
 
 Check the request before enqueueing it on any shard.
 
-<h2 id="guild-members-command">guild_members_command</h2>
-
-```rust
-pub fn guild_members_command(guild: discord.GuildId, request: MemberRequest) -> str
-```
-
-The JSON behind [`Shard.request_guild_members`](#shard-request-guild-members).
-
-<h2 id="soundboard-sounds-command">soundboard_sounds_command</h2>
-
-```rust
-pub fn soundboard_sounds_command(guilds: Vec<discord.GuildId>) -> str
-```
-
-The JSON behind [`Shard.request_soundboard_sounds`](#shard-request-soundboard-sounds).
-
-<h2 id="channel-info-command">channel_info_command</h2>
-
-```rust
-pub fn channel_info_command(guild: discord.GuildId) -> str
-```
-
-The JSON behind [`Shard.request_channel_info`](#shard-request-channel-info).
-
-<h2 id="presence-command">presence_command</h2>
-
-```rust
-pub fn presence_command(presence: discord.Presence) -> str
-```
-
-The JSON behind [`Shard.set_presence`](#shard-set-presence).
-
-<h2 id="max-waiting">MAX_WAITING</h2>
+<h2 id="max_waiting">MAX_WAITING</h2>
 
 ```rust
 pub const MAX_WAITING: u64 = 1000

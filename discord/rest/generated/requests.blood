@@ -3,50 +3,49 @@
 /// Written by `tools/api`. Change its rules instead of this file.
 namespace discord.rest
 
-/// Returns the app. A bot can only ask for its own.
-pub fn Client.get_application(c: Client, application: discord.ApplicationId) -> discord.Application needs { Io } fails { discord.Error } {
-    fetch(c, "/applications/$application")?
-}
-
-/// Changes the app. A bot can only change its own.
-pub fn Client.update_application(c: Client, application: discord.ApplicationId, options: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/applications/$application"), std.json.encode(options), "", true)?
-}
-
 /// Uploads a picture for the invitation to an activity.
-pub fn Client.upload_application_attachment(c: Client, application: discord.ApplicationId, file: discord.File) -> discord.ActivitiesAttachment needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/applications/$application/attachment")
-    read(r, client_send(c, r, Payload { files: [file.clone()], file_field: "file" }, false)?)?
+pub fn Client.upload_application_attachment(
+    c: Client,
+    app: discord.ApplicationId,
+    file: discord.File,
+) -> discord.ActivitiesAttachment needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/applications/$app/attachment"), files: [file.clone()], file_field: "file")?
 }
 
 /// What new members see in the server's guide.
-pub fn Client.get_guild_new_member_welcome(c: Client, guild: discord.GuildId) -> Option<discord.ServerGuide> needs { Io } fails { discord.Error } {
+pub fn Client.get_server_guide(c: Client, guild: discord.GuildId) -> Option<discord.ServerGuide>
+    needs { Io } fails { discord.Error } {
     let r = route_of(.Get, "/guilds/$guild/new-member-welcome")
-    let answer = client_send(c, r, Payload { json: "" }, true)?
+    let answer = client_send(c, r)?
     if answer.body.is_empty() { .None } else { .Some(read(r, answer)?) }
 }
 
-/// What [[Client.count_guild_scheduled_event_users]] can be asked for.
+/// What [[Client.get_scheduled_event_user_counts]] can be asked for.
 @derive(Eq, Show)
-pub struct CountGuildScheduledEventUsersQuery {
+pub struct ScheduledEventUserCountsQuery {
     /// List of scheduled event exception ids to get user counts for.
     pub guild_scheduled_event_exception_ids: Vec<discord.Snowflake> = [],
 }
 
-priv fn count_guild_scheduled_event_users_query(q: CountGuildScheduledEventUsersQuery) -> str {
+priv fn scheduled_event_user_counts_query(path: str, q: ScheduledEventUserCountsQuery) -> str {
     let out = ""
     if !q.guild_scheduled_event_exception_ids.is_empty() { out.push("&guild_scheduled_event_exception_ids=${std.text.join(["$x" for x in q.guild_scheduled_event_exception_ids], ",")}") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
+    with_query(path, out)
 }
 
 /// How many people are interested in a scheduled event, also for its single dates.
-pub fn Client.count_guild_scheduled_event_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, query: CountGuildScheduledEventUsersQuery = CountGuildScheduledEventUsersQuery {}) -> discord.ScheduledEventUserCount needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/scheduled-events/$guild_scheduled_event/users/counts${count_guild_scheduled_event_users_query(query)}")?
+pub fn Client.get_scheduled_event_user_counts(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    query: ScheduledEventUserCountsQuery = ScheduledEventUserCountsQuery {},
+) -> discord.ScheduledEventUserCount needs { Io } fails { discord.Error } {
+    fetch(c, scheduled_event_user_counts_query("/guilds/$guild/scheduled-events/$event/users/counts", query))?
 }
 
-/// What [[Client.list_guild_scheduled_event_exception_users]] can be asked for.
+/// What [[Client.get_scheduled_event_exception_users]] can be asked for.
 @derive(Copy, Eq, Show)
-pub struct ListGuildScheduledEventExceptionUsersQuery {
+pub struct ScheduledEventExceptionUsersQuery {
     /// Include guild member data if it exists.
     pub with_member: Option<bool> = .None,
     /// Number of users to return (up to maximum 100).
@@ -57,205 +56,105 @@ pub struct ListGuildScheduledEventExceptionUsersQuery {
     pub after: Option<discord.Snowflake> = .None,
 }
 
-priv fn list_guild_scheduled_event_exception_users_query(q: ListGuildScheduledEventExceptionUsersQuery) -> str {
+priv fn scheduled_event_exception_users_query(path: str, q: ScheduledEventExceptionUsersQuery) -> str {
     let out = ""
     if q.with_member is .Some(x) { out.push("&with_member=$x") }
     if q.limit is .Some(x) { out.push("&limit=$x") }
     if q.before is .Some(x) { out.push("&before=$x") }
     if q.after is .Some(x) { out.push("&after=$x") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
+    with_query(path, out)
 }
 
 /// Who is interested in one date of a repeating event.
-pub fn Client.list_guild_scheduled_event_exception_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, guild_scheduled_event_exception: discord.Snowflake, query: ListGuildScheduledEventExceptionUsersQuery = ListGuildScheduledEventExceptionUsersQuery {}) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error } {
-    fetch(c, "/guilds/$guild/scheduled-events/$guild_scheduled_event/$guild_scheduled_event_exception/users${list_guild_scheduled_event_exception_users_query(query)}")?
-}
-
-/// Makes a lobby for players.
-pub fn Client.create_lobby(c: Client, options: discord.NewLobby) -> discord.Lobby needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/lobbies"), std.json.encode(options), "", false)?
-}
-
-/// Joins the lobby with this secret, and makes it first if there is none.
-pub fn Client.create_or_join_lobby(c: Client, options: discord.LobbyJoin) -> discord.Lobby needs { Io } fails { discord.Error } {
-    change(c, route_of(.Put, "/lobbies"), std.json.encode(options), "", true)?
-}
-
-/// Returns the lobby.
-pub fn Client.get_lobby(c: Client, lobby: discord.LobbyId) -> discord.Lobby needs { Io } fails { discord.Error } {
-    fetch(c, "/lobbies/$lobby")?
-}
-
-/// Changes the lobby.
-pub fn Client.edit_lobby(c: Client, lobby: discord.LobbyId, options: discord.LobbyEdit) -> discord.Lobby needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/lobbies/$lobby"), std.json.encode(options), "", true)?
-}
-
-/// Deletes the lobby.
-pub fn Client.delete_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/lobbies/$lobby"), "", "", true)?
-}
-
-/// Links the lobby to a text channel, or takes the link away.
-pub fn Client.edit_lobby_channel_link(c: Client, lobby: discord.LobbyId, options: discord.LobbyLink) -> discord.Lobby needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/lobbies/$lobby/channel-linking"), std.json.encode(options), "", true)?
-}
-
-/// Takes the user out of the lobby.
-pub fn Client.leave_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/lobbies/$lobby/members/@me"), "", "", true)?
-}
-
-/// Makes an invite to the server of the linked channel, for the user.
-pub fn Client.create_linked_lobby_guild_invite_for_self(c: Client, lobby: discord.LobbyId) -> discord.LobbyInvite needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/lobbies/$lobby/members/@me/invites"), "", "", false)?
-}
-
-/// Adds, changes and removes up to 25 members at once.
-pub fn Client.bulk_update_lobby_members(c: Client, lobby: discord.LobbyId, options: Vec<discord.LobbyMemberUpdate>) -> Vec<discord.LobbyMember> needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/lobbies/$lobby/members/bulk"), std.json.encode(options), "", false)?
-}
-
-/// Adds a user to the lobby, or changes their membership.
-pub fn Client.add_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId, options: discord.AddLobbyMember) -> discord.LobbyMember needs { Io } fails { discord.Error } {
-    change(c, route_of(.Put, "/lobbies/$lobby/members/$user"), std.json.encode(options), "", true)?
-}
-
-/// Takes a user out of the lobby.
-pub fn Client.delete_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/lobbies/$lobby/members/$user"), "", "", true)?
-}
-
-/// Makes an invite to the server of the linked channel, for a member of the lobby.
-pub fn Client.create_linked_lobby_guild_invite_for_user(c: Client, lobby: discord.LobbyId, user: discord.UserId) -> discord.LobbyInvite needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/lobbies/$lobby/members/$user/invites"), "", "", false)?
-}
-
-/// What [[Client.get_lobby_messages]] can be asked for.
-@derive(Copy, Eq, Show)
-pub struct GetLobbyMessagesQuery {
-    pub limit: Option<u64> = .None,
-}
-
-priv fn get_lobby_messages_query(q: GetLobbyMessagesQuery) -> str {
-    let out = ""
-    if q.limit is .Some(x) { out.push("&limit=$x") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
-}
-
-/// Returns the newest messages of the lobby.
-pub fn Client.get_lobby_messages(c: Client, lobby: discord.LobbyId, query: GetLobbyMessagesQuery = GetLobbyMessagesQuery {}) -> Vec<discord.LobbyMessage> needs { Io } fails { discord.Error } {
-    fetch(c, "/lobbies/$lobby/messages${get_lobby_messages_query(query)}")?
-}
-
-/// Sends a message to the lobby.
-pub fn Client.create_lobby_message(c: Client, lobby: discord.LobbyId, options: discord.NewLobbyMessage) -> discord.LobbyMessage needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/lobbies/$lobby/messages"), std.json.encode(options), "", false)?
-}
-
-/// Attaches the result of your own moderation to a message in a lobby.
-pub fn Client.update_lobby_message_external_moderation_metadata(c: Client, lobby: discord.LobbyId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/lobbies/$lobby/messages/$message/moderation-metadata"), std.json.encode(options), "", true)?
-}
-
-/// The app that the token belongs to.
-pub fn Client.get_my_oauth2_application(c: Client) -> discord.Application needs { Io } fails { discord.Error } {
-    fetch(c, "/oauth2/applications/@me")?
+pub fn Client.get_scheduled_event_exception_users(
+    c: Client,
+    guild: discord.GuildId,
+    event: discord.ScheduledEventId,
+    exception: discord.Snowflake,
+    query: ScheduledEventExceptionUsersQuery = ScheduledEventExceptionUsersQuery {},
+) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error } {
+    fetch(c, scheduled_event_exception_users_query("/guilds/$guild/scheduled-events/$event/$exception/users", query))?
 }
 
 /// The keys that Discord signs OpenID Connect tokens with. Works without a bot.
-pub fn Client.get_public_keys(c: Client) -> discord.OAuth2Keys needs { Io } fails { discord.Error } {
-    let r = route_of(.Get, "/oauth2/keys")
-    read(r, client_send(c, r, Payload { auth: .Public }, true)?)?
+pub fn Client.get_oauth2_keys(c: Client) -> discord.OAuth2Keys needs { Io } fails { discord.Error } {
+    change(c, route_of(.Get, "/oauth2/keys"), auth: .Public)?
 }
 
 /// The user, as OpenID Connect describes people.
-pub fn Client.get_openid_connect_userinfo(c: Client) -> discord.OpenIdUser needs { Io } fails { discord.Error } {
+pub fn Client.get_openid_user(c: Client) -> discord.OpenIdUser needs { Io } fails { discord.Error } {
     fetch(c, "/oauth2/userinfo")?
 }
 
-/// Attaches the result of your own moderation to a direct message between two players.
-pub fn Client.update_user_message_external_moderation_metadata(c: Client, user_1: discord.UserId, user_2: discord.UserId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Put, "/partner-sdk/dms/$user_1/$user_2/messages/$message/moderation-metadata"), std.json.encode(options), "", true)?
-}
-
-/// Separates a provisional account from a Discord account again. Works without a bot.
-pub fn Client.partner_sdk_unmerge_provisional_account(c: Client, options: discord.AuthUnmerge) needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/partner-sdk/provisional-accounts/unmerge")
-    let _ = client_send(c, r, Payload { json: std.json.encode(options), auth: .Public }, false)?
-}
-
-/// Separates one of your players' provisional accounts from their Discord account again.
-pub fn Client.bot_partner_sdk_unmerge_provisional_account(c: Client, options: discord.PlayerUnmerge) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Post, "/partner-sdk/provisional-accounts/unmerge/bot"), std.json.encode(options), "", false)?
-}
-
-/// Trades a login of another service for a provisional account. Works without a bot.
-pub fn Client.partner_sdk_token(c: Client, options: discord.AuthToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/partner-sdk/token")
-    read(r, client_send(c, r, Payload { json: std.json.encode(options), auth: .Public }, false)?)?
-}
-
-/// Makes a provisional account for one of your players.
-pub fn Client.bot_partner_sdk_token(c: Client, options: discord.PlayerToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/partner-sdk/token/bot"), std.json.encode(options), "", false)?
-}
-
-/// What [[Client.get_current_user_application_entitlements]] can be asked for.
+/// What [[Client.get_current_user_entitlements]] can be asked for.
 @derive(Eq, Show)
-pub struct GetCurrentUserApplicationEntitlementsQuery {
+pub struct CurrentUserEntitlementsQuery {
     pub sku_ids: Vec<discord.SkuId> = [],
     pub exclude_consumed: Option<bool> = .None,
 }
 
-priv fn get_current_user_application_entitlements_query(q: GetCurrentUserApplicationEntitlementsQuery) -> str {
+priv fn current_user_entitlements_query(path: str, q: CurrentUserEntitlementsQuery) -> str {
     let out = ""
     if !q.sku_ids.is_empty() { out.push("&sku_ids=${std.text.join(["$x" for x in q.sku_ids], ",")}") }
     if q.exclude_consumed is .Some(x) { out.push("&exclude_consumed=$x") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
+    with_query(path, out)
 }
 
 /// What the user has bought from an app. Needs a client made with [[Client.bearer]].
-pub fn Client.get_current_user_application_entitlements(c: Client, application: discord.ApplicationId, query: GetCurrentUserApplicationEntitlementsQuery = GetCurrentUserApplicationEntitlementsQuery {}) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error } {
-    fetch(c, "/users/@me/applications/$application/entitlements${get_current_user_application_entitlements_query(query)}")?
+pub fn Client.get_current_user_entitlements(
+    c: Client,
+    app: discord.ApplicationId,
+    query: CurrentUserEntitlementsQuery = CurrentUserEntitlementsQuery {},
+) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error } {
+    fetch(c, current_user_entitlements_query("/users/@me/applications/$app/entitlements", query))?
 }
 
-/// What [[Client.execute_github_compatible_webhook]] can be asked for.
+/// What [[Client.execute_github_webhook]] can be asked for.
 @derive(Copy, Eq, Show)
-pub struct ExecuteGithubCompatibleWebhookQuery {
+pub struct GithubWebhookQuery {
     pub wait: Option<bool> = .None,
     pub thread_id: Option<discord.ChannelId> = .None,
 }
 
-priv fn execute_github_compatible_webhook_query(q: ExecuteGithubCompatibleWebhookQuery) -> str {
+priv fn github_webhook_query(path: str, q: GithubWebhookQuery) -> str {
     let out = ""
     if q.wait is .Some(x) { out.push("&wait=$x") }
     if q.thread_id is .Some(x) { out.push("&thread_id=$x") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
+    with_query(path, out)
 }
 
 /// Posts one of GitHub's webhook events, as GitHub sends it. Works without a bot.
-pub fn Client.execute_github_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteGithubCompatibleWebhookQuery = ExecuteGithubCompatibleWebhookQuery {}) needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/webhooks/$webhook/${safe_token(token)?}/github${execute_github_compatible_webhook_query(query)}")
-    let _ = client_send(c, r, Payload { json: json.clone(), auth: .Public }, false)?
+pub fn Client.execute_github_webhook(
+    c: Client,
+    webhook: discord.WebhookId,
+    token: discord.Token,
+    json: str,
+    query: GithubWebhookQuery = GithubWebhookQuery {},
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, github_webhook_query("/webhooks/$webhook/${safe_token(token)?}/github", query)), json: json.clone(), auth: .Public)?
 }
 
-/// What [[Client.execute_slack_compatible_webhook]] can be asked for.
+/// What [[Client.execute_slack_webhook]] can be asked for.
 @derive(Copy, Eq, Show)
-pub struct ExecuteSlackCompatibleWebhookQuery {
+pub struct SlackWebhookQuery {
     pub wait: Option<bool> = .None,
     pub thread_id: Option<discord.ChannelId> = .None,
 }
 
-priv fn execute_slack_compatible_webhook_query(q: ExecuteSlackCompatibleWebhookQuery) -> str {
+priv fn slack_webhook_query(path: str, q: SlackWebhookQuery) -> str {
     let out = ""
     if q.wait is .Some(x) { out.push("&wait=$x") }
     if q.thread_id is .Some(x) { out.push("&thread_id=$x") }
-    if out.is_empty() { "" } else { "?${out[1..].clone()}" }
+    with_query(path, out)
 }
 
 /// Posts a message in the format of Slack's webhooks. Works without a bot.
-pub fn Client.execute_slack_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteSlackCompatibleWebhookQuery = ExecuteSlackCompatibleWebhookQuery {}) needs { Io } fails { discord.Error } {
-    let r = route_of(.Post, "/webhooks/$webhook/${safe_token(token)?}/slack${execute_slack_compatible_webhook_query(query)}")
-    let _ = client_send(c, r, Payload { json: json.clone(), auth: .Public }, false)?
+pub fn Client.execute_slack_webhook(
+    c: Client,
+    webhook: discord.WebhookId,
+    token: discord.Token,
+    json: str,
+    query: SlackWebhookQuery = SlackWebhookQuery {},
+) needs { Io } fails { discord.Error } {
+    tell(c, route_of(.Post, slack_webhook_query("/webhooks/$webhook/${safe_token(token)?}/slack", query)), json: json.clone(), auth: .Public)?
 }

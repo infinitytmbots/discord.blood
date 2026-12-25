@@ -51,8 +51,26 @@ pub fn Response.files(r: Response) -> Vec<discord.File> {
 
 /// Answers an interaction. Discord accepts one answer, within 3 seconds.
 ///
-/// Returns the message if the answer made one, unless `with_message` is false, which saves some traffic.
-pub fn Client.create_response(c: Client, i: discord.Interaction, response: Response, with_message: bool = true) -> Option<discord.Message> needs { Io } fails { discord.Error } {
+/// Returns the message if the answer made or changed one and Discord sent it back, unless `with_message` is
+/// false, which saves some traffic. It asks for nothing more: [[Client.get_response]] does.
+pub fn Client.create_response(
+    c: Client,
+    i: discord.Interaction,
+    response: Response,
+    with_message: bool = true,
+) -> Option<discord.Message> needs { Io } fails { discord.Error } {
+    discord.internal.create_response_by(c, i, response, 0, with_message)?
+}
+
+/// Like [[Client.create_response]], for an interaction that arrived at `arrived` by [[std.sys.Clock]]:
+/// Discord's three seconds count from then. 0 counts from now.
+pub fn discord.internal.create_response_by(
+    c: Client,
+    i: discord.Interaction,
+    response: Response,
+    arrived: u64,
+    with_message: bool = true,
+) -> Option<discord.Message> needs { Io } fails { discord.Error } {
     let answer = match response {
         .Message(m) => Response.Message(with_mentions(c, m.clone())),
         .Update(e) => Response.Update(edit_with_mentions(c, e.clone())),
@@ -62,76 +80,68 @@ pub fn Client.create_response(c: Client, i: discord.Interaction, response: Respo
     let query = if wants_message { "?with_response=true" } else { "" }
     let r = route_of(.Post, "/interactions/${i.id}/${i.token.expose()}/callback$query")
     // Discord refuses a second answer, so trying again is safe.
-    let a = client_send(c, r, Payload { json: answer.to_body(), files: answer.files() }, true)?
+    let a = client_send(c, r, json: answer.to_body(), files: answer.files(), repeats: .Some(true), since: arrived)?
     if !wants_message { return .None }
-    if !a.body.is_empty() {
-        let told: CallbackAnswer = read(r, a)?
-        if told.resource is .Some(made) && made.message is .Some(m) { return .Some(m.clone()) }
+    // Discord has taken the answer. If the message in its reply can't be read, only the message is missing.
+    let told: CallbackAnswer = read(r, a) catch {
+        discord.Error.Decode { .. } => return .None,
+        e => fail e,
     }
-    .Some(c.get_response(i)?)
+    if told.resource is .Some(made) && made.message is .Some(m) { .Some(m.clone()) } else { .None }
 }
 
-priv fn webhook_path(i: discord.Interaction, rest: str) -> str { "/webhooks/${i.application_id}/${i.token.expose()}$rest" }
+/// The address of what comes after the first answer.
+priv fn answer_route(method: http.Method, i: discord.Interaction, rest: str) -> Route {
+    Route { answers: true, ..route_of(method, "/webhooks/${i.application_id}/${i.token.expose()}$rest") }
+}
 
 /// The bot's first answer to an interaction.
 pub fn Client.get_response(c: Client, i: discord.Interaction) -> discord.Message needs { Io } fails { discord.Error } {
-    let r = route_of(.Get, webhook_path(i, "/messages/@original"))
-    read(r, client_send(c, r, Payload {}, true)?)?
+    change(c, answer_route(.Get, i, "/messages/@original"))?
 }
 
 /// Changes the first answer, or fills in a deferred one. Works for 15 minutes.
-pub fn Client.edit_response<M: discord.IntoEdit>(c: Client, i: discord.Interaction, edit: M) -> discord.Message needs { Io } fails { discord.Error } {
+pub fn Client.edit_response<M: discord.IntoEdit>(c: Client, i: discord.Interaction, edit: M) -> discord.Message
+    needs { Io } fails { discord.Error } {
     let m = edit_with_mentions(c, discord.IntoEdit.into_edit(edit))
-    let r = route_of(.Patch, webhook_path(i, "/messages/@original"))
-    read(r, client_send(c, r, Payload { json: m.to_body(), files: m.files.clone() }, m.files.is_empty())?)?
+    change(c, answer_route(.Patch, i, "/messages/@original"),
+        json: m.to_body(), files: m.files.clone(), repeats: .Some(m.files.is_empty()))?
 }
 
-/// Deletes the response.
+/// Deletes the first answer.
 pub fn Client.delete_response(c: Client, i: discord.Interaction) needs { Io } fails { discord.Error } {
-    let _ = client_send(c, route_of(.Delete, webhook_path(i, "/messages/@original")), Payload {}, true)?
+    tell(c, answer_route(.Delete, i, "/messages/@original"))?
 }
 
 /// Sends another message after the first answer.
 ///
 /// Discord can't recognize a repeated one here, so it is sent again only if it surely didn't arrive.
-pub fn Client.create_followup<M: discord.IntoMessage>(c: Client, i: discord.Interaction, message: M) -> discord.Message needs { Io } fails { discord.Error } {
+pub fn Client.create_followup<M: discord.IntoMessage>(c: Client, i: discord.Interaction, message: M) -> discord.Message
+    needs { Io } fails { discord.Error } {
     let m = with_mentions(c, discord.IntoMessage.into_message(message))
-    let r = route_of(.Post, webhook_path(i, "?wait=true"))
-    read(r, client_send(c, r, Payload { json: m.to_body(), files: m.files.clone() }, false)?)?
+    change(c, answer_route(.Post, i, "?wait=true"), json: m.to_body(), files: m.files.clone())?
 }
 
 /// A later message of the bot, from [[Client.create_followup]].
-pub fn Client.get_followup(c: Client, i: discord.Interaction, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error } {
-    fetch(c, webhook_path(i, "/messages/$message"))?
-}
-
-/// Changes the followup.
-pub fn Client.edit_followup<M: discord.IntoEdit>(c: Client, i: discord.Interaction, message: discord.MessageId, edit: M) -> discord.Message needs { Io } fails { discord.Error } {
-    let m = edit_with_mentions(c, discord.IntoEdit.into_edit(edit))
-    let r = route_of(.Patch, webhook_path(i, "/messages/$message"))
-    read(r, client_send(c, r, Payload { json: m.to_body(), files: m.files.clone() }, m.files.is_empty())?)?
-}
-
-/// Deletes the followup.
-pub fn Client.delete_followup(c: Client, i: discord.Interaction, message: discord.MessageId) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, webhook_path(i, "/messages/$message")), "", "", true)?
-}
-
-/// Replaces all of the bot's global commands with these.
-pub fn Client.set_global_commands(c: Client, app: discord.ApplicationId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error } {
-    let r = route_of(.Put, "/applications/$app/commands")
-    read(r, client_send(c, r, Payload { json: std.json.encode(commands) }, true)?)?
-}
-
-/// Replaces all of the bot's commands in one server with these. Handy for trying commands out.
-pub fn Client.set_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, commands: Vec<discord.Command>) -> Vec<discord.Command>
+pub fn Client.get_followup(c: Client, i: discord.Interaction, message: discord.MessageId) -> discord.Message
     needs { Io } fails { discord.Error } {
-    let r = route_of(.Put, "/applications/$app/guilds/$guild/commands")
-    read(r, client_send(c, r, Payload { json: std.json.encode(commands) }, true)?)?
+    change(c, answer_route(.Get, i, "/messages/$message"))?
 }
 
-/// The bot's global commands. Names and descriptions in other languages only come with `with_localizations`.
-pub fn Client.get_global_commands(c: Client, app: discord.ApplicationId, with_localizations: bool = false) -> Vec<discord.Command> needs { Io } fails { discord.Error } {
-    let r = route_of(.Get, "/applications/$app/commands${if with_localizations { "?with_localizations=true" } else { "" }}")
-    read(r, client_send(c, r, Payload {}, true)?)?
+/// Changes a later message.
+pub fn Client.edit_followup<M: discord.IntoEdit>(
+    c: Client,
+    i: discord.Interaction,
+    message: discord.MessageId,
+    edit: M,
+) -> discord.Message needs { Io } fails { discord.Error } {
+    let m = edit_with_mentions(c, discord.IntoEdit.into_edit(edit))
+    change(c, answer_route(.Patch, i, "/messages/$message"),
+        json: m.to_body(), files: m.files.clone(), repeats: .Some(m.files.is_empty()))?
+}
+
+/// Deletes a later message.
+pub fn Client.delete_followup(c: Client, i: discord.Interaction, message: discord.MessageId)
+    needs { Io } fails { discord.Error } {
+    tell(c, answer_route(.Delete, i, "/messages/$message"))?
 }

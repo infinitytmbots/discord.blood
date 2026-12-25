@@ -1,69 +1,75 @@
 ---
 title: Something doesn't work
 description: "Error messages you may see with a Discord bot in Blood, why they appear, and what to do."
-nav_order: 13
+nav_order: 14
 ---
 
 # Something doesn't work
 
-Start with `blood run -- check`. It tests the token, the intents and the connection.
+Start with `blood run -- check`. It tests the token and the connection, and says which commands Discord doesn't know yet.
 
 ## On Discord
 
-**The command doesn't show up.** Restart the Discord app: it remembers old lists. Then look at what the bot printed when it started: `registered: ..` names new and changed commands. If a command has `permission`, Discord hides it from people without it.
+**The command isn't there.**
+- Restart the Discord app. It remembers old lists.
+- Without `register: .Global` in the [options](registering.html), the bot registers nothing. With it, a line such as `registered since` names new and changed commands at the start.
+- If it has a `permission`, Discord hides it from members without it.
 
-**"The application did not respond".** The bot didn't answer within three seconds.
-- Is it running? Does it print an error?
-- If the work is slow, call `ctx.defer_reply()?` first. See [Replies](messages.html).
-- Is it running twice, such as on your computer and a server? Then either may get the command.
+**"The application did not respond".**
+- Is the bot running? If your function fails or a check doesn't hold, it [prints why](errors.html#error-handling).
+- The first answer must come within three seconds. Before slow work, call `ctx.defer_reply()?`. See [Replies](messages.html#when-it-takes-longer).
+- Is it running twice, such as on your computer and on a server? Then either one may get the command.
 
-**"Something went wrong."** Your function failed. The reason is printed where the bot runs.
+**A command that you have removed is still there.** Add `remove_other_commands: true` to the options.
 
-**"This command isn't available any more."** Discord still shows a command that you have removed. `remove_other_commands: true` in the options deletes it at the next start.
+**The bot is online, but doesn't see messages.** Its `Bot` needs `MessageCreate(discord.Message)`. If you choose the `intents` yourself, add `.GuildMessages`.
 
-**The bot is online, but doesn't see messages.** Its enum needs `MessageCreate(discord.Message)`: see [Messages and other events](events.html). If you choose the `intents` yourself, add `.GuildMessages`. If messages come without their text, turn on the Message Content Intent in the Developer Portal, on the **Bot** page.
+**Messages arrive without their text.** Turn on the **Message Content Intent** in the Developer Portal, on the **Bot** page. If you choose the `intents` yourself, add `.MessageContent`, too.
 
 ## When the bot starts
 
-**"there is no token"**: set `DISCORD_TOKEN` in the same terminal in which you start the bot. See [Set up](setup.html#5-start-the-bot).
+**"there is no token"**: [set `DISCORD_TOKEN`](setup.html#5-start-the-bot) in the same terminal in which you start the bot.
 
-**"that isn't a bot token"**: you copied something else. The token is on the **Bot** page. The application id, public key and client secret aren't it.
+**"DISCORD_TOKEN isn't a bot token"**: you have copied something else, such as the client secret. The token is on the **Bot** page.
 
 **"Discord refused the bot's token"**: it was reset, or part of it is missing. Click **Reset Token** on the **Bot** page and use the new one.
 
-**"Discord closed the connection: .. (code 4014)"**: the options ask for an intent that isn't turned on. Turn it on in the Developer Portal, on the **Bot** page under **Privileged Gateway Intents**, or take it out of `intents`.
+**"\`GuildMemberAdd\` needs the GuildMembers intent, which is turned off"**, or **"Discord closed the connection: .. (code 4014)"**: turn on the [switch for this intent](events.html#intents) in the Developer Portal.
 
-**"the bot has connected too often"**: it was restarted again and again. Discord allows about 1,000 logins a day. Wait as long as the message says, and find out why it stops.
-
-**"`GuildMemberAdd` needs the Server Members Intent"**, or another one: the bot handles something that Discord only sends after a switch is turned on. The message says where.
+**"the bot has connected too often"**: it was restarted again and again, and has used up its logins for the day. Wait as long as the message says, and find out why it stops.
 
 ## While it runs
 
-**"Missing Permissions" (code 50013)**: the bot's role lacks a permission, or is below the role or person it should change. Move it up under **Server Settings, Roles**.
+The bot prints a line for everything that fails, with Discord's code:
 
-**"Missing Access" (code 50001)**: the bot can't see the channel.
+| Code | What it means |
+|---|---|
+| 50013 Missing Permissions | The bot's role lacks a permission, or [isn't high enough](errors.html#the-bots-permissions). |
+| 50001 Missing Access | The bot can't see the channel. |
+| 50007 Cannot send messages to this user | The user has blocked the bot or disabled direct messages. |
+| 50035 Invalid Form Body | Discord doesn't like what you sent, such as an empty message. The line names the field. |
+| 10062 Unknown interaction | The answer came too late. Call `ctx.defer_reply()?` before slow work. |
+| 40060 Interaction has already been acknowledged | Something else has answered. Is the bot running twice? |
 
-**"Unknown interaction" (code 10062)**: the answer came too late. Call `ctx.defer_reply()?` before slow work.
+Other lines:
 
-**"Interaction has already been acknowledged" (code 40060)**: something else has answered. Is the bot running twice?
+**"/note show was blocked: .."**: a check didn't hold. See [Checks](errors.html#checks).
 
-**"Invalid Form Body" (code 50035)**: Discord doesn't like what you sent, such as an empty message or an embed that is too long. The message names the field.
+**".. can't be read: \`who\` isn't as this version of the bot expects it"**: a button or form from an older version, or a command that has changed since it was registered.
+
+**"shard 0 has no connection, and tries again"**: one such line is nothing to worry about. If they keep coming, the bot is offline: check the network.
 
 ## From Blood
 
-**"authority approval required"** from `blood pkg lock`: something is missing in `package.blood`. The message has the exact line to add, after `manifest:` or `grants:`. Or copy the whole file from [Set up](setup.html#2-make-a-project) again.
+**"authority approval required"** from `blood pkg lock`: something is missing in `package.blood`. The message has the exact line to add, after `manifest:` or `grants:`.
 
-**"external dependency needs blood pkg lock"**: run `blood pkg lock`.
+**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.23.
 
 **"Git revision 'refs/tags/..' not found"**: the version in `package.blood` doesn't exist. See the [releases](https://github.com/infinitytmbots/discord.blood/releases).
 
-**"dependency pins, capabilities or FFI rejected"**: `blood --version` must be 0.0.22. Then run `blood pkg lock` again.
-
 **"Discord shows a description here"**: a command or option has no `///` comment above it. The message names it, as in `Since.who`.
 
-**"cannot be captured by a parallel task"** or **"is not `Shareable`"**: several commands can run at once, so a service that they use must be a `shareable service`. See [A database](database.html).
-
-**"expected a match arm"** or a command that isn't covered: every command of the enum needs a line in `match`.
+**"cannot be captured by a .. parallel task closure"**, because something **"is not \`Shareable\`"**: a service that commands use must be a [`shareable service`](database.html#store-the-points).
 
 ## Still stuck?
 

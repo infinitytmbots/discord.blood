@@ -1,19 +1,18 @@
 namespace club.music
 
-@derive(discord.Commands)
-pub enum Command {
-    /// Plays a song
-    Play {
-        /// Which song
-        song: str,
-    },
-    /// Stops the music
-    Stop,
+/// Plays a song
+@derive(discord.SlashCommand)
+pub struct Play {
+    /// Which song
+    song: str,
 }
 
-pub fn on_command(ctx: discord.Context, command: Command) needs { discord.Io } fails { discord.Error } {
-    match command {
-        .Play { song } => ctx.reply("Now playing: $song")?,
-        .Stop => ctx.reply("Silence.")?,
-    }
+pub fn Play.run(c: Play, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Now playing: ${c.song}")?
 }
+
+/// Stops the music
+@derive(discord.SlashCommand, Copy)
+pub struct Stop {}
+
+pub fn Stop.run(_: Stop, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply("Silence.")? }

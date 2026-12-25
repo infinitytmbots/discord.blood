@@ -18,7 +18,13 @@ fn page(text: str, namespace_name: str, parts: Vec<str>) -> str {
 fn Choices.write(one: Choices) -> str {
     let name = one.name.clone()
     let is_bits = !one.flags.is_empty()
-    let about = if !one.text.is_empty() { one.text.clone() } else if is_bits { "One of the [[${one.flags}]]." } else { "Discord's ${words(name)}." }
+    let about = if !one.text.is_empty() {
+        one.text.clone()
+    } else if is_bits {
+        "One of the [[${one.flags}]]."
+    } else {
+        "Discord's ${words(name)}."
+    }
     let out = wrapped(about)
     out.push("@derive(${if one.is_text { "" } else { "Copy, " }}Eq, Show${if is_bits { ", std.FromName, std.Variants" } else { "" }})")
     out.push("pub enum $name {")
@@ -37,7 +43,9 @@ fn Choices.write(one: Choices) -> str {
 priv fn Choices.code(one: Choices) -> str { if one.is_text { "str" } else { "u64" } }
 
 /// How Blood writes a value.
-priv fn Choices.literal(one: Choices, value: Choice) -> str { if one.is_text { "\"${value.value}\"" } else { value.value.clone() } }
+priv fn Choices.literal(one: Choices, value: Choice) -> str {
+    if one.is_text { "\"${value.value}\"" } else { value.value.clone() }
+}
 
 priv fn Choices.bit_lines(one: Choices) -> Vec<str> {
     let name = one.name.clone()
@@ -110,23 +118,68 @@ priv fn Choices.set_lines(one: Choices) -> Vec<str> {
 
 fn Struct.write(one: Struct, copied: Vec<str>) -> str {
     let out = wrapped(one.text)
-    out.push("@derive(${if copied.contains(one.name) { "Copy, " } else { "" }}Eq, Show, std.Json)")
+    // A change is only written, and leaves out what stays.
+    let json = if one.name.ends_with("Edit") { "" } else { ", std.Json" }
+    out.push("@derive(${if copied.contains(one.name) { "Copy, " } else { "" }}Eq, Show$json)")
     if one.fields.is_empty() {
         out.push("pub struct ${one.name} {}")
         return std.text.join(out, "\n")
     }
     out.push("pub struct ${one.name} {")
     for field in one.fields {
-        if !field.text.is_empty() { out.append_move(wrapped(field.text, "    ")) }
+        let text = field.full_text()
+        if !text.is_empty() { out.append_move(wrapped(text, "    ")) }
         let attributes: Vec<str> = []
         if field.name != field.key { attributes.push("rename: \"${field.key}\"") }
         if field.raw { attributes.push("raw: true") }
         if field.omit { attributes.push("omit_empty") }
-        if !attributes.is_empty() { out.push("    @std.Json(${std.text.join(attributes, ", ")})") }
+        if !attributes.is_empty() && !json.is_empty() { out.push("    @std.Json(${std.text.join(attributes, ", ")})") }
         out.push("    pub ${field.name}: ${field.decl},")
     }
     out.push("}")
+    if json.is_empty() { out.append_move(["", one.write_change()]) }
     std.text.join(out, "\n")
+}
+
+/// How a change goes to Discord: what stays is left out, and [[Patch.Clear]] is `null`.
+priv fn Struct.write_change(one: Struct) -> str {
+    let out: Vec<str> = [
+        "impl std.Json for ${one.name} {",
+        "    fn to_json(x: Self, mut out: [u8], mut at: u64) {",
+        "        let w = std.json.Writer.new()",
+        "        w.begin_object()",
+    ]
+    for field in one.fields {
+        let (key, name) = (field.key.clone(), field.name.clone())
+        out.push(if field.decl.starts_with("Patch<std.time.Timestamp>") {
+            "        discord.internal.write_time(mut w, \"$key\", x.$name)"
+        } else if field.decl.starts_with("Patch<") {
+            "        discord.internal.write_patch(mut w, \"$key\", x.$name)"
+        } else if field.raw {
+            "        if !x.$name.is_empty() { w.key(\"$key\"); w.raw(x.$name) ?? w.null() }"
+        } else if field.decl.starts_with("Option<") {
+            "        if x.$name is .Some(v) { w.field(\"$key\", v) }"
+        } else {
+            "        w.field(\"$key\", x.$name)"
+        })
+    }
+    out.append_move([
+        "        w.end_object()",
+        "        std.json.put_raw(mut out, mut at, w.finish()) ?? ()",
+        "    }",
+        "    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }",
+        "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }",
+        "    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }",
+        "}",
+    ])
+    std.text.join(out, "\n")
+}
+
+/// The comment on a field, which also says how to remove what is there.
+priv fn Field.full_text(field: Field) -> str {
+    if !field.decl.starts_with("Patch<") { return field.text.clone() }
+    let way = "`.Clear` removes it."
+    if field.text.is_empty() { way.clone() } else { "${field.text} $way" }
 }
 
 /// An enum of the fields of a struct that can be missing, for the rules of the cache.
@@ -135,7 +188,10 @@ fn Struct.write(one: Struct, copied: Vec<str>) -> str {
 fn Struct.write_parts(one: Struct, name: str) -> str {
     let always: Vec<str> = ["id", "type", "guild_id", "channel_id", "user", "user_id"]
     let listed = one.fields.filter { field => field.has_default() && !always.contains(field.key) }
-    let out: Vec<str> = ["/// A part of a [[${one.name}]] that the cache can leave out.", "@derive(Copy, Eq, Show, std.Variants)", "pub enum $name {"]
+    let out: Vec<str> = [
+        "/// A part of a [[${one.name}]] that the cache can leave out.", "@derive(Copy, Eq, Show, std.Variants)",
+        "pub enum $name {",
+    ]
     for field in listed { out.push("    ${pascal(field.name)},") }
     out.append_move(["}", "", "priv fn ${snake(name)}_key(x: $name) -> str {", "    match x {"])
     for field in listed { out.push("        .${pascal(field.name)} => \"${field.key}\",") }
@@ -160,7 +216,7 @@ fn identifier(name: str, text: str) -> str {
     /// The id as a number.
     pub fn $name.get(x: $name) -> u64 { x.id.raw }
 
-    /// When the thing was made.
+    /// When it was created, as encoded in the id.
     pub fn $name.created_at(x: $name) -> std.time.Timestamp { x.id.created_at() }
 
     impl std.Show for $name { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
@@ -187,17 +243,29 @@ fn write_events(given: Given, listed: Vec<EventRow>) -> str {
         // The first one always has a line, also without words.
         if i == 0 || !text.is_empty() { out.append_move(wrapped(text, "    ")) }
         out.push("    ${one.variant}(${one.payload}),")
-        if i == 0 { out.append_move(own_events(given, ["Resumed { shard: u64 }", "Disconnected { shard: u64, reason: str }"])) }
+        if i == 0 {
+            out.append_move(own_events(given, ["Resumed { shard: u64 }", "Disconnected { shard: u64, code: Option<u64>, reason: str }"]))
+        }
     }
     out.append_move(own_events(given, ["Other { name: str, json: str }", "Malformed { name: str, reason: str }"]))
-    out.append_move(["}", "", "/// Discord's dispatch name. Formatting an event never prints its payload or tokens.", "pub fn Event.name(e: Event) -> str {", "    match e {"])
+    out.append_move([
+        "}", "", "/// Discord's dispatch name. Formatting an event never prints its payload or tokens.",
+        "pub fn Event.name(e: Event) -> str {", "    match e {",
+    ])
     out.push("        .Other { name, .. } | .Malformed { name, .. } => name.clone(),")
     out.push("        .Disconnected { .. } => \"DISCONNECTED\",")
     out.push("        .Resumed { .. } => \"RESUMED\",")
     for one in listed { out.push("        .${one.variant}(_) => \"${one.name}\",") }
-    out.append_move(["    }", "}", "", "priv fn read_event(name: str, json: [u8]) -> Event fails { std.json.Bad } {", "    match name {"])
+    out.append_move([
+        "    }", "}", "", "priv fn read_event(name: str, json: [u8]) -> Event fails { std.json.Bad } {",
+        "    match name {",
+    ])
     for one in listed {
-        let read = if one.payload == "Interaction" { "Interaction.from_json(json)?" } else { "std.json.decode_bytes(json)?" }
+        let read = if one.payload == "Interaction" {
+            "Interaction.from_json(json)?"
+        } else {
+            "std.json.decode_bytes(json)?"
+        }
         out.push("        \"${one.name}\" => .${one.variant}($read),")
     }
     out.append_move(["        _ => .Other { name: name.clone(), json: std.text.from_utf8_lossy(json) },", "    }", "}"])
@@ -220,17 +288,31 @@ fn write_payloads(listed: Vec<EventRow>, copied: Vec<str>) -> str {
     types.dedup()
     let out: Vec<str> = ["/// The event that a variant is named after, and the type it holds."]
     out.append_move(["priv fn event_called(variant: str) -> Option<(str, str)> {", "    match variant {"])
-    for one in listed { out.push("        \"${one.variant}\" => .Some((\"${one.name}\", \"discord.${one.payload}\")),") }
+    for one in listed {
+        out.push("        \"${one.variant}\" => .Some((\"${one.name}\", \"discord.${one.payload}\")),")
+    }
     out.append_move(["        _ => .None,", "    }", "}", ""])
-    out.append_move(["/// True if some event holds this type.", "priv fn is_payload(path: str) -> bool {", "    match path {"])
+    out.append_move([
+        "/// True if some event holds this type.", "priv fn is_payload(path: str) -> bool {", "    match path {",
+    ])
     for payload in types { out.push("        \"discord.$payload\" => true,") }
     out.append_move(["        _ => false,", "    }", "}", ""])
     out.append_move(["/// Only for the code that the derives write.", "pub trait discord.internal.Payload {"])
-    out.append_move(["    /// What the event called `name` holds, if `event` is one.", "    fn take(event: Event, name: str) -> Option<Self>;", "}"])
+    out.append_move([
+        "    /// What the event called `name` holds, if `event` is one.",
+        "    fn take(event: Event, name: str) -> Option<Self>;", "}",
+    ])
     for payload in types {
-        out.append_move(["", "impl discord.internal.Payload for $payload {", "    fn take(event: Event, name: str) -> Option<Self> {", "        match event {"])
+        out.append_move([
+            "", "impl discord.internal.Payload for $payload {",
+            "    fn take(event: Event, name: str) -> Option<Self> {", "        match event {",
+        ])
         let held = if copied.contains(payload) { "x" } else { "x.clone()" }
-        for one in listed { if one.payload == payload { out.push("            .${one.variant}(x) if name == \"${one.name}\" => .Some($held),") } }
+        for one in listed {
+            if one.payload == payload {
+                out.push("            .${one.variant}(x) if name == \"${one.name}\" => .Some($held),")
+            }
+        }
         out.append_move(["            _ => .None,", "        }", "    }", "}"])
     }
     std.text.join(out, "\n")
@@ -247,6 +329,8 @@ fn write_intents(listed: Vec<IntentRow>) -> str {
     needed.for_each { event, found => out.push("        \"$event\" => [${std.text.join(found, ", ")}],") }
     out.append_move(["        _ => [],", "    }", "}", ""])
     out.append_move(["/// True if the intent has to be turned on in the Developer Portal first."])
-    out.append_move(["pub fn Intent.is_privileged(x: Intent) -> bool {", "    x is ${std.text.join(privileged, " | ")}", "}"])
+    out.append_move([
+        "pub fn Intent.is_privileged(x: Intent) -> bool {", "    x is ${std.text.join(privileged, " | ")}", "}",
+    ])
     std.text.join(out, "\n")
 }

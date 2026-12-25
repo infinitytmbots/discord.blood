@@ -1,21 +1,23 @@
 namespace guide.suggestions
 
-@derive(discord.Commands)
-enum Slash {
-    /// Shows the weather
-    Weather {
-        /// Which city
-        @discord.Commands(autocomplete)
-        city: str,
-    },
+/// Shows the weather
+@derive(discord.SlashCommand)
+struct Weather {
+    /// Which city
+    @discord.SlashCommand(autocomplete)
+    city: str,
+}
+
+fn Weather.run(c: Weather, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("It is sunny in ${c.city}.")?
 }
 
 @derive(discord.Events)
-enum Action { Command(Slash), Autocomplete(discord.Autocomplete) }
+enum Bot { Weather(Weather), Autocomplete(discord.Autocomplete) }
 
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Weather { city }) => ctx.reply("It is sunny in $city.")?,
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Weather(c) => c.run(ctx)?,
         .Autocomplete(typing) => ctx.respond(cities(typing.text))?,
     }
 }

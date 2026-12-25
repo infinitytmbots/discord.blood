@@ -1,0 +1,1331 @@
+# Every public item of discord.blood
+
+One on each line: the name, where it is under https://discord.bloodpkgs.org/reference/, and what it is for.
+Written by tools/api from the comments in the code.
+
+## discord
+discord.Io discord.html#io Everything a bot may use: Discord, the clock, random numbers and standard error
+discord.Live discord.html#live The real thing, for `provide` in `main`
+discord.Host discord.html#host `Live` without a store, for use with another one, such as `discord.redis.Live(url)`
+discord.Options discord.html#options How a bot behaves
+discord.Intents discord.html#intents Which events Discord sends
+discord.Cached discord.html#cached What a client can keep in the store
+discord.Shards discord.html#shards How the bot's servers are split over connections
+discord.Client discord.html#client A bot
+discord.Client.new discord.html#client-new Makes a client for a bot's token
+discord.Client.close discord.html#client-close Frees the client
+discord.Client.for_each_event discord.html#client-for_each_event Connects, and calls `on` with one event after the other, in their order, until `Client.stop`
+discord.Client.connect discord.html#client-connect Runs the shards until `Client.stop`, or until one fails for good
+discord.Client.next_event discord.html#client-next_event Waits for the next event
+discord.Client.stop discord.html#client-stop Makes `Client.run` return, after handling the events that are already waiting
+discord.Client.is_stopping discord.html#client-is_stopping True after `Client.stop`
+discord.Client.options discord.html#client-options What the client was made with
+discord.Client.user discord.html#client-user The bot itself, once it has connected
+discord.Client.latency_ms discord.html#client-latency_ms The time Discord takes to answer a heartbeat, on average over the shards
+discord.Client.api discord.html#client-api Everything a bot can ask of Discord, under the names that Discord's documentation has
+discord.Client.application_id discord.html#client-application_id The bot's application id
+discord.Client.set_presence discord.html#client-set_presence Changes what people see next to the bot's name, on every shard of this process
+discord.Client.request_guild_members discord.html#client-request_guild_members Asks for members of a server
+discord.Client.request_soundboard_sounds discord.html#client-request_soundboard_sounds Asks for a server's soundboard sounds
+discord.Client.request_channel_info discord.html#client-request_channel_info Asks for the status of a server's voice channels
+discord.Client.guild_ids discord.html#client-guild_ids The servers that the bot is in, on the shards of this process
+discord.shard_of discord.html#fn-shard_of The shard that gets a server's events
+discord.Client.guild discord.html#client-guild A server, from the cache or else from Discord
+discord.Client.channel discord.html#client-channel A channel or thread, from the cache or else from Discord, with the same parts either way
+discord.Client.member discord.html#client-member A member of a server, from the cache or else from Discord, with the same parts either way
+discord.Client.message discord.html#client-message A message as it is now, from the cache or else from Discord, with the same parts either way
+discord.Client.deleted_message discord.html#client-deleted_message What a message said that was deleted while it was in the cache, for an hour unless a `CacheRule` says otherwise
+discord.Client.voice_state discord.html#client-voice_state In which voice channel a user is, from the cache or else from Discord, with the same parts either way
+discord.Client.presence discord.html#client-presence Whether a user is online, and what they are doing
+discord.CacheRule discord.html#cacherule How to keep one kind of thing in the cache
+discord.CacheItem discord.html#cacheitem Something that could go into the cache
+discord.CacheFilter discord.html#cachefilter Decides about each thing whether the cache keeps it
+discord.CacheFilter.KeepAll discord.html#cachefilter-keepall Keeps everything
+discord.ChoicesAttrs discord.html#choicesattrs What `@discord.Choices(..)` can say about a variant
+discord.Choices discord.html#choices Makes an enum without fields a type for options, menus and forms, where people pick one of its variants
+discord.options discord.html#fn-options The choices of `T` for a menu, in the order of its variants
+discord.cli.run discord.html#discord-cli-run Runs a bot
+discord.cli.serve discord.html#discord-cli-serve Runs a bot that gets its commands, clicks and forms over HTTP: see `Client.serve`
+discord.cli.exit_code discord.html#discord-cli-exit_code Turns a result into an exit status for `main`
+discord.cli.token discord.html#discord-cli-token The token in the environment variable `DISCORD_TOKEN`
+discord.cli.try_out discord.html#discord-cli-try_out Uses one command without Discord and without a token, and prints what the bot says
+discord.cli.check discord.html#discord-cli-check Checks the token, the intents and the connection, and prints what it finds
+discord.Collector discord.html#collector Sees every event from the moment it was made, as the bot's own handling does
+discord.Client.collector discord.html#client-collector Starts to collect events
+discord.Collector.next discord.html#collector-next Waits up to `timeout_ms` for an event that `filter` accepts, and skips the others
+discord.Collector.close discord.html#collector-close Stops collecting
+discord.Client.wait_for discord.html#client-wait_for Waits up to `timeout_ms` for an event that `filter` accepts, such as the answer to a question or a click on a button that was just sent
+discord.Client.fetch_members discord.html#client-fetch_members Asks for members of a server and waits for them
+discord.SlashCommandAttrs discord.html#slashcommandattrs What `@discord.SlashCommand(..)` can say about a command, over its struct or enum, or about an option, over its field
+discord.Menu discord.html#menu Where a command shows up, if it isn't a slash command
+discord.SlashCommand discord.html#slashcommand Makes a struct a slash command
+discord.Events discord.html#events What a bot handles: an enum that lists its commands, which are types with `SlashCommand`, its `Components` and `Modals`, and the events it wants
+discord.commands discord.html#fn-commands The commands that an enum describes, to register them or to list them in a `/help`
+discord.Rules discord.html#rules What must hold before an interaction is handled
+discord.Mentionable discord.html#mentionable A user or a role, for an option that takes either
+discord.FromOption discord.html#fromoption A type that an option can have
+discord.FromTarget discord.html#fromtarget What a menu command can be used on: a `User`, `Member` or `Message`
+discord.ComponentsAttrs discord.html#componentsattrs What `@discord.Components(..)` can say about a variant
+discord.Components discord.html#components Makes an enum the bot's buttons and menus
+discord.CustomId discord.html#customid What a button or menu can have as its id: a text, or an enum with `Components`
+discord.custom_id discord.html#fn-custom_id The id for a button or menu, for the places that take a text:
+discord.InCustomId discord.html#incustomid A type that can be kept in a `custom_id`
+discord.Picked discord.html#picked What people can pick in a menu of a message
+discord.Autocomplete discord.html#autocomplete Someone is typing in an option with `autocomplete`
+discord.command_path discord.html#fn-command_path A command as people type it, without the slash
+discord.Context discord.html#context What happened, and the way to answer it
+discord.Client.context discord.html#client-context The context of an event, for tests and for handling events yourself
+discord.Context.api discord.html#context-api Everything a bot can ask of Discord besides answering, such as `ctx.api().ban_member(guild, user)?`
+discord.Context.interaction discord.html#context-interaction The command, click or form
+discord.Context.user discord.html#context-user Who used the command, clicked, wrote the message, joined or left
+discord.Context.guild_id discord.html#context-guild_id The server
+discord.Context.before discord.html#context-before What the cache had of the server, channel, member, message, voice state or presence that this event has changed or taken away:
+discord.Context.command discord.html#context-command The command as people type it, such as `ban` or `tag show`
+discord.Context.channel_id discord.html#context-channel_id The channel
+discord.Answer discord.html#answer What Discord has been told about an interaction so far
+discord.Context.answer discord.html#context-answer What Discord has been told so far
+discord.Context.sent discord.html#context-sent The id of the message that the latest `Context.reply`, `Context.edit_reply` or `Context.update` sent or changed, if Discord said which
+discord.ReplyOptions discord.html#replyoptions How to answer, as in `ctx.reply("Only for you", ephemeral: true)?`
+discord.Context.reply discord.html#context-reply Answers a command, click or form with a message, or replies to a message
+discord.Context.defer_reply discord.html#context-defer_reply Shows "thinking…", and gives you 15 minutes for `Context.reply`
+discord.Context.edit_reply discord.html#context-edit_reply Changes the answer
+discord.Context.delete_reply discord.html#context-delete_reply Deletes the answer
+discord.Context.update discord.html#context-update Changes the message with the button or menu that was used
+discord.Context.defer_update discord.html#context-defer_update Accepts a click without a visible answer, and gives you 15 minutes for `Context.update`
+discord.Context.show_modal discord.html#context-show_modal Opens a form: a `Modal`, or an enum with `Modals`
+discord.Context.respond discord.html#context-respond Answers an `Autocomplete` with up to 25 suggestions of up to 100 characters: texts, or `Choice`s with a value that differs from what people read
+discord.IntoChoice discord.html#intochoice What can be suggested: a text, or a `Choice`
+discord.Fake discord.html#fake Discord without the network: a real `Client` that is connected to a scripted server
+discord.Said discord.html#said What the bot said, as far as tests look at it
+discord.Fake.new discord.html#fake-new Makes a fake
+discord.Fake.close discord.html#fake-close Frees the fake
+discord.Fake.client discord.html#fake-client The client to hand to the code under test
+discord.Fake.api discord.html#fake-api The HTTP side, to set answers with `reply`
+discord.Fake.gateway discord.html#fake-gateway The gateway side, to send events with `emit` and break connections with `fail_with`
+discord.Fake.sent discord.html#fake-sent Every request the client made, oldest first
+discord.Fake.message discord.html#fake-message The event of a person writing `content` in channel 100 of server 200, or in direct messages after `Fake.leave_server`
+discord.Fake.command discord.html#fake-command The event of that person using a slash command
+discord.Fake.click discord.html#fake-click The event of that person clicking a button, or picking `values` in a menu
+discord.Fake.submit discord.html#fake-submit The event of that person sending a form with these values
+discord.Fake.allow discord.html#fake-allow Gives the person these permissions, and no others
+discord.Fake.allow_bot discord.html#fake-allow_bot Gives the bot these permissions, and no others
+discord.Fake.leave_server discord.html#fake-leave_server Moves the person into direct messages with the bot
+discord.Fake.context discord.html#fake-context A context to call your own function with, as if that person had just used a command
+discord.Fake.handle discord.html#fake-handle Lets the bot handle an event, as `Client.handle` does, and returns what became of it
+discord.Fake.run discord.html#fake-run Types a command and lets the bot handle it, from reading its options to the answer:
+discord.Fake.typing discord.html#fake-typing The event of that person typing in the last option of a command, for `Autocomplete`
+discord.Fake.reply discord.html#fake-reply What the bot said last in the latest run, handle or context, or an empty text if it said nothing there
+discord.Fake.form discord.html#fake-form The form that the bot opened in the latest run, handle or context, if the fake took it
+discord.Fake.suggestions discord.html#fake-suggestions The names that the bot suggested in the latest run, handle or context, if the fake took them
+discord.ModalsAttrs discord.html#modalsattrs What `@discord.Modals(..)` can say about a form, on its variant, or about an input, on its field
+discord.Modals discord.html#modals Makes an enum the bot's forms
+discord.IntoModal discord.html#intomodal What can be opened as a form: a `Modal`, or an enum with `Modals`
+discord.InputOptions discord.html#inputoptions What the attributes of an input say
+discord.FormInput discord.html#forminput A type that a form can ask for
+discord.Client.intents discord.html#client-intents What the client asks Discord for, or has asked for if it is connected
+discord.Outcome discord.html#outcome What became of an event that `Client.handle` was given
+discord.Blocked discord.html#blocked A rule that doesn't hold, so the bot's function isn't called with the command, click or form
+discord.Invalid discord.html#invalid Why a command, click or form can't be read as the bot's types
+discord.Observer discord.html#observer Hears what the bot does without a word to anyone: events that weren't handled, events that waited long, and work that was given up
+discord.Unresharded discord.html#unresharded Why the bot doesn't run the shards that Discord recommends
+discord.Notice discord.html#notice What an `Observer` hears
+discord.Observer.Log discord.html#observer-log Writes what it hears to standard error, as lines for the bot's developer
+discord.Observer.Quiet discord.html#observer-quiet Hears nothing
+discord.Register discord.html#register Where to register the bot's commands when it starts
+discord.Translation discord.html#translation The bot's commands in another language
+discord.Registration discord.html#registration What `Client.register` did, by the names of the commands
+discord.Client.register discord.html#client-register Tells Discord about the bot's commands, but only if something differs from what it has
+discord.translate discord.html#fn-translate Fills in the names and descriptions of commands in another language
+discord.Reshard discord.html#reshard How a bot with `Shards.Auto` grows
+discord.Client.shard_count discord.html#client-shard_count How many shards the bot has, over all of its processes
+discord.Client.run discord.html#client-run Connects to Discord and calls your function for every event until `Client.stop`
+discord.Client.work discord.html#client-work Handles waiting events until the client stops, as many at once as `Options.concurrency` says
+discord.Client.prepare discord.html#client-prepare Checks that `A` and the options can work, and only then registers the commands if the options say so
+discord.Client.handle discord.html#client-handle Handles one event: reads it as `A`, checks its `Rules` and calls `on`
+discord.Endpoint discord.html#endpoint Where Discord sends interactions
+discord.Client.serve discord.html#client-serve Gets commands, clicks and forms over HTTP instead of the gateway, and calls your function for each until `Client.stop`
+discord.Web discord.html#web The endpoint as a part of your own web server
+discord.Client.claim discord.html#client-claim Marks an interaction as taken
+discord.Client.receive discord.html#client-receive Checks a request with an interaction, and puts it into the queue for `Client.work`
+
+## discord
+discord.AccessToken discord-types.html#accesstoken Lets an app act for a user, from OAuth2
+discord.invite_url discord-types.html#fn-invite_url Where someone adds the bot to a server
+discord.authorization_url discord-types.html#fn-authorization_url Where a user allows an app to act for them
+discord.GuildField discord-types.html#guildfield A part of a `Guild` that the cache can leave out
+discord.ChannelField discord-types.html#channelfield A part of a `Channel` that the cache can leave out
+discord.MemberField discord-types.html#memberfield A part of a `Member` that the cache can leave out
+discord.MessageField discord-types.html#messagefield A part of a `Message` that the cache can leave out
+discord.VoiceStateField discord-types.html#voicestatefield A part of a `VoiceState` that the cache can leave out
+discord.PresenceField discord-types.html#presencefield A part of a `PresenceUpdate` that the cache can leave out
+discord.Channel.mention discord-types.html#channel-mention Text that links to the channel
+discord.Channel.is_thread discord-types.html#channel-is_thread True for the three kinds of thread
+discord.Channel.is_obfuscated discord-types.html#channel-is_obfuscated True if the bot can't view the channel
+discord.OverwriteTarget discord-types.html#overwritetarget Whom an `Overwrite` is for
+discord.Overwrite discord-types.html#overwrite Changes to what a role or member may do in one channel
+discord.Overwrite.id discord-types.html#overwrite-id The id of the role or member
+discord.NewForumPost discord-types.html#newforumpost A post to start in a forum
+discord.NewForumPost.to_body discord-types.html#newforumpost-to_body The post as Discord's API takes it, without the contents of files
+discord.Command.new discord-types.html#command-new A slash command
+discord.Command.with_option discord-types.html#command-with_option Adds an option
+discord.Command.with_default_member_permissions discord-types.html#command-with_default_member_permissions Shows the command only to members with all of these permissions
+discord.CommandOption.new discord-types.html#commandoption-new An option that people can leave out
+discord.CommandOption.required discord-types.html#commandoption-required The user can't leave this option out
+discord.CommandOption.with_choice discord-types.html#commandoption-with_choice Adds a value to pick from
+discord.CommandOption.with_option discord-types.html#commandoption-with_option Adds an option to a subcommand, or a subcommand to a group
+discord.ChoiceValue discord-types.html#choicevalue What a choice stands for
+discord.Component discord-types.html#component A part of a message or modal
+discord.MediaItem discord-types.html#mediaitem A picture or video
+discord.MediaMetadata discord-types.html#mediametadata Details Discord supplies for a file, thumbnail or gallery item
+discord.CollapsibleItem discord-types.html#collapsibleitem One part of a `Component.Collapsible`
+discord.MenuGroup discord-types.html#menugroup Actions in an `Component.OverflowMenu`, with a header if `label` isn't empty
+discord.MenuAction discord-types.html#menuaction One action in a `MenuGroup`
+discord.FileUpload discord-types.html#fileupload Lets people upload files in a modal
+discord.OptionGroup discord-types.html#optiongroup Radio buttons or checkboxes in a form
+discord.Button discord-types.html#button A button
+discord.Button.new discord-types.html#button-new A button that sends your bot an interaction
+discord.Button.link discord-types.html#button-link A button that opens a page
+discord.Button.premium discord-types.html#button-premium A button that sells something
+discord.Component.buttons discord-types.html#component-buttons An action row of up to five buttons
+discord.StringSelect discord-types.html#stringselect A menu with your own options
+discord.SelectOption discord-types.html#selectoption One line of a menu
+discord.EntityKind discord-types.html#entitykind What an `EntitySelect` offers
+discord.EntitySelect discord-types.html#entityselect A menu that Discord fills with users, roles or channels
+discord.TextInput discord-types.html#textinput A box for text in a modal
+discord.Modal discord-types.html#modal A form that opens over Discord, in answer to a command or a click
+discord.Modal.new discord-types.html#modal-new An empty form
+discord.Modal.with_text_input discord-types.html#modal-with_text_input Adds a text input with a label over it
+discord.Modal.with_component discord-types.html#modal-with_component Adds another input with a label over it
+discord.Patch discord-types.html#patch A part of a change that Discord can remove: `Patch.Set` gives it a value and `Patch.Clear` removes it
+discord.Embed.new discord-types.html#embed-new An empty embed
+discord.Embed.with_title discord-types.html#embed-with_title Sets the title, up to 256 characters
+discord.Embed.with_description discord-types.html#embed-with_description Sets the text, up to 4096 characters
+discord.Embed.with_url discord-types.html#embed-with_url Links the title
+discord.Embed.with_color discord-types.html#embed-with_color Sets the color of the stripe, such as `0x5865F2`
+discord.Embed.with_timestamp discord-types.html#embed-with_timestamp Shows a time next to the footer
+discord.Embed.with_footer discord-types.html#embed-with_footer Sets the small text at the bottom
+discord.Embed.with_author discord-types.html#embed-with_author Sets the line above the title
+discord.Embed.with_image discord-types.html#embed-with_image Shows a large picture
+discord.Embed.with_thumbnail discord-types.html#embed-with_thumbnail A small image in the corner
+discord.Embed.with_field discord-types.html#embed-with_field Up to three `inline` fields share a row
+discord.ActivityDisplay discord-types.html#activitydisplay Which part of an activity the member list shows
+discord.ActivityDisplay.code discord-types.html#activitydisplay-code How Discord writes it
+discord.ActivityDisplay.from_code discord-types.html#activitydisplay-from_code Reads what Discord writes
+discord.ActivityLocationKind discord-types.html#activitylocationkind Where an activity runs: `gc` is a server's channel, and `pc` a private one
+discord.ActivityLocationKind.code discord-types.html#activitylocationkind-code How Discord writes it
+discord.ActivityLocationKind.from_code discord-types.html#activitylocationkind-from_code Reads what Discord writes
+discord.ActivityType discord-types.html#activitytype The words before an activity's name
+discord.ActivityType.code discord-types.html#activitytype-code How Discord writes it
+discord.ActivityType.from_code discord-types.html#activitytype-from_code Reads what Discord writes
+discord.AfkTimeout discord-types.html#afktimeout How long quiet members stay in a voice channel, in seconds
+discord.AfkTimeout.code discord-types.html#afktimeout-code How Discord writes it
+discord.AfkTimeout.from_code discord-types.html#afktimeout-from_code Reads what Discord writes
+discord.AllowedMentionType discord-types.html#allowedmentiontype What to look for in a message's text, to ping it
+discord.AllowedMentionType.code discord-types.html#allowedmentiontype-code How Discord writes it
+discord.AllowedMentionType.from_code discord-types.html#allowedmentiontype-from_code Reads what Discord writes
+discord.ApplicationContentFilter discord-types.html#applicationcontentfilter Whose pictures Discord scans in an app's messages
+discord.ApplicationContentFilter.code discord-types.html#applicationcontentfilter-code How Discord writes it
+discord.ApplicationContentFilter.from_code discord-types.html#applicationcontentfilter-from_code Reads what Discord writes
+discord.ApplicationType discord-types.html#applicationtype What an app is for
+discord.ApplicationType.code discord-types.html#applicationtype-code How Discord writes it
+discord.ApplicationType.from_code discord-types.html#applicationtype-from_code Reads what Discord writes
+discord.ArchiveAfter discord-types.html#archiveafter How long a quiet thread stays in the list, in minutes
+discord.ArchiveAfter.code discord-types.html#archiveafter-code How Discord writes it
+discord.ArchiveAfter.from_code discord-types.html#archiveafter-from_code Reads what Discord writes
+discord.AuditLogAction discord-types.html#auditlogaction What was done
+discord.AuditLogAction.code discord-types.html#auditlogaction-code How Discord writes it
+discord.AuditLogAction.from_code discord-types.html#auditlogaction-from_code Reads what Discord writes
+discord.AutoModerationActionType discord-types.html#automoderationactiontype What a rule does
+discord.AutoModerationActionType.code discord-types.html#automoderationactiontype-code How Discord writes it
+discord.AutoModerationActionType.from_code discord-types.html#automoderationactiontype-from_code Reads what Discord writes
+discord.AutoModerationEvent discord-types.html#automoderationevent When a rule is checked
+discord.AutoModerationEvent.code discord-types.html#automoderationevent-code How Discord writes it
+discord.AutoModerationEvent.from_code discord-types.html#automoderationevent-from_code Reads what Discord writes
+discord.AutoModerationPreset discord-types.html#automoderationpreset One of Discord's own lists of words
+discord.AutoModerationPreset.code discord-types.html#automoderationpreset-code How Discord writes it
+discord.AutoModerationPreset.from_code discord-types.html#automoderationpreset-from_code Reads what Discord writes
+discord.AutoModerationTrigger discord-types.html#automoderationtrigger What a rule reacts to
+discord.AutoModerationTrigger.code discord-types.html#automoderationtrigger-code How Discord writes it
+discord.AutoModerationTrigger.from_code discord-types.html#automoderationtrigger-from_code Reads what Discord writes
+discord.BaseTheme discord-types.html#basetheme What a shared theme is based on
+discord.BaseTheme.code discord-types.html#basetheme-code How Discord writes it
+discord.BaseTheme.from_code discord-types.html#basetheme-from_code Reads what Discord writes
+discord.BoostLevel discord-types.html#boostlevel What a server has unlocked with boosts
+discord.BoostLevel.code discord-types.html#boostlevel-code How Discord writes it
+discord.BoostLevel.from_code discord-types.html#boostlevel-from_code Reads what Discord writes
+discord.ButtonStyle discord-types.html#buttonstyle The look of a button
+discord.ButtonStyle.code discord-types.html#buttonstyle-code How Discord writes it
+discord.ButtonStyle.from_code discord-types.html#buttonstyle-from_code Reads what Discord writes
+discord.ChannelType discord-types.html#channeltype What sort of channel it is
+discord.ChannelType.code discord-types.html#channeltype-code How Discord writes it
+discord.ChannelType.from_code discord-types.html#channeltype-from_code Reads what Discord writes
+discord.CommandHandler discord-types.html#commandhandler Who answers when someone opens an activity
+discord.CommandHandler.code discord-types.html#commandhandler-code How Discord writes it
+discord.CommandHandler.from_code discord-types.html#commandhandler-from_code Reads what Discord writes
+discord.CommandPermissionType discord-types.html#commandpermissiontype Whom a permission for a command is for
+discord.CommandPermissionType.code discord-types.html#commandpermissiontype-code How Discord writes it
+discord.CommandPermissionType.from_code discord-types.html#commandpermissiontype-from_code Reads what Discord writes
+discord.CommandType discord-types.html#commandtype Where a command shows up
+discord.CommandType.code discord-types.html#commandtype-code How Discord writes it
+discord.CommandType.from_code discord-types.html#commandtype-from_code Reads what Discord writes
+discord.ComponentType discord-types.html#componenttype What sort of component it is, such as a button or a kind of menu
+discord.ComponentType.code discord-types.html#componenttype-code How Discord writes it
+discord.ComponentType.from_code discord-types.html#componenttype-from_code Reads what Discord writes
+discord.ConnectionType discord-types.html#connectiontype A service that can be linked to an account
+discord.ConnectionType.code discord-types.html#connectiontype-code How Discord writes it
+discord.ConnectionType.from_code discord-types.html#connectiontype-from_code Reads what Discord writes
+discord.ConnectionVisibility discord-types.html#connectionvisibility Who sees a linked account
+discord.ConnectionVisibility.code discord-types.html#connectionvisibility-code How Discord writes it
+discord.ConnectionVisibility.from_code discord-types.html#connectionvisibility-from_code Reads what Discord writes
+discord.ContentFilter discord-types.html#contentfilter Whose pictures Discord scans in a server
+discord.ContentFilter.code discord-types.html#contentfilter-code How Discord writes it
+discord.ContentFilter.from_code discord-types.html#contentfilter-from_code Reads what Discord writes
+discord.DefaultValueType discord-types.html#defaultvaluetype What is picked from the start in a menu
+discord.DefaultValueType.code discord-types.html#defaultvaluetype-code How Discord writes it
+discord.DefaultValueType.from_code discord-types.html#defaultvaluetype-from_code Reads what Discord writes
+discord.EntitlementType discord-types.html#entitlementtype How someone got an entitlement
+discord.EntitlementType.code discord-types.html#entitlementtype-code How Discord writes it
+discord.EntitlementType.from_code discord-types.html#entitlementtype-from_code Reads what Discord writes
+discord.EventWebhooksStatus discord-types.html#eventwebhooksstatus Whether Discord sends events to an address of the app
+discord.EventWebhooksStatus.code discord-types.html#eventwebhooksstatus-code How Discord writes it
+discord.EventWebhooksStatus.from_code discord-types.html#eventwebhooksstatus-from_code Reads what Discord writes
+discord.ExpireBehavior discord-types.html#expirebehavior What happens to members who stop subscribing
+discord.ExpireBehavior.code discord-types.html#expirebehavior-code How Discord writes it
+discord.ExpireBehavior.from_code discord-types.html#expirebehavior-from_code Reads what Discord writes
+discord.ExpireGracePeriod discord-types.html#expiregraceperiod How many days they have before that
+discord.ExpireGracePeriod.code discord-types.html#expiregraceperiod-code How Discord writes it
+discord.ExpireGracePeriod.from_code discord-types.html#expiregraceperiod-from_code Reads what Discord writes
+discord.FormFieldType discord-types.html#formfieldtype What kind of question it is
+discord.FormFieldType.code discord-types.html#formfieldtype-code How Discord writes it
+discord.FormFieldType.from_code discord-types.html#formfieldtype-from_code Reads what Discord writes
+discord.ForumLayout discord-types.html#forumlayout How a forum shows its posts
+discord.ForumLayout.code discord-types.html#forumlayout-code How Discord writes it
+discord.ForumLayout.from_code discord-types.html#forumlayout-from_code Reads what Discord writes
+discord.ForumSort discord-types.html#forumsort In which order a forum shows its posts
+discord.ForumSort.code discord-types.html#forumsort-code How Discord writes it
+discord.ForumSort.from_code discord-types.html#forumsort-from_code Reads what Discord writes
+discord.Frequency discord-types.html#frequency How often an event repeats
+discord.Frequency.code discord-types.html#frequency-code How Discord writes it
+discord.Frequency.from_code discord-types.html#frequency-from_code Reads what Discord writes
+discord.FulfillmentStatus discord-types.html#fulfillmentstatus How far the delivery of a purchase is
+discord.FulfillmentStatus.code discord-types.html#fulfillmentstatus-code How Discord writes it
+discord.FulfillmentStatus.from_code discord-types.html#fulfillmentstatus-from_code Reads what Discord writes
+discord.InstallType discord-types.html#installtype For whom an app is installed
+discord.InstallType.code discord-types.html#installtype-code How Discord writes it
+discord.InstallType.from_code discord-types.html#installtype-from_code Reads what Discord writes
+discord.IntegrationType discord-types.html#integrationtype What an integration connects
+discord.IntegrationType.code discord-types.html#integrationtype-code How Discord writes it
+discord.IntegrationType.from_code discord-types.html#integrationtype-from_code Reads what Discord writes
+discord.InteractionContextType discord-types.html#interactioncontexttype Where a command can be used
+discord.InteractionContextType.code discord-types.html#interactioncontexttype-code How Discord writes it
+discord.InteractionContextType.from_code discord-types.html#interactioncontexttype-from_code Reads what Discord writes
+discord.InteractionType discord-types.html#interactiontype What someone did
+discord.InteractionType.code discord-types.html#interactiontype-code How Discord writes it
+discord.InteractionType.from_code discord-types.html#interactiontype-from_code Reads what Discord writes
+discord.InviteTargetType discord-types.html#invitetargettype What an invite to a voice channel opens
+discord.InviteTargetType.code discord-types.html#invitetargettype-code How Discord writes it
+discord.InviteTargetType.from_code discord-types.html#invitetargettype-from_code Reads what Discord writes
+discord.InviteType discord-types.html#invitetype What an invite is for
+discord.InviteType.code discord-types.html#invitetype-code How Discord writes it
+discord.InviteType.from_code discord-types.html#invitetype-from_code Reads what Discord writes
+discord.JoinRequestStatus discord-types.html#joinrequeststatus How far a request to join is
+discord.JoinRequestStatus.code discord-types.html#joinrequeststatus-code How Discord writes it
+discord.JoinRequestStatus.from_code discord-types.html#joinrequeststatus-from_code Reads what Discord writes
+discord.MessageActivityType discord-types.html#messageactivitytype What an invitation to a game offers
+discord.MessageActivityType.code discord-types.html#messageactivitytype-code How Discord writes it
+discord.MessageActivityType.from_code discord-types.html#messageactivitytype-from_code Reads what Discord writes
+discord.MessageReferenceType discord-types.html#messagereferencetype Whether a message replies to another one or forwards it
+discord.MessageReferenceType.code discord-types.html#messagereferencetype-code How Discord writes it
+discord.MessageReferenceType.from_code discord-types.html#messagereferencetype-from_code Reads what Discord writes
+discord.MessageType discord-types.html#messagetype Why a message is there
+discord.MessageType.code discord-types.html#messagetype-code How Discord writes it
+discord.MessageType.from_code discord-types.html#messagetype-from_code Reads what Discord writes
+discord.MetadataItemType discord-types.html#metadataitemtype How a linked role compares a value
+discord.MetadataItemType.code discord-types.html#metadataitemtype-code How Discord writes it
+discord.MetadataItemType.from_code discord-types.html#metadataitemtype-from_code Reads what Discord writes
+discord.MfaLevel discord-types.html#mfalevel Whether moderators need two-factor authentication
+discord.MfaLevel.code discord-types.html#mfalevel-code How Discord writes it
+discord.MfaLevel.from_code discord-types.html#mfalevel-from_code Reads what Discord writes
+discord.Month discord-types.html#month A month of the year
+discord.Month.code discord-types.html#month-code How Discord writes it
+discord.Month.from_code discord-types.html#month-from_code Reads what Discord writes
+discord.NameplatePalette discord-types.html#nameplatepalette The color behind a nameplate
+discord.NameplatePalette.code discord-types.html#nameplatepalette-code How Discord writes it
+discord.NameplatePalette.from_code discord-types.html#nameplatepalette-from_code Reads what Discord writes
+discord.NewMemberActionType discord-types.html#newmemberactiontype What a new member should do
+discord.NewMemberActionType.code discord-types.html#newmemberactiontype-code How Discord writes it
+discord.NewMemberActionType.from_code discord-types.html#newmemberactiontype-from_code Reads what Discord writes
+discord.NitroType discord-types.html#nitrotype A user's Nitro subscription
+discord.NitroType.code discord-types.html#nitrotype-code How Discord writes it
+discord.NitroType.from_code discord-types.html#nitrotype-from_code Reads what Discord writes
+discord.NotificationLevel discord-types.html#notificationlevel What members are notified about, unless they change it
+discord.NotificationLevel.code discord-types.html#notificationlevel-code How Discord writes it
+discord.NotificationLevel.from_code discord-types.html#notificationlevel-from_code Reads what Discord writes
+discord.NsfwLevel discord-types.html#nsfwlevel What Discord thinks of a server's content
+discord.NsfwLevel.code discord-types.html#nsfwlevel-code How Discord writes it
+discord.NsfwLevel.from_code discord-types.html#nsfwlevel-from_code Reads what Discord writes
+discord.OAuth2Scope discord-types.html#oauth2scope What an app may do for a user
+discord.OAuth2Scope.code discord-types.html#oauth2scope-code How Discord writes it
+discord.OAuth2Scope.from_code discord-types.html#oauth2scope-from_code Reads what Discord writes
+discord.OnboardingMode discord-types.html#onboardingmode What counts towards Discord's minimum of channels
+discord.OnboardingMode.code discord-types.html#onboardingmode-code How Discord writes it
+discord.OnboardingMode.from_code discord-types.html#onboardingmode-from_code Reads what Discord writes
+discord.OnboardingPromptType discord-types.html#onboardingprompttype How the answers are shown
+discord.OnboardingPromptType.code discord-types.html#onboardingprompttype-code How Discord writes it
+discord.OnboardingPromptType.from_code discord-types.html#onboardingprompttype-from_code Reads what Discord writes
+discord.OptionType discord-types.html#optiontype What an option takes
+discord.OptionType.code discord-types.html#optiontype-code How Discord writes it
+discord.OptionType.from_code discord-types.html#optiontype-from_code Reads what Discord writes
+discord.PollLayout discord-types.html#polllayout How a poll looks
+discord.PollLayout.code discord-types.html#polllayout-code How Discord writes it
+discord.PollLayout.from_code discord-types.html#polllayout-from_code Reads what Discord writes
+discord.PurchaseType discord-types.html#purchasetype What was bought
+discord.PurchaseType.code discord-types.html#purchasetype-code How Discord writes it
+discord.PurchaseType.from_code discord-types.html#purchasetype-from_code Reads what Discord writes
+discord.ReactionType discord-types.html#reactiontype Whether it is a super reaction
+discord.ReactionType.code discord-types.html#reactiontype-code How Discord writes it
+discord.ReactionType.from_code discord-types.html#reactiontype-from_code Reads what Discord writes
+discord.ScheduledEventPrivacy discord-types.html#scheduledeventprivacy Who can see an event
+discord.ScheduledEventPrivacy.code discord-types.html#scheduledeventprivacy-code How Discord writes it
+discord.ScheduledEventPrivacy.from_code discord-types.html#scheduledeventprivacy-from_code Reads what Discord writes
+discord.ScheduledEventResponse discord-types.html#scheduledeventresponse Whether someone is interested
+discord.ScheduledEventResponse.code discord-types.html#scheduledeventresponse-code How Discord writes it
+discord.ScheduledEventResponse.from_code discord-types.html#scheduledeventresponse-from_code Reads what Discord writes
+discord.ScheduledEventStatus discord-types.html#scheduledeventstatus How far an event is
+discord.ScheduledEventStatus.code discord-types.html#scheduledeventstatus-code How Discord writes it
+discord.ScheduledEventStatus.from_code discord-types.html#scheduledeventstatus-from_code Reads what Discord writes
+discord.ScheduledEventType discord-types.html#scheduledeventtype Where an event takes place
+discord.ScheduledEventType.code discord-types.html#scheduledeventtype-code How Discord writes it
+discord.ScheduledEventType.from_code discord-types.html#scheduledeventtype-from_code Reads what Discord writes
+discord.SkuType discord-types.html#skutype What sort of thing it is
+discord.SkuType.code discord-types.html#skutype-code How Discord writes it
+discord.SkuType.from_code discord-types.html#skutype-from_code Reads what Discord writes
+discord.StagePrivacy discord-types.html#stageprivacy Who can see a stage
+discord.StagePrivacy.code discord-types.html#stageprivacy-code How Discord writes it
+discord.StagePrivacy.from_code discord-types.html#stageprivacy-from_code Reads what Discord writes
+discord.StickerFormatType discord-types.html#stickerformattype The format of a sticker's picture
+discord.StickerFormatType.code discord-types.html#stickerformattype-code How Discord writes it
+discord.StickerFormatType.from_code discord-types.html#stickerformattype-from_code Reads what Discord writes
+discord.StickerType discord-types.html#stickertype Discord's own stickers, or a server's
+discord.StickerType.code discord-types.html#stickertype-code How Discord writes it
+discord.StickerType.from_code discord-types.html#stickertype-from_code Reads what Discord writes
+discord.SubscriptionStatus discord-types.html#subscriptionstatus Whether a subscription goes on
+discord.SubscriptionStatus.code discord-types.html#subscriptionstatus-code How Discord writes it
+discord.SubscriptionStatus.from_code discord-types.html#subscriptionstatus-from_code Reads what Discord writes
+discord.TargetJobStatus discord-types.html#targetjobstatus How far Discord is with a list of users
+discord.TargetJobStatus.code discord-types.html#targetjobstatus-code How Discord writes it
+discord.TargetJobStatus.from_code discord-types.html#targetjobstatus-from_code Reads what Discord writes
+discord.TeamMembership discord-types.html#teammembership Whether someone has accepted
+discord.TeamMembership.code discord-types.html#teammembership-code How Discord writes it
+discord.TeamMembership.from_code discord-types.html#teammembership-from_code Reads what Discord writes
+discord.TeamRole discord-types.html#teamrole What someone may do with a team's apps
+discord.TeamRole.code discord-types.html#teamrole-code How Discord writes it
+discord.TeamRole.from_code discord-types.html#teamrole-from_code Reads what Discord writes
+discord.VerificationLevel discord-types.html#verificationlevel How much new members must have proved
+discord.VerificationLevel.code discord-types.html#verificationlevel-code How Discord writes it
+discord.VerificationLevel.from_code discord-types.html#verificationlevel-from_code Reads what Discord writes
+discord.VideoQuality discord-types.html#videoquality How a voice channel shows cameras
+discord.VideoQuality.code discord-types.html#videoquality-code How Discord writes it
+discord.VideoQuality.from_code discord-types.html#videoquality-from_code Reads what Discord writes
+discord.WebhookEventType discord-types.html#webhookeventtype An event that Discord sends to an address of the app
+discord.WebhookEventType.code discord-types.html#webhookeventtype-code How Discord writes it
+discord.WebhookEventType.from_code discord-types.html#webhookeventtype-from_code Reads what Discord writes
+discord.WebhookType discord-types.html#webhooktype What sort of webhook it is
+discord.WebhookType.code discord-types.html#webhooktype-code How Discord writes it
+discord.WebhookType.from_code discord-types.html#webhooktype-from_code Reads what Discord writes
+discord.Weekday discord-types.html#weekday A day of the week
+discord.Weekday.code discord-types.html#weekday-code How Discord writes it
+discord.Weekday.from_code discord-types.html#weekday-from_code Reads what Discord writes
+discord.Error discord-types.html#error Every failure in this library
+discord.NotSent discord-types.html#notsent Why a gateway command wasn't sent
+discord.ApiError discord-types.html#apierror Discord's reason for refusing a request
+discord.Error.code discord-types.html#error-code Discord's code, if it refused the request with one
+discord.Error.is_missing_permissions discord-types.html#error-is_missing_permissions True if the bot isn't allowed to do this, or can't see the channel
+discord.Error.is_not_found discord-types.html#error-is_not_found True if the message, channel, member or the like doesn't exist
+discord.Error.is_outcome_unknown discord-types.html#error-is_outcome_unknown True if the request may have worked although it failed, because a try of it got no answer
+discord.bot_id_of discord-types.html#fn-bot_id_of The bot's id, which is the first part of its token and isn't secret
+discord.ReadyApplication discord-types.html#readyapplication The app that the bot belongs to
+discord.GuildCreate discord-types.html#guildcreate A server with everything in it
+discord.Event.from_json discord-types.html#event-from_json Reads the event that Discord calls `name`
+discord.Event discord-types.html#event Something that happened
+discord.Event.name discord-types.html#event-name Discord's dispatch name
+discord.intents_for discord-types.html#fn-intents_for The intents that bring an event, by Discord's name for it
+discord.Intent.is_privileged discord-types.html#intent-is_privileged True if the intent has to be turned on in the Developer Portal first
+discord.ActivityFlag discord-types.html#activityflag One of the `ActivityFlags`
+discord.ActivityFlag.bit discord-types.html#activityflag-bit Its place in the set, from 0
+discord.ActivityFlags discord-types.html#activityflags A set of `ActivityFlag`s
+discord.ActivityFlags.of discord-types.html#activityflags-of The set with these flags
+discord.ActivityFlags.contains discord-types.html#activityflags-contains True if the flag is set
+discord.ActivityFlags.with discord-types.html#activityflags-with The set with one more flag
+discord.ActivityFlags.without discord-types.html#activityflags-without The set without a flag
+discord.ApplicationFlag discord-types.html#applicationflag One of the `ApplicationFlags`
+discord.ApplicationFlag.bit discord-types.html#applicationflag-bit Its place in the set, from 0
+discord.ApplicationFlags discord-types.html#applicationflags A set of `ApplicationFlag`s
+discord.ApplicationFlags.of discord-types.html#applicationflags-of The set with these flags
+discord.ApplicationFlags.contains discord-types.html#applicationflags-contains True if the flag is set
+discord.ApplicationFlags.with discord-types.html#applicationflags-with The set with one more flag
+discord.ApplicationFlags.without discord-types.html#applicationflags-without The set without a flag
+discord.AttachmentFlag discord-types.html#attachmentflag One of the `AttachmentFlags`
+discord.AttachmentFlag.bit discord-types.html#attachmentflag-bit Its place in the set, from 0
+discord.AttachmentFlags discord-types.html#attachmentflags A set of `AttachmentFlag`s
+discord.AttachmentFlags.of discord-types.html#attachmentflags-of The set with these flags
+discord.AttachmentFlags.contains discord-types.html#attachmentflags-contains True if the flag is set
+discord.AttachmentFlags.with discord-types.html#attachmentflags-with The set with one more flag
+discord.AttachmentFlags.without discord-types.html#attachmentflags-without The set without a flag
+discord.ChannelFlag discord-types.html#channelflag One of the `ChannelFlags`
+discord.ChannelFlag.bit discord-types.html#channelflag-bit Its place in the set, from 0
+discord.ChannelFlags discord-types.html#channelflags A set of `ChannelFlag`s
+discord.ChannelFlags.of discord-types.html#channelflags-of The set with these flags
+discord.ChannelFlags.contains discord-types.html#channelflags-contains True if the flag is set
+discord.ChannelFlags.with discord-types.html#channelflags-with The set with one more flag
+discord.ChannelFlags.without discord-types.html#channelflags-without The set without a flag
+discord.ContentScanFlag discord-types.html#contentscanflag One of the `ContentScanFlags`
+discord.ContentScanFlag.bit discord-types.html#contentscanflag-bit Its place in the set, from 0
+discord.ContentScanFlags discord-types.html#contentscanflags A set of `ContentScanFlag`s
+discord.ContentScanFlags.of discord-types.html#contentscanflags-of The set with these flags
+discord.ContentScanFlags.contains discord-types.html#contentscanflags-contains True if the flag is set
+discord.ContentScanFlags.with discord-types.html#contentscanflags-with The set with one more flag
+discord.ContentScanFlags.without discord-types.html#contentscanflags-without The set without a flag
+discord.EmbedFlag discord-types.html#embedflag One of the `EmbedFlags`
+discord.EmbedFlag.bit discord-types.html#embedflag-bit Its place in the set, from 0
+discord.EmbedFlags discord-types.html#embedflags A set of `EmbedFlag`s
+discord.EmbedFlags.of discord-types.html#embedflags-of The set with these flags
+discord.EmbedFlags.contains discord-types.html#embedflags-contains True if the flag is set
+discord.EmbedFlags.with discord-types.html#embedflags-with The set with one more flag
+discord.EmbedFlags.without discord-types.html#embedflags-without The set without a flag
+discord.EmbedMediaFlag discord-types.html#embedmediaflag One of the `EmbedMediaFlags`
+discord.EmbedMediaFlag.bit discord-types.html#embedmediaflag-bit Its place in the set, from 0
+discord.EmbedMediaFlags discord-types.html#embedmediaflags A set of `EmbedMediaFlag`s
+discord.EmbedMediaFlags.of discord-types.html#embedmediaflags-of The set with these flags
+discord.EmbedMediaFlags.contains discord-types.html#embedmediaflags-contains True if the flag is set
+discord.EmbedMediaFlags.with discord-types.html#embedmediaflags-with The set with one more flag
+discord.EmbedMediaFlags.without discord-types.html#embedmediaflags-without The set without a flag
+discord.Intent discord-types.html#intent A group of events
+discord.Intent.bit discord-types.html#intent-bit Its place in the set, from 0
+discord.InviteFlag discord-types.html#inviteflag One of the `InviteFlags`
+discord.InviteFlag.bit discord-types.html#inviteflag-bit Its place in the set, from 0
+discord.InviteFlags discord-types.html#inviteflags A set of `InviteFlag`s
+discord.InviteFlags.of discord-types.html#inviteflags-of The set with these flags
+discord.InviteFlags.contains discord-types.html#inviteflags-contains True if the flag is set
+discord.InviteFlags.with discord-types.html#inviteflags-with The set with one more flag
+discord.InviteFlags.without discord-types.html#inviteflags-without The set without a flag
+discord.MediaFlag discord-types.html#mediaflag One of the `MediaFlags`
+discord.MediaFlag.bit discord-types.html#mediaflag-bit Its place in the set, from 0
+discord.MediaFlags discord-types.html#mediaflags A set of `MediaFlag`s
+discord.MediaFlags.of discord-types.html#mediaflags-of The set with these flags
+discord.MediaFlags.contains discord-types.html#mediaflags-contains True if the flag is set
+discord.MediaFlags.with discord-types.html#mediaflags-with The set with one more flag
+discord.MediaFlags.without discord-types.html#mediaflags-without The set without a flag
+discord.MemberFlag discord-types.html#memberflag One of the `MemberFlags`
+discord.MemberFlag.bit discord-types.html#memberflag-bit Its place in the set, from 0
+discord.MemberFlags discord-types.html#memberflags A set of `MemberFlag`s
+discord.MemberFlags.of discord-types.html#memberflags-of The set with these flags
+discord.MemberFlags.contains discord-types.html#memberflags-contains True if the flag is set
+discord.MemberFlags.with discord-types.html#memberflags-with The set with one more flag
+discord.MemberFlags.without discord-types.html#memberflags-without The set without a flag
+discord.MessageFlag discord-types.html#messageflag One of the `MessageFlags`
+discord.MessageFlag.bit discord-types.html#messageflag-bit Its place in the set, from 0
+discord.MessageFlags discord-types.html#messageflags A set of `MessageFlag`s
+discord.MessageFlags.of discord-types.html#messageflags-of The set with these flags
+discord.MessageFlags.contains discord-types.html#messageflags-contains True if the flag is set
+discord.MessageFlags.with discord-types.html#messageflags-with The set with one more flag
+discord.MessageFlags.without discord-types.html#messageflags-without The set without a flag
+discord.Permission discord-types.html#permission One permission
+discord.Permission.bit discord-types.html#permission-bit Its place in the set, from 0
+discord.RoleFlag discord-types.html#roleflag One of the `RoleFlags`
+discord.RoleFlag.bit discord-types.html#roleflag-bit Its place in the set, from 0
+discord.RoleFlags discord-types.html#roleflags A set of `RoleFlag`s
+discord.RoleFlags.of discord-types.html#roleflags-of The set with these flags
+discord.RoleFlags.contains discord-types.html#roleflags-contains True if the flag is set
+discord.RoleFlags.with discord-types.html#roleflags-with The set with one more flag
+discord.RoleFlags.without discord-types.html#roleflags-without The set without a flag
+discord.SkuFlag discord-types.html#skuflag One of the `SkuFlags`
+discord.SkuFlag.bit discord-types.html#skuflag-bit Its place in the set, from 0
+discord.SkuFlags discord-types.html#skuflags A set of `SkuFlag`s
+discord.SkuFlags.of discord-types.html#skuflags-of The set with these flags
+discord.SkuFlags.contains discord-types.html#skuflags-contains True if the flag is set
+discord.SkuFlags.with discord-types.html#skuflags-with The set with one more flag
+discord.SkuFlags.without discord-types.html#skuflags-without The set without a flag
+discord.SystemChannelFlag discord-types.html#systemchannelflag One of the `SystemChannelFlags`
+discord.SystemChannelFlag.bit discord-types.html#systemchannelflag-bit Its place in the set, from 0
+discord.SystemChannelFlags discord-types.html#systemchannelflags A set of `SystemChannelFlag`s
+discord.SystemChannelFlags.of discord-types.html#systemchannelflags-of The set with these flags
+discord.SystemChannelFlags.contains discord-types.html#systemchannelflags-contains True if the flag is set
+discord.SystemChannelFlags.with discord-types.html#systemchannelflags-with The set with one more flag
+discord.SystemChannelFlags.without discord-types.html#systemchannelflags-without The set without a flag
+discord.UserFlag discord-types.html#userflag One of the `UserFlags`
+discord.UserFlag.bit discord-types.html#userflag-bit Its place in the set, from 0
+discord.UserFlags discord-types.html#userflags A set of `UserFlag`s
+discord.UserFlags.of discord-types.html#userflags-of The set with these flags
+discord.UserFlags.contains discord-types.html#userflags-contains True if the flag is set
+discord.UserFlags.with discord-types.html#userflags-with The set with one more flag
+discord.UserFlags.without discord-types.html#userflags-without The set without a flag
+discord.GuildId.everyone discord-types.html#guildid-everyone The `@everyone` role, which has the same id as its server
+discord.RoleTags discord-types.html#roletags What a role belongs to
+discord.Role.mention discord-types.html#role-mention Text that pings the role
+discord.Role.icon_url discord-types.html#role-icon_url The address of the role's icon, if it has one
+discord.IntoEmoji discord-types.html#intoemoji An emoji: a character such as `"👍"`, or an `Emoji`
+discord.Emoji.unicode discord-types.html#emoji-unicode A Unicode emoji, such as `Emoji.unicode("👍")`
+discord.Emoji.custom discord-types.html#emoji-custom A server's own emoji
+discord.Emoji.mention discord-types.html#emoji-mention How the emoji is written in a message
+discord.Emoji.reaction_key discord-types.html#emoji-reaction_key How the emoji is written in a URL, before encoding
+discord.Emoji.url discord-types.html#emoji-url Where the emoji's image is
+discord.Guild.icon_url discord-types.html#guild-icon_url Where the image of the server's icon is
+discord.Guild.banner_url discord-types.html#guild-banner_url The address of the server's banner, if it has one
+discord.Guild.splash_url discord-types.html#guild-splash_url The address of the picture behind an invite
+discord.widget_image_url discord-types.html#fn-widget_image_url The address of the picture that shows a server's widget
+discord.Onboarding.to_body discord-types.html#onboarding-to_body The settings as Discord takes them
+discord.Snowflake discord-types.html#snowflake The id of anything on Discord
+discord.Snowflake.new discord-types.html#snowflake-new Makes an id from its number
+discord.Snowflake.from_str discord-types.html#snowflake-from_str Reads decimal digits, as Discord writes ids
+discord.Snowflake.get discord-types.html#snowflake-get The id as a number
+discord.Snowflake.created_at discord-types.html#snowflake-created_at When it was created, as encoded in the id
+discord.user_mention discord-types.html#fn-user_mention Text that pings a user
+discord.channel_mention discord-types.html#fn-channel_mention Text that links to a channel
+discord.role_mention discord-types.html#fn-role_mention Text that pings a role
+discord.command_mention discord-types.html#fn-command_mention Text that runs a slash command when clicked
+discord.TimeStyle discord-types.html#timestyle How `time_mention` shows a time
+discord.time_mention discord-types.html#fn-time_mention Text that shows a time in each reader's own time zone and language
+discord.escape_markdown discord-types.html#fn-escape_markdown `text` with a backslash before everything that Discord would format, so that it shows as written
+discord.data_uri discord-types.html#fn-data_uri A picture or sound as Discord's API takes it, for avatars, icons, emojis and soundboard sounds
+discord.Token discord-types.html#token Text that must not end up in a log, such as a webhook's token
+discord.Token.new discord-types.html#token-new Wraps a token, so that it isn't printed by accident
+discord.Token.expose discord-types.html#token-expose The token itself
+discord.Token.is_plain discord-types.html#token-is_plain True if the token only has letters, digits, `_`, `-` and dots between them, as Discord's do
+discord.ApplicationId discord-types.html#applicationid The id of an app, and of its bot in most cases
+discord.ApplicationId.new discord-types.html#applicationid-new Makes the id from its number
+discord.ApplicationId.from_str discord-types.html#applicationid-from_str Reads decimal digits, as Discord writes ids
+discord.ApplicationId.get discord-types.html#applicationid-get The id as a number
+discord.ApplicationId.created_at discord-types.html#applicationid-created_at When it was created, as encoded in the id
+discord.AttachmentId discord-types.html#attachmentid The id of a file in a message
+discord.AttachmentId.new discord-types.html#attachmentid-new Makes the id from its number
+discord.AttachmentId.from_str discord-types.html#attachmentid-from_str Reads decimal digits, as Discord writes ids
+discord.AttachmentId.get discord-types.html#attachmentid-get The id as a number
+discord.AttachmentId.created_at discord-types.html#attachmentid-created_at When it was created, as encoded in the id
+discord.AuditLogEntryId discord-types.html#auditlogentryid The id of an entry in an audit log
+discord.AuditLogEntryId.new discord-types.html#auditlogentryid-new Makes the id from its number
+discord.AuditLogEntryId.from_str discord-types.html#auditlogentryid-from_str Reads decimal digits, as Discord writes ids
+discord.AuditLogEntryId.get discord-types.html#auditlogentryid-get The id as a number
+discord.AuditLogEntryId.created_at discord-types.html#auditlogentryid-created_at When it was created, as encoded in the id
+discord.AutoModerationRuleId discord-types.html#automoderationruleid The id of an auto moderation rule
+discord.AutoModerationRuleId.new discord-types.html#automoderationruleid-new Makes the id from its number
+discord.AutoModerationRuleId.from_str discord-types.html#automoderationruleid-from_str Reads decimal digits, as Discord writes ids
+discord.AutoModerationRuleId.get discord-types.html#automoderationruleid-get The id as a number
+discord.AutoModerationRuleId.created_at discord-types.html#automoderationruleid-created_at When it was created, as encoded in the id
+discord.ChannelId discord-types.html#channelid The id of a channel, thread or direct message
+discord.ChannelId.new discord-types.html#channelid-new Makes the id from its number
+discord.ChannelId.from_str discord-types.html#channelid-from_str Reads decimal digits, as Discord writes ids
+discord.ChannelId.get discord-types.html#channelid-get The id as a number
+discord.ChannelId.created_at discord-types.html#channelid-created_at When it was created, as encoded in the id
+discord.CommandId discord-types.html#commandid The id of a registered command
+discord.CommandId.new discord-types.html#commandid-new Makes the id from its number
+discord.CommandId.from_str discord-types.html#commandid-from_str Reads decimal digits, as Discord writes ids
+discord.CommandId.get discord-types.html#commandid-get The id as a number
+discord.CommandId.created_at discord-types.html#commandid-created_at When it was created, as encoded in the id
+discord.EmojiId discord-types.html#emojiid The id of a server's own emoji
+discord.EmojiId.new discord-types.html#emojiid-new Makes the id from its number
+discord.EmojiId.from_str discord-types.html#emojiid-from_str Reads decimal digits, as Discord writes ids
+discord.EmojiId.get discord-types.html#emojiid-get The id as a number
+discord.EmojiId.created_at discord-types.html#emojiid-created_at When it was created, as encoded in the id
+discord.EntitlementId discord-types.html#entitlementid The id of an entitlement
+discord.EntitlementId.new discord-types.html#entitlementid-new Makes the id from its number
+discord.EntitlementId.from_str discord-types.html#entitlementid-from_str Reads decimal digits, as Discord writes ids
+discord.EntitlementId.get discord-types.html#entitlementid-get The id as a number
+discord.EntitlementId.created_at discord-types.html#entitlementid-created_at When it was created, as encoded in the id
+discord.ForumTagId discord-types.html#forumtagid The id of a tag of a forum
+discord.ForumTagId.new discord-types.html#forumtagid-new Makes the id from its number
+discord.ForumTagId.from_str discord-types.html#forumtagid-from_str Reads decimal digits, as Discord writes ids
+discord.ForumTagId.get discord-types.html#forumtagid-get The id as a number
+discord.ForumTagId.created_at discord-types.html#forumtagid-created_at When it was created, as encoded in the id
+discord.GuildId discord-types.html#guildid The id of a server
+discord.GuildId.new discord-types.html#guildid-new Makes the id from its number
+discord.GuildId.from_str discord-types.html#guildid-from_str Reads decimal digits, as Discord writes ids
+discord.GuildId.get discord-types.html#guildid-get The id as a number
+discord.GuildId.created_at discord-types.html#guildid-created_at When it was created, as encoded in the id
+discord.IntegrationId discord-types.html#integrationid The id of an integration
+discord.IntegrationId.new discord-types.html#integrationid-new Makes the id from its number
+discord.IntegrationId.from_str discord-types.html#integrationid-from_str Reads decimal digits, as Discord writes ids
+discord.IntegrationId.get discord-types.html#integrationid-get The id as a number
+discord.IntegrationId.created_at discord-types.html#integrationid-created_at When it was created, as encoded in the id
+discord.InteractionId discord-types.html#interactionid The id of an interaction
+discord.InteractionId.new discord-types.html#interactionid-new Makes the id from its number
+discord.InteractionId.from_str discord-types.html#interactionid-from_str Reads decimal digits, as Discord writes ids
+discord.InteractionId.get discord-types.html#interactionid-get The id as a number
+discord.InteractionId.created_at discord-types.html#interactionid-created_at When it was created, as encoded in the id
+discord.MessageId discord-types.html#messageid The id of a message
+discord.MessageId.new discord-types.html#messageid-new Makes the id from its number
+discord.MessageId.from_str discord-types.html#messageid-from_str Reads decimal digits, as Discord writes ids
+discord.MessageId.get discord-types.html#messageid-get The id as a number
+discord.MessageId.created_at discord-types.html#messageid-created_at When it was created, as encoded in the id
+discord.RoleId discord-types.html#roleid The id of a role
+discord.RoleId.new discord-types.html#roleid-new Makes the id from its number
+discord.RoleId.from_str discord-types.html#roleid-from_str Reads decimal digits, as Discord writes ids
+discord.RoleId.get discord-types.html#roleid-get The id as a number
+discord.RoleId.created_at discord-types.html#roleid-created_at When it was created, as encoded in the id
+discord.ScheduledEventId discord-types.html#scheduledeventid The id of a scheduled event
+discord.ScheduledEventId.new discord-types.html#scheduledeventid-new Makes the id from its number
+discord.ScheduledEventId.from_str discord-types.html#scheduledeventid-from_str Reads decimal digits, as Discord writes ids
+discord.ScheduledEventId.get discord-types.html#scheduledeventid-get The id as a number
+discord.ScheduledEventId.created_at discord-types.html#scheduledeventid-created_at When it was created, as encoded in the id
+discord.SkuId discord-types.html#skuid The id of something an app sells
+discord.SkuId.new discord-types.html#skuid-new Makes the id from its number
+discord.SkuId.from_str discord-types.html#skuid-from_str Reads decimal digits, as Discord writes ids
+discord.SkuId.get discord-types.html#skuid-get The id as a number
+discord.SkuId.created_at discord-types.html#skuid-created_at When it was created, as encoded in the id
+discord.SoundId discord-types.html#soundid The id of a soundboard sound
+discord.SoundId.new discord-types.html#soundid-new Makes the id from its number
+discord.SoundId.from_str discord-types.html#soundid-from_str Reads decimal digits, as Discord writes ids
+discord.SoundId.get discord-types.html#soundid-get The id as a number
+discord.SoundId.created_at discord-types.html#soundid-created_at When it was created, as encoded in the id
+discord.StageInstanceId discord-types.html#stageinstanceid The id of a live stage
+discord.StageInstanceId.new discord-types.html#stageinstanceid-new Makes the id from its number
+discord.StageInstanceId.from_str discord-types.html#stageinstanceid-from_str Reads decimal digits, as Discord writes ids
+discord.StageInstanceId.get discord-types.html#stageinstanceid-get The id as a number
+discord.StageInstanceId.created_at discord-types.html#stageinstanceid-created_at When it was created, as encoded in the id
+discord.StickerId discord-types.html#stickerid The id of a sticker
+discord.StickerId.new discord-types.html#stickerid-new Makes the id from its number
+discord.StickerId.from_str discord-types.html#stickerid-from_str Reads decimal digits, as Discord writes ids
+discord.StickerId.get discord-types.html#stickerid-get The id as a number
+discord.StickerId.created_at discord-types.html#stickerid-created_at When it was created, as encoded in the id
+discord.StickerPackId discord-types.html#stickerpackid The id of a pack of stickers
+discord.StickerPackId.new discord-types.html#stickerpackid-new Makes the id from its number
+discord.StickerPackId.from_str discord-types.html#stickerpackid-from_str Reads decimal digits, as Discord writes ids
+discord.StickerPackId.get discord-types.html#stickerpackid-get The id as a number
+discord.StickerPackId.created_at discord-types.html#stickerpackid-created_at When it was created, as encoded in the id
+discord.SubscriptionId discord-types.html#subscriptionid The id of a subscription
+discord.SubscriptionId.new discord-types.html#subscriptionid-new Makes the id from its number
+discord.SubscriptionId.from_str discord-types.html#subscriptionid-from_str Reads decimal digits, as Discord writes ids
+discord.SubscriptionId.get discord-types.html#subscriptionid-get The id as a number
+discord.SubscriptionId.created_at discord-types.html#subscriptionid-created_at When it was created, as encoded in the id
+discord.UserId discord-types.html#userid The id of a user, bots included
+discord.UserId.new discord-types.html#userid-new Makes the id from its number
+discord.UserId.from_str discord-types.html#userid-from_str Reads decimal digits, as Discord writes ids
+discord.UserId.get discord-types.html#userid-get The id as a number
+discord.UserId.created_at discord-types.html#userid-created_at When it was created, as encoded in the id
+discord.WebhookId discord-types.html#webhookid The id of a webhook
+discord.WebhookId.new discord-types.html#webhookid-new Makes the id from its number
+discord.WebhookId.from_str discord-types.html#webhookid-from_str Reads decimal digits, as Discord writes ids
+discord.WebhookId.get discord-types.html#webhookid-get The id as a number
+discord.WebhookId.created_at discord-types.html#webhookid-created_at When it was created, as encoded in the id
+discord.intent_bits discord-types.html#fn-intent_bits The intents as the number Discord takes
+discord.Interaction discord-types.html#interaction Someone used one of the bot's commands, buttons, menus or modals
+discord.InteractionData discord-types.html#interactiondata What was used
+discord.CommandData discord-types.html#commanddata A command as someone used it
+discord.OptionData discord-types.html#optiondata An option with the value the user gave
+discord.OptionValue discord-types.html#optionvalue What someone filled in
+discord.ComponentData discord-types.html#componentdata A button that was clicked, or a menu with what was picked
+discord.ModalData discord-types.html#modaldata A modal that was sent
+discord.ModalField discord-types.html#modalfield One input of a modal
+discord.CommandData.get discord-types.html#commanddata-get The value of option `name`, if the user gave it
+discord.CommandData.get_string discord-types.html#commanddata-get_string The text of option `name`
+discord.CommandData.get_integer discord-types.html#commanddata-get_integer The whole number of option `name`
+discord.CommandData.get_number discord-types.html#commanddata-get_number The number of option `name`
+discord.CommandData.get_boolean discord-types.html#commanddata-get_boolean Whether option `name` is true
+discord.CommandData.get_user discord-types.html#commanddata-get_user The user picked for option `name`, or picked as a mentionable
+discord.CommandData.get_member discord-types.html#commanddata-get_member The membership of the user picked for option `name`
+discord.CommandData.get_channel discord-types.html#commanddata-get_channel The channel picked for option `name`
+discord.CommandData.get_role discord-types.html#commanddata-get_role The role picked for option `name`, or picked as a mentionable
+discord.CommandData.get_attachment discord-types.html#commanddata-get_attachment The file uploaded for option `name`
+discord.CommandData.focused discord-types.html#commanddata-focused The option the user is typing, in an autocomplete interaction
+discord.CommandData.target_user discord-types.html#commanddata-target_user The user a menu command was used on
+discord.CommandData.target_message discord-types.html#commanddata-target_message The message a menu command was used on
+discord.ModalData.get_text discord-types.html#modaldata-get_text The text typed into input `custom_id`
+discord.ModalData.get_values discord-types.html#modaldata-get_values What was picked in menu `custom_id`
+discord.Interaction.from_json discord-types.html#interaction-from_json Reads an interaction as Discord sends it
+discord.ModalData.get_files discord-types.html#modaldata-get_files The files uploaded with input `custom_id`
+discord.Invite.url discord-types.html#invite-url Opens the invite
+discord.Message.url discord-types.html#message-url Opens the message in Discord
+discord.MessageOptions discord-types.html#messageoptions A message to send
+discord.MessageEdit discord-types.html#messageedit Changes to a message
+discord.File discord-types.html#file A file to upload
+discord.File.new discord-types.html#file-new A file from its name and contents
+discord.AllowedMentions.none discord-types.html#allowedmentions-none Pings nobody
+discord.AllowedMentions.all discord-types.html#allowedmentions-all Pings everybody the text names, `@everyone` and roles included
+discord.IntoMessage discord-types.html#intomessage What can be sent as a message: text, an `Embed`, or `MessageOptions`
+discord.IntoEdit discord-types.html#intoedit What a message can become: new text, an `Embed`, or a `MessageEdit`
+discord.MessageOptions.to_body discord-types.html#messageoptions-to_body The message as Discord's API takes it
+discord.WebhookOptions discord-types.html#webhookoptions How a webhook's message differs from others
+discord.MessageOptions.to_webhook_body discord-types.html#messageoptions-to_webhook_body The message as a webhook takes it
+discord.MessageEdit.to_body discord-types.html#messageedit-to_body The change as Discord's API takes it, without the contents of files
+discord.Permissions discord-types.html#permissions A set of permissions
+discord.Permissions.of discord-types.html#permissions-of The set with these permissions
+discord.Permissions.contains discord-types.html#permissions-contains True if `p` is allowed
+discord.Permissions.missing discord-types.html#permissions-missing The permissions in `wanted` that `set` doesn't have
+discord.permissions_in discord-types.html#fn-permissions_in What `member` may do in `channel`, worked out the way Discord does
+discord.is_timed_out discord-types.html#fn-is_timed_out True if a moderator has silenced the member at time `now`
+discord.NewPoll.new discord-types.html#newpoll-new A poll with a question and answers
+discord.NewPoll.with_answer discord-types.html#newpoll-with_answer Adds an answer
+discord.Status discord-types.html#status The dot next to a user's name
+discord.Presence discord-types.html#presence The bot's status, and what it is doing
+discord.Presence.new discord-types.html#presence-new A status without an activity
+discord.Presence.with_activity discord-types.html#presence-with_activity Shows what the bot is doing next to its name
+discord.Presence.to_body discord-types.html#presence-to_body The presence as the gateway takes it
+discord.OnlyUserId discord-types.html#onlyuserid A user of whom Discord only sends the id for sure
+discord.ScheduledEvent.image_url discord-types.html#scheduledevent-image_url The address of the picture at the top
+discord.NewSticker discord-types.html#newsticker A sticker to upload
+discord.Sticker.url discord-types.html#sticker-url The address of the picture, or of a Lottie file
+discord.StickerItem.url discord-types.html#stickeritem-url The address of the picture
+discord.ActivitiesAttachment discord-types.html#activitiesattachment The picture that `discord.rest.Client.upload_application_attachment` has uploaded
+discord.Activity discord-types.html#activity Something a user is doing
+discord.ActivityAssets discord-types.html#activityassets Pictures, and the text over them
+discord.ActivityInstance discord-types.html#activityinstance A running activity of the app
+discord.ActivityLocation discord-types.html#activitylocation Where an activity runs
+discord.ActivityParty discord-types.html#activityparty How many are in someone's group
+discord.ActivitySecrets discord-types.html#activitysecrets What others need to join or watch
+discord.ActivityTimestamps discord-types.html#activitytimestamps Milliseconds since 1970
+discord.AllowedMentions discord-types.html#allowedmentions Who a message may ping
+discord.Application discord-types.html#application An app
+discord.ApplicationEdit discord-types.html#applicationedit Changes to the app
+discord.Attachment discord-types.html#attachment A file in a message
+discord.AuditLog discord-types.html#auditlog Part of a server's audit log, newest first, with the people and things it names
+discord.AuditLogChange discord-types.html#auditlogchange One thing that was changed, before and after
+discord.AuditLogEntry discord-types.html#auditlogentry One change
+discord.Authorization discord-types.html#authorization What an access token belongs to
+discord.AutoModerationAction discord-types.html#automoderationaction What happens when a rule finds something
+discord.AutoModerationActionOptions discord-types.html#automoderationactionoptions The details of an `AutoModerationAction`
+discord.AutoModerationExecution discord-types.html#automoderationexecution A rule did something
+discord.AutoModerationFilter discord-types.html#automoderationfilter What a rule looks for
+discord.AutoModerationRule discord-types.html#automoderationrule A rule
+discord.AutoModerationRuleEdit discord-types.html#automoderationruleedit A rule, changed
+discord.AvatarDecoration discord-types.html#avatardecoration The frame around an avatar
+discord.Ban discord-types.html#ban A banned user, and why
+discord.BulkBan discord-types.html#bulkban Which users of a list were banned
+discord.Channel discord-types.html#channel A channel in a server, a thread, or a direct message
+discord.ChannelEdit discord-types.html#channeledit A channel or thread, changed
+discord.ChannelInfo discord-types.html#channelinfo The answer to `request_channel_info`
+discord.ChannelMention discord-types.html#channelmention A channel of another server that a message names
+discord.ChannelPins discord-types.html#channelpins When something was last pinned in a channel
+discord.ChannelPosition discord-types.html#channelposition A new place in the list, for a channel or a role
+discord.Choice discord-types.html#choice A value to pick from, or a suggestion
+discord.ClientStatus discord-types.html#clientstatus The status in each kind of app
+discord.ClientTheme discord-types.html#clienttheme Colors for Discord's app that a message shares
+discord.Collectibles discord-types.html#collectibles What someone has bought to decorate their name
+discord.Command discord-types.html#command A command to register, or one that Discord has
+discord.CommandEdit discord-types.html#commandedit A command, changed
+discord.CommandOption discord-types.html#commandoption An option of a command, or a subcommand
+discord.CommandPermission discord-types.html#commandpermission Whether a role, user or channel may use a command
+discord.CommandPermissions discord-types.html#commandpermissions Who may use a command in a server
+discord.ConnectedAccountGuild discord-types.html#connectedaccountguild The server of an integration
+discord.Connection discord-types.html#connection An account that a user has linked
+discord.ContentScanMetadata discord-types.html#contentscanmetadata What Discord found when it looked at a file
+discord.CurrentMemberEdit discord-types.html#currentmemberedit Changes to the bot's own profile in a server
+discord.CurrentUserEdit discord-types.html#currentuseredit Changes to the bot itself
+discord.CurrentVoiceStateEdit discord-types.html#currentvoicestateedit Changes to the bot on a stage
+discord.DefaultReaction discord-types.html#defaultreaction The emoji that a forum suggests for posts
+discord.DefaultValue discord-types.html#defaultvalue Something that is picked from the start in an `EntitySelect`
+discord.Embed discord-types.html#embed A framed block under a message, with a title, text, fields and images
+discord.EmbedAudio discord-types.html#embedaudio A received audio link preview
+discord.EmbedAuthor discord-types.html#embedauthor The line above the title of an embed
+discord.EmbedField discord-types.html#embedfield A name with a value in an embed
+discord.EmbedFooter discord-types.html#embedfooter The small text at the bottom of an embed
+discord.EmbedImage discord-types.html#embedimage A picture in an embed
+discord.EmbedProvider discord-types.html#embedprovider The website that a link's preview is from
+discord.Emoji discord-types.html#emoji An emoji: a Unicode one, or a server's own
+discord.EmojiEdit discord-types.html#emojiedit Changes to an emoji
+discord.Entitlement discord-types.html#entitlement Someone's right to something an app sells
+discord.FollowedChannel discord-types.html#followedchannel The messages of an announcement channel now also go to another channel, through this webhook
+discord.FormField discord-types.html#formfield A question in a server's form for new members, with the answer
+discord.ForumTag discord-types.html#forumtag A label for the posts of a forum
+discord.ForwardedMessage discord-types.html#forwardedmessage Discord doesn't say who wrote it
+discord.GatewayBot discord-types.html#gatewaybot How Discord wants the bot to connect
+discord.GatewayRateLimit discord-types.html#gatewayratelimit The bot asked for something too often
+discord.GatewayRateLimitMeta discord-types.html#gatewayratelimitmeta Which request was refused
+discord.Guild discord-types.html#guild A server
+discord.GuildEdit discord-types.html#guildedit Changes to a server
+discord.GuildEmojis discord-types.html#guildemojis All emojis of a server
+discord.GuildJoinRequest discord-types.html#guildjoinrequest An application to join a guild
+discord.GuildJoinRequests discord-types.html#guildjoinrequests One part of the list of requests to join
+discord.GuildMembersChunk discord-types.html#guildmemberschunk Some of the members that were asked for with `request_guild_members`
+discord.GuildPreview discord-types.html#guildpreview A server as everyone can see it, if it can be discovered
+discord.GuildProductPurchase discord-types.html#guildproductpurchase Something bought in a server's shop
+discord.GuildRole discord-types.html#guildrole A role and its server
+discord.GuildRoleDelete discord-types.html#guildroledelete Which role was deleted
+discord.GuildSounds discord-types.html#guildsounds All sounds of a server
+discord.GuildStickers discord-types.html#guildstickers All stickers of a server
+discord.GuildTemplate discord-types.html#guildtemplate A copy of a server's channels, roles and settings
+discord.GuildTemplateEdit discord-types.html#guildtemplateedit Changes to a template
+discord.GuildUser discord-types.html#guilduser A user and a server
+discord.IncidentActions discord-types.html#incidentactions Stops invites or direct messages during a raid
+discord.IncidentActionsEdit discord-types.html#incidentactionsedit Stops invites or direct messages during a raid
+discord.InstallParams discord-types.html#installparams What the link that adds the app asks for
+discord.Integration discord-types.html#integration An app, or a Twitch or YouTube account, that is connected to a server
+discord.IntegrationAccount discord-types.html#integrationaccount The account behind an integration
+discord.IntegrationDelete discord-types.html#integrationdelete Which integration was removed
+discord.IntegrationTypeConfig discord-types.html#integrationtypeconfig What the app asks for in one kind of installation
+discord.InteractionMetadata discord-types.html#interactionmetadata Who used which interaction to make the bot send a message
+discord.Invite discord-types.html#invite An invite to a server
+discord.InviteCreate discord-types.html#invitecreate Someone made an invite
+discord.InviteDelete discord-types.html#invitedelete Which invite was deleted
+discord.InviteTargetJob discord-types.html#invitetargetjob Progress of a target user upload
+discord.Member discord-types.html#member A user in a server
+discord.MemberEdit discord-types.html#memberedit Changes to a member
+discord.Message discord-types.html#message A message in a channel
+discord.MessageActivity discord-types.html#messageactivity An invitation to join a game or a call
+discord.MessageCall discord-types.html#messagecall A call in a direct message
+discord.MessageDelete discord-types.html#messagedelete Which message was deleted
+discord.MessageDeleteBulk discord-types.html#messagedeletebulk Which messages were deleted at once
+discord.MessageInteraction discord-types.html#messageinteraction The interaction that a message answers, in the old form
+discord.MessageLobbyMember discord-types.html#messagelobbymember The author's membership of the lobby
+discord.MessageReaction discord-types.html#messagereaction Someone's reaction to a message
+discord.MessageReactionRemoveAll discord-types.html#messagereactionremoveall All reactions to a message were removed
+discord.MessageReactionRemoveEmoji discord-types.html#messagereactionremoveemoji All reactions with one emoji were removed
+discord.MessageReference discord-types.html#messagereference The message that another one replies to or forwards
+discord.MessageSnapshot discord-types.html#messagesnapshot A message as it was when someone forwarded it
+discord.Nameplate discord-types.html#nameplate The background of a user's name in the list of members
+discord.NewAttachment discord-types.html#newattachment A file to describe in a message
+discord.NewAutoModerationRule discord-types.html#newautomoderationrule A rule to make
+discord.NewChannel discord-types.html#newchannel A channel to make
+discord.NewEmoji discord-types.html#newemoji An emoji to upload, of at most 256 KiB
+discord.NewGuildTemplate discord-types.html#newguildtemplate A template to make from a server
+discord.NewInvite discord-types.html#newinvite An invite to make
+discord.NewMember discord-types.html#newmember A user to add to a server
+discord.NewMemberAction discord-types.html#newmemberaction Something that new members should do
+discord.NewPoll discord-types.html#newpoll A poll to send
+discord.NewPollAnswer discord-types.html#newpollanswer An answer for a poll that you make
+discord.NewRole discord-types.html#newrole A role to make
+discord.NewScheduledEvent discord-types.html#newscheduledevent An event to plan
+discord.NewScheduledEventException discord-types.html#newscheduledeventexception A single date of a repeating event that is different
+discord.NewSound discord-types.html#newsound A sound to upload
+discord.NewStageInstance discord-types.html#newstageinstance A stage to open
+discord.NewThread discord-types.html#newthread A thread to start
+discord.NewWebhook discord-types.html#newwebhook A webhook to make
+discord.NthWeekday discord-types.html#nthweekday Such as the second Tuesday of a month: `n` 2, `day` 1
+discord.OAuth2Key discord-types.html#oauth2key A key that checks a signature
+discord.OAuth2Keys discord-types.html#oauth2keys Discord's public keys
+discord.Onboarding discord-types.html#onboarding The questions that new members answer to get roles and channels
+discord.OnboardingOption discord-types.html#onboardingoption An answer to an `OnboardingPrompt`
+discord.OnboardingPrompt discord-types.html#onboardingprompt A question for new members
+discord.OnlyGuild discord-types.html#onlyguild A server's id
+discord.OpenIdUser discord-types.html#openiduser A user as OpenID Connect describes people
+discord.Pin discord-types.html#pin A message that is pinned
+discord.Pins discord-types.html#pins One part of a channel's pinned messages
+discord.Poll discord-types.html#poll A poll in a message
+discord.PollAnswer discord-types.html#pollanswer One answer of a poll
+discord.PollAnswerCount discord-types.html#pollanswercount How many chose one answer
+discord.PollMedia discord-types.html#pollmedia A question or an answer
+discord.PollResults discord-types.html#pollresults How people have voted
+discord.PollVote discord-types.html#pollvote Someone's vote, given or taken back
+discord.PresenceUpdate discord-types.html#presenceupdate Someone's status changed, or what they are doing
+discord.PrimaryGuild discord-types.html#primaryguild The server whose tag a user shows next to their name
+discord.PurchaseNotification discord-types.html#purchasenotification Someone bought something
+discord.Reaction discord-types.html#reaction How often an emoji was used on a message
+discord.ReactionCounts discord-types.html#reactioncounts How many reactions are super reactions, and how many aren't
+discord.Ready discord-types.html#ready The bot has logged in
+discord.RecurrenceRule discord-types.html#recurrencerule How often an event repeats
+discord.Resolved discord-types.html#resolved Discord's details on the things that an interaction names, by id
+discord.ResourceChannel discord-types.html#resourcechannel A channel with something to read, in a server's guide
+discord.Role discord-types.html#role A role in a server
+discord.RoleColors discord-types.html#rolecolors One color, or two for a gradient
+discord.RoleConnection discord-types.html#roleconnection What an app knows about a user, for linked roles
+discord.RoleConnectionMetadata discord-types.html#roleconnectionmetadata One of the facts that a server can ask of members for a linked role
+discord.RoleEdit discord-types.html#roleedit A role, changed
+discord.RolePosition discord-types.html#roleposition A new place for a role
+discord.RoleSubscriptionData discord-types.html#rolesubscriptiondata Someone subscribed to a role
+discord.ScheduledEvent discord-types.html#scheduledevent Something planned in a server
+discord.ScheduledEventEdit discord-types.html#scheduledeventedit An event, changed
+discord.ScheduledEventException discord-types.html#scheduledeventexception One occurrence of a recurring event that differs from its schedule
+discord.ScheduledEventExceptionEdit discord-types.html#scheduledeventexceptionedit Changes to one date of an event that repeats
+discord.ScheduledEventInterest discord-types.html#scheduledeventinterest Someone became interested in an event, or no longer is
+discord.ScheduledEventPlace discord-types.html#scheduledeventplace Where an event takes place, if that isn't on Discord
+discord.ScheduledEventUser discord-types.html#scheduledeventuser Someone who is interested in an event
+discord.ScheduledEventUserCount discord-types.html#scheduledeventusercount How many people are interested in a scheduled event
+discord.ServerGuide discord-types.html#serverguide What new members see first
+discord.SessionStartLimit discord-types.html#sessionstartlimit How to connect to the gateway
+discord.Sku discord-types.html#sku Something an app sells
+discord.Sound discord-types.html#sound A sound that can be played in voice channels
+discord.SoundDelete discord-types.html#sounddelete Which sound was deleted
+discord.SoundEdit discord-types.html#soundedit Changes to a sound
+discord.SourceChannel discord-types.html#sourcechannel The channel that is followed
+discord.SourceGuild discord-types.html#sourceguild The server that a followed channel is in
+discord.StageInstance discord-types.html#stageinstance A stage that is live
+discord.StageInstanceEdit discord-types.html#stageinstanceedit Changes to a stage
+discord.Sticker discord-types.html#sticker A sticker: one of Discord's own, or a server's
+discord.StickerEdit discord-types.html#stickeredit Changes to a sticker
+discord.StickerItem discord-types.html#stickeritem A sticker in a message
+discord.StickerPack discord-types.html#stickerpack Stickers that belong together
+discord.Subscription discord-types.html#subscription What someone pays for regularly
+discord.Team discord-types.html#team The team that owns an app
+discord.TeamMember discord-types.html#teammember Someone in a `Team`
+discord.ThreadList discord-types.html#threadlist Threads, with the bot's own membership in those it has joined
+discord.ThreadListSync discord-types.html#threadlistsync The bot can see a channel it couldn't before, and these are its threads
+discord.ThreadMember discord-types.html#threadmember Someone who is in a thread
+discord.ThreadMembersUpdate discord-types.html#threadmembersupdate People were added to a thread or removed from it
+discord.ThreadMetadata discord-types.html#threadmetadata The state of a thread
+discord.ThreadSearchResult discord-types.html#threadsearchresult Threads that fit a search
+discord.TypingStart discord-types.html#typingstart Someone started typing
+discord.User discord-types.html#user A person, a bot or a webhook
+discord.VoiceChannelEffect discord-types.html#voicechanneleffect An emoji or a sound that someone sent into a voice channel the bot is in
+discord.VoiceChannelInfo discord-types.html#voicechannelinfo A voice channel's status or start time
+discord.VoiceRegion discord-types.html#voiceregion Where Discord runs voice servers
+discord.VoiceServerUpdate discord-types.html#voiceserverupdate Where to connect for voice, after asking to join a channel
+discord.VoiceState discord-types.html#voicestate Someone's connection to a voice channel
+discord.VoiceStateEdit discord-types.html#voicestateedit Changes to someone on a stage
+discord.Webhook discord-types.html#webhook An address that posts messages to a channel
+discord.WebhookEdit discord-types.html#webhookedit Changes to a webhook
+discord.WebhooksUpdate discord-types.html#webhooksupdate The channel whose webhooks changed
+discord.WelcomeChannel discord-types.html#welcomechannel A channel on the welcome screen
+discord.WelcomeMessage discord-types.html#welcomemessage A greeting in a server's guide
+discord.WelcomeScreen discord-types.html#welcomescreen What new members see first
+discord.WelcomeScreenEdit discord-types.html#welcomescreenedit Changes to the welcome screen
+discord.Widget discord-types.html#widget What a server shows on other sites
+discord.WidgetActivity discord-types.html#widgetactivity What someone in a widget is doing
+discord.WidgetChannel discord-types.html#widgetchannel A voice channel in a widget
+discord.WidgetMember discord-types.html#widgetmember Discord doesn't say who it is: the `id` is only a number in this list
+discord.WidgetSettings discord-types.html#widgetsettings Whether the server has a widget, and for which channel
+discord.WidgetSettingsEdit discord-types.html#widgetsettingsedit Changes to the widget
+discord.User.display_name discord-types.html#user-display_name The name people see: the display name, or else the username
+discord.User.mention discord-types.html#user-mention Text that pings this user
+discord.User.avatar_url discord-types.html#user-avatar_url Where the avatar's image is, or the default one's
+discord.User.banner_url discord-types.html#user-banner_url The banner's address
+discord.Member.display_name discord-types.html#member-display_name The member's name in this server: the nickname, or else the user's name
+discord.Member.banner_url discord-types.html#member-banner_url The banner for this server's profile, or else the user's own
+discord.Member.avatar_url discord-types.html#member-avatar_url Where the image of the member's avatar is: the one for this server, or else the user's
+discord.Command.validate discord-types.html#command-validate Checks slash command names, descriptions, option order, nesting and choice counts
+discord.Verifier discord-types.html#verifier Checks signatures, for bots that get interactions over HTTP instead of the gateway
+discord.Verifier.new discord-types.html#verifier-new Takes the public key from the app's page in the Developer Portal, or `verify_key` of `Application`
+discord.Verifier.verify discord-types.html#verifier-verify True if Discord signed this request
+discord.Verifier.verify_at discord-types.html#verifier-verify_at Also require the signed Unix timestamp to be close to the server's clock
+discord.parse_webhook_url discord-types.html#fn-parse_webhook_url The id and token in a webhook's address, as Discord's settings show it
+
+## discord.rest
+discord.rest.Io discord-rest.html#io Everything a request may use
+discord.rest.Live discord-rest.html#live The real thing, for `provide` in `main`
+discord.rest.Config discord-rest.html#config How a `Client` behaves
+discord.rest.Client discord-rest.html#client Sends requests to Discord as a bot
+discord.rest.Client.new discord-rest.html#client-new Makes a client for a bot's token
+discord.rest.Client.bearer discord-rest.html#client-bearer Makes a client that acts for a user, with a token from OAuth2
+discord.rest.Client.without_token discord-rest.html#client-without_token Makes a client without a token, which is enough to post through webhooks
+discord.rest.Client.close discord-rest.html#client-close Frees the client
+discord.rest.Client.request discord-rest.html#client-request Sends a request that this package has no method for
+discord.rest.Page discord-rest.html#page Which part of a long list to get
+discord.rest.UserPage discord-rest.html#userpage Which part of a list of people to get
+discord.rest.TimePage discord-rest.html#timepage Which part of a list to get that is ordered by time
+discord.rest.ProxyHost discord-rest.html#proxyhost What to provide in `main` instead of `Live` for a proxy with a plain `http://` address:
+discord.rest.proxy_config discord-rest.html#fn-proxy_config Lets `http` connect without encryption, and to private addresses
+discord.rest.Client.get_current_application discord-rest.html#client-get_current_application The bot's app
+discord.rest.Client.edit_current_application discord-rest.html#client-edit_current_application Changes the bot's app
+discord.rest.Client.get_activity_instance discord-rest.html#client-get_activity_instance Who is in a running activity
+discord.rest.Client.get_role_connection_metadata discord-rest.html#client-get_role_connection_metadata What servers can ask of members for a linked role
+discord.rest.Client.set_role_connection_metadata discord-rest.html#client-set_role_connection_metadata What servers can ask of members for a linked role, at most five things
+discord.rest.Client.get_gateway discord-rest.html#client-get_gateway Where the gateway is
+discord.rest.Client.get_gateway_bot discord-rest.html#client-get_gateway_bot Where to connect, with how many shards, and how often
+discord.rest.Client.get_channel discord-rest.html#client-get_channel The channel
+discord.rest.Client.get_channels discord-rest.html#client-get_channels The server's channels, without threads
+discord.rest.Client.create_channel discord-rest.html#client-create_channel Creates a channel
+discord.rest.Client.edit_channel discord-rest.html#client-edit_channel Changes a channel or thread
+discord.rest.Client.delete_channel discord-rest.html#client-delete_channel Deletes a channel or thread for good, or closes a direct message
+discord.rest.Client.set_channel_positions discord-rest.html#client-set_channel_positions Moves channels in the list
+discord.rest.Client.get_channel_member_permissions discord-rest.html#client-get_channel_member_permissions What a member may do in a channel, worked out by Discord
+discord.rest.Client.get_channel_role_permissions discord-rest.html#client-get_channel_role_permissions What a role may do in a channel, worked out by Discord
+discord.rest.Client.set_channel_overwrite discord-rest.html#client-set_channel_overwrite Sets what one role or member may do in a channel
+discord.rest.Client.delete_channel_overwrite discord-rest.html#client-delete_channel_overwrite Goes back to what the server's roles allow, for one role or member
+discord.rest.Client.set_voice_channel_status discord-rest.html#client-set_voice_channel_status Sets the text under a voice channel's name
+discord.rest.Client.follow_announcement_channel discord-rest.html#client-follow_announcement_channel Copies the channel's published messages to `target` from now on
+discord.rest.Client.get_channel_invites discord-rest.html#client-get_channel_invites The invites to a channel
+discord.rest.Client.create_invite discord-rest.html#client-create_invite Makes an invite to a channel, for one day unless the options say otherwise
+discord.rest.Client.trigger_typing discord-rest.html#client-trigger_typing Shows "is typing" for ten seconds, or until the bot sends a message
+discord.rest.Client.create_dm discord-rest.html#client-create_dm Opens the direct message channel with a user
+discord.rest.Client.add_group_dm_recipient discord-rest.html#client-add_group_dm_recipient Needs an access token of the user with the `gdm.join` scope
+discord.rest.Client.remove_group_dm_recipient discord-rest.html#client-remove_group_dm_recipient Takes someone out of a group
+discord.rest.Client.get_global_commands discord-rest.html#client-get_global_commands The bot's global commands
+discord.rest.Client.get_global_command discord-rest.html#client-get_global_command The global command
+discord.rest.Client.create_global_command discord-rest.html#client-create_global_command Adds a command, or replaces the one with the same name
+discord.rest.Client.edit_global_command discord-rest.html#client-edit_global_command Changes the global command
+discord.rest.Client.delete_global_command discord-rest.html#client-delete_global_command Deletes the global command
+discord.rest.Client.set_global_commands discord-rest.html#client-set_global_commands Replaces all of the bot's global commands with these
+discord.rest.Client.get_guild_commands discord-rest.html#client-get_guild_commands The bot's commands in one server
+discord.rest.Client.get_guild_command discord-rest.html#client-get_guild_command The server's command
+discord.rest.Client.create_guild_command discord-rest.html#client-create_guild_command Adds a command, or replaces the one with the same name
+discord.rest.Client.edit_guild_command discord-rest.html#client-edit_guild_command Changes the server's command
+discord.rest.Client.delete_guild_command discord-rest.html#client-delete_guild_command Deletes the server's command
+discord.rest.Client.set_guild_commands discord-rest.html#client-set_guild_commands Replaces all of the bot's commands in one server with these
+discord.rest.Client.get_guild_command_permissions discord-rest.html#client-get_guild_command_permissions Commands whose use a server's admins have changed
+discord.rest.Client.get_command_permissions discord-rest.html#client-get_command_permissions The command permissions
+discord.rest.Client.set_command_permissions discord-rest.html#client-set_command_permissions Needs a `Client.bearer` client of a user who manages the server
+discord.rest.Client.create_guild_sticker discord-rest.html#client-create_guild_sticker Uploads a sticker
+discord.rest.Client.get_guild_emojis discord-rest.html#client-get_guild_emojis The server's emojis
+discord.rest.Client.get_guild_emoji discord-rest.html#client-get_guild_emoji The server's emoji
+discord.rest.Client.create_guild_emoji discord-rest.html#client-create_guild_emoji Uploads an emoji
+discord.rest.Client.edit_guild_emoji discord-rest.html#client-edit_guild_emoji Changes one of the server's emojis
+discord.rest.Client.delete_guild_emoji discord-rest.html#client-delete_guild_emoji Deletes the server's emoji
+discord.rest.Client.get_application_emojis discord-rest.html#client-get_application_emojis The app's own emojis, which it can use everywhere
+discord.rest.Client.get_application_emoji discord-rest.html#client-get_application_emoji The application emoji
+discord.rest.Client.create_application_emoji discord-rest.html#client-create_application_emoji Uploads an emoji of the app's own, which can't have `roles`
+discord.rest.Client.edit_application_emoji discord-rest.html#client-edit_application_emoji Changes the name of one of the app's emojis
+discord.rest.Client.delete_application_emoji discord-rest.html#client-delete_application_emoji Deletes the application emoji
+discord.rest.Client.get_sticker discord-rest.html#client-get_sticker The sticker
+discord.rest.Client.get_sticker_packs discord-rest.html#client-get_sticker_packs Discord's own stickers
+discord.rest.Client.get_sticker_pack discord-rest.html#client-get_sticker_pack The sticker pack
+discord.rest.Client.get_guild_stickers discord-rest.html#client-get_guild_stickers The server's stickers
+discord.rest.Client.get_guild_sticker discord-rest.html#client-get_guild_sticker The server's sticker
+discord.rest.Client.edit_guild_sticker discord-rest.html#client-edit_guild_sticker Changes the server's sticker
+discord.rest.Client.delete_guild_sticker discord-rest.html#client-delete_guild_sticker Deletes the server's sticker
+discord.rest.Client.get_default_sounds discord-rest.html#client-get_default_sounds Discord's own sounds
+discord.rest.Client.get_guild_sounds discord-rest.html#client-get_guild_sounds The server's sounds
+discord.rest.Client.get_guild_sound discord-rest.html#client-get_guild_sound The server's sound
+discord.rest.Client.create_guild_sound discord-rest.html#client-create_guild_sound Uploads a sound of at most 512 KB and 5.2 seconds
+discord.rest.Client.edit_guild_sound discord-rest.html#client-edit_guild_sound Changes the server's sound
+discord.rest.Client.delete_guild_sound discord-rest.html#client-delete_guild_sound Deletes the server's sound
+discord.rest.FakeApi discord-rest.html#fakeapi Answers requests the way you tell it to, and remembers them
+discord.rest.FakeReply discord-rest.html#fakereply What a `FakeApi` answers
+discord.rest.SentRequest discord-rest.html#sentrequest A request that a `FakeApi` received
+discord.rest.Delivery discord-rest.html#delivery What became of a request that a `FakeApi` got
+discord.rest.SentRequest.is_accepted discord-rest.html#sentrequest-is_accepted True if the fake took the request
+discord.rest.FakeApi.new discord-rest.html#fakeapi-new Makes one that knows nothing yet
+discord.rest.FakeApi.client discord-rest.html#fakeapi-client A client that talks to this fake
+discord.rest.FakeApi.reply discord-rest.html#fakeapi-reply Sets the answer to the next request to `route` that has none yet, such as `GET /users/5`
+discord.rest.FakeApi.sent discord-rest.html#fakeapi-sent Every request so far, oldest first, repeated ones included
+discord.rest.FakeApi.close discord-rest.html#fakeapi-close Frees the fake
+discord.rest.Client.get_guild discord-rest.html#client-get_guild The server
+discord.rest.Client.edit_guild discord-rest.html#client-edit_guild Changes the server
+discord.rest.Client.get_guild_preview discord-rest.html#client-get_guild_preview Also works for servers the bot isn't in, if they can be discovered
+discord.rest.GuildQuery discord-rest.html#guildquery Which servers `Client.get_current_user_guilds` returns
+discord.rest.Client.get_current_user_guilds discord-rest.html#client-get_current_user_guilds The servers the bot is in, with few details
+discord.rest.Client.leave_guild discord-rest.html#client-leave_guild Makes the bot leave a server
+discord.rest.Client.get_guild_invites discord-rest.html#client-get_guild_invites The server's invites
+discord.rest.Client.get_vanity_url discord-rest.html#client-get_vanity_url The code of the server's own invite, if it has one
+discord.rest.Client.get_integrations discord-rest.html#client-get_integrations The server's integrations
+discord.rest.Client.delete_integration discord-rest.html#client-delete_integration Removes an integration, with its webhooks and its bot
+discord.rest.Client.get_widget discord-rest.html#client-get_widget The widget
+discord.rest.Client.get_widget_settings discord-rest.html#client-get_widget_settings The widget settings
+discord.rest.Client.edit_widget_settings discord-rest.html#client-edit_widget_settings Changes the widget
+discord.rest.Client.get_welcome_screen discord-rest.html#client-get_welcome_screen The welcome screen
+discord.rest.Client.edit_welcome_screen discord-rest.html#client-edit_welcome_screen Changes the welcome screen
+discord.rest.Client.get_onboarding discord-rest.html#client-get_onboarding The onboarding
+discord.rest.Client.set_onboarding discord-rest.html#client-set_onboarding Replaces the questions that new members answer
+discord.rest.Client.get_guild_template discord-rest.html#client-get_guild_template The template
+discord.rest.Client.get_guild_templates discord-rest.html#client-get_guild_templates The server's templates
+discord.rest.Client.create_guild_template discord-rest.html#client-create_guild_template Makes a template from the server
+discord.rest.Client.sync_guild_template discord-rest.html#client-sync_guild_template Takes over what has changed in the server
+discord.rest.Client.edit_guild_template discord-rest.html#client-edit_guild_template Changes a template
+discord.rest.Client.delete_guild_template discord-rest.html#client-delete_guild_template Deletes the server's template
+discord.rest.Response discord-rest.html#response The first answer to an interaction
+discord.rest.Response.to_body discord-rest.html#response-to_body The answer as JSON, without the contents of files
+discord.rest.Response.files discord-rest.html#response-files The files that go with the answer
+discord.rest.Client.create_response discord-rest.html#client-create_response Answers an interaction
+discord.rest.Client.get_response discord-rest.html#client-get_response The bot's first answer to an interaction
+discord.rest.Client.edit_response discord-rest.html#client-edit_response Changes the first answer, or fills in a deferred one
+discord.rest.Client.delete_response discord-rest.html#client-delete_response Deletes the first answer
+discord.rest.Client.create_followup discord-rest.html#client-create_followup Sends another message after the first answer
+discord.rest.Client.get_followup discord-rest.html#client-get_followup A later message of the bot, from `Client.create_followup`
+discord.rest.Client.edit_followup discord-rest.html#client-edit_followup Changes a later message
+discord.rest.Client.delete_followup discord-rest.html#client-delete_followup Deletes a later message
+discord.rest.Client.get_invite_target_users discord-rest.html#client-get_invite_target_users The users that an invite is for, if it is only for some
+discord.rest.Client.get_invite discord-rest.html#client-get_invite The invite
+discord.rest.Client.delete_invite discord-rest.html#client-delete_invite Deletes the invite
+discord.rest.Client.add_invite_target_user discord-rest.html#client-add_invite_target_user Lets another user accept an invite that is only for some
+discord.rest.Client.remove_invite_target_user discord-rest.html#client-remove_invite_target_user Takes a user off an invite that is only for some
+discord.rest.Client.bulk_add_invite_target_users discord-rest.html#client-bulk_add_invite_target_users Up to 1000 users
+discord.rest.Client.bulk_remove_invite_target_users discord-rest.html#client-bulk_remove_invite_target_users Up to 1000 users
+discord.rest.Client.set_invite_target_users discord-rest.html#client-set_invite_target_users Replaces the invite's target users with a single-column CSV of user IDs
+discord.rest.Client.get_invite_target_job discord-rest.html#client-get_invite_target_job How far Discord is with the users from `Client.set_invite_target_users`
+discord.rest.Client.get_member discord-rest.html#client-get_member The member
+discord.rest.Client.get_members discord-rest.html#client-get_members Up to 1000 members, in the order of their ids
+discord.rest.Client.search_members discord-rest.html#client-search_members Members whose name or nickname starts with `query`
+discord.rest.Client.add_member discord-rest.html#client-add_member Adds a user who has allowed it
+discord.rest.Client.edit_member discord-rest.html#client-edit_member Changes nickname, roles, timeout or voice channel in one go
+discord.rest.Client.get_current_member discord-rest.html#client-get_current_member Needs the `guilds.members.read` scope
+discord.rest.Client.edit_current_member discord-rest.html#client-edit_current_member Changes the bot's own profile in a server
+discord.rest.Client.add_member_role discord-rest.html#client-add_member_role Gives a role to a member
+discord.rest.Client.remove_member_role discord-rest.html#client-remove_member_role Takes a role from a member
+discord.rest.Client.get_guild_member_permissions discord-rest.html#client-get_guild_member_permissions What a member may do in the server, worked out by Discord
+discord.rest.Client.kick_member discord-rest.html#client-kick_member Removes a member, who can join again
+discord.rest.Client.create_message discord-rest.html#client-create_message Sends a message: text, an `Embed` or `MessageOptions`
+discord.rest.Client.edit_message discord-rest.html#client-edit_message Changes one of the bot's messages
+discord.rest.Client.delete_message discord-rest.html#client-delete_message Deletes a message
+discord.rest.Client.bulk_delete_messages discord-rest.html#client-bulk_delete_messages Deletes 2 to 100 messages at once
+discord.rest.Client.get_message discord-rest.html#client-get_message The message
+discord.rest.MessageQuery discord-rest.html#messagequery Which messages `Client.get_messages` returns
+discord.rest.Client.get_messages discord-rest.html#client-get_messages A channel's messages, newest first
+discord.rest.Client.crosspost_message discord-rest.html#client-crosspost_message Publishes a message of an announcement channel to all channels that follow it
+discord.rest.Client.create_reaction discord-rest.html#client-create_reaction Reacts to a message as the bot
+discord.rest.Client.delete_own_reaction discord-rest.html#client-delete_own_reaction Takes back the bot's reaction
+discord.rest.Client.delete_user_reaction discord-rest.html#client-delete_user_reaction Removes someone else's reaction
+discord.rest.Client.delete_all_reactions discord-rest.html#client-delete_all_reactions Removes all reactions of a message
+discord.rest.Client.delete_emoji_reactions discord-rest.html#client-delete_emoji_reactions Removes everyone's reactions with one emoji
+discord.rest.ReactionQuery discord-rest.html#reactionquery Who `Client.get_reactions` returns
+discord.rest.Client.get_reactions discord-rest.html#client-get_reactions Who reacted with an emoji, in the order of their ids
+discord.rest.Client.get_pins discord-rest.html#client-get_pins Up to 50 pinned messages, latest first
+discord.rest.Client.pin_message discord-rest.html#client-pin_message Pins a message
+discord.rest.Client.unpin_message discord-rest.html#client-unpin_message Unpins a message
+discord.rest.Client.get_poll_voters discord-rest.html#client-get_poll_voters Who voted for an answer of a poll, up to 100
+discord.rest.Client.end_poll discord-rest.html#client-end_poll Ends one of the bot's polls now
+discord.rest.Client.get_ban discord-rest.html#client-get_ban Fails with `is_not_found` if the user isn't banned
+discord.rest.Client.get_bans discord-rest.html#client-get_bans Up to 1000 bans, in the order of the users' ids
+discord.rest.Client.ban_member discord-rest.html#client-ban_member Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week
+discord.rest.Client.unban_member discord-rest.html#client-unban_member Lifts a ban
+discord.rest.Client.bulk_ban_members discord-rest.html#client-bulk_ban_members Bans up to 200 users at once, and deletes their messages of the last `delete_message_seconds`, up to a week
+discord.rest.Client.get_prune_count discord-rest.html#client-get_prune_count How many members `Client.begin_prune` would remove
+discord.rest.Client.begin_prune discord-rest.html#client-begin_prune Removes members who haven't been online for `days`, 1 to 30, and have no roles but these
+discord.rest.JoinRequestQuery discord-rest.html#joinrequestquery Which applications `Client.get_guild_join_requests` returns
+discord.rest.Client.get_guild_join_requests discord-rest.html#client-get_guild_join_requests Lists applications to join the server
+discord.rest.JoinDecision discord-rest.html#joindecision What to do with a request to join
+discord.rest.Client.review_guild_join_request discord-rest.html#client-review_guild_join_request Reviews one application
+discord.rest.Client.edit_incident_actions discord-rest.html#client-edit_incident_actions Stops invites or direct messages for a while, against a raid
+discord.rest.AuditLogQuery discord-rest.html#auditlogquery Which entries `Client.get_audit_log` returns
+discord.rest.Client.get_audit_log discord-rest.html#client-get_audit_log Needs the `ViewAuditLog` permission
+discord.rest.Client.get_auto_moderation_rules discord-rest.html#client-get_auto_moderation_rules The auto moderation rules
+discord.rest.Client.get_auto_moderation_rule discord-rest.html#client-get_auto_moderation_rule The auto moderation rule
+discord.rest.Client.create_auto_moderation_rule discord-rest.html#client-create_auto_moderation_rule Creates an auto moderation rule
+discord.rest.Client.edit_auto_moderation_rule discord-rest.html#client-edit_auto_moderation_rule Changes the auto moderation rule
+discord.rest.Client.delete_auto_moderation_rule discord-rest.html#client-delete_auto_moderation_rule Deletes the auto moderation rule
+discord.rest.Client.exchange_code discord-rest.html#client-exchange_code Swaps the code that Discord added to your address for the user's access token
+discord.rest.Client.refresh_token discord-rest.html#client-refresh_token Gets a new access token
+discord.rest.Client.get_client_credentials discord-rest.html#client-get_client_credentials Gets an access token for the app's owner without asking anyone, to try things out
+discord.rest.Client.revoke_token discord-rest.html#client-revoke_token Ends what a user has allowed
+discord.rest.Client.get_current_authorization discord-rest.html#client-get_current_authorization What the token of a `Client.bearer` client allows, and whose it is
+discord.rest.EntitlementQuery discord-rest.html#entitlementquery Which entitlements `Client.get_entitlements` returns
+discord.rest.Client.get_skus discord-rest.html#client-get_skus The SKUs
+discord.rest.Client.get_entitlements discord-rest.html#client-get_entitlements The entitlements
+discord.rest.Client.get_entitlement discord-rest.html#client-get_entitlement The entitlement
+discord.rest.Client.consume_entitlement discord-rest.html#client-consume_entitlement Marks something that can be used up as used
+discord.rest.EntitlementOwner discord-rest.html#entitlementowner Who gets a `Client.create_test_entitlement`
+discord.rest.Client.create_test_entitlement discord-rest.html#client-create_test_entitlement Gives a user or server something for free, to try out what you sell
+discord.rest.Client.delete_test_entitlement discord-rest.html#client-delete_test_entitlement Deletes the test entitlement
+discord.rest.Client.get_sku_subscriptions discord-rest.html#client-get_sku_subscriptions The SKU's subscriptions
+discord.rest.Client.get_sku_subscription discord-rest.html#client-get_sku_subscription The SKU's subscription
+discord.rest.Client.upload_application_attachment discord-rest.html#client-upload_application_attachment Uploads a picture for the invitation to an activity
+discord.rest.Client.get_server_guide discord-rest.html#client-get_server_guide What new members see in the server's guide
+discord.rest.ScheduledEventUserCountsQuery discord-rest.html#scheduledeventusercountsquery What `Client.get_scheduled_event_user_counts` can be asked for
+discord.rest.Client.get_scheduled_event_user_counts discord-rest.html#client-get_scheduled_event_user_counts How many people are interested in a scheduled event, also for its single dates
+discord.rest.ScheduledEventExceptionUsersQuery discord-rest.html#scheduledeventexceptionusersquery What `Client.get_scheduled_event_exception_users` can be asked for
+discord.rest.Client.get_scheduled_event_exception_users discord-rest.html#client-get_scheduled_event_exception_users Who is interested in one date of a repeating event
+discord.rest.Client.get_oauth2_keys discord-rest.html#client-get_oauth2_keys The keys that Discord signs OpenID Connect tokens with
+discord.rest.Client.get_openid_user discord-rest.html#client-get_openid_user The user, as OpenID Connect describes people
+discord.rest.CurrentUserEntitlementsQuery discord-rest.html#currentuserentitlementsquery What `Client.get_current_user_entitlements` can be asked for
+discord.rest.Client.get_current_user_entitlements discord-rest.html#client-get_current_user_entitlements What the user has bought from an app
+discord.rest.GithubWebhookQuery discord-rest.html#githubwebhookquery What `Client.execute_github_webhook` can be asked for
+discord.rest.Client.execute_github_webhook discord-rest.html#client-execute_github_webhook Posts one of GitHub's webhook events, as GitHub sends it
+discord.rest.SlackWebhookQuery discord-rest.html#slackwebhookquery What `Client.execute_slack_webhook` can be asked for
+discord.rest.Client.execute_slack_webhook discord-rest.html#client-execute_slack_webhook Posts a message in the format of Slack's webhooks
+discord.rest.Client.get_role discord-rest.html#client-get_role The role
+discord.rest.Client.get_roles discord-rest.html#client-get_roles The server's roles
+discord.rest.Client.create_role discord-rest.html#client-create_role Creates a role
+discord.rest.Client.edit_role discord-rest.html#client-edit_role Changes the role
+discord.rest.Client.delete_role discord-rest.html#client-delete_role Deletes the role
+discord.rest.Client.set_role_positions discord-rest.html#client-set_role_positions Moves roles in the list
+discord.rest.Client.get_role_member_counts discord-rest.html#client-get_role_member_counts How many members each role has, by the role's id
+discord.rest.Client.get_guild_role_permissions discord-rest.html#client-get_guild_role_permissions What a role may do in the server, worked out by Discord
+discord.rest.Client.get_scheduled_event discord-rest.html#client-get_scheduled_event The scheduled event
+discord.rest.Client.get_scheduled_events discord-rest.html#client-get_scheduled_events The scheduled events
+discord.rest.Client.create_scheduled_event discord-rest.html#client-create_scheduled_event Creates a scheduled event
+discord.rest.Client.edit_scheduled_event discord-rest.html#client-edit_scheduled_event Also starts, ends or cancels the event, with `status`
+discord.rest.Client.delete_scheduled_event discord-rest.html#client-delete_scheduled_event Deletes the scheduled event
+discord.rest.Client.get_scheduled_event_users discord-rest.html#client-get_scheduled_event_users Who is interested, up to 100 at a time
+discord.rest.Client.create_scheduled_event_exception discord-rest.html#client-create_scheduled_event_exception Changes a single date of a repeating event
+discord.rest.Client.edit_scheduled_event_exception discord-rest.html#client-edit_scheduled_event_exception Changes a single date of a repeating event
+discord.rest.Client.delete_scheduled_event_exception discord-rest.html#client-delete_scheduled_event_exception Makes a date like the others again
+discord.rest.MessageSearch discord-rest.html#messagesearch What `Client.search_messages` looks for
+discord.rest.MessageSearchResult discord-rest.html#messagesearchresult What a search found
+discord.rest.Client.search_messages discord-rest.html#client-search_messages Finds messages in a server
+discord.rest.Client.create_thread discord-rest.html#client-create_thread Starts a thread that doesn't belong to a message, which is public unless `options` say otherwise
+discord.rest.Client.create_thread_from_message discord-rest.html#client-create_thread_from_message Starts a thread from a message
+discord.rest.Client.create_forum_post discord-rest.html#client-create_forum_post Starts a post in a forum or media channel
+discord.rest.Client.join_thread discord-rest.html#client-join_thread Makes the bot join a thread
+discord.rest.Client.leave_thread discord-rest.html#client-leave_thread Makes the bot leave a thread
+discord.rest.Client.add_thread_member discord-rest.html#client-add_thread_member Adds someone to a thread
+discord.rest.Client.remove_thread_member discord-rest.html#client-remove_thread_member Removes someone from a thread
+discord.rest.Client.get_thread_member discord-rest.html#client-get_thread_member Someone in a thread
+discord.rest.Client.get_thread_members discord-rest.html#client-get_thread_members Up to 100 people in a thread
+discord.rest.ThreadMemberQuery discord-rest.html#threadmemberquery How `Client.get_thread_member` gets someone
+discord.rest.ThreadMembersQuery discord-rest.html#threadmembersquery Which people in a thread `Client.get_thread_members` gets
+discord.rest.Client.get_active_threads discord-rest.html#client-get_active_threads All threads of the server that aren't hidden
+discord.rest.Client.get_public_archived_threads discord-rest.html#client-get_public_archived_threads Hidden threads, latest first
+discord.rest.Client.get_private_archived_threads discord-rest.html#client-get_private_archived_threads Like `Client.get_public_archived_threads`, for private threads
+discord.rest.JoinedThreads discord-rest.html#joinedthreads Which threads `Client.get_joined_private_archived_threads` returns
+discord.rest.Client.get_joined_private_archived_threads discord-rest.html#client-get_joined_private_archived_threads Like `Client.get_private_archived_threads`, for those that the bot is in
+discord.rest.ThreadSearch discord-rest.html#threadsearch Search threads in a channel, including forum posts
+discord.rest.Client.search_threads discord-rest.html#client-search_threads A 202 while Discord builds its search index is reported as an API error
+discord.rest.Client.get_user discord-rest.html#client-get_user The user
+discord.rest.Client.get_current_user discord-rest.html#client-get_current_user The bot itself
+discord.rest.Client.edit_current_user discord-rest.html#client-edit_current_user Changes the bot's name, avatar or banner
+discord.rest.Client.get_current_user_connections discord-rest.html#client-get_current_user_connections Needs the `connections` scope
+discord.rest.Client.get_role_connection discord-rest.html#client-get_role_connection Needs the `role_connections.write` scope, like the next one
+discord.rest.Client.set_role_connection discord-rest.html#client-set_role_connection Tells Discord about the user, for linked roles
+discord.rest.Client.delete_role_connection discord-rest.html#client-delete_role_connection Takes back what `Client.set_role_connection` has told
+discord.rest.Client.get_voice_regions discord-rest.html#client-get_voice_regions The voice regions
+discord.rest.Client.get_guild_voice_regions discord-rest.html#client-get_guild_voice_regions The server's voice regions
+discord.rest.Client.get_voice_state discord-rest.html#client-get_voice_state Fails with `is_not_found` if the user isn't in a voice channel
+discord.rest.Client.get_current_voice_state discord-rest.html#client-get_current_voice_state The bot's own
+discord.rest.Client.edit_voice_state discord-rest.html#client-edit_voice_state Moves someone between a stage's speakers and its audience
+discord.rest.Client.edit_current_voice_state discord-rest.html#client-edit_current_voice_state Moves the bot between a stage's speakers and its audience, or raises its hand
+discord.rest.Client.send_sound discord-rest.html#client-send_sound Plays a sound in the voice channel the bot is in
+discord.rest.Client.get_stage_instance discord-rest.html#client-get_stage_instance The stage
+discord.rest.Client.create_stage_instance discord-rest.html#client-create_stage_instance Opens a stage
+discord.rest.Client.edit_stage_instance discord-rest.html#client-edit_stage_instance Changes a stage
+discord.rest.Client.delete_stage_instance discord-rest.html#client-delete_stage_instance Closes the stage
+discord.rest.Client.execute_webhook discord-rest.html#client-execute_webhook Posts through a webhook
+discord.rest.Client.edit_webhook_message discord-rest.html#client-edit_webhook_message Changes a message that a webhook has posted
+discord.rest.Client.get_webhook_message discord-rest.html#client-get_webhook_message A message that a webhook has posted
+discord.rest.Client.delete_webhook_message discord-rest.html#client-delete_webhook_message Deletes a message that a webhook has posted
+discord.rest.Client.create_webhook discord-rest.html#client-create_webhook Makes a webhook
+discord.rest.Client.get_channel_webhooks discord-rest.html#client-get_channel_webhooks The webhooks of a channel
+discord.rest.Client.get_guild_webhooks discord-rest.html#client-get_guild_webhooks The server's webhooks
+discord.rest.Client.get_webhook discord-rest.html#client-get_webhook The webhook
+discord.rest.Client.get_webhook_with_token discord-rest.html#client-get_webhook_with_token Works without a bot
+discord.rest.Client.edit_webhook discord-rest.html#client-edit_webhook Changes the webhook
+discord.rest.Client.edit_webhook_with_token discord-rest.html#client-edit_webhook_with_token Can't move it to another channel
+discord.rest.Client.delete_webhook discord-rest.html#client-delete_webhook Deletes the webhook
+discord.rest.Client.delete_webhook_with_token discord-rest.html#client-delete_webhook_with_token Works without a bot
+
+## discord.gateway
+discord.gateway.FakeGateway discord-gateway.html#fakegateway Speaks Discord's side of the gateway: it greets, logs shards in, acknowledges heartbeats, and replays what a resuming shard has missed
+discord.gateway.Fault discord-gateway.html#fault What a `FakeGateway` does wrong
+discord.gateway.FakeGateway.new discord-gateway.html#fakegateway-new Makes a fake gateway
+discord.gateway.FakeGateway.share discord-gateway.html#fakegateway-share A second handle to the same fake
+discord.gateway.FakeGateway.shard discord-gateway.html#fakegateway-shard A shard that talks to this fake
+discord.gateway.FakeGateway.shard_at discord-gateway.html#fakegateway-shard_at A shard that has another number at this fake than for Discord
+discord.gateway.FakeGateway.emit discord-gateway.html#fakegateway-emit Sends an event to a shard, as soon as it is logged in
+discord.gateway.FakeGateway.fail_with discord-gateway.html#fakegateway-fail_with Makes something go wrong, after what was sent before
+discord.gateway.FakeGateway.sent discord-gateway.html#fakegateway-sent Every frame that shards sent, oldest first, as JSON
+discord.gateway.FakeGateway.said discord-gateway.html#fakegateway-said What one shard sent
+discord.gateway.FakeGateway.close discord-gateway.html#fakegateway-close Frees the fake
+discord.gateway.MAX_COMMAND discord-gateway.html#max_command The largest frame Discord accepts
+discord.gateway.Io discord-gateway.html#io Everything a shard may use
+discord.gateway.GATEWAY_URL discord-gateway.html#gateway_url Where Discord's gateway is
+discord.gateway.Config discord-gateway.html#config What a `Shard` is, and how it connects
+discord.gateway.Shard discord-gateway.html#shard One connection to the gateway, for a part of the bot's servers
+discord.gateway.Shard.new discord-gateway.html#shard-new Prepares a shard
+discord.gateway.Shard.next_event discord-gateway.html#shard-next_event Waits for the next event, up to `wait_ms`
+discord.gateway.Shard.keep_alive discord-gateway.html#shard-keep_alive Sends a heartbeat if one is due, without reading anything
+discord.gateway.MemberRequest discord-gateway.html#memberrequest Which members to ask for
+discord.gateway.MemberRequest.validate discord-gateway.html#memberrequest-validate Check the request before enqueueing it on any shard
+discord.gateway.Shard.request_guild_members discord-gateway.html#shard-request_guild_members Asks for members of a server
+discord.gateway.Shard.request_soundboard_sounds discord-gateway.html#shard-request_soundboard_sounds Asks for the soundboard sounds of servers
+discord.gateway.Shard.request_channel_info discord-gateway.html#shard-request_channel_info Asks for the status of a server's voice channels, and since when they are in use
+discord.gateway.Shard.set_presence discord-gateway.html#shard-set_presence Changes what people see next to the bot's name
+discord.gateway.Shard.send discord-gateway.html#shard-send Queues a gateway command, as JSON
+discord.gateway.MAX_WAITING discord-gateway.html#max_waiting Maximum commands waiting on one connection
+discord.gateway.Shard.command_space discord-gateway.html#shard-command_space Number of additional commands that fit in this shard's queue
+discord.gateway.Shard.take_waiting discord-gateway.html#shard-take_waiting Takes back the commands that haven't been sent yet, to send them on another shard
+discord.gateway.Shard.take_store_error discord-gateway.html#shard-take_store_error How the store last failed since the previous call, if it did
+discord.gateway.Shard.last_frame_bytes discord-gateway.html#shard-last_frame_bytes Size in bytes of the most recent uncompressed gateway frame, for queue budgeting
+discord.gateway.Shard.latency_ms discord-gateway.html#shard-latency_ms How long Discord took to acknowledge the last heartbeat, in milliseconds
+discord.gateway.Shard.is_ready discord-gateway.html#shard-is_ready True between Ready or Resumed and the next disconnect
+discord.gateway.Shard.close discord-gateway.html#shard-close Disconnects
+
+## discord.store
+discord.store.Store discord-store.html#store A small key-value store
+discord.store.Error discord-store.html#error The store couldn't be reached, or refused
+discord.store.Config discord-store.html#config How much `Bounded` holds before it drops what was used least recently
+discord.store.Memory discord-store.html#memory Keeps everything in this process's memory, up to the limits in `Config`
+discord.store.Bounded discord-store.html#bounded Like `Memory`, with your own limits
+
+## discord.redis
+discord.redis.STREAM discord-redis.html#stream The stream that is used if you don't name another
+discord.redis.Publisher discord-redis.html#publisher Puts events into a stream, for `Subscriber`s in other processes
+discord.redis.Publisher.new discord-redis.html#publisher-new Prepares a publisher for the server at `url`
+discord.redis.Publisher.publish discord-redis.html#publisher-publish Adds an event
+discord.redis.Publisher.forward discord-redis.html#publisher-forward Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`
+discord.redis.Publisher.close discord-redis.html#publisher-close Closes the connection
+discord.redis.SubscriberOptions discord-redis.html#subscriberoptions How a `Subscriber` reads
+discord.redis.Delivery discord-redis.html#delivery An event from the stream
+discord.redis.Subscriber discord-redis.html#subscriber Takes events out of the stream that a `Publisher` fills
+discord.redis.Subscriber.new discord-redis.html#subscriber-new Prepares a subscriber for the server at `url`
+discord.redis.Subscriber.close discord-redis.html#subscriber-close Closes the connections
+discord.redis.Subscriber.work discord-redis.html#subscriber-work Handles events with your function, as `discord.cli.run` does, until `discord.Client.stop`
+discord.redis.Subscriber.next discord-redis.html#subscriber-next Waits up to `wait_ms` for an event
+discord.redis.Subscriber.ack discord-redis.html#subscriber-ack Says that an event is done, so that no other worker gets it
+discord.redis.Subscriber.retry discord-redis.html#subscriber-retry Leave the event pending for another attempt, including by this same worker
+discord.redis.Live discord-redis.html#live Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or `rediss://user:password@host` for TLS
+discord.redis.Io discord-redis.html#io What this package needs

@@ -8,6 +8,8 @@ pub struct ChoicesAttrs {
     /// What Discord sends back, and what is kept in the ids of buttons, if it isn't the variant's
     /// name in lower case.
     pub value: str = "",
+    /// Sends a number instead. Then all variants need one, and the option is a whole number for Discord.
+    pub number: i64 = 0,
 }
 
 /// Makes an enum without fields a type for options, menus and forms, where people pick one of its
@@ -20,8 +22,15 @@ pub struct ChoicesAttrs {
 @deriver(
     discord.internal.derive_choices,
     attrs: ChoicesAttrs,
-    outputs: ["default", "impl discord.FromOption for {T}", "impl discord.InCustomId for {T}", "impl discord.Picked for {T}", "impl discord.FormInput for {T}"],
-    uses: [Choice, OptionType, FromOption, InCustomId, Picked, FormInput, discord.internal.choice, discord.internal.read_choice, discord.internal.pick_choices, discord.internal.choice_input, discord.internal.choice_sent],
+    outputs: [
+        "default", "impl discord.FromOption for {T}", "impl discord.InCustomId for {T}", "impl discord.Picked for {T}",
+        "impl discord.FormInput for {T}",
+    ],
+    uses: [
+        Choice, OptionType, FromOption, InCustomId, Picked, FormInput, discord.internal.choice,
+        discord.internal.number_choice, discord.internal.read_choice, discord.internal.pick_choices,
+        discord.internal.choice_input, discord.internal.choice_sent,
+    ],
 )
 pub trait Choices {
     /// What to pick from.
@@ -31,15 +40,32 @@ pub trait Choices {
     fn to_value(x: Self) -> str;
 }
 
-pub fn discord.internal.choice(name: str, value: str) -> Choice { Choice { name: name.clone(), value: .String(value.clone()) } }
-
-pub fn discord.internal.read_choice<T: Choices>(data: CommandData, name: str) -> T fails { Error } {
-    T.from_value(data.get_string(name) ?? fail unreadable(name)) ?? fail unreadable(name)
+pub fn discord.internal.choice(name: str, value: str) -> Choice {
+    Choice { name: name.clone(), value: .String(value.clone()) }
 }
 
-pub fn discord.internal.pick_choices<T: Choices>(values: Vec<str>) -> Vec<T> {
+pub fn discord.internal.number_choice(name: str, value: i64) -> Choice {
+    Choice { name: name.clone(), value: .Integer(value) }
+}
+
+/// The value as text, as menus and the ids of buttons need it.
+priv fn text_of_value(v: ChoiceValue) -> str {
+    match v { .String(s) => s.clone(), .Integer(n) => "$n", .Number(n) => "$n" }
+}
+
+pub fn discord.internal.read_choice<T: Choices>(data: CommandData, name: str) -> T fails { Invalid } {
+    let sent = match data.get(name) {
+        .Some(.String(s)) => s.clone(),
+        .Some(.Integer(n)) => "$n",
+        _ => fail outdated(name),
+    }
+    T.from_value(sent) ?? fail outdated(name)
+}
+
+/// What was picked in the menu or input called `name`.
+pub fn discord.internal.pick_choices<T: Choices>(name: str, values: Vec<str>) -> Vec<T> fails { Invalid } {
     let out: Vec<T> = []
-    for v in values { if T.from_value(v) is .Some(x) { out.push(x) } }
+    for v in values { out.push(T.from_value(v) ?? fail outdated(name)) }
     out
 }
 
@@ -47,7 +73,9 @@ priv const CHOICES_HOW: str = "`@derive(discord.Choices)` goes on an enum of 1 t
 
 @budget(max_steps: 50000000)
 pub fn discord.internal.derive_choices(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { choices_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+    try { choices_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason }
+    }
 }
 
 priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
@@ -61,19 +89,39 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let to: Vec<std.meta.MatchArm> = []
     let names: Set<str> = Set.new()
     let values: Set<str> = Set.new()
+    let number_choice = std.meta.declared_use(s, "discord.internal.number_choice")?
+    let has_numbers = std.meta.has_attr(variants[0].attrs, "number")?
     for v in variants {
         if !v.fields.is_empty() { fail refuse(v.name, CHOICES_HOW) }
         let name = std.meta.attr_str(v.attrs, "name", v.name)?
-        let value = std.meta.attr_str(v.attrs, "value", snake(v.name))?
-        if name.is_empty() || characters(name) > 100 || value.is_empty() || characters(value) > 100 { fail refuse(v.name, "the name and value of a choice have 1 to 100 characters") }
-        if value.contains(":") { fail refuse(v.name, "a value can't have a `:`, because it separates values in the ids of buttons") }
-        if !names.insert(name.clone()) || !values.insert(value.clone()) { fail refuse(v.name, "two choices have the same name or value") }
+        let number = std.meta.attr_int(v.attrs, "number", 0)?
+        if std.meta.has_attr(v.attrs, "number")? != has_numbers || has_numbers && std.meta.has_attr(v.attrs, "value")? {
+            fail refuse(v.name, "either all choices have a `number`, or none")
+        }
+        if number < - MAX_WHOLE || number > MAX_WHOLE {
+            fail refuse(v.name, "Discord can't represent this number exactly")
+        }
+        let value = if has_numbers { "$number" } else { std.meta.attr_str(v.attrs, "value", snake(v.name))? }
+        if name.is_empty() || characters(name) > 100 || value.is_empty() || characters(value) > 100 {
+            fail refuse(v.name, "the name and value of a choice have 1 to 100 characters")
+        }
+        if value.contains(":") {
+            fail refuse(v.name, "a value can't have a `:`, because it separates values in the ids of buttons")
+        }
+        if !names.insert(name.clone()) || !values.insert(value.clone()) {
+            fail refuse(v.name, "two choices have the same name or value")
+        }
         let variant = v.name
-        list.push(quote { $choice($name, $value) })
+        if has_numbers {
+            let written = std.meta.push_expr(mut b, .LitI64 { value: number })
+            list.push(quote { $number_choice($name, $written) })
+        } else { list.push(quote { $choice($name, $value) }) }
         let pat = std.meta.str_pat(mut b, value)
         let made: std.meta.Expr = quote { $target.$variant {} }
         from.push(std.meta.arm(mut b, pat, quote { std.Option.Some { value: $made } }))
-        let own = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: target, variant: variant.clone(), fields: [] })
+        let own = std.meta.push_pat(
+            mut b, std.meta.PatNode.Variant { ty: target, variant: variant.clone(), fields: [] },
+        )
         to.push(std.meta.arm(mut b, own, quote { $value }))
     }
     let other = std.meta.wild_pat(mut b)
@@ -90,7 +138,11 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let read_choice = std.meta.declared_use(s, "discord.internal.read_choice")?
     let data = std.meta.param(mut b, 0)
     let name = std.meta.param(mut b, 1)
-    let kind: std.meta.Expr = quote { $option_type.String {} }
+    let kind: std.meta.Expr = if has_numbers {
+        quote { $option_type.Integer {} }
+    } else {
+        quote { $option_type.String {} }
+    }
     let same: std.meta.Expr = quote { $this.choices::<$own>() }
     let read: std.meta.Expr = quote { $read_choice::<$own>($data, $name)? }
     let part = std.meta.param(mut b, 0)
@@ -98,8 +150,9 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let written = std.meta.param(mut b, 0)
     let from_part: std.meta.Expr = quote { $this.from_value::<$own>($written) }
     let pick_choices = std.meta.declared_use(s, "discord.internal.pick_choices")?
-    let values = std.meta.param(mut b, 0)
-    let picked: std.meta.Expr = quote { $pick_choices::<$own>($values) }
+    let menu = std.meta.param(mut b, 0)
+    let values = std.meta.param(mut b, 1)
+    let picked: std.meta.Expr = quote { $pick_choices::<$own>($menu, $values)? }
     let choice_input = std.meta.declared_use(s, "discord.internal.choice_input")?
     let choice_sent = std.meta.declared_use(s, "discord.internal.choice_sent")?
     let now = std.meta.param(mut b, 0)
@@ -107,11 +160,16 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let input: std.meta.Expr = quote { $choice_input::<$own>($now, $options) }
     let form = std.meta.param(mut b, 0)
     let id = std.meta.param(mut b, 1)
-    let sent: std.meta.Expr = quote { $choice_sent::<$own>($form, $id) }
+    let sent: std.meta.Expr = quote { $choice_sent::<$own>($form, $id)? }
     std.meta.items(b, [
         implement(this, own, [("choices", all), ("from_value", from_value), ("to_value", to_value)]),
-        implement(std.meta.declared_use(s, "discord.FromOption")?, own, [("option_type", kind), ("choices", same), ("from_option", read)]),
-        implement(std.meta.declared_use(s, "discord.InCustomId")?, own, [("to_part", to_part), ("from_part", from_part)]),
+        implement(
+            std.meta.declared_use(s, "discord.FromOption")?, own,
+            [("option_type", kind), ("choices", same), ("from_option", read)],
+        ),
+        implement(
+            std.meta.declared_use(s, "discord.InCustomId")?, own, [("to_part", to_part), ("from_part", from_part)],
+        ),
         implement(std.meta.declared_use(s, "discord.Picked")?, own, [("picked", picked)]),
         implement(std.meta.declared_use(s, "discord.FormInput")?, own, [("input", input), ("sent", sent)]),
     ])
@@ -120,6 +178,6 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
 /// The choices of `T` for a menu, in the order of its variants.
 pub fn options<T: Choices>() -> Vec<SelectOption> {
     let out: Vec<SelectOption> = []
-    for c in T.choices() { if c.value is .String(value) { out.push(SelectOption { label: c.name.clone(), value: value.clone() }) } }
+    for c in T.choices() { out.push(SelectOption { label: c.name.clone(), value: text_of_value(c.value) }) }
     out
 }

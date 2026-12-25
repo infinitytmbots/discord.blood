@@ -1,17 +1,32 @@
 ---
 title: The parts alone
-description: "Use only the Discord HTTP API or only the gateway from Blood, without the full client."
+description: "Post to a Discord webhook, or use only the HTTP API or only the gateway from Blood, without the full client."
 parent: When you need more
 nav_order: 6
 ---
 
 # The parts alone
 
-`discord.rest` and `discord.gateway` are in the same package as the client, and work without it.
+These parts of the library work without the rest.
+
+## Webhooks
+
+A *webhook* is an address that posts into one channel, without a bot. In Discord, you make one in the settings of the channel, under **Integrations**. The address is as secret as a token.
+
+```rust
+fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error } {
+    let (id, token) = discord.parse_webhook_url(url)?
+    let api = discord.rest.Client.without_token()?
+    defer api.close()
+    let _ = api.execute_webhook(id, token, text, discord.WebhookOptions { username: "Build" })?
+}
+```
+
+`main` needs only `provide { discord.rest.Live }` for this. A bot can make webhooks itself: `ctx.api().create_webhook(channel, .{ name: "Build" })`.
 
 ## Only the HTTP API
 
-This function posts a message without opening a gateway connection.
+This posts a message as your bot, without connecting to the gateway, the connection that brings events:
 
 ```rust
 fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.rest.Io } fails { discord.Error } {
@@ -21,9 +36,9 @@ fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.re
 }
 ```
 
-`provide { discord.rest.Live }` in `main`.
+`discord.rest.Client` is what `ctx.api()` gives you.
 
-For a JSON route without a typed method, `request` uses the same rate limits and errors.
+If a route has no function yet, `request` sends and returns JSON, with the same rate limits and errors:
 
 ```rust
 fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord.rest.Io } fails { discord.Error } {
@@ -31,13 +46,15 @@ fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord
 }
 ```
 
-`discord.rest.Client.bearer(token)` acts for a user who has logged in with OAuth2. `discord.authorization_url` makes the link, and `exchange_code`, `refresh_token` and `revoke_token` handle the tokens. `Client.without_token()` is enough for webhooks.
+### Logging in with Discord
 
-For [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), generate a fresh random verifier for each login and pass its S256 challenge to `authorization_url`. Check the returned `state` against the browser session and the issuer `iss` against `https://discord.com`. Use `exchange_code_pkce` to exchange the code without a client secret. Only apps with **Public Client** enabled can use `refresh_public_token`. Confidential clients use `refresh_token` with their secret. Discord excludes `role_connections.write` from PKCE.
+`discord.rest.Client.bearer(token)` acts for a user who has logged in to your website with Discord (OAuth2). `discord.authorization_url` makes the link, and `exchange_code`, `refresh_token` and `revoke_token` handle the tokens. When the user comes back, check that `state` is the one you sent from this browser, and that `iss` is `https://discord.com`.
+
+An app that can't keep a secret uses [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), with `.None` in place of the client secret. See [`authorization_url`](reference/discord-types.html#fn-authorization_url).
 
 ## Only the gateway
 
-With a single shard, keep calling `next_event` even when the channel is quiet. That call also sends heartbeats.
+This prints messages as they arrive:
 
 ```rust
 fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.Error } {
@@ -50,8 +67,10 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
 }
 ```
 
-`discord.rest.FakeApi` and `discord.gateway.FakeGateway` are the two halves of `discord.Fake`.
+`next_event` waits up to a second here, and returns `.None` if nothing came. Keep calling it also when it is quiet, because it tells Discord that the program is still there.
 
 ## Only the client
 
-`client.connect()` opens the connections, and `client.next_event()` returns events to as many tasks as you like. `client.handle(event) { .. }` does for one event what `client.run` does for all. `client.for_each_event { .. }` calls you with one event after the other.
+If your bot is a part of a bigger program, make a `discord.Client` yourself, and call `client.run { ctx, event => .. }`. It does the same as `discord.cli.run`, without the command line. `client.connect()`, `client.next_event()` and `client.handle(event) { .. }` do it [step by step](reference/discord.html#client).
+
+Next: [Security and limits](security-and-limits.html)

@@ -20,12 +20,12 @@ Discord's REST API.
 
 Most bots use the `discord` package, whose client has one of these inside.
 
-**Contents:** [`Io`](#io), [`Live`](#live), [`Config`](#config), [`Client`](#client), [`Page`](#page), [`ProxyHost`](#proxyhost), [`proxy_config`](#proxy-config), [`FakeApi`](#fakeapi), [`FakeReply`](#fakereply), [`SentRequest`](#sentrequest), [`JoinDecision`](#joindecision), [`Response`](#response), [`MessageQuery`](#messagequery), [`AuditLogQuery`](#auditlogquery), [`EntitlementQuery`](#entitlementquery), [`CountGuildScheduledEventUsersQuery`](#countguildscheduledeventusersquery), [`ListGuildScheduledEventExceptionUsersQuery`](#listguildscheduledeventexceptionusersquery), [`GetLobbyMessagesQuery`](#getlobbymessagesquery), [`GetCurrentUserApplicationEntitlementsQuery`](#getcurrentuserapplicationentitlementsquery), [`ExecuteGithubCompatibleWebhookQuery`](#executegithubcompatiblewebhookquery), [`ExecuteSlackCompatibleWebhookQuery`](#executeslackcompatiblewebhookquery), [`MessageSearch`](#messagesearch), [`MessageSearchResult`](#messagesearchresult), [`ThreadSearch`](#threadsearch)
+**Contents:** [`Io`](#io), [`Live`](#live), [`Config`](#config), [`Client`](#client), [`Page`](#page), [`UserPage`](#userpage), [`TimePage`](#timepage), [`ProxyHost`](#proxyhost), [`proxy_config`](#fn-proxy_config), [`FakeApi`](#fakeapi), [`FakeReply`](#fakereply), [`SentRequest`](#sentrequest), [`Delivery`](#delivery), [`GuildQuery`](#guildquery), [`Response`](#response), [`MessageQuery`](#messagequery), [`ReactionQuery`](#reactionquery), [`JoinRequestQuery`](#joinrequestquery), [`JoinDecision`](#joindecision), [`AuditLogQuery`](#auditlogquery), [`EntitlementQuery`](#entitlementquery), [`EntitlementOwner`](#entitlementowner), [`ScheduledEventUserCountsQuery`](#scheduledeventusercountsquery), [`ScheduledEventExceptionUsersQuery`](#scheduledeventexceptionusersquery), [`CurrentUserEntitlementsQuery`](#currentuserentitlementsquery), [`GithubWebhookQuery`](#githubwebhookquery), [`SlackWebhookQuery`](#slackwebhookquery), [`MessageSearch`](#messagesearch), [`MessageSearchResult`](#messagesearchresult), [`ThreadMemberQuery`](#threadmemberquery), [`ThreadMembersQuery`](#threadmembersquery), [`JoinedThreads`](#joinedthreads), [`ThreadSearch`](#threadsearch)
 
 <h2 id="io">Io</h2>
 
 ```rust
-pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Random }
+pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Random, discord.Observer }
 ```
 
 Everything a request may use. Write `needs { discord.rest.Io }` on functions that send some.
@@ -33,16 +33,17 @@ Everything a request may use. Write `needs { discord.rest.Io }` on functions tha
 <h2 id="live">Live</h2>
 
 ```rust
-pub bundle Live = { http.Client.Host, discord.store.Memory }
+pub bundle Live = { http.Client.Host, discord.store.Memory, discord.Observer.Log }
 ```
 
-The real thing, for `provide` in `main`. State is kept in memory.
+The real thing, for `provide` in `main`. State is kept in memory, and the log goes to standard error.
 
 <h2 id="config">Config</h2>
 
 ```rust
 pub struct Config {
-    /// How long one call may wait for rate limits before it fails with `Error.RateLimited`.
+    /// How long one call may wait for rate limits before it fails with `Error.RateLimited`. The pauses
+    /// before a request is tried again don't count: Config.timeout_total_ms limits everything.
     pub max_wait_ms: u64 = 60_000,
     /// How often a failed request is tried again, when that can't do anything twice.
     pub max_retries: u64 = 3,
@@ -56,6 +57,10 @@ pub struct Config {
     pub egress: str = "default",
     /// How long one request may take.
     pub timeout_ms: u64 = 60_000,
+    /// How long one call may take in all, with its waits, its pauses and every try, if you want a limit.
+    /// When the time is up before a try, the call fails with `Error.TooLate`, and otherwise with the
+    /// last try's error.
+    pub timeout_total_ms: Option<u64> = .None,
     /// Who messages may ping, unless a message says otherwise.
     pub allowed_mentions: discord.AllowedMentions = discord.AllowedMentions {},
     /// Where the API is, for a proxy such as nirn-proxy that keeps to the limits for many programs.
@@ -98,7 +103,7 @@ pub fn Client.bearer(token: discord.Token, config: Config = Config {}) -> Client
 Makes a client that acts for a user, with a token from OAuth2. It can only do what the token's
 scopes allow.
 
-<h3 id="client-without-token">Client.without_token</h3>
+<h3 id="client-without_token">Client.without_token</h3>
 
 ```rust
 pub fn Client.without_token(config: Config = Config {}) -> Client fails { discord.Error }
@@ -126,609 +131,55 @@ text if there is none.
 `path` is what follows `/api/v10`, such as `/guilds/123/invites`. Put only encoded text in it.
 A request that isn't a `Get`, `Put` or `Delete` is sent once, because it may not be safe to repeat.
 
-<h3 id="client-edit-channel">Client.edit_channel</h3>
+<h3 id="client-get_current_application">Client.get_current_application</h3>
 
 ```rust
-pub fn Client.edit_channel(c: Client, channel: discord.ChannelId, options: discord.ChannelOptions, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+pub fn Client.get_current_application(c: Client) -> discord.Application needs { Io } fails { discord.Error }
 ```
 
-Changes a channel or thread.
+The bot's app.
 
-<h3 id="client-get-channel-member-permissions">Client.get_channel_member_permissions</h3>
+<h3 id="client-edit_current_application">Client.edit_current_application</h3>
 
 ```rust
-pub fn Client.get_channel_member_permissions(c: Client, channel: discord.ChannelId, user: discord.UserId) -> discord.Permissions needs { Io } fails { discord.Error }
+pub fn Client.edit_current_application(c: Client, edit: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error }
 ```
 
-What a member may do in a channel, worked out by Discord. See `permissions_in` to do it without a request.
+Changes the bot's app.
 
-<h3 id="client-get-channel-role-permissions">Client.get_channel_role_permissions</h3>
+<h3 id="client-get_activity_instance">Client.get_activity_instance</h3>
 
 ```rust
-pub fn Client.get_channel_role_permissions(c: Client, channel: discord.ChannelId, role: discord.RoleId) -> discord.Permissions needs { Io } fails { discord.Error }
+pub fn Client.get_activity_instance(c: Client, app: discord.ApplicationId, instance: str) -> discord.ActivityInstance needs { Io } fails { discord.Error }
 ```
 
-Returns the channel role permissions.
+Who is in a running activity. Checks that `instance` is real.
 
-<h3 id="client-edit-channel-overwrite">Client.edit_channel_overwrite</h3>
+<h3 id="client-get_role_connection_metadata">Client.get_role_connection_metadata</h3>
 
 ```rust
-pub fn Client.edit_channel_overwrite(c: Client, channel: discord.ChannelId, overwrite: discord.Overwrite, reason: str = "") needs { Io } fails { discord.Error }
+pub fn Client.get_role_connection_metadata(c: Client, app: discord.ApplicationId) -> Vec<discord.RoleConnectionMetadata> needs { Io } fails { discord.Error }
 ```
 
-Sets what one role or member may do in a channel.
+What servers can ask of members for a linked role.
 
-<h3 id="client-delete-channel-overwrite">Client.delete_channel_overwrite</h3>
+<h3 id="client-set_role_connection_metadata">Client.set_role_connection_metadata</h3>
 
 ```rust
-pub fn Client.delete_channel_overwrite(c: Client, channel: discord.ChannelId, id: discord.Snowflake, reason: str = "") needs { Io } fails { discord.Error }
+pub fn Client.set_role_connection_metadata(c: Client, app: discord.ApplicationId, records: Vec<discord.RoleConnectionMetadata>) -> Vec<discord.RoleConnectionMetadata> needs { Io } fails { discord.Error }
 ```
 
-Goes back to what the server's roles allow, for one role or member.
+What servers can ask of members for a linked role, at most five things.
 
-<h3 id="client-set-voice-channel-status">Client.set_voice_channel_status</h3>
+<h3 id="client-get_gateway">Client.get_gateway</h3>
 
 ```rust
-pub fn Client.set_voice_channel_status(c: Client, channel: discord.ChannelId, status: str, reason: str = "") needs { Io } fails { discord.Error }
+pub fn Client.get_gateway(c: Client) -> str needs { Io } fails { discord.Error }
 ```
 
-Sets the text under a voice channel's name. An empty one removes it.
+Where the gateway is. Works without a token.
 
-<h3 id="client-follow-announcement-channel">Client.follow_announcement_channel</h3>
-
-```rust
-pub fn Client.follow_announcement_channel(c: Client, channel: discord.ChannelId, target: discord.ChannelId, reason: str = "") -> discord.FollowedChannel needs { Io } fails { discord.Error }
-```
-
-Copies the channel's published messages to `target` from now on.
-
-<h3 id="client-get-channel-invites">Client.get_channel_invites</h3>
-
-```rust
-pub fn Client.get_channel_invites(c: Client, channel: discord.ChannelId) -> Vec<discord.Invite> needs { Io } fails { discord.Error }
-```
-
-Returns the channel invites.
-
-<h3 id="client-create-invite">Client.create_invite</h3>
-
-```rust
-pub fn Client.create_invite(c: Client, channel: discord.ChannelId, options: discord.NewInvite = discord.NewInvite {}, reason: str = "") -> discord.Invite needs { Io } fails { discord.Error }
-```
-
-Makes an invite to a channel, for one day unless the options say otherwise.
-
-<h3 id="client-add-group-dm-recipient">Client.add_group_dm_recipient</h3>
-
-```rust
-pub fn Client.add_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId, access_token: discord.Token, nick: str = "") needs { Io } fails { discord.Error }
-```
-
-Needs an access token of the user with the `gdm.join` scope.
-
-<h3 id="client-remove-group-dm-recipient">Client.remove_group_dm_recipient</h3>
-
-```rust
-pub fn Client.remove_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
-```
-
-Removes the group DM recipient.
-
-<h3 id="client-create-thread">Client.create_thread</h3>
-
-```rust
-pub fn Client.create_thread(c: Client, channel: discord.ChannelId, options: discord.NewThread, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
-```
-
-Starts a thread without a message. See also `start_thread`.
-
-<h3 id="client-join-thread">Client.join_thread</h3>
-
-```rust
-pub fn Client.join_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error }
-```
-
-Makes the bot join a thread.
-
-<h3 id="client-leave-thread">Client.leave_thread</h3>
-
-```rust
-pub fn Client.leave_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error }
-```
-
-Makes the bot leave a thread.
-
-<h3 id="client-add-thread-member">Client.add_thread_member</h3>
-
-```rust
-pub fn Client.add_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
-```
-
-Adds someone to a thread.
-
-<h3 id="client-remove-thread-member">Client.remove_thread_member</h3>
-
-```rust
-pub fn Client.remove_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
-```
-
-Removes someone from a thread.
-
-<h3 id="client-get-thread-member">Client.get_thread_member</h3>
-
-```rust
-pub fn Client.get_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) -> discord.ThreadMember needs { Io } fails { discord.Error }
-```
-
-Returns the thread member.
-
-<h3 id="client-get-thread-members">Client.get_thread_members</h3>
-
-```rust
-pub fn Client.get_thread_members(c: Client, thread: discord.ChannelId, page: Page = Page {}) -> Vec<discord.ThreadMember> needs { Io } fails { discord.Error }
-```
-
-Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
-
-<h3 id="client-get-public-archived-threads">Client.get_public_archived_threads</h3>
-
-```rust
-pub fn Client.get_public_archived_threads(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.ThreadList needs { Io } fails { discord.Error }
-```
-
-Hidden threads, latest first. For the next ones pass the last `archive_timestamp` as `before`.
-
-<h3 id="client-get-private-archived-threads">Client.get_private_archived_threads</h3>
-
-```rust
-pub fn Client.get_private_archived_threads(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.ThreadList needs { Io } fails { discord.Error }
-```
-
-Returns the private archived threads.
-
-<h3 id="client-get-joined-private-archived-threads">Client.get_joined_private_archived_threads</h3>
-
-```rust
-pub fn Client.get_joined_private_archived_threads(c: Client, channel: discord.ChannelId, page: Page = Page {}) -> discord.ThreadList needs { Io } fails { discord.Error }
-```
-
-Those the bot is in.
-
-<h3 id="client-get-active-threads">Client.get_active_threads</h3>
-
-```rust
-pub fn Client.get_active_threads(c: Client, guild: discord.GuildId) -> discord.ThreadList needs { Io } fails { discord.Error }
-```
-
-All threads of the server that aren't hidden.
-
-<h3 id="client-send-soundboard-sound">Client.send_soundboard_sound</h3>
-
-```rust
-pub fn Client.send_soundboard_sound(c: Client, channel: discord.ChannelId, sound: discord.SoundId, source: Option<discord.GuildId> = .None) needs { Io } fails { discord.Error }
-```
-
-Plays a sound in the voice channel the bot is in. `source` is the server of the sound, if it is another one.
-
-<h3 id="client-get-poll-voters">Client.get_poll_voters</h3>
-
-```rust
-pub fn Client.get_poll_voters(c: Client, channel: discord.ChannelId, message: discord.MessageId, answer: u64, page: Page = Page {}) -> Vec<discord.User> needs { Io } fails { discord.Error }
-```
-
-Who voted for an answer of a poll.
-
-<h3 id="client-end-poll">Client.end_poll</h3>
-
-```rust
-pub fn Client.end_poll(c: Client, channel: discord.ChannelId, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
-```
-
-Ends one of the bot's polls now.
-
-<h3 id="client-get-global-command">Client.get_global_command</h3>
-
-```rust
-pub fn Client.get_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Returns the global command.
-
-<h3 id="client-create-global-command">Client.create_global_command</h3>
-
-```rust
-pub fn Client.create_global_command(c: Client, app: discord.ApplicationId, options: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Adds a command, or replaces the one with the same name.
-
-<h3 id="client-edit-global-command">Client.edit_global_command</h3>
-
-```rust
-pub fn Client.edit_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId, options: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Changes the global command.
-
-<h3 id="client-delete-global-command">Client.delete_global_command</h3>
-
-```rust
-pub fn Client.delete_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) needs { Io } fails { discord.Error }
-```
-
-Deletes the global command.
-
-<h3 id="client-get-guild-commands">Client.get_guild_commands</h3>
-
-```rust
-pub fn Client.get_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, with_localizations: bool = false) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-The bot's commands in one server. Names and descriptions in other languages only come with `with_localizations`.
-
-<h3 id="client-get-guild-command">Client.get_guild_command</h3>
-
-```rust
-pub fn Client.get_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Returns the server's command.
-
-<h3 id="client-create-guild-command">Client.create_guild_command</h3>
-
-```rust
-pub fn Client.create_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, options: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Adds a command, or replaces the one with the same name.
-
-<h3 id="client-edit-guild-command">Client.edit_guild_command</h3>
-
-```rust
-pub fn Client.edit_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, options: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
-```
-
-Changes the server's command.
-
-<h3 id="client-delete-guild-command">Client.delete_guild_command</h3>
-
-```rust
-pub fn Client.delete_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) needs { Io } fails { discord.Error }
-```
-
-Deletes the server's command.
-
-<h3 id="client-get-guild-command-permissions">Client.get_guild_command_permissions</h3>
-
-```rust
-pub fn Client.get_guild_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId) -> Vec<discord.CommandPermissions> needs { Io } fails { discord.Error }
-```
-
-Commands whose use a server's admins have changed.
-
-<h3 id="client-get-command-permissions">Client.get_command_permissions</h3>
-
-```rust
-pub fn Client.get_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.CommandPermissions needs { Io } fails { discord.Error }
-```
-
-Returns the command permissions.
-
-<h3 id="client-edit-command-permissions">Client.edit_command_permissions</h3>
-
-```rust
-pub fn Client.edit_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, permissions: Vec<discord.CommandPermission>) -> discord.CommandPermissions needs { Io } fails { discord.Error }
-```
-
-Needs a [`Client.bearer`](#client-bearer) client of a user who manages the server. Bots can't do this.
-
-<h3 id="client-create-guild-sticker">Client.create_guild_sticker</h3>
-
-```rust
-pub fn Client.create_guild_sticker(c: Client, guild: discord.GuildId, name: str, tags: str, file: discord.File, description: str = "", reason: str = "") -> discord.Sticker needs { Io } fails { discord.Error }
-```
-
-Uploads a sticker: a PNG, animated PNG, GIF or Lottie file of at most 512 KiB. `tags` are words
-that suggest it.
-
-<h3 id="client-get-guild-emojis">Client.get_guild_emojis</h3>
-
-```rust
-pub fn Client.get_guild_emojis(c: Client, guild: discord.GuildId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error }
-```
-
-Returns the server's emojis.
-
-<h3 id="client-get-guild-emoji">Client.get_guild_emoji</h3>
-
-```rust
-pub fn Client.get_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId) -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Returns the server's emoji.
-
-<h3 id="client-create-guild-emoji">Client.create_guild_emoji</h3>
-
-```rust
-pub fn Client.create_guild_emoji(c: Client, guild: discord.GuildId, name: str, image: str, roles: Vec<discord.RoleId> = [], reason: str = "") -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Uploads an emoji of at most 256 KiB. `image` is from `discord.data_uri`.
-
-<h3 id="client-edit-guild-emoji">Client.edit_guild_emoji</h3>
-
-```rust
-pub fn Client.edit_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, name: str, roles: Vec<discord.RoleId> = [], reason: str = "") -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Without `roles` everyone may use it.
-
-<h3 id="client-delete-guild-emoji">Client.delete_guild_emoji</h3>
-
-```rust
-pub fn Client.delete_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Deletes the server's emoji.
-
-<h3 id="client-get-application-emojis">Client.get_application_emojis</h3>
-
-```rust
-pub fn Client.get_application_emojis(c: Client, app: discord.ApplicationId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error }
-```
-
-The app's own emojis, which it can use everywhere.
-
-<h3 id="client-get-application-emoji">Client.get_application_emoji</h3>
-
-```rust
-pub fn Client.get_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Returns the application emoji.
-
-<h3 id="client-create-application-emoji">Client.create_application_emoji</h3>
-
-```rust
-pub fn Client.create_application_emoji(c: Client, app: discord.ApplicationId, name: str, image: str) -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Creates an application emoji.
-
-<h3 id="client-edit-application-emoji">Client.edit_application_emoji</h3>
-
-```rust
-pub fn Client.edit_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId, name: str) -> discord.Emoji needs { Io } fails { discord.Error }
-```
-
-Changes the application emoji.
-
-<h3 id="client-delete-application-emoji">Client.delete_application_emoji</h3>
-
-```rust
-pub fn Client.delete_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) needs { Io } fails { discord.Error }
-```
-
-Deletes the application emoji.
-
-<h3 id="client-get-sticker">Client.get_sticker</h3>
-
-```rust
-pub fn Client.get_sticker(c: Client, sticker: discord.StickerId) -> discord.Sticker needs { Io } fails { discord.Error }
-```
-
-Returns the sticker.
-
-<h3 id="client-get-sticker-packs">Client.get_sticker_packs</h3>
-
-```rust
-pub fn Client.get_sticker_packs(c: Client) -> Vec<discord.StickerPack> needs { Io } fails { discord.Error }
-```
-
-Discord's own stickers.
-
-<h3 id="client-get-sticker-pack">Client.get_sticker_pack</h3>
-
-```rust
-pub fn Client.get_sticker_pack(c: Client, pack: discord.StickerPackId) -> discord.StickerPack needs { Io } fails { discord.Error }
-```
-
-Returns the sticker pack.
-
-<h3 id="client-get-guild-stickers">Client.get_guild_stickers</h3>
-
-```rust
-pub fn Client.get_guild_stickers(c: Client, guild: discord.GuildId) -> Vec<discord.Sticker> needs { Io } fails { discord.Error }
-```
-
-Returns the server's stickers.
-
-<h3 id="client-get-guild-sticker">Client.get_guild_sticker</h3>
-
-```rust
-pub fn Client.get_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId) -> discord.Sticker needs { Io } fails { discord.Error }
-```
-
-Returns the server's sticker.
-
-<h3 id="client-edit-guild-sticker">Client.edit_guild_sticker</h3>
-
-```rust
-pub fn Client.edit_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, options: discord.StickerEdit, reason: str = "") -> discord.Sticker needs { Io } fails { discord.Error }
-```
-
-Changes the server's sticker.
-
-<h3 id="client-delete-guild-sticker">Client.delete_guild_sticker</h3>
-
-```rust
-pub fn Client.delete_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Deletes the server's sticker.
-
-<h3 id="client-get-default-sounds">Client.get_default_sounds</h3>
-
-```rust
-pub fn Client.get_default_sounds(c: Client) -> Vec<discord.Sound> needs { Io } fails { discord.Error }
-```
-
-Discord's own sounds.
-
-<h3 id="client-get-guild-sounds">Client.get_guild_sounds</h3>
-
-```rust
-pub fn Client.get_guild_sounds(c: Client, guild: discord.GuildId) -> Vec<discord.Sound> needs { Io } fails { discord.Error }
-```
-
-Returns the server's sounds.
-
-<h3 id="client-get-guild-sound">Client.get_guild_sound</h3>
-
-```rust
-pub fn Client.get_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId) -> discord.Sound needs { Io } fails { discord.Error }
-```
-
-Returns the server's sound.
-
-<h3 id="client-create-guild-sound">Client.create_guild_sound</h3>
-
-```rust
-pub fn Client.create_guild_sound(c: Client, guild: discord.GuildId, options: discord.NewSound, reason: str = "") -> discord.Sound needs { Io } fails { discord.Error }
-```
-
-Uploads a sound of at most 512 KB and 5.2 seconds.
-
-<h3 id="client-edit-guild-sound">Client.edit_guild_sound</h3>
-
-```rust
-pub fn Client.edit_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, options: discord.SoundEdit, reason: str = "") -> discord.Sound needs { Io } fails { discord.Error }
-```
-
-Changes the server's sound.
-
-<h3 id="client-delete-guild-sound">Client.delete_guild_sound</h3>
-
-```rust
-pub fn Client.delete_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Deletes the server's sound.
-
-<h3 id="client-get-guild">Client.get_guild</h3>
-
-```rust
-pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error }
-```
-
-Returns the server.
-
-<h3 id="client-get-guild-channels">Client.get_guild_channels</h3>
-
-```rust
-pub fn Client.get_guild_channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error }
-```
-
-The server's channels, without threads.
-
-<h3 id="client-get-guild-roles">Client.get_guild_roles</h3>
-
-```rust
-pub fn Client.get_guild_roles(c: Client, guild: discord.GuildId) -> Vec<discord.Role> needs { Io } fails { discord.Error }
-```
-
-Returns the server's roles.
-
-<h3 id="client-get-member">Client.get_member</h3>
-
-```rust
-pub fn Client.get_member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error }
-```
-
-Returns the member.
-
-<h3 id="client-list-members">Client.list_members</h3>
-
-```rust
-pub fn Client.list_members(c: Client, guild: discord.GuildId, limit: u64 = 1000, after: discord.UserId = discord.UserId.new(0)) -> Vec<discord.Member> needs { Io } fails { discord.Error }
-```
-
-Up to 1000 members, in the order of their ids. For the next ones pass the last id as `after`.
-Needs the privileged `GuildMembers` intent to be on in the Developer Portal.
-
-<h3 id="client-add-member-role">Client.add_member_role</h3>
-
-```rust
-pub fn Client.add_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Gives a role to a member.
-
-<h3 id="client-remove-member-role">Client.remove_member_role</h3>
-
-```rust
-pub fn Client.remove_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Takes a role from a member.
-
-<h3 id="client-set-nickname">Client.set_nickname</h3>
-
-```rust
-pub fn Client.set_nickname(c: Client, guild: discord.GuildId, user: discord.UserId, nick: str, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Sets a member's nickname. An empty one removes it.
-
-<h3 id="client-timeout-member">Client.timeout_member</h3>
-
-```rust
-pub fn Client.timeout_member(c: Client, guild: discord.GuildId, user: discord.UserId, until: Option<std.time.Timestamp>, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Keeps a member from talking until a time, at most 28 days ahead. `.None` ends a timeout.
-
-<h3 id="client-kick-member">Client.kick_member</h3>
-
-```rust
-pub fn Client.kick_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Removes a member, who can join again.
-
-<h3 id="client-ban-member">Client.ban_member</h3>
-
-```rust
-pub fn Client.ban_member(c: Client, guild: discord.GuildId, user: discord.UserId, delete_message_seconds: u64 = 0, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
-
-<h3 id="client-unban-member">Client.unban_member</h3>
-
-```rust
-pub fn Client.unban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Lifts a ban.
-
-<h3 id="client-get-user">Client.get_user</h3>
-
-```rust
-pub fn Client.get_user(c: Client, user: discord.UserId) -> discord.User needs { Io } fails { discord.Error }
-```
-
-Returns the user.
-
-<h3 id="client-get-current-user">Client.get_current_user</h3>
-
-```rust
-pub fn Client.get_current_user(c: Client) -> discord.User needs { Io } fails { discord.Error }
-```
-
-The bot itself.
-
-<h3 id="client-get-gateway-bot">Client.get_gateway_bot</h3>
+<h3 id="client-get_gateway_bot">Client.get_gateway_bot</h3>
 
 ```rust
 pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fails { discord.Error }
@@ -736,23 +187,639 @@ pub fn Client.get_gateway_bot(c: Client) -> discord.GatewayBot needs { Io } fail
 
 Where to connect, with how many shards, and how often.
 
-<h3 id="client-get-guild-join-requests">Client.get_guild_join_requests</h3>
+<h3 id="client-get_channel">Client.get_channel</h3>
 
 ```rust
-pub fn Client.get_guild_join_requests(c: Client, guild: discord.GuildId, status: str = "SUBMITTED", page: Page = Page {}) -> discord.GuildJoinRequests needs { Io } fails { discord.Error }
+pub fn Client.get_channel(c: Client, channel: discord.ChannelId) -> discord.Channel needs { Io } fails { discord.Error }
 ```
 
-Lists applications to join the server. For pending applications use `SUBMITTED`.
+The channel.
 
-<h3 id="client-review-guild-join-request">Client.review_guild_join_request</h3>
+<h3 id="client-get_channels">Client.get_channels</h3>
 
 ```rust
-pub fn Client.review_guild_join_request(c: Client, guild: discord.GuildId, request: discord.Snowflake, decision: JoinDecision) -> discord.GuildJoinRequest needs { Io } fails { discord.Error }
+pub fn Client.get_channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error }
 ```
 
-Reviews one application. A rejection can include a reason.
+The server's channels, without threads.
 
-<h3 id="client-create-response">Client.create_response</h3>
+<h3 id="client-create_channel">Client.create_channel</h3>
+
+```rust
+pub fn Client.create_channel(c: Client, guild: discord.GuildId, options: discord.NewChannel, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Creates a channel.
+
+<h3 id="client-edit_channel">Client.edit_channel</h3>
+
+```rust
+pub fn Client.edit_channel(c: Client, channel: discord.ChannelId, edit: discord.ChannelEdit, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Changes a channel or thread.
+
+<h3 id="client-delete_channel">Client.delete_channel</h3>
+
+```rust
+pub fn Client.delete_channel(c: Client, channel: discord.ChannelId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Deletes a channel or thread for good, or closes a direct message.
+
+<h3 id="client-set_channel_positions">Client.set_channel_positions</h3>
+
+```rust
+pub fn Client.set_channel_positions(c: Client, guild: discord.GuildId, positions: Vec<discord.ChannelPosition>, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Moves channels in the list.
+
+<h3 id="client-get_channel_member_permissions">Client.get_channel_member_permissions</h3>
+
+```rust
+pub fn Client.get_channel_member_permissions(c: Client, channel: discord.ChannelId, user: discord.UserId) -> discord.Permissions needs { Io } fails { discord.Error }
+```
+
+What a member may do in a channel, worked out by Discord. See `permissions_in` to do it without a request.
+
+<h3 id="client-get_channel_role_permissions">Client.get_channel_role_permissions</h3>
+
+```rust
+pub fn Client.get_channel_role_permissions(c: Client, channel: discord.ChannelId, role: discord.RoleId) -> discord.Permissions needs { Io } fails { discord.Error }
+```
+
+What a role may do in a channel, worked out by Discord.
+
+<h3 id="client-set_channel_overwrite">Client.set_channel_overwrite</h3>
+
+```rust
+pub fn Client.set_channel_overwrite(c: Client, channel: discord.ChannelId, overwrite: discord.Overwrite, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Sets what one role or member may do in a channel.
+
+<h3 id="client-delete_channel_overwrite">Client.delete_channel_overwrite</h3>
+
+```rust
+pub fn Client.delete_channel_overwrite(c: Client, channel: discord.ChannelId, who: discord.OverwriteTarget, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Goes back to what the server's roles allow, for one role or member.
+
+<h3 id="client-set_voice_channel_status">Client.set_voice_channel_status</h3>
+
+```rust
+pub fn Client.set_voice_channel_status(c: Client, channel: discord.ChannelId, status: str, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Sets the text under a voice channel's name. An empty one removes it.
+
+<h3 id="client-follow_announcement_channel">Client.follow_announcement_channel</h3>
+
+```rust
+pub fn Client.follow_announcement_channel(c: Client, channel: discord.ChannelId, target: discord.ChannelId, reason: str = "") -> discord.FollowedChannel needs { Io } fails { discord.Error }
+```
+
+Copies the channel's published messages to `target` from now on.
+
+<h3 id="client-get_channel_invites">Client.get_channel_invites</h3>
+
+```rust
+pub fn Client.get_channel_invites(c: Client, channel: discord.ChannelId) -> Vec<discord.Invite> needs { Io } fails { discord.Error }
+```
+
+The invites to a channel.
+
+<h3 id="client-create_invite">Client.create_invite</h3>
+
+```rust
+pub fn Client.create_invite(c: Client, channel: discord.ChannelId, options: discord.NewInvite = discord.NewInvite {}, reason: str = "") -> discord.Invite needs { Io } fails { discord.Error }
+```
+
+Makes an invite to a channel, for one day unless the options say otherwise.
+
+<h3 id="client-trigger_typing">Client.trigger_typing</h3>
+
+```rust
+pub fn Client.trigger_typing(c: Client, channel: discord.ChannelId) needs { Io } fails { discord.Error }
+```
+
+Shows "is typing" for ten seconds, or until the bot sends a message.
+
+<h3 id="client-create_dm">Client.create_dm</h3>
+
+```rust
+pub fn Client.create_dm(c: Client, user: discord.UserId) -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Opens the direct message channel with a user. Send to its id.
+
+<h3 id="client-add_group_dm_recipient">Client.add_group_dm_recipient</h3>
+
+```rust
+pub fn Client.add_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId, access_token: discord.Token, nick: str = "") needs { Io } fails { discord.Error }
+```
+
+Needs an access token of the user with the `gdm.join` scope.
+
+<h3 id="client-remove_group_dm_recipient">Client.remove_group_dm_recipient</h3>
+
+```rust
+pub fn Client.remove_group_dm_recipient(c: Client, channel: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
+```
+
+Takes someone out of a group.
+
+<h3 id="client-get_global_commands">Client.get_global_commands</h3>
+
+```rust
+pub fn Client.get_global_commands(c: Client, app: discord.ApplicationId, with_localizations: bool = false) -> Vec<discord.Command> needs { Io } fails { discord.Error }
+```
+
+The bot's global commands. Names and descriptions in other languages only come with `with_localizations`.
+
+<h3 id="client-get_global_command">Client.get_global_command</h3>
+
+```rust
+pub fn Client.get_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+The global command.
+
+<h3 id="client-create_global_command">Client.create_global_command</h3>
+
+```rust
+pub fn Client.create_global_command(c: Client, app: discord.ApplicationId, command: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+Adds a command, or replaces the one with the same name.
+
+<h3 id="client-edit_global_command">Client.edit_global_command</h3>
+
+```rust
+pub fn Client.edit_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId, edit: discord.CommandEdit) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+Changes the global command.
+
+<h3 id="client-delete_global_command">Client.delete_global_command</h3>
+
+```rust
+pub fn Client.delete_global_command(c: Client, app: discord.ApplicationId, command: discord.CommandId) needs { Io } fails { discord.Error }
+```
+
+Deletes the global command.
+
+<h3 id="client-set_global_commands">Client.set_global_commands</h3>
+
+```rust
+pub fn Client.set_global_commands(c: Client, app: discord.ApplicationId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
+```
+
+Replaces all of the bot's global commands with these.
+
+<h3 id="client-get_guild_commands">Client.get_guild_commands</h3>
+
+```rust
+pub fn Client.get_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, with_localizations: bool = false) -> Vec<discord.Command> needs { Io } fails { discord.Error }
+```
+
+The bot's commands in one server. Names and descriptions in other languages only come with `with_localizations`.
+
+<h3 id="client-get_guild_command">Client.get_guild_command</h3>
+
+```rust
+pub fn Client.get_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+The server's command.
+
+<h3 id="client-create_guild_command">Client.create_guild_command</h3>
+
+```rust
+pub fn Client.create_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.Command) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+Adds a command, or replaces the one with the same name.
+
+<h3 id="client-edit_guild_command">Client.edit_guild_command</h3>
+
+```rust
+pub fn Client.edit_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, edit: discord.CommandEdit) -> discord.Command needs { Io } fails { discord.Error }
+```
+
+Changes the server's command.
+
+<h3 id="client-delete_guild_command">Client.delete_guild_command</h3>
+
+```rust
+pub fn Client.delete_guild_command(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) needs { Io } fails { discord.Error }
+```
+
+Deletes the server's command.
+
+<h3 id="client-set_guild_commands">Client.set_guild_commands</h3>
+
+```rust
+pub fn Client.set_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
+```
+
+Replaces all of the bot's commands in one server with these. Handy for trying commands out.
+
+<h3 id="client-get_guild_command_permissions">Client.get_guild_command_permissions</h3>
+
+```rust
+pub fn Client.get_guild_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId) -> Vec<discord.CommandPermissions> needs { Io } fails { discord.Error }
+```
+
+Commands whose use a server's admins have changed.
+
+<h3 id="client-get_command_permissions">Client.get_command_permissions</h3>
+
+```rust
+pub fn Client.get_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId) -> discord.CommandPermissions needs { Io } fails { discord.Error }
+```
+
+The command permissions.
+
+<h3 id="client-set_command_permissions">Client.set_command_permissions</h3>
+
+```rust
+pub fn Client.set_command_permissions(c: Client, app: discord.ApplicationId, guild: discord.GuildId, command: discord.CommandId, permissions: Vec<discord.CommandPermission>) -> discord.CommandPermissions needs { Io } fails { discord.Error }
+```
+
+Needs a [`Client.bearer`](#client-bearer) client of a user who manages the server. Bots can't do this.
+
+<h3 id="client-create_guild_sticker">Client.create_guild_sticker</h3>
+
+```rust
+pub fn Client.create_guild_sticker(c: Client, guild: discord.GuildId, options: discord.NewSticker, reason: str = "") -> discord.Sticker needs { Io } fails { discord.Error }
+```
+
+Uploads a sticker.
+
+<h3 id="client-get_guild_emojis">Client.get_guild_emojis</h3>
+
+```rust
+pub fn Client.get_guild_emojis(c: Client, guild: discord.GuildId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error }
+```
+
+The server's emojis.
+
+<h3 id="client-get_guild_emoji">Client.get_guild_emoji</h3>
+
+```rust
+pub fn Client.get_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId) -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+The server's emoji.
+
+<h3 id="client-create_guild_emoji">Client.create_guild_emoji</h3>
+
+```rust
+pub fn Client.create_guild_emoji(c: Client, guild: discord.GuildId, options: discord.NewEmoji, reason: str = "") -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+Uploads an emoji.
+
+<h3 id="client-edit_guild_emoji">Client.edit_guild_emoji</h3>
+
+```rust
+pub fn Client.edit_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, edit: discord.EmojiEdit, reason: str = "") -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+Changes one of the server's emojis.
+
+<h3 id="client-delete_guild_emoji">Client.delete_guild_emoji</h3>
+
+```rust
+pub fn Client.delete_guild_emoji(c: Client, guild: discord.GuildId, emoji: discord.EmojiId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Deletes the server's emoji.
+
+<h3 id="client-get_application_emojis">Client.get_application_emojis</h3>
+
+```rust
+pub fn Client.get_application_emojis(c: Client, app: discord.ApplicationId) -> Vec<discord.Emoji> needs { Io } fails { discord.Error }
+```
+
+The app's own emojis, which it can use everywhere.
+
+<h3 id="client-get_application_emoji">Client.get_application_emoji</h3>
+
+```rust
+pub fn Client.get_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+The application emoji.
+
+<h3 id="client-create_application_emoji">Client.create_application_emoji</h3>
+
+```rust
+pub fn Client.create_application_emoji(c: Client, app: discord.ApplicationId, options: discord.NewEmoji) -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+Uploads an emoji of the app's own, which can't have `roles`.
+
+<h3 id="client-edit_application_emoji">Client.edit_application_emoji</h3>
+
+```rust
+pub fn Client.edit_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId, edit: discord.EmojiEdit) -> discord.Emoji needs { Io } fails { discord.Error }
+```
+
+Changes the name of one of the app's emojis.
+
+<h3 id="client-delete_application_emoji">Client.delete_application_emoji</h3>
+
+```rust
+pub fn Client.delete_application_emoji(c: Client, app: discord.ApplicationId, emoji: discord.EmojiId) needs { Io } fails { discord.Error }
+```
+
+Deletes the application emoji.
+
+<h3 id="client-get_sticker">Client.get_sticker</h3>
+
+```rust
+pub fn Client.get_sticker(c: Client, sticker: discord.StickerId) -> discord.Sticker needs { Io } fails { discord.Error }
+```
+
+The sticker.
+
+<h3 id="client-get_sticker_packs">Client.get_sticker_packs</h3>
+
+```rust
+pub fn Client.get_sticker_packs(c: Client) -> Vec<discord.StickerPack> needs { Io } fails { discord.Error }
+```
+
+Discord's own stickers.
+
+<h3 id="client-get_sticker_pack">Client.get_sticker_pack</h3>
+
+```rust
+pub fn Client.get_sticker_pack(c: Client, pack: discord.StickerPackId) -> discord.StickerPack needs { Io } fails { discord.Error }
+```
+
+The sticker pack.
+
+<h3 id="client-get_guild_stickers">Client.get_guild_stickers</h3>
+
+```rust
+pub fn Client.get_guild_stickers(c: Client, guild: discord.GuildId) -> Vec<discord.Sticker> needs { Io } fails { discord.Error }
+```
+
+The server's stickers.
+
+<h3 id="client-get_guild_sticker">Client.get_guild_sticker</h3>
+
+```rust
+pub fn Client.get_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId) -> discord.Sticker needs { Io } fails { discord.Error }
+```
+
+The server's sticker.
+
+<h3 id="client-edit_guild_sticker">Client.edit_guild_sticker</h3>
+
+```rust
+pub fn Client.edit_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, edit: discord.StickerEdit, reason: str = "") -> discord.Sticker needs { Io } fails { discord.Error }
+```
+
+Changes the server's sticker.
+
+<h3 id="client-delete_guild_sticker">Client.delete_guild_sticker</h3>
+
+```rust
+pub fn Client.delete_guild_sticker(c: Client, guild: discord.GuildId, sticker: discord.StickerId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Deletes the server's sticker.
+
+<h3 id="client-get_default_sounds">Client.get_default_sounds</h3>
+
+```rust
+pub fn Client.get_default_sounds(c: Client) -> Vec<discord.Sound> needs { Io } fails { discord.Error }
+```
+
+Discord's own sounds.
+
+<h3 id="client-get_guild_sounds">Client.get_guild_sounds</h3>
+
+```rust
+pub fn Client.get_guild_sounds(c: Client, guild: discord.GuildId) -> Vec<discord.Sound> needs { Io } fails { discord.Error }
+```
+
+The server's sounds.
+
+<h3 id="client-get_guild_sound">Client.get_guild_sound</h3>
+
+```rust
+pub fn Client.get_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId) -> discord.Sound needs { Io } fails { discord.Error }
+```
+
+The server's sound.
+
+<h3 id="client-create_guild_sound">Client.create_guild_sound</h3>
+
+```rust
+pub fn Client.create_guild_sound(c: Client, guild: discord.GuildId, options: discord.NewSound, reason: str = "") -> discord.Sound needs { Io } fails { discord.Error }
+```
+
+Uploads a sound of at most 512 KB and 5.2 seconds.
+
+<h3 id="client-edit_guild_sound">Client.edit_guild_sound</h3>
+
+```rust
+pub fn Client.edit_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, edit: discord.SoundEdit, reason: str = "") -> discord.Sound needs { Io } fails { discord.Error }
+```
+
+Changes the server's sound.
+
+<h3 id="client-delete_guild_sound">Client.delete_guild_sound</h3>
+
+```rust
+pub fn Client.delete_guild_sound(c: Client, guild: discord.GuildId, sound: discord.SoundId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Deletes the server's sound.
+
+<h3 id="client-get_guild">Client.get_guild</h3>
+
+```rust
+pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> discord.Guild needs { Io } fails { discord.Error }
+```
+
+The server.
+
+<h3 id="client-edit_guild">Client.edit_guild</h3>
+
+```rust
+pub fn Client.edit_guild(c: Client, guild: discord.GuildId, edit: discord.GuildEdit, reason: str = "") -> discord.Guild needs { Io } fails { discord.Error }
+```
+
+Changes the server.
+
+<h3 id="client-get_guild_preview">Client.get_guild_preview</h3>
+
+```rust
+pub fn Client.get_guild_preview(c: Client, guild: discord.GuildId) -> discord.GuildPreview needs { Io } fails { discord.Error }
+```
+
+Also works for servers the bot isn't in, if they can be discovered.
+
+<h3 id="client-get_current_user_guilds">Client.get_current_user_guilds</h3>
+
+```rust
+pub fn Client.get_current_user_guilds(c: Client, query: GuildQuery = GuildQuery {}) -> Vec<discord.Guild> needs { Io } fails { discord.Error }
+```
+
+The servers the bot is in, with few details.
+
+<h3 id="client-leave_guild">Client.leave_guild</h3>
+
+```rust
+pub fn Client.leave_guild(c: Client, guild: discord.GuildId) needs { Io } fails { discord.Error }
+```
+
+Makes the bot leave a server.
+
+<h3 id="client-get_guild_invites">Client.get_guild_invites</h3>
+
+```rust
+pub fn Client.get_guild_invites(c: Client, guild: discord.GuildId) -> Vec<discord.Invite> needs { Io } fails { discord.Error }
+```
+
+The server's invites.
+
+<h3 id="client-get_vanity_url">Client.get_vanity_url</h3>
+
+```rust
+pub fn Client.get_vanity_url(c: Client, guild: discord.GuildId) -> Option<str> needs { Io } fails { discord.Error }
+```
+
+The code of the server's own invite, if it has one.
+
+<h3 id="client-get_integrations">Client.get_integrations</h3>
+
+```rust
+pub fn Client.get_integrations(c: Client, guild: discord.GuildId) -> Vec<discord.Integration> needs { Io } fails { discord.Error }
+```
+
+The server's integrations.
+
+<h3 id="client-delete_integration">Client.delete_integration</h3>
+
+```rust
+pub fn Client.delete_integration(c: Client, guild: discord.GuildId, integration: discord.IntegrationId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Removes an integration, with its webhooks and its bot.
+
+<h3 id="client-get_widget">Client.get_widget</h3>
+
+```rust
+pub fn Client.get_widget(c: Client, guild: discord.GuildId) -> discord.Widget needs { Io } fails { discord.Error }
+```
+
+The widget.
+
+<h3 id="client-get_widget_settings">Client.get_widget_settings</h3>
+
+```rust
+pub fn Client.get_widget_settings(c: Client, guild: discord.GuildId) -> discord.WidgetSettings needs { Io } fails { discord.Error }
+```
+
+The widget settings.
+
+<h3 id="client-edit_widget_settings">Client.edit_widget_settings</h3>
+
+```rust
+pub fn Client.edit_widget_settings(c: Client, guild: discord.GuildId, edit: discord.WidgetSettingsEdit, reason: str = "") -> discord.WidgetSettings needs { Io } fails { discord.Error }
+```
+
+Changes the widget.
+
+<h3 id="client-get_welcome_screen">Client.get_welcome_screen</h3>
+
+```rust
+pub fn Client.get_welcome_screen(c: Client, guild: discord.GuildId) -> discord.WelcomeScreen needs { Io } fails { discord.Error }
+```
+
+The welcome screen.
+
+<h3 id="client-edit_welcome_screen">Client.edit_welcome_screen</h3>
+
+```rust
+pub fn Client.edit_welcome_screen(c: Client, guild: discord.GuildId, edit: discord.WelcomeScreenEdit, reason: str = "") -> discord.WelcomeScreen needs { Io } fails { discord.Error }
+```
+
+Changes the welcome screen.
+
+<h3 id="client-get_onboarding">Client.get_onboarding</h3>
+
+```rust
+pub fn Client.get_onboarding(c: Client, guild: discord.GuildId) -> discord.Onboarding needs { Io } fails { discord.Error }
+```
+
+The onboarding.
+
+<h3 id="client-set_onboarding">Client.set_onboarding</h3>
+
+```rust
+pub fn Client.set_onboarding(c: Client, guild: discord.GuildId, onboarding: discord.Onboarding, reason: str = "") -> discord.Onboarding needs { Io } fails { discord.Error }
+```
+
+Replaces the questions that new members answer.
+
+<h3 id="client-get_guild_template">Client.get_guild_template</h3>
+
+```rust
+pub fn Client.get_guild_template(c: Client, code: str) -> discord.GuildTemplate needs { Io } fails { discord.Error }
+```
+
+The template.
+
+<h3 id="client-get_guild_templates">Client.get_guild_templates</h3>
+
+```rust
+pub fn Client.get_guild_templates(c: Client, guild: discord.GuildId) -> Vec<discord.GuildTemplate> needs { Io } fails { discord.Error }
+```
+
+The server's templates.
+
+<h3 id="client-create_guild_template">Client.create_guild_template</h3>
+
+```rust
+pub fn Client.create_guild_template(c: Client, guild: discord.GuildId, options: discord.NewGuildTemplate) -> discord.GuildTemplate needs { Io } fails { discord.Error }
+```
+
+Makes a template from the server.
+
+<h3 id="client-sync_guild_template">Client.sync_guild_template</h3>
+
+```rust
+pub fn Client.sync_guild_template(c: Client, guild: discord.GuildId, code: str) -> discord.GuildTemplate needs { Io } fails { discord.Error }
+```
+
+Takes over what has changed in the server.
+
+<h3 id="client-edit_guild_template">Client.edit_guild_template</h3>
+
+```rust
+pub fn Client.edit_guild_template(c: Client, guild: discord.GuildId, code: str, edit: discord.GuildTemplateEdit) -> discord.GuildTemplate needs { Io } fails { discord.Error }
+```
+
+Changes a template.
+
+<h3 id="client-delete_guild_template">Client.delete_guild_template</h3>
+
+```rust
+pub fn Client.delete_guild_template(c: Client, guild: discord.GuildId, code: str) needs { Io } fails { discord.Error }
+```
+
+Deletes the server's template.
+
+<h3 id="client-create_response">Client.create_response</h3>
 
 ```rust
 pub fn Client.create_response(c: Client, i: discord.Interaction, response: Response, with_message: bool = true) -> Option<discord.Message> needs { Io } fails { discord.Error }
@@ -760,9 +827,10 @@ pub fn Client.create_response(c: Client, i: discord.Interaction, response: Respo
 
 Answers an interaction. Discord accepts one answer, within 3 seconds.
 
-Returns the message if the answer made one, unless `with_message` is false, which saves some traffic.
+Returns the message if the answer made or changed one and Discord sent it back, unless `with_message` is
+false, which saves some traffic. It asks for nothing more: [`Client.get_response`](#client-get_response) does.
 
-<h3 id="client-get-response">Client.get_response</h3>
+<h3 id="client-get_response">Client.get_response</h3>
 
 ```rust
 pub fn Client.get_response(c: Client, i: discord.Interaction) -> discord.Message needs { Io } fails { discord.Error }
@@ -770,7 +838,7 @@ pub fn Client.get_response(c: Client, i: discord.Interaction) -> discord.Message
 
 The bot's first answer to an interaction.
 
-<h3 id="client-edit-response">Client.edit_response</h3>
+<h3 id="client-edit_response">Client.edit_response</h3>
 
 ```rust
 pub fn Client.edit_response<M: discord.IntoEdit>(c: Client, i: discord.Interaction, edit: M) -> discord.Message needs { Io } fails { discord.Error }
@@ -778,15 +846,15 @@ pub fn Client.edit_response<M: discord.IntoEdit>(c: Client, i: discord.Interacti
 
 Changes the first answer, or fills in a deferred one. Works for 15 minutes.
 
-<h3 id="client-delete-response">Client.delete_response</h3>
+<h3 id="client-delete_response">Client.delete_response</h3>
 
 ```rust
 pub fn Client.delete_response(c: Client, i: discord.Interaction) needs { Io } fails { discord.Error }
 ```
 
-Deletes the response.
+Deletes the first answer.
 
-<h3 id="client-create-followup">Client.create_followup</h3>
+<h3 id="client-create_followup">Client.create_followup</h3>
 
 ```rust
 pub fn Client.create_followup<M: discord.IntoMessage>(c: Client, i: discord.Interaction, message: M) -> discord.Message needs { Io } fails { discord.Error }
@@ -796,55 +864,31 @@ Sends another message after the first answer.
 
 Discord can't recognize a repeated one here, so it is sent again only if it surely didn't arrive.
 
-<h3 id="client-get-followup">Client.get_followup</h3>
+<h3 id="client-get_followup">Client.get_followup</h3>
 
 ```rust
 pub fn Client.get_followup(c: Client, i: discord.Interaction, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-A later message of the bot, from [`Client.create_followup`](#client-create-followup).
+A later message of the bot, from [`Client.create_followup`](#client-create_followup).
 
-<h3 id="client-edit-followup">Client.edit_followup</h3>
+<h3 id="client-edit_followup">Client.edit_followup</h3>
 
 ```rust
 pub fn Client.edit_followup<M: discord.IntoEdit>(c: Client, i: discord.Interaction, message: discord.MessageId, edit: M) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-Changes the followup.
+Changes a later message.
 
-<h3 id="client-delete-followup">Client.delete_followup</h3>
+<h3 id="client-delete_followup">Client.delete_followup</h3>
 
 ```rust
 pub fn Client.delete_followup(c: Client, i: discord.Interaction, message: discord.MessageId) needs { Io } fails { discord.Error }
 ```
 
-Deletes the followup.
+Deletes a later message.
 
-<h3 id="client-set-global-commands">Client.set_global_commands</h3>
-
-```rust
-pub fn Client.set_global_commands(c: Client, app: discord.ApplicationId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-Replaces all of the bot's global commands with these.
-
-<h3 id="client-set-guild-commands">Client.set_guild_commands</h3>
-
-```rust
-pub fn Client.set_guild_commands(c: Client, app: discord.ApplicationId, guild: discord.GuildId, commands: Vec<discord.Command>) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-Replaces all of the bot's commands in one server with these. Handy for trying commands out.
-
-<h3 id="client-get-global-commands">Client.get_global_commands</h3>
-
-```rust
-pub fn Client.get_global_commands(c: Client, app: discord.ApplicationId, with_localizations: bool = false) -> Vec<discord.Command> needs { Io } fails { discord.Error }
-```
-
-The bot's global commands. Names and descriptions in other languages only come with `with_localizations`.
-
-<h3 id="client-get-invite-target-users">Client.get_invite_target_users</h3>
+<h3 id="client-get_invite_target_users">Client.get_invite_target_users</h3>
 
 ```rust
 pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserId> needs { Io } fails { discord.Error }
@@ -852,15 +896,15 @@ pub fn Client.get_invite_target_users(c: Client, code: str) -> Vec<discord.UserI
 
 The users that an invite is for, if it is only for some.
 
-<h3 id="client-get-invite">Client.get_invite</h3>
+<h3 id="client-get_invite">Client.get_invite</h3>
 
 ```rust
 pub fn Client.get_invite(c: Client, code: str) -> discord.Invite needs { Io } fails { discord.Error }
 ```
 
-Returns the invite.
+The invite.
 
-<h3 id="client-delete-invite">Client.delete_invite</h3>
+<h3 id="client-delete_invite">Client.delete_invite</h3>
 
 ```rust
 pub fn Client.delete_invite(c: Client, code: str, reason: str = "") needs { Io } fails { discord.Error }
@@ -868,7 +912,7 @@ pub fn Client.delete_invite(c: Client, code: str, reason: str = "") needs { Io }
 
 Deletes the invite.
 
-<h3 id="client-add-invite-target-user">Client.add_invite_target_user</h3>
+<h3 id="client-add_invite_target_user">Client.add_invite_target_user</h3>
 
 ```rust
 pub fn Client.add_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error }
@@ -876,15 +920,15 @@ pub fn Client.add_invite_target_user(c: Client, code: str, user: discord.UserId)
 
 Lets another user accept an invite that is only for some.
 
-<h3 id="client-remove-invite-target-user">Client.remove_invite_target_user</h3>
+<h3 id="client-remove_invite_target_user">Client.remove_invite_target_user</h3>
 
 ```rust
 pub fn Client.remove_invite_target_user(c: Client, code: str, user: discord.UserId) needs { Io } fails { discord.Error }
 ```
 
-Removes the invite target user.
+Takes a user off an invite that is only for some.
 
-<h3 id="client-bulk-add-invite-target-users">Client.bulk_add_invite_target_users</h3>
+<h3 id="client-bulk_add_invite_target_users">Client.bulk_add_invite_target_users</h3>
 
 ```rust
 pub fn Client.bulk_add_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error }
@@ -892,32 +936,121 @@ pub fn Client.bulk_add_invite_target_users(c: Client, code: str, users: Vec<disc
 
 Up to 1000 users.
 
-<h3 id="client-bulk-delete-invite-target-users">Client.bulk_delete_invite_target_users</h3>
+<h3 id="client-bulk_remove_invite_target_users">Client.bulk_remove_invite_target_users</h3>
 
 ```rust
-pub fn Client.bulk_delete_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error }
+pub fn Client.bulk_remove_invite_target_users(c: Client, code: str, users: Vec<discord.UserId>) needs { Io } fails { discord.Error }
 ```
 
-Deletes the invite target users.
+Up to 1000 users.
 
-<h3 id="client-update-invite-target-users">Client.update_invite_target_users</h3>
+<h3 id="client-set_invite_target_users">Client.set_invite_target_users</h3>
 
 ```rust
-pub fn Client.update_invite_target_users(c: Client, code: str, csv: discord.File) needs { Io } fails { discord.Error }
+pub fn Client.set_invite_target_users(c: Client, code: str, csv: discord.File) needs { Io } fails { discord.Error }
 ```
 
 Replaces the invite's target users with a single-column CSV of user IDs.
-Check [`Client.get_invite_target_users_job_status`](#client-get-invite-target-users-job-status) for progress.
+Check [`Client.get_invite_target_job`](#client-get_invite_target_job) for progress.
 
-<h3 id="client-get-invite-target-users-job-status">Client.get_invite_target_users_job_status</h3>
+<h3 id="client-get_invite_target_job">Client.get_invite_target_job</h3>
 
 ```rust
-pub fn Client.get_invite_target_users_job_status(c: Client, code: str) -> discord.InviteTargetJob needs { Io } fails { discord.Error }
+pub fn Client.get_invite_target_job(c: Client, code: str) -> discord.InviteTargetJob needs { Io } fails { discord.Error }
 ```
 
-Returns the invite target users job status.
+How far Discord is with the users from [`Client.set_invite_target_users`](#client-set_invite_target_users).
 
-<h3 id="client-create-message">Client.create_message</h3>
+<h3 id="client-get_member">Client.get_member</h3>
+
+```rust
+pub fn Client.get_member(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Member needs { Io } fails { discord.Error }
+```
+
+The member.
+
+<h3 id="client-get_members">Client.get_members</h3>
+
+```rust
+pub fn Client.get_members(c: Client, guild: discord.GuildId, page: UserPage = UserPage {}) -> Vec<discord.Member> needs { Io } fails { discord.Error }
+```
+
+Up to 1000 members, in the order of their ids. For the next ones pass the last user as `after`. Needs the
+privileged `GuildMembers` intent to be on in the Developer Portal.
+
+<h3 id="client-search_members">Client.search_members</h3>
+
+```rust
+pub fn Client.search_members(c: Client, guild: discord.GuildId, query: str, limit: u64 = 100) -> Vec<discord.Member> needs { Io } fails { discord.Error }
+```
+
+Members whose name or nickname starts with `query`.
+
+<h3 id="client-add_member">Client.add_member</h3>
+
+```rust
+pub fn Client.add_member(c: Client, guild: discord.GuildId, user: discord.UserId, options: discord.NewMember) needs { Io } fails { discord.Error }
+```
+
+Adds a user who has allowed it.
+
+<h3 id="client-edit_member">Client.edit_member</h3>
+
+```rust
+pub fn Client.edit_member(c: Client, guild: discord.GuildId, user: discord.UserId, edit: discord.MemberEdit, reason: str = "") -> discord.Member needs { Io } fails { discord.Error }
+```
+
+Changes nickname, roles, timeout or voice channel in one go.
+
+<h3 id="client-get_current_member">Client.get_current_member</h3>
+
+```rust
+pub fn Client.get_current_member(c: Client, guild: discord.GuildId) -> discord.Member needs { Io } fails { discord.Error }
+```
+
+Needs the `guilds.members.read` scope.
+
+<h3 id="client-edit_current_member">Client.edit_current_member</h3>
+
+```rust
+pub fn Client.edit_current_member(c: Client, guild: discord.GuildId, edit: discord.CurrentMemberEdit, reason: str = "") -> discord.Member needs { Io } fails { discord.Error }
+```
+
+Changes the bot's own profile in a server.
+
+<h3 id="client-add_member_role">Client.add_member_role</h3>
+
+```rust
+pub fn Client.add_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Gives a role to a member.
+
+<h3 id="client-remove_member_role">Client.remove_member_role</h3>
+
+```rust
+pub fn Client.remove_member_role(c: Client, guild: discord.GuildId, user: discord.UserId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Takes a role from a member.
+
+<h3 id="client-get_guild_member_permissions">Client.get_guild_member_permissions</h3>
+
+```rust
+pub fn Client.get_guild_member_permissions(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Permissions needs { Io } fails { discord.Error }
+```
+
+What a member may do in the server, worked out by Discord.
+
+<h3 id="client-kick_member">Client.kick_member</h3>
+
+```rust
+pub fn Client.kick_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Removes a member, who can join again.
+
+<h3 id="client-create_message">Client.create_message</h3>
 
 ```rust
 pub fn Client.create_message<M: discord.IntoMessage>(c: Client, channel: discord.ChannelId, message: M) -> discord.Message needs { Io } fails { discord.Error }
@@ -928,7 +1061,7 @@ Sends a message: text, an `Embed` or `MessageOptions`.
 It carries a random number by which Discord recognizes a repeated request, so a message isn't
 posted twice even if the connection breaks and the client tries again.
 
-<h3 id="client-edit-message">Client.edit_message</h3>
+<h3 id="client-edit_message">Client.edit_message</h3>
 
 ```rust
 pub fn Client.edit_message<M: discord.IntoEdit>(c: Client, channel: discord.ChannelId, message: discord.MessageId, edit: M) -> discord.Message needs { Io } fails { discord.Error }
@@ -936,7 +1069,7 @@ pub fn Client.edit_message<M: discord.IntoEdit>(c: Client, channel: discord.Chan
 
 Changes one of the bot's messages. Descriptions of added files are left out.
 
-<h3 id="client-delete-message">Client.delete_message</h3>
+<h3 id="client-delete_message">Client.delete_message</h3>
 
 ```rust
 pub fn Client.delete_message(c: Client, channel: discord.ChannelId, message: discord.MessageId, reason: str = "") needs { Io } fails { discord.Error }
@@ -944,7 +1077,7 @@ pub fn Client.delete_message(c: Client, channel: discord.ChannelId, message: dis
 
 Deletes a message.
 
-<h3 id="client-bulk-delete-messages">Client.bulk_delete_messages</h3>
+<h3 id="client-bulk_delete_messages">Client.bulk_delete_messages</h3>
 
 ```rust
 pub fn Client.bulk_delete_messages(c: Client, channel: discord.ChannelId, messages: Vec<discord.MessageId>, reason: str = "") needs { Io } fails { discord.Error }
@@ -952,15 +1085,15 @@ pub fn Client.bulk_delete_messages(c: Client, channel: discord.ChannelId, messag
 
 Deletes 2 to 100 messages at once. None may be older than two weeks.
 
-<h3 id="client-get-message">Client.get_message</h3>
+<h3 id="client-get_message">Client.get_message</h3>
 
 ```rust
 pub fn Client.get_message(c: Client, channel: discord.ChannelId, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-Returns the message.
+The message.
 
-<h3 id="client-get-messages">Client.get_messages</h3>
+<h3 id="client-get_messages">Client.get_messages</h3>
 
 ```rust
 pub fn Client.get_messages(c: Client, channel: discord.ChannelId, query: MessageQuery = MessageQuery {}) -> Vec<discord.Message> needs { Io } fails { discord.Error }
@@ -968,55 +1101,7 @@ pub fn Client.get_messages(c: Client, channel: discord.ChannelId, query: Message
 
 A channel's messages, newest first.
 
-<h3 id="client-create-reaction">Client.create_reaction</h3>
-
-```rust
-pub fn Client.create_reaction(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: discord.Emoji) needs { Io } fails { discord.Error }
-```
-
-Reacts to a message as the bot.
-
-<h3 id="client-delete-own-reaction">Client.delete_own_reaction</h3>
-
-```rust
-pub fn Client.delete_own_reaction(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: discord.Emoji) needs { Io } fails { discord.Error }
-```
-
-Takes back the bot's reaction.
-
-<h3 id="client-delete-user-reaction">Client.delete_user_reaction</h3>
-
-```rust
-pub fn Client.delete_user_reaction(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: discord.Emoji, user: discord.UserId) needs { Io } fails { discord.Error }
-```
-
-Removes someone else's reaction.
-
-<h3 id="client-get-reactions">Client.get_reactions</h3>
-
-```rust
-pub fn Client.get_reactions(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: discord.Emoji, page: Page = Page {}, burst: bool = false) -> Vec<discord.User> needs { Io } fails { discord.Error }
-```
-
-Who reacted with an emoji, in the order of their ids. `burst` asks for super reactions.
-
-<h3 id="client-delete-all-reactions">Client.delete_all_reactions</h3>
-
-```rust
-pub fn Client.delete_all_reactions(c: Client, channel: discord.ChannelId, message: discord.MessageId) needs { Io } fails { discord.Error }
-```
-
-Removes all reactions of a message.
-
-<h3 id="client-delete-emoji-reactions">Client.delete_emoji_reactions</h3>
-
-```rust
-pub fn Client.delete_emoji_reactions(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: discord.Emoji) needs { Io } fails { discord.Error }
-```
-
-Removes everyone's reactions with one emoji.
-
-<h3 id="client-crosspost-message">Client.crosspost_message</h3>
+<h3 id="client-crosspost_message">Client.crosspost_message</h3>
 
 ```rust
 pub fn Client.crosspost_message(c: Client, channel: discord.ChannelId, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
@@ -1024,15 +1109,63 @@ pub fn Client.crosspost_message(c: Client, channel: discord.ChannelId, message: 
 
 Publishes a message of an announcement channel to all channels that follow it.
 
-<h3 id="client-get-pins">Client.get_pins</h3>
+<h3 id="client-create_reaction">Client.create_reaction</h3>
 
 ```rust
-pub fn Client.get_pins(c: Client, channel: discord.ChannelId, limit: u64 = 50, before: str = "") -> discord.Pins needs { Io } fails { discord.Error }
+pub fn Client.create_reaction<E: discord.IntoEmoji>(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: E) needs { Io } fails { discord.Error }
+```
+
+Reacts to a message as the bot. An emoji is a character such as `"👍"`, or a `discord.Emoji`.
+
+<h3 id="client-delete_own_reaction">Client.delete_own_reaction</h3>
+
+```rust
+pub fn Client.delete_own_reaction<E: discord.IntoEmoji>(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: E) needs { Io } fails { discord.Error }
+```
+
+Takes back the bot's reaction.
+
+<h3 id="client-delete_user_reaction">Client.delete_user_reaction</h3>
+
+```rust
+pub fn Client.delete_user_reaction<E: discord.IntoEmoji>(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: E, user: discord.UserId) needs { Io } fails { discord.Error }
+```
+
+Removes someone else's reaction.
+
+<h3 id="client-delete_all_reactions">Client.delete_all_reactions</h3>
+
+```rust
+pub fn Client.delete_all_reactions(c: Client, channel: discord.ChannelId, message: discord.MessageId) needs { Io } fails { discord.Error }
+```
+
+Removes all reactions of a message.
+
+<h3 id="client-delete_emoji_reactions">Client.delete_emoji_reactions</h3>
+
+```rust
+pub fn Client.delete_emoji_reactions<E: discord.IntoEmoji>(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: E) needs { Io } fails { discord.Error }
+```
+
+Removes everyone's reactions with one emoji.
+
+<h3 id="client-get_reactions">Client.get_reactions</h3>
+
+```rust
+pub fn Client.get_reactions<E: discord.IntoEmoji>(c: Client, channel: discord.ChannelId, message: discord.MessageId, emoji: E, query: ReactionQuery = ReactionQuery {}) -> Vec<discord.User> needs { Io } fails { discord.Error }
+```
+
+Who reacted with an emoji, in the order of their ids. For the next ones pass the last user as `after`.
+
+<h3 id="client-get_pins">Client.get_pins</h3>
+
+```rust
+pub fn Client.get_pins(c: Client, channel: discord.ChannelId, page: TimePage = TimePage {}) -> discord.Pins needs { Io } fails { discord.Error }
 ```
 
 Up to 50 pinned messages, latest first. For the next ones pass the last `pinned_at` as `before`.
 
-<h3 id="client-pin-message">Client.pin_message</h3>
+<h3 id="client-pin_message">Client.pin_message</h3>
 
 ```rust
 pub fn Client.pin_message(c: Client, channel: discord.ChannelId, message: discord.MessageId, reason: str = "") needs { Io } fails { discord.Error }
@@ -1040,7 +1173,7 @@ pub fn Client.pin_message(c: Client, channel: discord.ChannelId, message: discor
 
 Pins a message.
 
-<h3 id="client-unpin-message">Client.unpin_message</h3>
+<h3 id="client-unpin_message">Client.unpin_message</h3>
 
 ```rust
 pub fn Client.unpin_message(c: Client, channel: discord.ChannelId, message: discord.MessageId, reason: str = "") needs { Io } fails { discord.Error }
@@ -1048,72 +1181,23 @@ pub fn Client.unpin_message(c: Client, channel: discord.ChannelId, message: disc
 
 Unpins a message.
 
-<h3 id="client-trigger-typing">Client.trigger_typing</h3>
+<h3 id="client-get_poll_voters">Client.get_poll_voters</h3>
 
 ```rust
-pub fn Client.trigger_typing(c: Client, channel: discord.ChannelId) needs { Io } fails { discord.Error }
+pub fn Client.get_poll_voters(c: Client, channel: discord.ChannelId, message: discord.MessageId, answer: u64, page: UserPage = UserPage {}) -> Vec<discord.User> needs { Io } fails { discord.Error }
 ```
 
-Shows "is typing" for ten seconds, or until the bot sends a message.
+Who voted for an answer of a poll, up to 100. For the next ones pass the last user as `after`.
 
-<h3 id="client-get-channel">Client.get_channel</h3>
+<h3 id="client-end_poll">Client.end_poll</h3>
 
 ```rust
-pub fn Client.get_channel(c: Client, channel: discord.ChannelId) -> discord.Channel needs { Io } fails { discord.Error }
+pub fn Client.end_poll(c: Client, channel: discord.ChannelId, message: discord.MessageId) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-Returns the channel.
+Ends one of the bot's polls now.
 
-<h3 id="client-delete-channel">Client.delete_channel</h3>
-
-```rust
-pub fn Client.delete_channel(c: Client, channel: discord.ChannelId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Deletes a channel or thread for good, or closes a direct message.
-
-<h3 id="client-start-thread">Client.start_thread</h3>
-
-```rust
-pub fn Client.start_thread(c: Client, channel: discord.ChannelId, message: discord.MessageId, name: str, auto_archive_duration: Option<u64> = .None, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
-```
-
-Starts a thread from a message. `auto_archive_duration` is after how many quiet minutes it is
-hidden: 60, 1440, 4320 or 10080.
-
-<h3 id="client-create-forum-post">Client.create_forum_post</h3>
-
-```rust
-pub fn Client.create_forum_post(c: Client, channel: discord.ChannelId, post: discord.ForumPost, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
-```
-
-Starts a post in a forum or media channel. The post is a thread, which this returns.
-
-<h3 id="client-create-dm">Client.create_dm</h3>
-
-```rust
-pub fn Client.create_dm(c: Client, user: discord.UserId) -> discord.Channel needs { Io } fails { discord.Error }
-```
-
-Opens the direct message channel with a user. Send to its id.
-
-<h3 id="client-get-audit-log">Client.get_audit_log</h3>
-
-```rust
-pub fn Client.get_audit_log(c: Client, guild: discord.GuildId, query: AuditLogQuery = AuditLogQuery {}) -> discord.AuditLog needs { Io } fails { discord.Error }
-```
-
-Needs the `ViewAuditLog` permission.
-
-<h3 id="client-get-bans">Client.get_bans</h3>
-
-```rust
-pub fn Client.get_bans(c: Client, guild: discord.GuildId, page: Page = Page {}) -> Vec<discord.Ban> needs { Io } fails { discord.Error }
-```
-
-Up to 1000 bans, in the order of the users' ids.
-
-<h3 id="client-get-ban">Client.get_ban</h3>
+<h3 id="client-get_ban">Client.get_ban</h3>
 
 ```rust
 pub fn Client.get_ban(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Ban needs { Io } fails { discord.Error }
@@ -1121,23 +1205,49 @@ pub fn Client.get_ban(c: Client, guild: discord.GuildId, user: discord.UserId) -
 
 Fails with `is_not_found` if the user isn't banned.
 
-<h3 id="client-bulk-ban">Client.bulk_ban</h3>
+<h3 id="client-get_bans">Client.get_bans</h3>
 
 ```rust
-pub fn Client.bulk_ban(c: Client, guild: discord.GuildId, users: Vec<discord.UserId>, delete_message_seconds: u64 = 0, reason: str = "") -> discord.BulkBan needs { Io } fails { discord.Error }
+pub fn Client.get_bans(c: Client, guild: discord.GuildId, page: Page<discord.UserId> = first_page()) -> Vec<discord.Ban> needs { Io } fails { discord.Error }
 ```
 
-Bans up to 200 users at once.
+Up to 1000 bans, in the order of the users' ids.
 
-<h3 id="client-get-prune-count">Client.get_prune_count</h3>
+<h3 id="client-ban_member">Client.ban_member</h3>
+
+```rust
+pub fn Client.ban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "", delete_message_seconds: u64 = 0) needs { Io } fails { discord.Error }
+```
+
+Bans a user, and deletes their messages of the last `delete_message_seconds`, up to a week.
+
+<h3 id="client-unban_member">Client.unban_member</h3>
+
+```rust
+pub fn Client.unban_member(c: Client, guild: discord.GuildId, user: discord.UserId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Lifts a ban.
+
+<h3 id="client-bulk_ban_members">Client.bulk_ban_members</h3>
+
+```rust
+pub fn Client.bulk_ban_members(c: Client, guild: discord.GuildId, users: Vec<discord.UserId>, reason: str = "", delete_message_seconds: u64 = 0) -> discord.BulkBan needs { Io } fails { discord.Error }
+```
+
+Bans up to 200 users at once, and deletes their messages of the last `delete_message_seconds`, up to a week.
+It isn't sent again when a try gets no answer, because a second try would report those already banned
+as failed: check `Error.is_outcome_unknown`.
+
+<h3 id="client-get_prune_count">Client.get_prune_count</h3>
 
 ```rust
 pub fn Client.get_prune_count(c: Client, guild: discord.GuildId, days: u64 = 7, roles: Vec<discord.RoleId> = []) -> Option<u64> needs { Io } fails { discord.Error }
 ```
 
-How many members [`Client.begin_prune`](#client-begin-prune) would remove.
+How many members [`Client.begin_prune`](#client-begin_prune) would remove.
 
-<h3 id="client-begin-prune">Client.begin_prune</h3>
+<h3 id="client-begin_prune">Client.begin_prune</h3>
 
 ```rust
 pub fn Client.begin_prune(c: Client, guild: discord.GuildId, days: u64 = 7, roles: Vec<discord.RoleId> = [], reason: str = "") needs { Io } fails { discord.Error }
@@ -1145,39 +1255,71 @@ pub fn Client.begin_prune(c: Client, guild: discord.GuildId, days: u64 = 7, role
 
 Removes members who haven't been online for `days`, 1 to 30, and have no roles but these.
 
-<h3 id="client-get-auto-moderation-rules">Client.get_auto_moderation_rules</h3>
+<h3 id="client-get_guild_join_requests">Client.get_guild_join_requests</h3>
+
+```rust
+pub fn Client.get_guild_join_requests(c: Client, guild: discord.GuildId, query: JoinRequestQuery = JoinRequestQuery {}) -> discord.GuildJoinRequests needs { Io } fails { discord.Error }
+```
+
+Lists applications to join the server.
+
+<h3 id="client-review_guild_join_request">Client.review_guild_join_request</h3>
+
+```rust
+pub fn Client.review_guild_join_request(c: Client, guild: discord.GuildId, request: discord.Snowflake, decision: JoinDecision) -> discord.GuildJoinRequest needs { Io } fails { discord.Error }
+```
+
+Reviews one application. A rejection can include a reason.
+
+<h3 id="client-edit_incident_actions">Client.edit_incident_actions</h3>
+
+```rust
+pub fn Client.edit_incident_actions(c: Client, guild: discord.GuildId, edit: discord.IncidentActionsEdit) -> discord.IncidentActions needs { Io } fails { discord.Error }
+```
+
+Stops invites or direct messages for a while, against a raid.
+
+<h3 id="client-get_audit_log">Client.get_audit_log</h3>
+
+```rust
+pub fn Client.get_audit_log(c: Client, guild: discord.GuildId, query: AuditLogQuery = AuditLogQuery {}) -> discord.AuditLog needs { Io } fails { discord.Error }
+```
+
+Needs the `ViewAuditLog` permission.
+
+<h3 id="client-get_auto_moderation_rules">Client.get_auto_moderation_rules</h3>
 
 ```rust
 pub fn Client.get_auto_moderation_rules(c: Client, guild: discord.GuildId) -> Vec<discord.AutoModerationRule> needs { Io } fails { discord.Error }
 ```
 
-Returns the auto moderation rules.
+The auto moderation rules.
 
-<h3 id="client-get-auto-moderation-rule">Client.get_auto_moderation_rule</h3>
+<h3 id="client-get_auto_moderation_rule">Client.get_auto_moderation_rule</h3>
 
 ```rust
 pub fn Client.get_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId) -> discord.AutoModerationRule needs { Io } fails { discord.Error }
 ```
 
-Returns the auto moderation rule.
+The auto moderation rule.
 
-<h3 id="client-create-auto-moderation-rule">Client.create_auto_moderation_rule</h3>
+<h3 id="client-create_auto_moderation_rule">Client.create_auto_moderation_rule</h3>
 
 ```rust
-pub fn Client.create_auto_moderation_rule(c: Client, guild: discord.GuildId, options: discord.AutoModerationRuleOptions, reason: str = "") -> discord.AutoModerationRule needs { Io } fails { discord.Error }
+pub fn Client.create_auto_moderation_rule(c: Client, guild: discord.GuildId, options: discord.NewAutoModerationRule, reason: str = "") -> discord.AutoModerationRule needs { Io } fails { discord.Error }
 ```
 
 Creates an auto moderation rule.
 
-<h3 id="client-edit-auto-moderation-rule">Client.edit_auto_moderation_rule</h3>
+<h3 id="client-edit_auto_moderation_rule">Client.edit_auto_moderation_rule</h3>
 
 ```rust
-pub fn Client.edit_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId, options: discord.AutoModerationRuleOptions, reason: str = "") -> discord.AutoModerationRule needs { Io } fails { discord.Error }
+pub fn Client.edit_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId, edit: discord.AutoModerationRuleEdit, reason: str = "") -> discord.AutoModerationRule needs { Io } fails { discord.Error }
 ```
 
 Changes the auto moderation rule.
 
-<h3 id="client-delete-auto-moderation-rule">Client.delete_auto_moderation_rule</h3>
+<h3 id="client-delete_auto_moderation_rule">Client.delete_auto_moderation_rule</h3>
 
 ```rust
 pub fn Client.delete_auto_moderation_rule(c: Client, guild: discord.GuildId, rule: discord.AutoModerationRuleId, reason: str = "") needs { Io } fails { discord.Error }
@@ -1185,53 +1327,39 @@ pub fn Client.delete_auto_moderation_rule(c: Client, guild: discord.GuildId, rul
 
 Deletes the auto moderation rule.
 
-<h3 id="client-exchange-code">Client.exchange_code</h3>
+<h3 id="client-exchange_code">Client.exchange_code</h3>
 
 ```rust
-pub fn Client.exchange_code(c: Client, app: discord.ApplicationId, secret: discord.Token, code: str, redirect_uri: str, code_verifier: str = "") -> discord.AccessToken needs { Io } fails { discord.Error }
+pub fn Client.exchange_code(c: Client, app: discord.ApplicationId, secret: Option<discord.Token>, code: str, redirect_uri: str, code_verifier: str = "") -> discord.AccessToken needs { Io } fails { discord.Error }
 ```
 
 Swaps the code that Discord added to your address for the user's access token. `redirect_uri` is
-the same as in `discord.authorization_url`, and `code_verifier` is for PKCE.
+the same as in `discord.authorization_url`, and `code_verifier` is the random text for PKCE whose S256
+challenge you passed there.
 
-Check first that `state` came back unchanged. Works with any client, also [`Client.without_token`](#client-without-token).
+Check first that `state` came back unchanged. Works with any client, also [`Client.without_token`](#client-without_token).
+`secret` can only be `.None` with a `code_verifier`, and if the app is a Public Client in the Developer
+Portal.
 
-<h3 id="client-exchange-code-pkce">Client.exchange_code_pkce</h3>
+<h3 id="client-refresh_token">Client.refresh_token</h3>
 
 ```rust
-pub fn Client.exchange_code_pkce(c: Client, app: discord.ApplicationId, code: str, redirect_uri: str, code_verifier: str) -> discord.AccessToken needs { Io } fails { discord.Error }
+pub fn Client.refresh_token(c: Client, app: discord.ApplicationId, secret: Option<discord.Token>, refresh_token: discord.Token) -> discord.AccessToken needs { Io } fails { discord.Error }
 ```
 
-Exchanges a code without a client secret. Check the returned state and issuer first.
-Use the original random verifier for the S256 challenge passed to `discord.authorization_url`.
+Gets a new access token. The old refresh token stops working, so store the new one. `secret` is `.None`
+if [`Client.exchange_code`](#client-exchange_code) did without it.
 
-<h3 id="client-refresh-public-token">Client.refresh_public_token</h3>
-
-```rust
-pub fn Client.refresh_public_token(c: Client, app: discord.ApplicationId, refresh_token: discord.Token) -> discord.AccessToken needs { Io } fails { discord.Error }
-```
-
-Refreshes a token without a secret. Requires Public Client in the Developer Portal.
-Confidential clients use [`Client.refresh_token`](#client-refresh-token) even after a PKCE exchange.
-
-<h3 id="client-refresh-token">Client.refresh_token</h3>
+<h3 id="client-get_client_credentials">Client.get_client_credentials</h3>
 
 ```rust
-pub fn Client.refresh_token(c: Client, app: discord.ApplicationId, secret: discord.Token, refresh_token: discord.Token) -> discord.AccessToken needs { Io } fails { discord.Error }
-```
-
-Gets a new access token. The old refresh token stops working, so store the new one.
-
-<h3 id="client-client-credentials">Client.client_credentials</h3>
-
-```rust
-pub fn Client.client_credentials(c: Client, app: discord.ApplicationId, secret: discord.Token, scopes: Vec<str>) -> discord.AccessToken needs { Io } fails { discord.Error }
+pub fn Client.get_client_credentials(c: Client, app: discord.ApplicationId, secret: discord.Token, scopes: Vec<str>) -> discord.AccessToken needs { Io } fails { discord.Error }
 ```
 
 Gets an access token for the app's owner without asking anyone, to try things out. A team's app
 only gets the scopes `identify` and `applications.commands.update`.
 
-<h3 id="client-revoke-token">Client.revoke_token</h3>
+<h3 id="client-revoke_token">Client.revoke_token</h3>
 
 ```rust
 pub fn Client.revoke_token(c: Client, app: discord.ApplicationId, secret: discord.Token, token: discord.Token) needs { Io } fails { discord.Error }
@@ -1239,31 +1367,39 @@ pub fn Client.revoke_token(c: Client, app: discord.ApplicationId, secret: discor
 
 Ends what a user has allowed. Takes the access token or the refresh token, and ends both.
 
-<h3 id="client-get-skus">Client.get_skus</h3>
+<h3 id="client-get_current_authorization">Client.get_current_authorization</h3>
+
+```rust
+pub fn Client.get_current_authorization(c: Client) -> discord.Authorization needs { Io } fails { discord.Error }
+```
+
+What the token of a [`Client.bearer`](#client-bearer) client allows, and whose it is.
+
+<h3 id="client-get_skus">Client.get_skus</h3>
 
 ```rust
 pub fn Client.get_skus(c: Client, app: discord.ApplicationId) -> Vec<discord.Sku> needs { Io } fails { discord.Error }
 ```
 
-Returns the SKUs.
+The SKUs.
 
-<h3 id="client-get-entitlements">Client.get_entitlements</h3>
+<h3 id="client-get_entitlements">Client.get_entitlements</h3>
 
 ```rust
 pub fn Client.get_entitlements(c: Client, app: discord.ApplicationId, query: EntitlementQuery = EntitlementQuery {}) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error }
 ```
 
-Returns the entitlements.
+The entitlements.
 
-<h3 id="client-get-entitlement">Client.get_entitlement</h3>
+<h3 id="client-get_entitlement">Client.get_entitlement</h3>
 
 ```rust
 pub fn Client.get_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId) -> discord.Entitlement needs { Io } fails { discord.Error }
 ```
 
-Returns the entitlement.
+The entitlement.
 
-<h3 id="client-consume-entitlement">Client.consume_entitlement</h3>
+<h3 id="client-consume_entitlement">Client.consume_entitlement</h3>
 
 ```rust
 pub fn Client.consume_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId) needs { Io } fails { discord.Error }
@@ -1271,15 +1407,15 @@ pub fn Client.consume_entitlement(c: Client, app: discord.ApplicationId, entitle
 
 Marks something that can be used up as used.
 
-<h3 id="client-create-test-entitlement">Client.create_test_entitlement</h3>
+<h3 id="client-create_test_entitlement">Client.create_test_entitlement</h3>
 
 ```rust
-pub fn Client.create_test_entitlement(c: Client, app: discord.ApplicationId, sku: discord.SkuId, owner: discord.Snowflake, is_guild: bool) -> discord.Entitlement needs { Io } fails { discord.Error }
+pub fn Client.create_test_entitlement(c: Client, app: discord.ApplicationId, sku: discord.SkuId, owner: EntitlementOwner) -> discord.Entitlement needs { Io } fails { discord.Error }
 ```
 
 Gives a user or server something for free, to try out what you sell.
 
-<h3 id="client-delete-test-entitlement">Client.delete_test_entitlement</h3>
+<h3 id="client-delete_test_entitlement">Client.delete_test_entitlement</h3>
 
 ```rust
 pub fn Client.delete_test_entitlement(c: Client, app: discord.ApplicationId, entitlement: discord.EntitlementId) needs { Io } fails { discord.Error }
@@ -1287,303 +1423,127 @@ pub fn Client.delete_test_entitlement(c: Client, app: discord.ApplicationId, ent
 
 Deletes the test entitlement.
 
-<h3 id="client-get-sku-subscriptions">Client.get_sku_subscriptions</h3>
+<h3 id="client-get_sku_subscriptions">Client.get_sku_subscriptions</h3>
 
 ```rust
-pub fn Client.get_sku_subscriptions(c: Client, sku: discord.SkuId, user: discord.UserId, page: Page = Page {}) -> Vec<discord.Subscription> needs { Io } fails { discord.Error }
+pub fn Client.get_sku_subscriptions(c: Client, sku: discord.SkuId, user: discord.UserId, page: Page<discord.SubscriptionId> = first_page()) -> Vec<discord.Subscription> needs { Io } fails { discord.Error }
 ```
 
-Returns the SKU's subscriptions.
+The SKU's subscriptions.
 
-<h3 id="client-get-sku-subscription">Client.get_sku_subscription</h3>
+<h3 id="client-get_sku_subscription">Client.get_sku_subscription</h3>
 
 ```rust
 pub fn Client.get_sku_subscription(c: Client, sku: discord.SkuId, subscription: discord.SubscriptionId) -> discord.Subscription needs { Io } fails { discord.Error }
 ```
 
-Returns the SKU's subscription.
+The SKU's subscription.
 
-<h3 id="client-get-application">Client.get_application</h3>
-
-```rust
-pub fn Client.get_application(c: Client, application: discord.ApplicationId) -> discord.Application needs { Io } fails { discord.Error }
-```
-
-Returns the app. A bot can only ask for its own.
-
-<h3 id="client-update-application">Client.update_application</h3>
+<h3 id="client-upload_application_attachment">Client.upload_application_attachment</h3>
 
 ```rust
-pub fn Client.update_application(c: Client, application: discord.ApplicationId, options: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error }
-```
-
-Changes the app. A bot can only change its own.
-
-<h3 id="client-upload-application-attachment">Client.upload_application_attachment</h3>
-
-```rust
-pub fn Client.upload_application_attachment(c: Client, application: discord.ApplicationId, file: discord.File) -> discord.ActivitiesAttachment needs { Io } fails { discord.Error }
+pub fn Client.upload_application_attachment(c: Client, app: discord.ApplicationId, file: discord.File) -> discord.ActivitiesAttachment needs { Io } fails { discord.Error }
 ```
 
 Uploads a picture for the invitation to an activity.
 
-<h3 id="client-get-guild-new-member-welcome">Client.get_guild_new_member_welcome</h3>
+<h3 id="client-get_server_guide">Client.get_server_guide</h3>
 
 ```rust
-pub fn Client.get_guild_new_member_welcome(c: Client, guild: discord.GuildId) -> Option<discord.ServerGuide> needs { Io } fails { discord.Error }
+pub fn Client.get_server_guide(c: Client, guild: discord.GuildId) -> Option<discord.ServerGuide> needs { Io } fails { discord.Error }
 ```
 
 What new members see in the server's guide.
 
-<h3 id="client-count-guild-scheduled-event-users">Client.count_guild_scheduled_event_users</h3>
+<h3 id="client-get_scheduled_event_user_counts">Client.get_scheduled_event_user_counts</h3>
 
 ```rust
-pub fn Client.count_guild_scheduled_event_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, query: CountGuildScheduledEventUsersQuery = CountGuildScheduledEventUsersQuery {}) -> discord.ScheduledEventUserCount needs { Io } fails { discord.Error }
+pub fn Client.get_scheduled_event_user_counts(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, query: ScheduledEventUserCountsQuery = ScheduledEventUserCountsQuery {}) -> discord.ScheduledEventUserCount needs { Io } fails { discord.Error }
 ```
 
 How many people are interested in a scheduled event, also for its single dates.
 
-<h3 id="client-list-guild-scheduled-event-exception-users">Client.list_guild_scheduled_event_exception_users</h3>
+<h3 id="client-get_scheduled_event_exception_users">Client.get_scheduled_event_exception_users</h3>
 
 ```rust
-pub fn Client.list_guild_scheduled_event_exception_users(c: Client, guild: discord.GuildId, guild_scheduled_event: discord.ScheduledEventId, guild_scheduled_event_exception: discord.Snowflake, query: ListGuildScheduledEventExceptionUsersQuery = ListGuildScheduledEventExceptionUsersQuery {}) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error }
+pub fn Client.get_scheduled_event_exception_users(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake, query: ScheduledEventExceptionUsersQuery = ScheduledEventExceptionUsersQuery {}) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error }
 ```
 
 Who is interested in one date of a repeating event.
 
-<h3 id="client-create-lobby">Client.create_lobby</h3>
+<h3 id="client-get_oauth2_keys">Client.get_oauth2_keys</h3>
 
 ```rust
-pub fn Client.create_lobby(c: Client, options: discord.NewLobby) -> discord.Lobby needs { Io } fails { discord.Error }
-```
-
-Makes a lobby for players.
-
-<h3 id="client-create-or-join-lobby">Client.create_or_join_lobby</h3>
-
-```rust
-pub fn Client.create_or_join_lobby(c: Client, options: discord.LobbyJoin) -> discord.Lobby needs { Io } fails { discord.Error }
-```
-
-Joins the lobby with this secret, and makes it first if there is none.
-
-<h3 id="client-get-lobby">Client.get_lobby</h3>
-
-```rust
-pub fn Client.get_lobby(c: Client, lobby: discord.LobbyId) -> discord.Lobby needs { Io } fails { discord.Error }
-```
-
-Returns the lobby.
-
-<h3 id="client-edit-lobby">Client.edit_lobby</h3>
-
-```rust
-pub fn Client.edit_lobby(c: Client, lobby: discord.LobbyId, options: discord.LobbyEdit) -> discord.Lobby needs { Io } fails { discord.Error }
-```
-
-Changes the lobby.
-
-<h3 id="client-delete-lobby">Client.delete_lobby</h3>
-
-```rust
-pub fn Client.delete_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error }
-```
-
-Deletes the lobby.
-
-<h3 id="client-edit-lobby-channel-link">Client.edit_lobby_channel_link</h3>
-
-```rust
-pub fn Client.edit_lobby_channel_link(c: Client, lobby: discord.LobbyId, options: discord.LobbyLink) -> discord.Lobby needs { Io } fails { discord.Error }
-```
-
-Links the lobby to a text channel, or takes the link away.
-
-<h3 id="client-leave-lobby">Client.leave_lobby</h3>
-
-```rust
-pub fn Client.leave_lobby(c: Client, lobby: discord.LobbyId) needs { Io } fails { discord.Error }
-```
-
-Takes the user out of the lobby.
-
-<h3 id="client-create-linked-lobby-guild-invite-for-self">Client.create_linked_lobby_guild_invite_for_self</h3>
-
-```rust
-pub fn Client.create_linked_lobby_guild_invite_for_self(c: Client, lobby: discord.LobbyId) -> discord.LobbyInvite needs { Io } fails { discord.Error }
-```
-
-Makes an invite to the server of the linked channel, for the user.
-
-<h3 id="client-bulk-update-lobby-members">Client.bulk_update_lobby_members</h3>
-
-```rust
-pub fn Client.bulk_update_lobby_members(c: Client, lobby: discord.LobbyId, options: Vec<discord.LobbyMemberUpdate>) -> Vec<discord.LobbyMember> needs { Io } fails { discord.Error }
-```
-
-Adds, changes and removes up to 25 members at once.
-
-<h3 id="client-add-lobby-member">Client.add_lobby_member</h3>
-
-```rust
-pub fn Client.add_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId, options: discord.AddLobbyMember) -> discord.LobbyMember needs { Io } fails { discord.Error }
-```
-
-Adds a user to the lobby, or changes their membership.
-
-<h3 id="client-delete-lobby-member">Client.delete_lobby_member</h3>
-
-```rust
-pub fn Client.delete_lobby_member(c: Client, lobby: discord.LobbyId, user: discord.UserId) needs { Io } fails { discord.Error }
-```
-
-Takes a user out of the lobby.
-
-<h3 id="client-create-linked-lobby-guild-invite-for-user">Client.create_linked_lobby_guild_invite_for_user</h3>
-
-```rust
-pub fn Client.create_linked_lobby_guild_invite_for_user(c: Client, lobby: discord.LobbyId, user: discord.UserId) -> discord.LobbyInvite needs { Io } fails { discord.Error }
-```
-
-Makes an invite to the server of the linked channel, for a member of the lobby.
-
-<h3 id="client-get-lobby-messages">Client.get_lobby_messages</h3>
-
-```rust
-pub fn Client.get_lobby_messages(c: Client, lobby: discord.LobbyId, query: GetLobbyMessagesQuery = GetLobbyMessagesQuery {}) -> Vec<discord.LobbyMessage> needs { Io } fails { discord.Error }
-```
-
-Returns the newest messages of the lobby.
-
-<h3 id="client-create-lobby-message">Client.create_lobby_message</h3>
-
-```rust
-pub fn Client.create_lobby_message(c: Client, lobby: discord.LobbyId, options: discord.NewLobbyMessage) -> discord.LobbyMessage needs { Io } fails { discord.Error }
-```
-
-Sends a message to the lobby.
-
-<h3 id="client-update-lobby-message-external-moderation-metadata">Client.update_lobby_message_external_moderation_metadata</h3>
-
-```rust
-pub fn Client.update_lobby_message_external_moderation_metadata(c: Client, lobby: discord.LobbyId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error }
-```
-
-Attaches the result of your own moderation to a message in a lobby.
-
-<h3 id="client-get-my-oauth2-application">Client.get_my_oauth2_application</h3>
-
-```rust
-pub fn Client.get_my_oauth2_application(c: Client) -> discord.Application needs { Io } fails { discord.Error }
-```
-
-The app that the token belongs to.
-
-<h3 id="client-get-public-keys">Client.get_public_keys</h3>
-
-```rust
-pub fn Client.get_public_keys(c: Client) -> discord.OAuth2Keys needs { Io } fails { discord.Error }
+pub fn Client.get_oauth2_keys(c: Client) -> discord.OAuth2Keys needs { Io } fails { discord.Error }
 ```
 
 The keys that Discord signs OpenID Connect tokens with. Works without a bot.
 
-<h3 id="client-get-openid-connect-userinfo">Client.get_openid_connect_userinfo</h3>
+<h3 id="client-get_openid_user">Client.get_openid_user</h3>
 
 ```rust
-pub fn Client.get_openid_connect_userinfo(c: Client) -> discord.OpenIdUser needs { Io } fails { discord.Error }
+pub fn Client.get_openid_user(c: Client) -> discord.OpenIdUser needs { Io } fails { discord.Error }
 ```
 
 The user, as OpenID Connect describes people.
 
-<h3 id="client-update-user-message-external-moderation-metadata">Client.update_user_message_external_moderation_metadata</h3>
+<h3 id="client-get_current_user_entitlements">Client.get_current_user_entitlements</h3>
 
 ```rust
-pub fn Client.update_user_message_external_moderation_metadata(c: Client, user_1: discord.UserId, user_2: discord.UserId, message: discord.MessageId, options: Map<str, str>) needs { Io } fails { discord.Error }
-```
-
-Attaches the result of your own moderation to a direct message between two players.
-
-<h3 id="client-partner-sdk-unmerge-provisional-account">Client.partner_sdk_unmerge_provisional_account</h3>
-
-```rust
-pub fn Client.partner_sdk_unmerge_provisional_account(c: Client, options: discord.AuthUnmerge) needs { Io } fails { discord.Error }
-```
-
-Separates a provisional account from a Discord account again. Works without a bot.
-
-<h3 id="client-bot-partner-sdk-unmerge-provisional-account">Client.bot_partner_sdk_unmerge_provisional_account</h3>
-
-```rust
-pub fn Client.bot_partner_sdk_unmerge_provisional_account(c: Client, options: discord.PlayerUnmerge) needs { Io } fails { discord.Error }
-```
-
-Separates one of your players' provisional accounts from their Discord account again.
-
-<h3 id="client-partner-sdk-token">Client.partner_sdk_token</h3>
-
-```rust
-pub fn Client.partner_sdk_token(c: Client, options: discord.AuthToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error }
-```
-
-Trades a login of another service for a provisional account. Works without a bot.
-
-<h3 id="client-bot-partner-sdk-token">Client.bot_partner_sdk_token</h3>
-
-```rust
-pub fn Client.bot_partner_sdk_token(c: Client, options: discord.PlayerToken) -> discord.ProvisionalToken needs { Io } fails { discord.Error }
-```
-
-Makes a provisional account for one of your players.
-
-<h3 id="client-get-current-user-application-entitlements">Client.get_current_user_application_entitlements</h3>
-
-```rust
-pub fn Client.get_current_user_application_entitlements(c: Client, application: discord.ApplicationId, query: GetCurrentUserApplicationEntitlementsQuery = GetCurrentUserApplicationEntitlementsQuery {}) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error }
+pub fn Client.get_current_user_entitlements(c: Client, app: discord.ApplicationId, query: CurrentUserEntitlementsQuery = CurrentUserEntitlementsQuery {}) -> Vec<discord.Entitlement> needs { Io } fails { discord.Error }
 ```
 
 What the user has bought from an app. Needs a client made with [`Client.bearer`](#client-bearer).
 
-<h3 id="client-execute-github-compatible-webhook">Client.execute_github_compatible_webhook</h3>
+<h3 id="client-execute_github_webhook">Client.execute_github_webhook</h3>
 
 ```rust
-pub fn Client.execute_github_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteGithubCompatibleWebhookQuery = ExecuteGithubCompatibleWebhookQuery {}) needs { Io } fails { discord.Error }
+pub fn Client.execute_github_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: GithubWebhookQuery = GithubWebhookQuery {}) needs { Io } fails { discord.Error }
 ```
 
 Posts one of GitHub's webhook events, as GitHub sends it. Works without a bot.
 
-<h3 id="client-execute-slack-compatible-webhook">Client.execute_slack_compatible_webhook</h3>
+<h3 id="client-execute_slack_webhook">Client.execute_slack_webhook</h3>
 
 ```rust
-pub fn Client.execute_slack_compatible_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: ExecuteSlackCompatibleWebhookQuery = ExecuteSlackCompatibleWebhookQuery {}) needs { Io } fails { discord.Error }
+pub fn Client.execute_slack_webhook(c: Client, webhook: discord.WebhookId, token: discord.Token, json: str, query: SlackWebhookQuery = SlackWebhookQuery {}) needs { Io } fails { discord.Error }
 ```
 
 Posts a message in the format of Slack's webhooks. Works without a bot.
 
-<h3 id="client-get-role">Client.get_role</h3>
+<h3 id="client-get_role">Client.get_role</h3>
 
 ```rust
 pub fn Client.get_role(c: Client, guild: discord.GuildId, role: discord.RoleId) -> discord.Role needs { Io } fails { discord.Error }
 ```
 
-Returns the role.
+The role.
 
-<h3 id="client-create-role">Client.create_role</h3>
+<h3 id="client-get_roles">Client.get_roles</h3>
 
 ```rust
-pub fn Client.create_role(c: Client, guild: discord.GuildId, options: discord.RoleOptions, reason: str = "") -> discord.Role needs { Io } fails { discord.Error }
+pub fn Client.get_roles(c: Client, guild: discord.GuildId) -> Vec<discord.Role> needs { Io } fails { discord.Error }
+```
+
+The server's roles.
+
+<h3 id="client-create_role">Client.create_role</h3>
+
+```rust
+pub fn Client.create_role(c: Client, guild: discord.GuildId, options: discord.NewRole, reason: str = "") -> discord.Role needs { Io } fails { discord.Error }
 ```
 
 Creates a role.
 
-<h3 id="client-edit-role">Client.edit_role</h3>
+<h3 id="client-edit_role">Client.edit_role</h3>
 
 ```rust
-pub fn Client.edit_role(c: Client, guild: discord.GuildId, role: discord.RoleId, options: discord.RoleOptions, reason: str = "") -> discord.Role needs { Io } fails { discord.Error }
+pub fn Client.edit_role(c: Client, guild: discord.GuildId, role: discord.RoleId, edit: discord.RoleEdit, reason: str = "") -> discord.Role needs { Io } fails { discord.Error }
 ```
 
 Changes the role.
 
-<h3 id="client-delete-role">Client.delete_role</h3>
+<h3 id="client-delete_role">Client.delete_role</h3>
 
 ```rust
 pub fn Client.delete_role(c: Client, guild: discord.GuildId, role: discord.RoleId, reason: str = "") needs { Io } fails { discord.Error }
@@ -1591,7 +1551,7 @@ pub fn Client.delete_role(c: Client, guild: discord.GuildId, role: discord.RoleI
 
 Deletes the role.
 
-<h3 id="client-set-role-positions">Client.set_role_positions</h3>
+<h3 id="client-set_role_positions">Client.set_role_positions</h3>
 
 ```rust
 pub fn Client.set_role_positions(c: Client, guild: discord.GuildId, positions: Vec<discord.RolePosition>, reason: str = "") -> Vec<discord.Role> needs { Io } fails { discord.Error }
@@ -1599,7 +1559,7 @@ pub fn Client.set_role_positions(c: Client, guild: discord.GuildId, positions: V
 
 Moves roles in the list. The higher ones win.
 
-<h3 id="client-get-role-member-counts">Client.get_role_member_counts</h3>
+<h3 id="client-get_role_member_counts">Client.get_role_member_counts</h3>
 
 ```rust
 pub fn Client.get_role_member_counts(c: Client, guild: discord.GuildId) -> std.Map<str, u64> needs { Io } fails { discord.Error }
@@ -1607,87 +1567,47 @@ pub fn Client.get_role_member_counts(c: Client, guild: discord.GuildId) -> std.M
 
 How many members each role has, by the role's id.
 
-<h3 id="client-get-guild-member-permissions">Client.get_guild_member_permissions</h3>
-
-```rust
-pub fn Client.get_guild_member_permissions(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.Permissions needs { Io } fails { discord.Error }
-```
-
-What a member may do in the server, worked out by Discord.
-
-<h3 id="client-get-guild-role-permissions">Client.get_guild_role_permissions</h3>
+<h3 id="client-get_guild_role_permissions">Client.get_guild_role_permissions</h3>
 
 ```rust
 pub fn Client.get_guild_role_permissions(c: Client, guild: discord.GuildId, role: discord.RoleId) -> discord.Permissions needs { Io } fails { discord.Error }
 ```
 
-Returns the server's role permissions.
+What a role may do in the server, worked out by Discord.
 
-<h3 id="client-search-members">Client.search_members</h3>
-
-```rust
-pub fn Client.search_members(c: Client, guild: discord.GuildId, query: str, limit: u64 = 100) -> Vec<discord.Member> needs { Io } fails { discord.Error }
-```
-
-Members whose name or nickname starts with `query`.
-
-<h3 id="client-edit-member">Client.edit_member</h3>
-
-```rust
-pub fn Client.edit_member(c: Client, guild: discord.GuildId, user: discord.UserId, options: discord.MemberEdit, reason: str = "") -> discord.Member needs { Io } fails { discord.Error }
-```
-
-Changes nickname, roles, timeout or voice channel in one go.
-
-<h3 id="client-edit-current-member">Client.edit_current_member</h3>
-
-```rust
-pub fn Client.edit_current_member(c: Client, guild: discord.GuildId, options: discord.CurrentMemberEdit, reason: str = "") -> discord.Member needs { Io } fails { discord.Error }
-```
-
-Changes the bot's own profile in a server.
-
-<h3 id="client-add-guild-member">Client.add_guild_member</h3>
-
-```rust
-pub fn Client.add_guild_member(c: Client, guild: discord.GuildId, user: discord.UserId, access_token: discord.Token, nick: str = "", roles: Vec<discord.RoleId> = []) needs { Io } fails { discord.Error }
-```
-
-Adds a user who has allowed it, with an access token that has the `guilds.join` scope.
-
-<h3 id="client-get-scheduled-events">Client.get_scheduled_events</h3>
-
-```rust
-pub fn Client.get_scheduled_events(c: Client, guild: discord.GuildId) -> Vec<discord.ScheduledEvent> needs { Io } fails { discord.Error }
-```
-
-Returns the scheduled events.
-
-<h3 id="client-get-scheduled-event">Client.get_scheduled_event</h3>
+<h3 id="client-get_scheduled_event">Client.get_scheduled_event</h3>
 
 ```rust
 pub fn Client.get_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId) -> discord.ScheduledEvent needs { Io } fails { discord.Error }
 ```
 
-Returns the scheduled event.
+The scheduled event.
 
-<h3 id="client-create-scheduled-event">Client.create_scheduled_event</h3>
+<h3 id="client-get_scheduled_events">Client.get_scheduled_events</h3>
 
 ```rust
-pub fn Client.create_scheduled_event(c: Client, guild: discord.GuildId, options: discord.ScheduledEventOptions, reason: str = "") -> discord.ScheduledEvent needs { Io } fails { discord.Error }
+pub fn Client.get_scheduled_events(c: Client, guild: discord.GuildId) -> Vec<discord.ScheduledEvent> needs { Io } fails { discord.Error }
+```
+
+The scheduled events.
+
+<h3 id="client-create_scheduled_event">Client.create_scheduled_event</h3>
+
+```rust
+pub fn Client.create_scheduled_event(c: Client, guild: discord.GuildId, options: discord.NewScheduledEvent, reason: str = "") -> discord.ScheduledEvent needs { Io } fails { discord.Error }
 ```
 
 Creates a scheduled event.
 
-<h3 id="client-edit-scheduled-event">Client.edit_scheduled_event</h3>
+<h3 id="client-edit_scheduled_event">Client.edit_scheduled_event</h3>
 
 ```rust
-pub fn Client.edit_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, options: discord.ScheduledEventOptions, reason: str = "") -> discord.ScheduledEvent needs { Io } fails { discord.Error }
+pub fn Client.edit_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, edit: discord.ScheduledEventEdit, reason: str = "") -> discord.ScheduledEvent needs { Io } fails { discord.Error }
 ```
 
 Also starts, ends or cancels the event, with `status`.
 
-<h3 id="client-delete-scheduled-event">Client.delete_scheduled_event</h3>
+<h3 id="client-delete_scheduled_event">Client.delete_scheduled_event</h3>
 
 ```rust
 pub fn Client.delete_scheduled_event(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId) needs { Io } fails { discord.Error }
@@ -1695,71 +1615,39 @@ pub fn Client.delete_scheduled_event(c: Client, guild: discord.GuildId, event: d
 
 Deletes the scheduled event.
 
-<h3 id="client-get-scheduled-event-users">Client.get_scheduled_event_users</h3>
+<h3 id="client-get_scheduled_event_users">Client.get_scheduled_event_users</h3>
 
 ```rust
-pub fn Client.get_scheduled_event_users(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, page: Page = Page {}) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error }
+pub fn Client.get_scheduled_event_users(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, page: Page<discord.UserId> = first_page()) -> Vec<discord.ScheduledEventUser> needs { Io } fails { discord.Error }
 ```
 
 Who is interested, up to 100 at a time.
 
-<h3 id="client-create-stage">Client.create_stage</h3>
+<h3 id="client-create_scheduled_event_exception">Client.create_scheduled_event_exception</h3>
 
 ```rust
-pub fn Client.create_stage(c: Client, channel: discord.ChannelId, topic: str, notify: bool = false, event: Option<discord.ScheduledEventId> = .None, reason: str = "") -> discord.StageInstance needs { Io } fails { discord.Error }
+pub fn Client.create_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, options: discord.NewScheduledEventException) -> discord.ScheduledEventException needs { Io } fails { discord.Error }
 ```
 
-Opens a stage. `notify` pings everyone in the server.
+Changes a single date of a repeating event.
 
-<h3 id="client-get-stage">Client.get_stage</h3>
+<h3 id="client-edit_scheduled_event_exception">Client.edit_scheduled_event_exception</h3>
 
 ```rust
-pub fn Client.get_stage(c: Client, channel: discord.ChannelId) -> discord.StageInstance needs { Io } fails { discord.Error }
+pub fn Client.edit_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake, edit: discord.ScheduledEventExceptionEdit) -> discord.ScheduledEventException needs { Io } fails { discord.Error }
 ```
 
-Returns the stage.
+Changes a single date of a repeating event.
 
-<h3 id="client-edit-stage">Client.edit_stage</h3>
-
-```rust
-pub fn Client.edit_stage(c: Client, channel: discord.ChannelId, topic: str, reason: str = "") -> discord.StageInstance needs { Io } fails { discord.Error }
-```
-
-Changes the stage.
-
-<h3 id="client-delete-stage">Client.delete_stage</h3>
-
-```rust
-pub fn Client.delete_stage(c: Client, channel: discord.ChannelId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Closes the stage. The channel stays.
-
-<h3 id="client-create-scheduled-event-exception">Client.create_scheduled_event_exception</h3>
-
-```rust
-pub fn Client.create_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, original_start: str, options: discord.ScheduledEventExceptionOptions) -> discord.ScheduledEventException needs { Io } fails { discord.Error }
-```
-
-Changes one occurrence, identified by its original ISO 8601 start time.
-
-<h3 id="client-edit-scheduled-event-exception">Client.edit_scheduled_event_exception</h3>
-
-```rust
-pub fn Client.edit_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake, options: discord.ScheduledEventExceptionOptions) -> discord.ScheduledEventException needs { Io } fails { discord.Error }
-```
-
-Changes the scheduled event exception.
-
-<h3 id="client-delete-scheduled-event-exception">Client.delete_scheduled_event_exception</h3>
+<h3 id="client-delete_scheduled_event_exception">Client.delete_scheduled_event_exception</h3>
 
 ```rust
 pub fn Client.delete_scheduled_event_exception(c: Client, guild: discord.GuildId, event: discord.ScheduledEventId, exception: discord.Snowflake) needs { Io } fails { discord.Error }
 ```
 
-Deletes the scheduled event exception.
+Makes a date like the others again.
 
-<h3 id="client-search-messages">Client.search_messages</h3>
+<h3 id="client-search_messages">Client.search_messages</h3>
 
 ```rust
 pub fn Client.search_messages(c: Client, guild: discord.GuildId, search: MessageSearch) -> MessageSearchResult needs { Io } fails { discord.Error }
@@ -1771,7 +1659,112 @@ Finds messages in a server. Needs the `ReadMessageHistory` permission, and the p
 The first search in a server can fail with code 110000, because Discord makes its index then. Try
 again after a few seconds.
 
-<h3 id="client-search-threads">Client.search_threads</h3>
+<h3 id="client-create_thread">Client.create_thread</h3>
+
+```rust
+pub fn Client.create_thread(c: Client, channel: discord.ChannelId, options: discord.NewThread, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Starts a thread that doesn't belong to a message, which is public unless `options` say otherwise.
+
+<h3 id="client-create_thread_from_message">Client.create_thread_from_message</h3>
+
+```rust
+pub fn Client.create_thread_from_message(c: Client, channel: discord.ChannelId, message: discord.MessageId, options: discord.NewThread, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Starts a thread from a message. It is as public as its channel, so `options` can't have a `kind`.
+
+<h3 id="client-create_forum_post">Client.create_forum_post</h3>
+
+```rust
+pub fn Client.create_forum_post(c: Client, channel: discord.ChannelId, post: discord.NewForumPost, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
+```
+
+Starts a post in a forum or media channel. The post is a thread, which this returns.
+
+<h3 id="client-join_thread">Client.join_thread</h3>
+
+```rust
+pub fn Client.join_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error }
+```
+
+Makes the bot join a thread.
+
+<h3 id="client-leave_thread">Client.leave_thread</h3>
+
+```rust
+pub fn Client.leave_thread(c: Client, thread: discord.ChannelId) needs { Io } fails { discord.Error }
+```
+
+Makes the bot leave a thread.
+
+<h3 id="client-add_thread_member">Client.add_thread_member</h3>
+
+```rust
+pub fn Client.add_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
+```
+
+Adds someone to a thread.
+
+<h3 id="client-remove_thread_member">Client.remove_thread_member</h3>
+
+```rust
+pub fn Client.remove_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId) needs { Io } fails { discord.Error }
+```
+
+Removes someone from a thread.
+
+<h3 id="client-get_thread_member">Client.get_thread_member</h3>
+
+```rust
+pub fn Client.get_thread_member(c: Client, thread: discord.ChannelId, user: discord.UserId, query: ThreadMemberQuery = ThreadMemberQuery {}) -> discord.ThreadMember needs { Io } fails { discord.Error }
+```
+
+Someone in a thread.
+
+<h3 id="client-get_thread_members">Client.get_thread_members</h3>
+
+```rust
+pub fn Client.get_thread_members(c: Client, thread: discord.ChannelId, query: ThreadMembersQuery = ThreadMembersQuery {}) -> Vec<discord.ThreadMember> needs { Io } fails { discord.Error }
+```
+
+Up to 100 people in a thread. For the next ones pass the last user as `after`. Needs the privileged `GuildMembers`
+intent to be on in the Developer Portal.
+
+<h3 id="client-get_active_threads">Client.get_active_threads</h3>
+
+```rust
+pub fn Client.get_active_threads(c: Client, guild: discord.GuildId) -> discord.ThreadList needs { Io } fails { discord.Error }
+```
+
+All threads of the server that aren't hidden.
+
+<h3 id="client-get_public_archived_threads">Client.get_public_archived_threads</h3>
+
+```rust
+pub fn Client.get_public_archived_threads(c: Client, channel: discord.ChannelId, page: TimePage = TimePage {}) -> discord.ThreadList needs { Io } fails { discord.Error }
+```
+
+Hidden threads, latest first. For the next ones pass the last `archive_timestamp` as `before`.
+
+<h3 id="client-get_private_archived_threads">Client.get_private_archived_threads</h3>
+
+```rust
+pub fn Client.get_private_archived_threads(c: Client, channel: discord.ChannelId, page: TimePage = TimePage {}) -> discord.ThreadList needs { Io } fails { discord.Error }
+```
+
+Like [`Client.get_public_archived_threads`](#client-get_public_archived_threads), for private threads.
+
+<h3 id="client-get_joined_private_archived_threads">Client.get_joined_private_archived_threads</h3>
+
+```rust
+pub fn Client.get_joined_private_archived_threads(c: Client, channel: discord.ChannelId, page: JoinedThreads = JoinedThreads {}) -> discord.ThreadList needs { Io } fails { discord.Error }
+```
+
+Like [`Client.get_private_archived_threads`](#client-get_private_archived_threads), for those that the bot is in.
+
+<h3 id="client-search_threads">Client.search_threads</h3>
 
 ```rust
 pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: ThreadSearch = ThreadSearch {}) -> discord.ThreadSearchResult needs { Io } fails { discord.Error }
@@ -1779,264 +1772,31 @@ pub fn Client.search_threads(c: Client, channel: discord.ChannelId, search: Thre
 
 A 202 while Discord builds its search index is reported as an API error.
 
-<h3 id="client-edit-guild">Client.edit_guild</h3>
+<h3 id="client-get_user">Client.get_user</h3>
 
 ```rust
-pub fn Client.edit_guild(c: Client, guild: discord.GuildId, options: discord.GuildEdit, reason: str = "") -> discord.Guild needs { Io } fails { discord.Error }
+pub fn Client.get_user(c: Client, user: discord.UserId) -> discord.User needs { Io } fails { discord.Error }
 ```
 
-Changes the server.
+The user.
 
-<h3 id="client-get-guild-preview">Client.get_guild_preview</h3>
+<h3 id="client-get_current_user">Client.get_current_user</h3>
 
 ```rust
-pub fn Client.get_guild_preview(c: Client, guild: discord.GuildId) -> discord.GuildPreview needs { Io } fails { discord.Error }
+pub fn Client.get_current_user(c: Client) -> discord.User needs { Io } fails { discord.Error }
 ```
 
-Also works for servers the bot isn't in, if they can be discovered.
+The bot itself.
 
-<h3 id="client-create-channel">Client.create_channel</h3>
-
-```rust
-pub fn Client.create_channel(c: Client, guild: discord.GuildId, options: discord.ChannelOptions, reason: str = "") -> discord.Channel needs { Io } fails { discord.Error }
-```
-
-Creates a channel.
-
-<h3 id="client-set-channel-positions">Client.set_channel_positions</h3>
+<h3 id="client-edit_current_user">Client.edit_current_user</h3>
 
 ```rust
-pub fn Client.set_channel_positions(c: Client, guild: discord.GuildId, positions: Vec<discord.ChannelPosition>, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Moves channels in the list.
-
-<h3 id="client-get-guild-invites">Client.get_guild_invites</h3>
-
-```rust
-pub fn Client.get_guild_invites(c: Client, guild: discord.GuildId) -> Vec<discord.Invite> needs { Io } fails { discord.Error }
-```
-
-Returns the server's invites.
-
-<h3 id="client-get-vanity-url">Client.get_vanity_url</h3>
-
-```rust
-pub fn Client.get_vanity_url(c: Client, guild: discord.GuildId) -> Option<str> needs { Io } fails { discord.Error }
-```
-
-The code of the server's own invite, if it has one.
-
-<h3 id="client-get-guild-integrations">Client.get_guild_integrations</h3>
-
-```rust
-pub fn Client.get_guild_integrations(c: Client, guild: discord.GuildId) -> Vec<discord.Integration> needs { Io } fails { discord.Error }
-```
-
-Returns the server's integrations.
-
-<h3 id="client-delete-guild-integration">Client.delete_guild_integration</h3>
-
-```rust
-pub fn Client.delete_guild_integration(c: Client, guild: discord.GuildId, integration: discord.IntegrationId, reason: str = "") needs { Io } fails { discord.Error }
-```
-
-Removes an integration, with its webhooks and its bot.
-
-<h3 id="client-get-widget-settings">Client.get_widget_settings</h3>
-
-```rust
-pub fn Client.get_widget_settings(c: Client, guild: discord.GuildId) -> discord.WidgetSettings needs { Io } fails { discord.Error }
-```
-
-Returns the widget settings.
-
-<h3 id="client-edit-widget-settings">Client.edit_widget_settings</h3>
-
-```rust
-pub fn Client.edit_widget_settings(c: Client, guild: discord.GuildId, settings: discord.WidgetSettings, reason: str = "") -> discord.WidgetSettings needs { Io } fails { discord.Error }
-```
-
-Changes the widget settings.
-
-<h3 id="client-get-widget">Client.get_widget</h3>
-
-```rust
-pub fn Client.get_widget(c: Client, guild: discord.GuildId) -> discord.Widget needs { Io } fails { discord.Error }
-```
-
-Returns the widget.
-
-<h3 id="client-get-welcome-screen">Client.get_welcome_screen</h3>
-
-```rust
-pub fn Client.get_welcome_screen(c: Client, guild: discord.GuildId) -> discord.WelcomeScreen needs { Io } fails { discord.Error }
-```
-
-Returns the welcome screen.
-
-<h3 id="client-edit-welcome-screen">Client.edit_welcome_screen</h3>
-
-```rust
-pub fn Client.edit_welcome_screen(c: Client, guild: discord.GuildId, options: discord.WelcomeScreenEdit, reason: str = "") -> discord.WelcomeScreen needs { Io } fails { discord.Error }
-```
-
-Changes the welcome screen.
-
-<h3 id="client-get-onboarding">Client.get_onboarding</h3>
-
-```rust
-pub fn Client.get_onboarding(c: Client, guild: discord.GuildId) -> discord.Onboarding needs { Io } fails { discord.Error }
-```
-
-Returns the onboarding.
-
-<h3 id="client-edit-onboarding">Client.edit_onboarding</h3>
-
-```rust
-pub fn Client.edit_onboarding(c: Client, guild: discord.GuildId, onboarding: discord.Onboarding, reason: str = "") -> discord.Onboarding needs { Io } fails { discord.Error }
-```
-
-Replaces the questions that new members answer.
-
-<h3 id="client-edit-incident-actions">Client.edit_incident_actions</h3>
-
-```rust
-pub fn Client.edit_incident_actions(c: Client, guild: discord.GuildId, actions: discord.IncidentActions) -> discord.IncidentActions needs { Io } fails { discord.Error }
-```
-
-Stops invites or direct messages for a while, against a raid.
-
-<h3 id="client-get-guild-voice-regions">Client.get_guild_voice_regions</h3>
-
-```rust
-pub fn Client.get_guild_voice_regions(c: Client, guild: discord.GuildId) -> Vec<discord.VoiceRegion> needs { Io } fails { discord.Error }
-```
-
-Returns the server's voice regions.
-
-<h3 id="client-get-voice-regions">Client.get_voice_regions</h3>
-
-```rust
-pub fn Client.get_voice_regions(c: Client) -> Vec<discord.VoiceRegion> needs { Io } fails { discord.Error }
-```
-
-Returns the voice regions.
-
-<h3 id="client-get-current-voice-state">Client.get_current_voice_state</h3>
-
-```rust
-pub fn Client.get_current_voice_state(c: Client, guild: discord.GuildId) -> discord.VoiceState needs { Io } fails { discord.Error }
-```
-
-The bot's own.
-
-<h3 id="client-get-voice-state">Client.get_voice_state</h3>
-
-```rust
-pub fn Client.get_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.VoiceState needs { Io } fails { discord.Error }
-```
-
-Fails with `is_not_found` if the user isn't in a voice channel.
-
-<h3 id="client-edit-current-voice-state">Client.edit_current_voice_state</h3>
-
-```rust
-pub fn Client.edit_current_voice_state(c: Client, guild: discord.GuildId, suppress: bool) needs { Io } fails { discord.Error }
-```
-
-Moves the bot between a stage's speakers and its audience.
-
-<h3 id="client-edit-voice-state">Client.edit_voice_state</h3>
-
-```rust
-pub fn Client.edit_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId, channel: discord.ChannelId, suppress: bool) needs { Io } fails { discord.Error }
-```
-
-Moves someone between a stage's speakers and its audience.
-
-<h3 id="client-get-template">Client.get_template</h3>
-
-```rust
-pub fn Client.get_template(c: Client, code: str) -> discord.GuildTemplate needs { Io } fails { discord.Error }
-```
-
-Returns the template.
-
-<h3 id="client-get-guild-templates">Client.get_guild_templates</h3>
-
-```rust
-pub fn Client.get_guild_templates(c: Client, guild: discord.GuildId) -> Vec<discord.GuildTemplate> needs { Io } fails { discord.Error }
-```
-
-Returns the server's templates.
-
-<h3 id="client-create-guild-template">Client.create_guild_template</h3>
-
-```rust
-pub fn Client.create_guild_template(c: Client, guild: discord.GuildId, name: str, description: str = "") -> discord.GuildTemplate needs { Io } fails { discord.Error }
-```
-
-Creates a template in the server.
-
-<h3 id="client-sync-guild-template">Client.sync_guild_template</h3>
-
-```rust
-pub fn Client.sync_guild_template(c: Client, guild: discord.GuildId, code: str) -> discord.GuildTemplate needs { Io } fails { discord.Error }
-```
-
-Takes over what has changed in the server.
-
-<h3 id="client-edit-guild-template">Client.edit_guild_template</h3>
-
-```rust
-pub fn Client.edit_guild_template(c: Client, guild: discord.GuildId, code: str, name: str, description: str = "") -> discord.GuildTemplate needs { Io } fails { discord.Error }
-```
-
-Changes the server's template.
-
-<h3 id="client-delete-guild-template">Client.delete_guild_template</h3>
-
-```rust
-pub fn Client.delete_guild_template(c: Client, guild: discord.GuildId, code: str) needs { Io } fails { discord.Error }
-```
-
-Deletes the server's template.
-
-<h3 id="client-edit-current-user">Client.edit_current_user</h3>
-
-```rust
-pub fn Client.edit_current_user(c: Client, options: discord.CurrentUserEdit) -> discord.User needs { Io } fails { discord.Error }
+pub fn Client.edit_current_user(c: Client, edit: discord.CurrentUserEdit) -> discord.User needs { Io } fails { discord.Error }
 ```
 
 Changes the bot's name, avatar or banner.
 
-<h3 id="client-get-current-user-guilds">Client.get_current_user_guilds</h3>
-
-```rust
-pub fn Client.get_current_user_guilds(c: Client, page: Page = Page {}, shard: Option<u64> = .None) -> Vec<discord.Guild> needs { Io } fails { discord.Error }
-```
-
-The servers the bot is in, up to 200 at a time and with few details. Discord makes the largest bots ask
-for each `shard` by itself, from 0 to one less than `max_concurrency`.
-
-<h3 id="client-get-current-user-guild-member">Client.get_current_user_guild_member</h3>
-
-```rust
-pub fn Client.get_current_user_guild_member(c: Client, guild: discord.GuildId) -> discord.Member needs { Io } fails { discord.Error }
-```
-
-Needs the `guilds.members.read` scope.
-
-<h3 id="client-leave-guild">Client.leave_guild</h3>
-
-```rust
-pub fn Client.leave_guild(c: Client, guild: discord.GuildId) needs { Io } fails { discord.Error }
-```
-
-Makes the bot leave a server.
-
-<h3 id="client-get-current-user-connections">Client.get_current_user_connections</h3>
+<h3 id="client-get_current_user_connections">Client.get_current_user_connections</h3>
 
 ```rust
 pub fn Client.get_current_user_connections(c: Client) -> Vec<discord.Connection> needs { Io } fails { discord.Error }
@@ -2044,7 +1804,7 @@ pub fn Client.get_current_user_connections(c: Client) -> Vec<discord.Connection>
 
 Needs the `connections` scope.
 
-<h3 id="client-get-role-connection">Client.get_role_connection</h3>
+<h3 id="client-get_role_connection">Client.get_role_connection</h3>
 
 ```rust
 pub fn Client.get_role_connection(c: Client, app: discord.ApplicationId) -> discord.RoleConnection needs { Io } fails { discord.Error }
@@ -2052,91 +1812,123 @@ pub fn Client.get_role_connection(c: Client, app: discord.ApplicationId) -> disc
 
 Needs the `role_connections.write` scope, like the next one.
 
-<h3 id="client-edit-role-connection">Client.edit_role_connection</h3>
+<h3 id="client-set_role_connection">Client.set_role_connection</h3>
 
 ```rust
-pub fn Client.edit_role_connection(c: Client, app: discord.ApplicationId, connection: discord.RoleConnection) -> discord.RoleConnection needs { Io } fails { discord.Error }
+pub fn Client.set_role_connection(c: Client, app: discord.ApplicationId, connection: discord.RoleConnection) -> discord.RoleConnection needs { Io } fails { discord.Error }
 ```
 
 Tells Discord about the user, for linked roles.
 
-<h3 id="client-delete-role-connection">Client.delete_role_connection</h3>
+<h3 id="client-delete_role_connection">Client.delete_role_connection</h3>
 
 ```rust
 pub fn Client.delete_role_connection(c: Client, app: discord.ApplicationId) needs { Io } fails { discord.Error }
 ```
 
-Deletes the role connection.
+Takes back what [`Client.set_role_connection`](#client-set_role_connection) has told.
 
-<h3 id="client-get-role-connection-metadata">Client.get_role_connection_metadata</h3>
-
-```rust
-pub fn Client.get_role_connection_metadata(c: Client, app: discord.ApplicationId) -> Vec<discord.RoleConnectionMetadata> needs { Io } fails { discord.Error }
-```
-
-Returns the role connection metadata.
-
-<h3 id="client-set-role-connection-metadata">Client.set_role_connection_metadata</h3>
+<h3 id="client-get_voice_regions">Client.get_voice_regions</h3>
 
 ```rust
-pub fn Client.set_role_connection_metadata(c: Client, app: discord.ApplicationId, records: Vec<discord.RoleConnectionMetadata>) -> Vec<discord.RoleConnectionMetadata> needs { Io } fails { discord.Error }
+pub fn Client.get_voice_regions(c: Client) -> Vec<discord.VoiceRegion> needs { Io } fails { discord.Error }
 ```
 
-What servers can ask of members for a linked role, at most five things.
+The voice regions.
 
-<h3 id="client-get-current-application">Client.get_current_application</h3>
+<h3 id="client-get_guild_voice_regions">Client.get_guild_voice_regions</h3>
 
 ```rust
-pub fn Client.get_current_application(c: Client) -> discord.Application needs { Io } fails { discord.Error }
+pub fn Client.get_guild_voice_regions(c: Client, guild: discord.GuildId) -> Vec<discord.VoiceRegion> needs { Io } fails { discord.Error }
 ```
 
-Returns the current application.
+The server's voice regions.
 
-<h3 id="client-get-activity-instance">Client.get_activity_instance</h3>
+<h3 id="client-get_voice_state">Client.get_voice_state</h3>
 
 ```rust
-pub fn Client.get_activity_instance(c: Client, app: discord.ApplicationId, instance: str) -> discord.ActivityInstance needs { Io } fails { discord.Error }
+pub fn Client.get_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId) -> discord.VoiceState needs { Io } fails { discord.Error }
 ```
 
-Who is in a running activity. Checks that `instance` is real.
+Fails with `is_not_found` if the user isn't in a voice channel.
 
-<h3 id="client-edit-current-application">Client.edit_current_application</h3>
+<h3 id="client-get_current_voice_state">Client.get_current_voice_state</h3>
 
 ```rust
-pub fn Client.edit_current_application(c: Client, options: discord.ApplicationEdit) -> discord.Application needs { Io } fails { discord.Error }
+pub fn Client.get_current_voice_state(c: Client, guild: discord.GuildId) -> discord.VoiceState needs { Io } fails { discord.Error }
 ```
 
-Changes the current application.
+The bot's own.
 
-<h3 id="client-get-current-authorization">Client.get_current_authorization</h3>
+<h3 id="client-edit_voice_state">Client.edit_voice_state</h3>
 
 ```rust
-pub fn Client.get_current_authorization(c: Client) -> discord.Authorization needs { Io } fails { discord.Error }
+pub fn Client.edit_voice_state(c: Client, guild: discord.GuildId, user: discord.UserId, edit: discord.VoiceStateEdit) needs { Io } fails { discord.Error }
 ```
 
-What the token of a [`Client.bearer`](#client-bearer) client allows, and whose it is.
+Moves someone between a stage's speakers and its audience.
 
-<h3 id="client-get-gateway">Client.get_gateway</h3>
+<h3 id="client-edit_current_voice_state">Client.edit_current_voice_state</h3>
 
 ```rust
-pub fn Client.get_gateway(c: Client) -> str needs { Io } fails { discord.Error }
+pub fn Client.edit_current_voice_state(c: Client, guild: discord.GuildId, edit: discord.CurrentVoiceStateEdit) needs { Io } fails { discord.Error }
 ```
 
-Where the gateway is. Works without a token.
+Moves the bot between a stage's speakers and its audience, or raises its hand.
 
-<h3 id="client-execute-webhook">Client.execute_webhook</h3>
+<h3 id="client-send_sound">Client.send_sound</h3>
+
+```rust
+pub fn Client.send_sound(c: Client, channel: discord.ChannelId, sound: discord.SoundId, source: Option<discord.GuildId> = .None) needs { Io } fails { discord.Error }
+```
+
+Plays a sound in the voice channel the bot is in. `source` is the server of the sound, if it is another one.
+
+<h3 id="client-get_stage_instance">Client.get_stage_instance</h3>
+
+```rust
+pub fn Client.get_stage_instance(c: Client, channel: discord.ChannelId) -> discord.StageInstance needs { Io } fails { discord.Error }
+```
+
+The stage.
+
+<h3 id="client-create_stage_instance">Client.create_stage_instance</h3>
+
+```rust
+pub fn Client.create_stage_instance(c: Client, options: discord.NewStageInstance, reason: str = "") -> discord.StageInstance needs { Io } fails { discord.Error }
+```
+
+Opens a stage.
+
+<h3 id="client-edit_stage_instance">Client.edit_stage_instance</h3>
+
+```rust
+pub fn Client.edit_stage_instance(c: Client, channel: discord.ChannelId, edit: discord.StageInstanceEdit, reason: str = "") -> discord.StageInstance needs { Io } fails { discord.Error }
+```
+
+Changes a stage.
+
+<h3 id="client-delete_stage_instance">Client.delete_stage_instance</h3>
+
+```rust
+pub fn Client.delete_stage_instance(c: Client, channel: discord.ChannelId, reason: str = "") needs { Io } fails { discord.Error }
+```
+
+Closes the stage. The channel stays.
+
+<h3 id="client-execute_webhook">Client.execute_webhook</h3>
 
 ```rust
 pub fn Client.execute_webhook<M: discord.IntoMessage>(c: Client, webhook: discord.WebhookId, token: discord.Token, message: M, options: discord.WebhookOptions = discord.WebhookOptions {}) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-Posts through a webhook. Works without a bot: see [`Client.without_token`](#client-without-token) and
+Posts through a webhook. Works without a bot: see [`Client.without_token`](#client-without_token) and
 `discord.parse_webhook_url`.
 
 Discord can't recognize a repeated message here, so it is sent again only if it surely didn't
 arrive. Webhooks that the bot didn't make can't have buttons that send interactions.
 
-<h3 id="client-edit-webhook-message">Client.edit_webhook_message</h3>
+<h3 id="client-edit_webhook_message">Client.edit_webhook_message</h3>
 
 ```rust
 pub fn Client.edit_webhook_message<M: discord.IntoEdit>(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, edit: M, thread: Option<discord.ChannelId> = .None) -> discord.Message needs { Io } fails { discord.Error }
@@ -2144,55 +1936,55 @@ pub fn Client.edit_webhook_message<M: discord.IntoEdit>(c: Client, webhook: disc
 
 Changes a message that a webhook has posted. `thread` is the thread it is in, if it is in one.
 
-<h3 id="client-get-webhook-message">Client.get_webhook_message</h3>
+<h3 id="client-get_webhook_message">Client.get_webhook_message</h3>
 
 ```rust
-pub fn Client.get_webhook_message(c: Client, webhook: discord.WebhookId, message: discord.MessageId, token: discord.Token, thread: Option<discord.ChannelId> = .None) -> discord.Message needs { Io } fails { discord.Error }
+pub fn Client.get_webhook_message(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, thread: Option<discord.ChannelId> = .None) -> discord.Message needs { Io } fails { discord.Error }
 ```
 
-Returns the webhook message.
+A message that a webhook has posted. `thread` is the thread it is in, if it is in one.
 
-<h3 id="client-delete-webhook-message">Client.delete_webhook_message</h3>
+<h3 id="client-delete_webhook_message">Client.delete_webhook_message</h3>
 
 ```rust
-pub fn Client.delete_webhook_message(c: Client, webhook: discord.WebhookId, message: discord.MessageId, token: discord.Token, thread: Option<discord.ChannelId> = .None) needs { Io } fails { discord.Error }
+pub fn Client.delete_webhook_message(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, thread: Option<discord.ChannelId> = .None) needs { Io } fails { discord.Error }
 ```
 
-Deletes the webhook message.
+Deletes a message that a webhook has posted. `thread` is the thread it is in, if it is in one.
 
-<h3 id="client-create-webhook">Client.create_webhook</h3>
+<h3 id="client-create_webhook">Client.create_webhook</h3>
 
 ```rust
-pub fn Client.create_webhook(c: Client, channel: discord.ChannelId, name: str, avatar: Option<str> = .None, reason: str = "") -> discord.Webhook needs { Io } fails { discord.Error }
+pub fn Client.create_webhook(c: Client, channel: discord.ChannelId, options: discord.NewWebhook, reason: str = "") -> discord.Webhook needs { Io } fails { discord.Error }
 ```
 
-Makes a webhook. `avatar` is from `discord.data_uri`.
+Makes a webhook.
 
-<h3 id="client-get-channel-webhooks">Client.get_channel_webhooks</h3>
+<h3 id="client-get_channel_webhooks">Client.get_channel_webhooks</h3>
 
 ```rust
 pub fn Client.get_channel_webhooks(c: Client, channel: discord.ChannelId) -> Vec<discord.Webhook> needs { Io } fails { discord.Error }
 ```
 
-Returns the channel webhooks.
+The webhooks of a channel.
 
-<h3 id="client-get-guild-webhooks">Client.get_guild_webhooks</h3>
+<h3 id="client-get_guild_webhooks">Client.get_guild_webhooks</h3>
 
 ```rust
 pub fn Client.get_guild_webhooks(c: Client, guild: discord.GuildId) -> Vec<discord.Webhook> needs { Io } fails { discord.Error }
 ```
 
-Returns the server's webhooks.
+The server's webhooks.
 
-<h3 id="client-get-webhook">Client.get_webhook</h3>
+<h3 id="client-get_webhook">Client.get_webhook</h3>
 
 ```rust
 pub fn Client.get_webhook(c: Client, webhook: discord.WebhookId) -> discord.Webhook needs { Io } fails { discord.Error }
 ```
 
-Returns the webhook.
+The webhook.
 
-<h3 id="client-get-webhook-with-token">Client.get_webhook_with_token</h3>
+<h3 id="client-get_webhook_with_token">Client.get_webhook_with_token</h3>
 
 ```rust
 pub fn Client.get_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token) -> discord.Webhook needs { Io } fails { discord.Error }
@@ -2200,23 +1992,23 @@ pub fn Client.get_webhook_with_token(c: Client, webhook: discord.WebhookId, toke
 
 Works without a bot.
 
-<h3 id="client-edit-webhook">Client.edit_webhook</h3>
+<h3 id="client-edit_webhook">Client.edit_webhook</h3>
 
 ```rust
-pub fn Client.edit_webhook(c: Client, webhook: discord.WebhookId, options: discord.WebhookEdit, reason: str = "") -> discord.Webhook needs { Io } fails { discord.Error }
+pub fn Client.edit_webhook(c: Client, webhook: discord.WebhookId, edit: discord.WebhookEdit, reason: str = "") -> discord.Webhook needs { Io } fails { discord.Error }
 ```
 
 Changes the webhook.
 
-<h3 id="client-edit-webhook-with-token">Client.edit_webhook_with_token</h3>
+<h3 id="client-edit_webhook_with_token">Client.edit_webhook_with_token</h3>
 
 ```rust
-pub fn Client.edit_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token, options: discord.WebhookEdit) -> discord.Webhook needs { Io } fails { discord.Error }
+pub fn Client.edit_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token, edit: discord.WebhookEdit) -> discord.Webhook needs { Io } fails { discord.Error }
 ```
 
 Can't move it to another channel.
 
-<h3 id="client-delete-webhook">Client.delete_webhook</h3>
+<h3 id="client-delete_webhook">Client.delete_webhook</h3>
 
 ```rust
 pub fn Client.delete_webhook(c: Client, webhook: discord.WebhookId, reason: str = "") needs { Io } fails { discord.Error }
@@ -2224,27 +2016,53 @@ pub fn Client.delete_webhook(c: Client, webhook: discord.WebhookId, reason: str 
 
 Deletes the webhook.
 
-<h3 id="client-delete-webhook-with-token">Client.delete_webhook_with_token</h3>
+<h3 id="client-delete_webhook_with_token">Client.delete_webhook_with_token</h3>
 
 ```rust
 pub fn Client.delete_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token) needs { Io } fails { discord.Error }
 ```
 
-Deletes the webhook with token.
+Works without a bot.
 
 <h2 id="page">Page</h2>
 
 ```rust
-pub struct Page {
+pub struct Page<I> {
     /// How many at most. `.None` is up to Discord.
     pub limit: Option<u64> = .None,
-    pub before: Option<u64> = .None,
-    pub after: Option<u64> = .None,
+    pub before: Option<I> = .None,
+    pub after: Option<I> = .None,
 }
 ```
 
-Which part of a long list to get. `before` and `after` are ids, such as the last one of the part
-before. Set at most one of them.
+Which part of a long list to get. `before` and `after` are ids of what is in the list, such as the
+last one of the part before. Set at most one of them.
+
+<h2 id="userpage">UserPage</h2>
+
+```rust
+pub struct UserPage {
+    /// How many at most. `.None` is as many as possible.
+    pub limit: Option<u64> = .None,
+    /// The last one of the part before.
+    pub after: Option<discord.UserId> = .None,
+}
+```
+
+Which part of a list of people to get. Discord only goes on after someone, not before.
+
+<h2 id="timepage">TimePage</h2>
+
+```rust
+pub struct TimePage {
+    /// How many at most, up to 50.
+    pub limit: u64 = 50,
+    /// Only what came before this time, in ISO 8601.
+    pub before: str = "",
+}
+```
+
+Which part of a list to get that is ordered by time.
 
 <h2 id="proxyhost">ProxyHost</h2>
 
@@ -2258,7 +2076,7 @@ What to provide in `main` instead of [`Live`](#live) for a proxy with a plain `h
 provide { discord.rest.ProxyHost, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory } { .. }
 ```
 
-<h2 id="proxy-config">proxy_config</h2>
+<h2 id="fn-proxy_config">proxy_config</h2>
 
 ```rust
 pub fn proxy_config() -> http.ClientReactorConfig
@@ -2285,16 +2103,17 @@ api.reply("GET /users/5", .Json(r#"{"id":"5","username":"ada"}"#))
 assert client.get_user(discord.UserId.new(5))?.username == "ada"
 ```
 
-Without a reply, sending or editing a message returns that message, and requests that change
-something succeed. Reading something fails with a hint, and so does a body that isn't JSON.
+Without a reply, sending or editing a message returns that message, and other requests that change
+something succeed with an empty answer. Methods that return something else need a reply. Reading something fails with a hint. A body that isn't JSON, and a message or form that is
+over Discord's limits, fail with Discord's error.
 
 <h3 id="fakeapi-new">FakeApi.new</h3>
 
 ```rust
-pub fn FakeApi.new(strict: bool = false) -> FakeApi
+pub fn FakeApi.new() -> FakeApi
 ```
 
-With `strict`, a second default answer to one interaction fails with Discord code 40060.
+Makes one that knows nothing yet.
 
 <h3 id="fakeapi-client">FakeApi.client</h3>
 
@@ -2364,18 +2183,57 @@ pub struct SentRequest {
     pub files: Vec<str>,
     /// For the audit log.
     pub reason: str,
+    /// What became of it.
+    pub delivery: Delivery,
+    /// Which use of the fake it belongs to. Each of `discord.Fake`'s `run`, `handle` and `context` starts
+    /// one, and only counts what came after.
+    pub run: u64 = 0,
 }
 ```
 
-A request that a [`FakeApi`](#fakeapi) received.
+A request that a [`FakeApi`](#fakeapi) received. A request that is tried again is there once for each try.
 
-<h2 id="joindecision">JoinDecision</h2>
+<h3 id="sentrequest-is_accepted">SentRequest.is_accepted</h3>
 
 ```rust
-pub enum JoinDecision { Approve, Reject(str) }
+pub fn SentRequest.is_accepted(r: SentRequest) -> bool
 ```
 
-What to do with a request to join.
+True if the fake took the request.
+
+<h2 id="delivery">Delivery</h2>
+
+```rust
+pub enum Delivery {
+    /// The fake answered with this status: 200 and the like if it took the request, or Discord's refusal,
+    /// such as 400 for a message that is too long or 404 for an interaction without a first answer.
+    Answered(u64),
+    /// The connection broke after the request was sent, so the client can't know whether Discord got it.
+    Lost,
+    /// The connection couldn't be opened, so the request never left.
+    NotSent,
+}
+```
+
+What became of a request that a [`FakeApi`](#fakeapi) got.
+
+<h2 id="guildquery">GuildQuery</h2>
+
+```rust
+pub struct GuildQuery {
+    /// Up to 200. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.GuildId> = .None,
+    pub after: Option<discord.GuildId> = .None,
+    /// Discord makes the largest bots ask for each shard by itself, from 0 to one less than `max_concurrency`.
+    pub shard: Option<u64> = .None,
+    /// Whether each server comes with about how many members it has, and how many are online.
+    pub with_counts: bool = true,
+}
+```
+
+Which servers [`Client.get_current_user_guilds`](#client-get_current_user_guilds) returns.
 
 <h2 id="response">Response</h2>
 
@@ -2402,7 +2260,7 @@ pub enum Response {
 
 The first answer to an interaction.
 
-<h3 id="response-to-body">Response.to_body</h3>
+<h3 id="response-to_body">Response.to_body</h3>
 
 ```rust
 pub fn Response.to_body(r: Response) -> str
@@ -2432,7 +2290,46 @@ pub struct MessageQuery {
 }
 ```
 
-Which messages [`Client.get_messages`](#client-get-messages) returns.
+Which messages [`Client.get_messages`](#client-get_messages) returns.
+
+<h2 id="reactionquery">ReactionQuery</h2>
+
+```rust
+pub struct ReactionQuery {
+    /// Asks for super reactions.
+    pub burst: bool = false,
+    /// 1 to 100.
+    pub limit: u64 = 25,
+    /// Only users after this one.
+    pub after: Option<discord.UserId> = .None,
+}
+```
+
+Who [`Client.get_reactions`](#client-get_reactions) returns.
+
+<h2 id="joinrequestquery">JoinRequestQuery</h2>
+
+```rust
+pub struct JoinRequestQuery {
+    /// Those that wait for a decision, unless you choose others.
+    pub status: discord.JoinRequestStatus = .Submitted,
+    /// How many at most. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.Snowflake> = .None,
+    pub after: Option<discord.Snowflake> = .None,
+}
+```
+
+Which applications [`Client.get_guild_join_requests`](#client-get_guild_join_requests) returns.
+
+<h2 id="joindecision">JoinDecision</h2>
+
+```rust
+pub enum JoinDecision { Approve, Reject(str) }
+```
+
+What to do with a request to join.
 
 <h2 id="auditlogquery">AuditLogQuery</h2>
 
@@ -2441,12 +2338,15 @@ pub struct AuditLogQuery {
     /// Only changes by this user.
     pub user_id: Option<discord.UserId> = .None,
     pub action_type: Option<discord.AuditLogAction> = .None,
-    /// 1 to 100. `before` and `after` are ids of entries.
-    pub page: Page = Page {},
+    /// 1 to 100. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.AuditLogEntryId> = .None,
+    pub after: Option<discord.AuditLogEntryId> = .None,
 }
 ```
 
-Which entries [`Client.get_audit_log`](#client-get-audit-log) returns.
+Which entries [`Client.get_audit_log`](#client-get_audit_log) returns.
 
 <h2 id="entitlementquery">EntitlementQuery</h2>
 
@@ -2457,27 +2357,39 @@ pub struct EntitlementQuery {
     pub sku_ids: Vec<discord.SkuId> = [],
     /// Leaves out those that are over.
     pub exclude_ended: bool = false,
-    pub page: Page = Page {},
+    /// 1 to 100. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// Set at most one of these two.
+    pub before: Option<discord.EntitlementId> = .None,
+    pub after: Option<discord.EntitlementId> = .None,
 }
 ```
 
-Which entitlements [`Client.get_entitlements`](#client-get-entitlements) returns.
+Which entitlements [`Client.get_entitlements`](#client-get_entitlements) returns.
 
-<h2 id="countguildscheduledeventusersquery">CountGuildScheduledEventUsersQuery</h2>
+<h2 id="entitlementowner">EntitlementOwner</h2>
 
 ```rust
-pub struct CountGuildScheduledEventUsersQuery {
+pub enum EntitlementOwner { Guild(discord.GuildId), User(discord.UserId) }
+```
+
+Who gets a [`Client.create_test_entitlement`](#client-create_test_entitlement).
+
+<h2 id="scheduledeventusercountsquery">ScheduledEventUserCountsQuery</h2>
+
+```rust
+pub struct ScheduledEventUserCountsQuery {
     /// List of scheduled event exception ids to get user counts for.
     pub guild_scheduled_event_exception_ids: Vec<discord.Snowflake> = [],
 }
 ```
 
-What [`Client.count_guild_scheduled_event_users`](#client-count-guild-scheduled-event-users) can be asked for.
+What [`Client.get_scheduled_event_user_counts`](#client-get_scheduled_event_user_counts) can be asked for.
 
-<h2 id="listguildscheduledeventexceptionusersquery">ListGuildScheduledEventExceptionUsersQuery</h2>
+<h2 id="scheduledeventexceptionusersquery">ScheduledEventExceptionUsersQuery</h2>
 
 ```rust
-pub struct ListGuildScheduledEventExceptionUsersQuery {
+pub struct ScheduledEventExceptionUsersQuery {
     /// Include guild member data if it exists.
     pub with_member: Option<bool> = .None,
     /// Number of users to return (up to maximum 100).
@@ -2489,50 +2401,40 @@ pub struct ListGuildScheduledEventExceptionUsersQuery {
 }
 ```
 
-What [`Client.list_guild_scheduled_event_exception_users`](#client-list-guild-scheduled-event-exception-users) can be asked for.
+What [`Client.get_scheduled_event_exception_users`](#client-get_scheduled_event_exception_users) can be asked for.
 
-<h2 id="getlobbymessagesquery">GetLobbyMessagesQuery</h2>
-
-```rust
-pub struct GetLobbyMessagesQuery {
-    pub limit: Option<u64> = .None,
-}
-```
-
-What [`Client.get_lobby_messages`](#client-get-lobby-messages) can be asked for.
-
-<h2 id="getcurrentuserapplicationentitlementsquery">GetCurrentUserApplicationEntitlementsQuery</h2>
+<h2 id="currentuserentitlementsquery">CurrentUserEntitlementsQuery</h2>
 
 ```rust
-pub struct GetCurrentUserApplicationEntitlementsQuery {
+pub struct CurrentUserEntitlementsQuery {
     pub sku_ids: Vec<discord.SkuId> = [],
     pub exclude_consumed: Option<bool> = .None,
 }
 ```
 
-What [`Client.get_current_user_application_entitlements`](#client-get-current-user-application-entitlements) can be asked for.
+What [`Client.get_current_user_entitlements`](#client-get_current_user_entitlements) can be asked for.
 
-<h2 id="executegithubcompatiblewebhookquery">ExecuteGithubCompatibleWebhookQuery</h2>
+<h2 id="githubwebhookquery">GithubWebhookQuery</h2>
 
 ```rust
-pub struct ExecuteGithubCompatibleWebhookQuery {
+pub struct GithubWebhookQuery {
     pub wait: Option<bool> = .None,
     pub thread_id: Option<discord.ChannelId> = .None,
 }
 ```
 
-What [`Client.execute_github_compatible_webhook`](#client-execute-github-compatible-webhook) can be asked for.
+What [`Client.execute_github_webhook`](#client-execute_github_webhook) can be asked for.
 
-<h2 id="executeslackcompatiblewebhookquery">ExecuteSlackCompatibleWebhookQuery</h2>
+<h2 id="slackwebhookquery">SlackWebhookQuery</h2>
 
 ```rust
-pub struct ExecuteSlackCompatibleWebhookQuery {
+pub struct SlackWebhookQuery {
     pub wait: Option<bool> = .None,
     pub thread_id: Option<discord.ChannelId> = .None,
 }
 ```
 
-What [`Client.execute_slack_compatible_webhook`](#client-execute-slack-compatible-webhook) can be asked for.
+What [`Client.execute_slack_webhook`](#client-execute_slack_webhook) can be asked for.
 
 <h2 id="messagesearch">MessageSearch</h2>
 
@@ -2580,7 +2482,7 @@ pub struct MessageSearch {
 }
 ```
 
-What [`Client.search_messages`](#client-search-messages) looks for. A message has to match every filter that is set, and
+What [`Client.search_messages`](#client-search_messages) looks for. A message has to match every filter that is set, and
 any of the values in a list.
 
 <h2 id="messagesearchresult">MessageSearchResult</h2>
@@ -2596,6 +2498,46 @@ pub struct MessageSearchResult {
 ```
 
 What a search found.
+
+<h2 id="threadmemberquery">ThreadMemberQuery</h2>
+
+```rust
+pub struct ThreadMemberQuery {
+    /// Also get their `member` in the server.
+    pub with_member: bool = true,
+}
+```
+
+How [`Client.get_thread_member`](#client-get_thread_member) gets someone.
+
+<h2 id="threadmembersquery">ThreadMembersQuery</h2>
+
+```rust
+pub struct ThreadMembersQuery {
+    /// How many at most, up to 100.
+    pub limit: Option<u64> = .None,
+    /// The last one of the part before.
+    pub after: Option<discord.UserId> = .None,
+    /// Also get each one's `member` in the server. Without it, Discord returns everyone at once, and ignores `limit`
+    /// and `after`.
+    pub with_member: bool = true,
+}
+```
+
+Which people in a thread [`Client.get_thread_members`](#client-get_thread_members) gets.
+
+<h2 id="joinedthreads">JoinedThreads</h2>
+
+```rust
+pub struct JoinedThreads {
+    /// How many at most. `.None` is up to Discord.
+    pub limit: Option<u64> = .None,
+    /// For the next ones, the last thread of the part before.
+    pub before: Option<discord.ChannelId> = .None,
+}
+```
+
+Which threads [`Client.get_joined_private_archived_threads`](#client-get_joined_private_archived_threads) returns. Discord only goes back.
 
 <h2 id="threadsearch">ThreadSearch</h2>
 

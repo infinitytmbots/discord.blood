@@ -3,7 +3,7 @@ namespace discord.rest
 
 /// The token for a path. A real one has no characters that mean something there.
 priv fn safe_token(token: discord.Token) -> str fails { discord.Error } {
-    if !token.is_plain() { fail .Config("that isn't a webhook's token") }
+    if !token.is_plain() { fail .Invalid("that isn't a webhook's token") }
     token.expose().to_owned()
 }
 
@@ -19,50 +19,71 @@ priv fn webhook_query(message_has_components: bool, thread: Option<discord.Chann
 ///
 /// Discord can't recognize a repeated message here, so it is sent again only if it surely didn't
 /// arrive. Webhooks that the bot didn't make can't have buttons that send interactions.
-pub fn Client.execute_webhook<M: discord.IntoMessage>(c: Client, webhook: discord.WebhookId, token: discord.Token, message: M, options: discord.WebhookOptions = discord.WebhookOptions {}) -> discord.Message
+pub fn Client.execute_webhook<M: discord.IntoMessage>(
+    c: Client, webhook: discord.WebhookId, token: discord.Token, message: M,
+    options: discord.WebhookOptions = discord.WebhookOptions {},
+) -> discord.Message
     needs { Io } fails { discord.Error } {
     let m = with_mentions(c, discord.IntoMessage.into_message(message))
-    let r = route_of(.Post, "/webhooks/$webhook/${safe_token(token)?}${webhook_query(!m.components.is_empty(), options.thread_id, "wait=true")}")
-    read(r, client_send(c, r, Payload { json: m.to_webhook_body(options), files: m.files.clone() }, false)?)?
+    if discord.internal.is_ephemeral(m) { fail .Invalid("a webhook's messages are for everyone: only an answer to an interaction can be `ephemeral`") }
+    change(
+        c,
+        route_of(
+            .Post,
+            "/webhooks/$webhook/${safe_token(token)?}${webhook_query(!m.components.is_empty(), options.thread_id, "wait=true")}",
+        ),
+        json: m.to_webhook_body(options), files: m.files.clone(),
+    )?
 }
 
 /// Changes a message that a webhook has posted. `thread` is the thread it is in, if it is in one.
-pub fn Client.edit_webhook_message<M: discord.IntoEdit>(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, edit: M, thread: Option<discord.ChannelId> = .None) -> discord.Message
+pub fn Client.edit_webhook_message<M: discord.IntoEdit>(
+    c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, edit: M,
+    thread: Option<discord.ChannelId> = .None,
+) -> discord.Message
     needs { Io } fails { discord.Error } {
     let m = edit_with_mentions(c, discord.IntoEdit.into_edit(edit))
-    let r = route_of(.Patch, "/webhooks/$webhook/${safe_token(token)?}/messages/$message${webhook_query(m.components.is_some(), thread, "")}")
-    read(r, client_send(c, r, Payload { json: m.to_body(), files: m.files.clone() }, m.files.is_empty())?)?
+    change(
+        c,
+        route_of(
+            .Patch,
+            "/webhooks/$webhook/${safe_token(token)?}/messages/$message${webhook_query(m.components.is_some(), thread, "")}",
+        ),
+        json: m.to_body(), files: m.files.clone(), repeats: .Some(m.files.is_empty()),
+    )?
 }
 
-/// Returns the webhook message.
-pub fn Client.get_webhook_message(c: Client, webhook: discord.WebhookId, message: discord.MessageId, token: discord.Token, thread: Option<discord.ChannelId> = .None) -> discord.Message
-    needs { Io } fails { discord.Error } {
+/// A message that a webhook has posted. `thread` is the thread it is in, if it is in one.
+pub fn Client.get_webhook_message(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, thread: Option<discord.ChannelId> = .None) -> discord.Message needs { Io } fails { discord.Error } {
     fetch(c, "/webhooks/$webhook/${safe_token(token)?}/messages/$message${webhook_query(false, thread, "")}")?
 }
 
-/// Deletes the webhook message.
-pub fn Client.delete_webhook_message(c: Client, webhook: discord.WebhookId, message: discord.MessageId, token: discord.Token, thread: Option<discord.ChannelId> = .None)
-    needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/webhooks/$webhook/${safe_token(token)?}/messages/$message${webhook_query(false, thread, "")}"), "", "", true)?
+/// Deletes a message that a webhook has posted. `thread` is the thread it is in, if it is in one.
+pub fn Client.delete_webhook_message(c: Client, webhook: discord.WebhookId, token: discord.Token, message: discord.MessageId, thread: Option<discord.ChannelId> = .None) needs { Io } fails { discord.Error } {
+    tell(
+        c,
+        route_of(
+            .Delete, "/webhooks/$webhook/${safe_token(token)?}/messages/$message${webhook_query(false, thread, "")}",
+        ),
+    )?
 }
 
-/// Makes a webhook. `avatar` is from `discord.data_uri`.
-pub fn Client.create_webhook(c: Client, channel: discord.ChannelId, name: str, avatar: Option<str> = .None, reason: str = "") -> discord.Webhook
-    needs { Io } fails { discord.Error } {
-    change(c, route_of(.Post, "/channels/$channel/webhooks"), "{\"name\":${std.json.encode(name)},\"avatar\":${std.json.encode(avatar)}}", reason, false)?
+/// Makes a webhook.
+pub fn Client.create_webhook(c: Client, channel: discord.ChannelId, options: discord.NewWebhook, reason: str = "") -> discord.Webhook needs { Io } fails { discord.Error } {
+    change(c, route_of(.Post, "/channels/$channel/webhooks"), json: std.json.encode(options), reason: reason.clone())?
 }
 
-/// Returns the channel webhooks.
+/// The webhooks of a channel.
 pub fn Client.get_channel_webhooks(c: Client, channel: discord.ChannelId) -> Vec<discord.Webhook> needs { Io } fails { discord.Error } {
     fetch(c, "/channels/$channel/webhooks")?
 }
 
-/// Returns the server's webhooks.
+/// The server's webhooks.
 pub fn Client.get_guild_webhooks(c: Client, guild: discord.GuildId) -> Vec<discord.Webhook> needs { Io } fails { discord.Error } {
     fetch(c, "/guilds/$guild/webhooks")?
 }
 
-/// Returns the webhook.
+/// The webhook.
 pub fn Client.get_webhook(c: Client, webhook: discord.WebhookId) -> discord.Webhook needs { Io } fails { discord.Error } {
     fetch(c, "/webhooks/$webhook")?
 }
@@ -74,23 +95,27 @@ pub fn Client.get_webhook_with_token(c: Client, webhook: discord.WebhookId, toke
 }
 
 /// Changes the webhook.
-pub fn Client.edit_webhook(c: Client, webhook: discord.WebhookId, options: discord.WebhookEdit, reason: str = "") -> discord.Webhook
+pub fn Client.edit_webhook(
+    c: Client, webhook: discord.WebhookId, edit: discord.WebhookEdit, reason: str = "",
+) -> discord.Webhook
     needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/webhooks/$webhook"), std.json.encode(options), reason, true)?
+    change(c, route_of(.Patch, "/webhooks/$webhook"), json: std.json.encode(edit), reason: reason.clone())?
 }
 
 /// Can't move it to another channel.
-pub fn Client.edit_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token, options: discord.WebhookEdit) -> discord.Webhook
+pub fn Client.edit_webhook_with_token(
+    c: Client, webhook: discord.WebhookId, token: discord.Token, edit: discord.WebhookEdit,
+) -> discord.Webhook
     needs { Io } fails { discord.Error } {
-    change(c, route_of(.Patch, "/webhooks/$webhook/${safe_token(token)?}"), std.json.encode(options), "", true)?
+    change(c, route_of(.Patch, "/webhooks/$webhook/${safe_token(token)?}"), json: std.json.encode(edit))?
 }
 
 /// Deletes the webhook.
 pub fn Client.delete_webhook(c: Client, webhook: discord.WebhookId, reason: str = "") needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/webhooks/$webhook"), "", reason, true)?
+    tell(c, route_of(.Delete, "/webhooks/$webhook"), reason: reason.clone())?
 }
 
-/// Deletes the webhook with token.
+/// Works without a bot.
 pub fn Client.delete_webhook_with_token(c: Client, webhook: discord.WebhookId, token: discord.Token) needs { Io } fails { discord.Error } {
-    tell(c, route_of(.Delete, "/webhooks/$webhook/${safe_token(token)?}"), "", "", true)?
+    tell(c, route_of(.Delete, "/webhooks/$webhook/${safe_token(token)?}"))?
 }

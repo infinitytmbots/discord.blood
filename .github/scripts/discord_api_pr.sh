@@ -18,7 +18,8 @@ git switch -c "$branch"
 git add -A
 git commit -qm "$title"
 
-number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+# A fork can have a branch with this name, too.
+number=$(gh pr list --head "$branch" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
 there=false
 if git fetch -q origin "$branch" 2>/dev/null; then there=true; fi
 if [[ "$there" == true && -n "$number" ]]; then
@@ -33,7 +34,7 @@ if [[ "$there" == true && -n "$number" ]]; then
 fi
 # Somebody may have looked at this already, and may have closed it on purpose.
 if [[ "$there" == true ]] && git diff --quiet HEAD FETCH_HEAD; then
-    seen=$(gh pr list --head "$branch" --state all --json headRefOid --jq ".[] | select(.headRefOid == \"$(git rev-parse FETCH_HEAD)\") | .headRefOid")
+    seen=$(gh pr list --head "$branch" --state all --json headRefOid,isCrossRepository --jq ".[] | select((.isCrossRepository | not) and .headRefOid == \"$(git rev-parse FETCH_HEAD)\") | .headRefOid")
     if [[ -n "$seen" ]]; then
         echo "The pull request is up to date."
         exit 0

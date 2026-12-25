@@ -1,19 +1,15 @@
 /// Buttons, menus and forms described by enums, with state in their ids.
 namespace discord
 
-/// What `@discord.Components(..)` can say about a variant. See [[CommandsAttrs]] for the rules.
+/// What `@discord.Components(..)` can say about a variant. See [[SlashCommandAttrs]] for the rules.
 pub struct ComponentsAttrs {
     /// What the id starts with, if it isn't the variant's name in lower case. Keep the old name here
     /// when you rename a variant, so that buttons in old messages still work.
     pub name: str = "",
     pub permission: Permission = .Administrator,
     pub permissions: str = "",
-    pub bot_permission: Permission = .Administrator,
-    pub bot_permissions: str = "",
     pub guild_only: bool = false,
     pub dm_only: bool = false,
-    pub owner_only: bool = false,
-    pub cooldown: i64 = 0,
 }
 
 /// Makes an enum the bot's buttons and menus. Each variant is one, and its fields are kept in the
@@ -42,13 +38,15 @@ pub struct ComponentsAttrs {
     outputs: ["default", "impl discord.CustomId for {T}", "impl discord.Events for {T}"],
     uses: [
         Rules, Events, CustomId, InCustomId, std.Vec, std.NotFound,
-        discord.internal.rules, discord.internal.no_commands, discord.internal.read_component, discord.internal.id_parts, discord.internal.id_name,
+        discord.internal.rules, discord.internal.no_commands, discord.internal.read_component,
+        discord.internal.id_parts, discord.internal.id_name,
         discord.internal.id_add, discord.internal.id_part, discord.internal.picked,
     ],
 )
 pub trait Components {
-    /// The click. Fails if its id isn't one of the enum's.
-    fn read(data: ComponentData) -> Self fails { std.NotFound };
+    /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with [[Invalid]] if it is,
+    /// but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
+    fn read(data: ComponentData) -> Self fails { std.NotFound, Invalid };
     fn rules(x: Self) -> Rules;
 }
 
@@ -66,6 +64,7 @@ pub fn custom_id<I: CustomId>(x: I) -> str { I.custom_id(x) }
 
 /// A type that can be kept in a `custom_id`.
 pub trait InCustomId {
+    /// Without a `:`, which separates the parts.
     fn to_part(x: Self) -> str;
     /// `.None` if `to_part` can't have written this.
     fn from_part(move text: str) -> Option<Self>;
@@ -90,19 +89,40 @@ impl InCustomId for i64 {
     }
 }
 
-impl InCustomId for u64 { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { exact(text) } }
+impl InCustomId for u64 {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { exact(text) }
+}
 
 priv fn exact(text: str) -> Option<u64> {
     let n = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow {} => return .None }
     if "$n" == text { .Some(n) } else { .None }
 }
 
-impl InCustomId for Snowflake { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(Snowflake.new(exact(text) ?? return .None)) } }
-impl InCustomId for UserId { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(UserId.new(exact(text) ?? return .None)) } }
-impl InCustomId for RoleId { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(RoleId.new(exact(text) ?? return .None)) } }
-impl InCustomId for ChannelId { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(ChannelId.new(exact(text) ?? return .None)) } }
-impl InCustomId for MessageId { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(MessageId.new(exact(text) ?? return .None)) } }
-impl InCustomId for GuildId { fn to_part(x: Self) -> str { "$x" } fn from_part(move text: str) -> Option<Self> { .Some(GuildId.new(exact(text) ?? return .None)) } }
+impl InCustomId for Snowflake {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(Snowflake.new(exact(text) ?? return .None)) }
+}
+impl InCustomId for UserId {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(UserId.new(exact(text) ?? return .None)) }
+}
+impl InCustomId for RoleId {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(RoleId.new(exact(text) ?? return .None)) }
+}
+impl InCustomId for ChannelId {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(ChannelId.new(exact(text) ?? return .None)) }
+}
+impl InCustomId for MessageId {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(MessageId.new(exact(text) ?? return .None)) }
+}
+impl InCustomId for GuildId {
+    fn to_part(x: Self) -> str { "$x" }
+    fn from_part(move text: str) -> Option<Self> { .Some(GuildId.new(exact(text) ?? return .None)) }
+}
 
 impl<T: InCustomId> InCustomId for Option<T> {
     fn to_part(x: Self) -> str { if x is .Some(inner) { "+${T.to_part(inner)}" } else { "" } }
@@ -114,38 +134,64 @@ impl<T: InCustomId> InCustomId for Option<T> {
 }
 
 /// What people can pick in a menu of a message.
-pub trait Picked { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> from {}; }
+pub trait Picked {
+    /// What `values` stand for. `name` is the menu's, for [[Invalid.Outdated]].
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> from {} fails { Invalid };
+}
 
-impl Picked for str { fn picked(values: Vec<str>, _resolved: Resolved) -> Vec<Self> { values.clone() } }
-impl Picked for User { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> { looked_up(values, resolved.users) } }
-impl Picked for Role { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> { looked_up(values, resolved.roles) } }
-impl Picked for Channel { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> { looked_up(values, resolved.channels) } }
-impl Picked for Attachment { fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> { looked_up(values, resolved.attachments) } }
+impl Picked for str {
+    fn picked(_name: str, values: Vec<str>, _resolved: Resolved) -> Vec<Self> fails { Invalid } { values.clone() }
+}
+impl Picked for User {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
+        looked_up(name, values, resolved.users)?
+    }
+}
+impl Picked for Role {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
+        looked_up(name, values, resolved.roles)?
+    }
+}
+impl Picked for Channel {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
+        looked_up(name, values, resolved.channels)?
+    }
+}
+impl Picked for Attachment {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
+        looked_up(name, values, resolved.attachments)?
+    }
+}
 
-/// Leaves out users who aren't in the server.
+/// Fails if one of the users isn't in the server. Take a [[User]] to allow everyone.
 impl Picked for Member {
-    fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
         let out: Vec<Member> = []
-        for id in values {
-            if resolved.members.lookup(id) is .Some(m) { out.push(Member { user: resolved.users.lookup(id), ..m }) }
+        for user in looked_up(name, values, resolved.users)? {
+            let member = resolved.members.lookup("${user.id}") ?? fail .NotAMember(user.id)
+            out.push(Member { user: .Some(user.clone()), ..member })
         }
         out
     }
 }
 
 impl Picked for Mentionable {
-    fn picked(values: Vec<str>, resolved: Resolved) -> Vec<Self> {
+    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
         let out: Vec<Mentionable> = []
         for id in values {
-            if resolved.users.lookup(id) is .Some(u) { out.push(.User(u)) } else if resolved.roles.lookup(id) is .Some(r) { out.push(.Role(r)) }
+            if resolved.users.lookup(id) is .Some(u) {
+                out.push(.User(u))
+            } else {
+                out.push(.Role(resolved.roles.lookup(id) ?? fail outdated(name)))
+            }
         }
         out
     }
 }
 
-priv fn looked_up<T: std.Clone>(ids: Vec<str>, from: Map<str, T>) -> Vec<T> {
+priv fn looked_up<T: std.Clone>(name: str, ids: Vec<str>, from: Map<str, T>) -> Vec<T> fails { Invalid } {
     let out: Vec<T> = []
-    for id in ids { if from.lookup(id) is .Some(x) { out.push(x) } }
+    for id in ids { out.push(from.lookup(id) ?? fail outdated(name)) }
     out
 }
 
@@ -167,7 +213,7 @@ impl Events for Autocomplete {
     fn commands() -> Vec<Command> { [] }
     fn ids() -> Vec<str> { [] }
     fn completes() -> bool { true }
-    fn read(event: Event) -> Option<Self> fails { Error } {
+    fn read(event: Event) -> Option<Self> fails { Invalid } {
         let .InteractionCreate(i) = event else { return .None }
         let .Autocomplete(data) = i.data else { return .None }
         let at = data.focused() ?? return .None
@@ -190,10 +236,10 @@ pub fn command_path(data: CommandData) -> str {
 
 pub fn discord.internal.no_commands() -> Vec<Command> { [] }
 
-pub fn discord.internal.read_component<T: Components>(event: Event) -> Option<T> {
+pub fn discord.internal.read_component<T: Components>(event: Event) -> Option<T> fails { Invalid } {
     let .InteractionCreate(i) = event else { return .None }
     let .Component(data) = i.data else { return .None }
-    .Some(T.read(data) catch { std.NotFound {} => return .None })
+    .Some(T.read(data) catch { std.NotFound {} => return .None, _ => ? })
 }
 
 pub fn discord.internal.id_add<T: InCustomId>(mut id: str, x: T) {
@@ -207,6 +253,10 @@ pub fn discord.internal.id_parts(custom_id: str) -> Vec<str> { custom_id.split("
 /// taken for another.
 pub fn discord.internal.id_name(parts: Vec<str>) -> str { "${parts[0]}/${parts.len() - 1}" }
 
-pub fn discord.internal.id_part<T: InCustomId>(parts: Vec<str>, at: u64) -> T fails { std.NotFound } { T.from_part(parts[at].clone()) ?? fail std.NotFound {} }
+pub fn discord.internal.id_part<T: InCustomId>(parts: Vec<str>, at: u64) -> T fails { Invalid } {
+    T.from_part(parts[at].clone()) ?? fail outdated(parts[0])
+}
 
-pub fn discord.internal.picked<T: Picked>(data: ComponentData) -> Vec<T> { T.picked(data.values, data.resolved) }
+pub fn discord.internal.picked<T: Picked>(data: ComponentData) -> Vec<T> fails { Invalid } {
+    T.picked(data.custom_id.split(":")[0], data.values, data.resolved)?
+}

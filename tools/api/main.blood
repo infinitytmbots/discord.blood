@@ -3,7 +3,7 @@
 ///     blood run -- generate                  writes the files for the commits in pins.json
 ///     blood run -- generate --check          changes nothing, and fails if the files are out of date
 ///     blood run -- update [--report FILE]    goes to Discord's newest commits, with a new version and changelog
-///     blood run -- reference [--check]       writes docs/reference, docs/llms.txt and docs/llms-full.txt
+///     blood run -- reference [--check]       writes docs/reference and docs/llms.txt
 namespace api
 
 @derive(cli.Command)

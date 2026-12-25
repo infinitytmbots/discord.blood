@@ -4,7 +4,17 @@ test "/since answers with a date" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.run("/since who:500") { ctx, command => try on_command(ctx, command) }?
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
         assert fake.reply().content.starts_with("user500 joined Discord on <t:")
+    }
+}
+
+test "/since fails when Discord refuses the answer" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let refused = r#"{"code":50035,"message":"Invalid Form Body"}"#
+        fake.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: refused })
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Failed { .. }
     }
 }

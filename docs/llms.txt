@@ -1,34 +1,33 @@
 # discord.blood: the agent-first library for Discord bots
 
-> Commands, buttons and forms are enums in Blood. The compiler refuses what Discord would refuse, and every command runs without a token, so an agent can check its own work.
-
-Everything in one file: https://discord.bloodpkgs.org/llms-full.txt
+> Commands are structs, and buttons and forms are enums, in Blood. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work.
 
 ## Guides
 
 - [Start here](https://discord.bloodpkgs.org/): Write a Discord bot in Blood, step by step: your first command, replies, buttons, forms, a database and a server.
 - [1. Set up](https://discord.bloodpkgs.org/setup.html): Install Blood, create a Discord app, and run your first bot. No knowledge of Blood needed.
-- [2. Options](https://discord.bloodpkgs.org/commands.html): Options for Discord slash commands in Blood: text, numbers, choices, limits, subcommands and suggestions.
+- [2. Commands](https://discord.bloodpkgs.org/commands.html): Slash commands for Discord bots in Blood: options, choices, limits, subcommands, suggestions and menu commands.
 - [3. Replies](https://discord.bloodpkgs.org/messages.html): Answer Discord commands in Blood with text, embeds, private messages and files, and take your time when something is slow.
-- [4. Buttons and menus](https://discord.bloodpkgs.org/components.html): Buttons and select menus for Discord bots in Blood that still work after a restart.
-- [5. Forms](https://discord.bloodpkgs.org/forms.html): Ask people for text and more with a Discord form (modal) in Blood.
-- [6. Checks and errors](https://discord.bloodpkgs.org/errors.html): Permissions, cooldowns and error messages for Discord commands in Blood.
-- [7. Messages and other events](https://discord.bloodpkgs.org/events.html): React to messages, new members and other Discord events in Blood, next to your slash commands.
-- [8. A database](https://discord.bloodpkgs.org/database.html): Let a Discord bot in Blood remember things in a SQLite file.
-- [9. Tests](https://discord.bloodpkgs.org/testing.html): Test Discord commands, buttons and forms in Blood without a token or network.
-- [10. Put it online](https://discord.bloodpkgs.org/hosting.html): Build a Discord bot written in Blood and keep it running on a Linux server.
+- [4. Channels, roles and messages](https://discord.bloodpkgs.org/actions.html): Send messages to other channels, react, start threads, give roles, and make channels with a Discord bot in Blood.
+- [5. Buttons and menus](https://discord.bloodpkgs.org/components.html): Buttons and select menus for Discord bots in Blood that still work after a restart.
+- [6. Forms](https://discord.bloodpkgs.org/forms.html): Discord forms (modals) in Blood: text inputs, select menus, checkboxes and file uploads.
+- [7. Permissions and errors](https://discord.bloodpkgs.org/errors.html): Permissions and errors in Discord commands in Blood: who may do what, and what happens when something fails.
+- [8. Messages and other events](https://discord.bloodpkgs.org/events.html): React to messages, new members and other Discord events in Blood, next to your slash commands.
+- [9. A database](https://discord.bloodpkgs.org/database.html): Let a Discord bot in Blood remember things in a SQLite file.
+- [10. Tests](https://discord.bloodpkgs.org/testing.html): Test Discord commands, buttons and forms in Blood without a token or network.
+- [11. Put it online](https://discord.bloodpkgs.org/hosting.html): Build a Discord bot written in Blood and keep it running on a Linux server.
 - [Cheat sheet](https://discord.bloodpkgs.org/cheat-sheet.html): Common tasks for Discord bots in Blood, in a line or two each.
 - [Something doesn't work](https://discord.bloodpkgs.org/troubleshooting.html): Error messages you may see with a Discord bot in Blood, why they appear, and what to do.
-- [Coming from another library](https://discord.bloodpkgs.org/coming-from.html): How discord.js, discord.py and poise tasks look with discord for Blood.
+- [Coming from another library](https://discord.bloodpkgs.org/coming-from.html): How tasks from discord.js, discord.py and poise look in discord.blood.
 - [When you need more](https://discord.bloodpkgs.org/more.html): Larger Discord bots in Blood: several files, registration, translations, several processes, Redis and HTTP.
 - [Several files](https://discord.bloodpkgs.org/modules.html): Split the slash commands of a Discord bot in Blood over several files.
 - [Registering and translating](https://discord.bloodpkgs.org/registering.html): How a Discord bot in Blood tells Discord about its commands, in a test server or everywhere, and in several languages.
 - [A moderation bot](https://discord.bloodpkgs.org/examples.html): A complete Discord moderation bot in Blood with subcommands, a button, a form and a service of its own.
-- [Scaling](https://discord.bloodpkgs.org/scaling.html): Choose how many handlers to run, split Discord gateway shards across machines, and deploy Redis workers independently.
+- [Scaling](https://discord.bloodpkgs.org/scaling.html): What a Discord bot in Blood keeps in memory, how many events it handles at once, and how to run it in several processes or with Redis.
 - [Commands over HTTP](https://discord.bloodpkgs.org/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a connection that stays open.
-- [The parts alone](https://discord.bloodpkgs.org/parts.html): Use only the Discord HTTP API or only the gateway from Blood, without the full client.
+- [The parts alone](https://discord.bloodpkgs.org/parts.html): Post to a Discord webhook, or use only the HTTP API or only the gateway from Blood, without the full client.
 - [Security and limits](https://discord.bloodpkgs.org/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.
-- [Moving from older versions](https://discord.bloodpkgs.org/migrating.html): What changed in discord.blood 0.3.0 and 0.2.0, and what to write instead.
+- [Moving from older versions](https://discord.bloodpkgs.org/migrating.html): What changed between versions of discord.blood, and what to write instead.
 
 ## Reference
 
@@ -39,3 +38,7 @@ Everything in one file: https://discord.bloodpkgs.org/llms-full.txt
 - [discord.gateway](https://discord.bloodpkgs.org/reference/discord-gateway.html): Reference for discord.gateway in Blood: one gateway shard with login, heartbeats and resuming.
 - [discord.store](https://discord.bloodpkgs.org/reference/discord-store.html): Reference for discord.store in Blood: what a bot remembers, in memory.
 - [discord.redis](https://discord.bloodpkgs.org/reference/discord-redis.html): Reference for discord.redis in Blood: what the processes of a bot share, and events for workers, in Redis.
+
+## Optional
+
+- [Every public item](https://discord.bloodpkgs.org/symbols.txt): one line each, with its page and what it is for

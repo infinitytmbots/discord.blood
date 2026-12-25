@@ -1,12 +1,28 @@
 namespace guide.menus
 
-@derive(discord.Commands)
-enum Slash {
-    /// Plans a party
-    Party {
-        /// Where it is
-        place: str,
-    },
+/// Plans a party
+@derive(discord.SlashCommand)
+struct Party {
+    /// Where it is
+    place: str,
+}
+
+fn Party.run(c: Party, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "What do we need in ${c.place}?"
+        components: [
+            .ActionRow([.StringSelect(discord.StringSelect {
+                custom_id: discord.custom_id(Pick.Snacks { picked: [] })
+                options: discord.options<Snack>()
+                max_values: 3
+            })]),
+            .ActionRow([.EntitySelect(discord.EntitySelect {
+                kind: .User
+                custom_id: discord.custom_id(Pick.Guests { picked: [] })
+                max_values: 10
+            })]),
+        ]
+    })?
 }
 
 @derive(discord.Components)
@@ -18,27 +34,19 @@ enum Pick {
 @derive(discord.Choices, Copy)
 enum Snack { Crisps, Nuts, Cake }
 
-@derive(discord.Events)
-enum Action { Command(Slash), Pick(Pick) }
+fn Pick.run(p: Pick, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match p {
+        .Snacks { picked } => ctx.reply("${picked.len()} kinds of snacks.")?,
+        .Guests { picked } => ctx.reply("Coming: ${std.text.join([u.display_name() for u in picked], ", ")}")?,
+    }
+}
 
-fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Command(.Party { place }) => ctx.reply(discord.MessageOptions {
-            content: "What do we need in $place?"
-            components: [
-                .ActionRow([.StringSelect(discord.StringSelect {
-                    custom_id: discord.custom_id(Pick.Snacks { picked: [] })
-                    options: discord.options<Snack>()
-                    max_values: 3
-                })]),
-                .ActionRow([.EntitySelect(discord.EntitySelect {
-                    kind: .User
-                    custom_id: discord.custom_id(Pick.Guests { picked: [] })
-                    max_values: 10
-                })]),
-            ]
-        })?,
-        .Pick(.Snacks { picked }) => ctx.reply("${picked.len()} kinds of snacks.")?,
-        .Pick(.Guests { picked }) => ctx.reply("Coming: ${std.text.join([u.display_name() for u in picked], ", ")}")?,
+@derive(discord.Events)
+enum Bot { Party(Party), Pick(Pick) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Party(c) => c.run(ctx)?,
+        .Pick(p) => p.run(ctx)?,
     }
 }

@@ -1,14 +1,14 @@
 ---
-title: 9. Tests
+title: 10. Tests
 description: "Test Discord commands, buttons and forms in Blood without a token or network."
-nav_order: 10
+nav_order: 11
 ---
 
 # Tests
 
-At the end of this page, `blood test` checks your bot in a second, without Discord.
+At the end of this page, `blood test` checks your bot without Discord.
 
-Put this into a new file `main_tests.blood`, next to `main.blood`:
+Put this into a new file `main_tests.blood`, next to `main.blood`. It tests the bot from the first page:
 
 ```rust
 namespace mybot
@@ -17,21 +17,32 @@ test "/since answers with a date" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.run("/since who:500") { ctx, command => try on_command(ctx, command) }?
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
         assert fake.reply().content.starts_with("user500 joined Discord on <t:")
+    }
+}
+
+test "/since fails when Discord refuses the answer" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let refused = r#"{"code":50035,"message":"Invalid Form Body"}"#
+        fake.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: refused })
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Failed { .. }
     }
 }
 ```
 
-- `discord.Fake` is a pretend Discord.
-- `fake.run` types a command, and goes the whole way: it reads the options, makes the [checks](errors.html#checks) and calls your function.
-- `fake.reply()` is what the bot said last. Look at its `content`, `embeds`, `components` and `ephemeral`.
+- `discord.Fake` is a fake Discord client. Users, roles, channels and files are referenced by id, and any id exists.
+- `fake.run` executes a command. `is .Handled` means that the handler ran without an error. Always assert it: a failing handler doesn't fail the test.
+- `fake.reply()` is what the bot said last, with its `content`, `embeds`, `components`, `files` and `ephemeral`.
+- The second test lets Discord refuse the answer. `r#"..."#` is a text in which quotation marks need no `\`.
 
-People, roles, channels and files are given by a number, and exist.
+If your bot has an enum `Bot`, write `{ ctx, event => try on_event(ctx, event) }` after `fake.run(..)`. A service of yours goes into `provide { discord.Live, Points.Memory }`.
 
 ## Permissions
 
-The person has no permissions at first, and the bot has all.
+By default, the user has no permissions and the bot has all:
 
 ```rust
 fake.allow([.ManageMessages])
@@ -39,38 +50,47 @@ fake.allow_bot([.SendMessages])
 fake.leave_server()   // from here on, in direct messages
 ```
 
+`fake.run` fails for a command that Discord would hide from the user, so call `fake.allow` first. `fake.allow_bot` changes only `app_permissions`: requests still work.
+
 ## Clicks, forms and messages
 
 Make the event, and let the bot handle it:
 
 ```rust
-fake.handle(fake.click(Click.Cancel)) { ctx, action => try on_action(ctx, action) }
+fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }
 ```
 
 | | |
 |---|---|
-| `fake.click(Click.Cancel)` | A click. For a menu, add what was picked: `fake.click(.., ["nuts"])` |
-| `fake.submit(Form.Feedback { .. })` | A form, filled in like this |
-| `fake.typing("/weather city:Ber")` | Someone is typing. `fake.suggestions()` is what the bot offered. |
+| `fake.click(Click.Cancel)` | A click on a button |
+| `fake.click(Pick.Snacks { picked: [] }, ["nuts"])` | A pick in a menu |
+| `fake.submit(Form.Feedback { .. })` | A form submission with these values |
+| `fake.typing("/weather city:Ber")` | An autocomplete interaction. `fake.suggestions()` has the response |
 | `fake.message("!hello Ada")` | A message |
 
-`fake.form()` is the form that the bot opened. `fake.sent()` lists everything the bot sent to Discord.
+`fake.form()` is the form that the bot has opened. `fake.sent()` lists every request that the bot has made.
 
-## When Discord says no
+The fake enforces Discord's documented limits, but not every rule, so the real API can still reject a request.
 
-Tell the fake what to answer to a request:
+## Stub API responses
+
+Requests that read data, such as old messages, need a stubbed response, or they fail. This one returns an unknown channel:
 
 ```rust
 test "a missing channel is reported" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.api().reply("POST /channels/5/messages", .Status { status: 404, json: r#"{"code":10003,"message":"Unknown Channel"}"# })
-        let sent = try fake.client().send(discord.ChannelId.new(5), "hi")
+        fake.api().reply(
+            "POST /channels/5/messages", .Status { status: 404, json: r#"{"code":10003,"message":"Unknown Channel"}"# },
+        )
+        let sent = try fake.client().api().create_message(discord.ChannelId.new(5), "hi")
         assert sent is .Err(e) && e.is_not_found()
     }
 }
 ```
+
+For a successful response, use `.Json(r#"{"id":"1","username":"mybot"}"#)` in place of `.Status { .. }`.
 
 `fake.gateway()` sends events and breaks the connection. [All of it](reference/discord.html#fake)
 

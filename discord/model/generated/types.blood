@@ -93,17 +93,6 @@ pub struct ActivityTimestamps {
     pub end: Option<u64> = .None,
 }
 
-/// What to remember about a member of a lobby.
-@derive(Eq, Show, std.Json)
-pub struct AddLobbyMember {
-    @std.Json(omit_empty)
-    pub metadata: Option<Map<str, str>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<LobbyMemberFlags> = .None,
-    @std.Json(omit_empty)
-    pub additional_name: Option<str> = .None,
-}
-
 /// Who a message may ping. Everyone else it names is shown, but not notified.
 ///
 /// The default allows users and the author of the message you reply to, and never roles or
@@ -162,51 +151,71 @@ pub struct Application {
     pub kind: Option<ApplicationType> = .None,
     pub flags_new: ApplicationFlags = ApplicationFlags {},
     pub conjure_project_id: Option<Snowflake> = .None,
-    pub max_participants: Option<u64> = .None,
+    pub max_participants: Option<i64> = .None,
     pub explicit_content_filter: Option<ApplicationContentFilter> = .None,
     pub eligible_oauth2_scopes: Vec<OAuth2Scope> = [],
 }
 
-/// Changes to the app. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to the app. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct ApplicationEdit {
-    @std.Json(omit_empty)
     pub description: Option<str> = .None,
-    /// From [[data_uri]]. `.Some(.None)` removes it.
-    @std.Json(omit_empty)
-    pub icon: Option<Option<str>> = .None,
-    /// Where Discord sends interactions, instead of to the gateway.
-    @std.Json(omit_empty)
-    pub interactions_endpoint_url: Option<str> = .None,
-    @std.Json(omit_empty)
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub icon: Patch<str> = .Keep,
+    /// Where Discord sends interactions, instead of to the gateway. `.Clear` removes it.
+    pub interactions_endpoint_url: Patch<str> = .Keep,
     pub tags: Option<Vec<str>> = .None,
-    @std.Json(omit_empty)
-    pub cover_image: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub custom_install_url: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub role_connections_verification_url: Option<str> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub cover_image: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub custom_install_url: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub role_connections_verification_url: Patch<str> = .Keep,
     pub install_params: Option<InstallParams> = .None,
-    @std.Json(omit_empty)
     pub integration_types_config: Option<Map<str, IntegrationTypeConfig>> = .None,
     /// Only the limited versions of the privileged intents can be set.
-    @std.Json(omit_empty)
     pub flags: Option<ApplicationFlags> = .None,
-    @std.Json(omit_empty)
-    pub event_webhooks_url: Option<str> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub event_webhooks_url: Patch<str> = .Keep,
     pub event_webhooks_status: Option<EventWebhooksStatus> = .None,
-    @std.Json(omit_empty)
     pub event_webhooks_types: Option<Vec<WebhookEventType>> = .None,
-    @std.Json(omit_empty)
-    pub team_id: Option<Option<Snowflake>> = .None,
-    @std.Json(omit_empty)
-    pub explicit_content_filter: Option<Option<ApplicationContentFilter>> = .None,
-    @std.Json(omit_empty)
-    pub max_participants: Option<Option<u64>> = .None,
-    @std.Json(rename: "type", omit_empty)
-    pub kind: Option<Option<ApplicationType>> = .None,
+    /// `.Clear` removes it.
+    pub team_id: Patch<Snowflake> = .Keep,
+    /// `.Clear` removes it.
+    pub explicit_content_filter: Patch<ApplicationContentFilter> = .Keep,
+    /// `.Clear` removes it.
+    pub max_participants: Patch<i64> = .Keep,
+    /// `.Clear` removes it.
+    pub kind: Patch<ApplicationType> = .Keep,
+}
+
+impl std.Json for ApplicationEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.description is .Some(v) { w.field("description", v) }
+        discord.internal.write_patch(mut w, "icon", x.icon)
+        discord.internal.write_patch(mut w, "interactions_endpoint_url", x.interactions_endpoint_url)
+        if x.tags is .Some(v) { w.field("tags", v) }
+        discord.internal.write_patch(mut w, "cover_image", x.cover_image)
+        discord.internal.write_patch(mut w, "custom_install_url", x.custom_install_url)
+        discord.internal.write_patch(mut w, "role_connections_verification_url", x.role_connections_verification_url)
+        if x.install_params is .Some(v) { w.field("install_params", v) }
+        if x.integration_types_config is .Some(v) { w.field("integration_types_config", v) }
+        if x.flags is .Some(v) { w.field("flags", v) }
+        discord.internal.write_patch(mut w, "event_webhooks_url", x.event_webhooks_url)
+        if x.event_webhooks_status is .Some(v) { w.field("event_webhooks_status", v) }
+        if x.event_webhooks_types is .Some(v) { w.field("event_webhooks_types", v) }
+        discord.internal.write_patch(mut w, "team_id", x.team_id)
+        discord.internal.write_patch(mut w, "explicit_content_filter", x.explicit_content_filter)
+        discord.internal.write_patch(mut w, "max_participants", x.max_participants)
+        discord.internal.write_patch(mut w, "type", x.kind)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// A file in a message.
@@ -282,26 +291,6 @@ pub struct AuditLogEntry {
     @std.Json(raw: true)
     pub options: str = "null",
     pub reason: Option<str> = .None,
-}
-
-/// A login of another service, to trade for a provisional account.
-@derive(Eq, Show, std.Json)
-pub struct AuthToken {
-    pub client_id: ApplicationId,
-    @std.Json(omit_empty)
-    pub client_secret: Option<Token> = .None,
-    pub external_auth_token: Token,
-    pub external_auth_type: AuthType,
-}
-
-/// A login of another service whose provisional account is separated again.
-@derive(Eq, Show, std.Json)
-pub struct AuthUnmerge {
-    pub client_id: ApplicationId,
-    @std.Json(omit_empty)
-    pub client_secret: Option<Token> = .None,
-    pub external_auth_token: Token,
-    pub external_auth_type: AuthType,
 }
 
 /// What an access token belongs to.
@@ -393,28 +382,37 @@ pub struct AutoModerationRule {
     pub exempt_channels: Vec<ChannelId> = [],
 }
 
-/// A rule to make, or changes to one. `.None` leaves a part as it is.
-///
-/// A new one needs `name`, `event_type`, `trigger_type` and `actions`. The trigger can't be changed
-/// later.
-@derive(Eq, Show, std.Json)
-pub struct AutoModerationRuleOptions {
-    @std.Json(omit_empty)
+/// A rule, changed. What is left out stays as it is. The trigger can't be changed.
+@derive(Eq, Show)
+pub struct AutoModerationRuleEdit {
     pub name: Option<str> = .None,
-    @std.Json(omit_empty)
     pub event_type: Option<AutoModerationEvent> = .None,
-    @std.Json(omit_empty)
-    pub trigger_type: Option<AutoModerationTrigger> = .None,
-    @std.Json(omit_empty)
     pub trigger_metadata: Option<AutoModerationFilter> = .None,
-    @std.Json(omit_empty)
     pub actions: Option<Vec<AutoModerationAction>> = .None,
-    @std.Json(omit_empty)
     pub enabled: Option<bool> = .None,
-    @std.Json(omit_empty)
     pub exempt_roles: Option<Vec<RoleId>> = .None,
-    @std.Json(omit_empty)
     pub exempt_channels: Option<Vec<ChannelId>> = .None,
+    pub trigger_type: Option<AutoModerationTrigger> = .None,
+}
+
+impl std.Json for AutoModerationRuleEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        if x.event_type is .Some(v) { w.field("event_type", v) }
+        if x.trigger_metadata is .Some(v) { w.field("trigger_metadata", v) }
+        if x.actions is .Some(v) { w.field("actions", v) }
+        if x.enabled is .Some(v) { w.field("enabled", v) }
+        if x.exempt_roles is .Some(v) { w.field("exempt_roles", v) }
+        if x.exempt_channels is .Some(v) { w.field("exempt_channels", v) }
+        if x.trigger_type is .Some(v) { w.field("trigger_type", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// The frame around an avatar.
@@ -500,6 +498,89 @@ pub struct Channel {
     pub default_tag_setting: Option<str> = .None,
 }
 
+/// A channel or thread, changed. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct ChannelEdit {
+    pub name: Option<str> = .None,
+    pub kind: Option<ChannelType> = .None,
+    /// `.Clear` removes it.
+    pub topic: Patch<str> = .Keep,
+    pub nsfw: Option<bool> = .None,
+    /// The category. `.Clear` removes it.
+    pub parent_id: Patch<ChannelId> = .Keep,
+    pub position: Option<u64> = .None,
+    /// All that should apply.
+    pub permission_overwrites: Option<Vec<Overwrite>> = .None,
+    /// Seconds between messages of one user, at most six hours.
+    pub rate_limit_per_user: Option<u64> = .None,
+    /// For voice channels.
+    pub bitrate: Option<u64> = .None,
+    pub user_limit: Option<u64> = .None,
+    /// `.Clear` removes it.
+    pub rtc_region: Patch<str> = .Keep,
+    /// For forums.
+    pub available_tags: Option<Vec<ForumTag>> = .None,
+    /// `.Clear` removes it.
+    pub default_reaction_emoji: Patch<DefaultReaction> = .Keep,
+    pub default_auto_archive_duration: Option<ArchiveAfter> = .None,
+    /// Of forum posts.
+    pub default_sort_order: Option<ForumSort> = .None,
+    pub default_forum_layout: Option<ForumLayout> = .None,
+    pub flags: Option<ChannelFlags> = .None,
+    /// For threads, like the rest.
+    pub archived: Option<bool> = .None,
+    pub auto_archive_duration: Option<ArchiveAfter> = .None,
+    pub locked: Option<bool> = .None,
+    pub invitable: Option<bool> = .None,
+    pub applied_tags: Option<Vec<ForumTagId>> = .None,
+    /// For voice channels.
+    pub video_quality_mode: Option<VideoQuality> = .None,
+    /// What new threads start with, in seconds.
+    pub default_thread_rate_limit_per_user: Option<u64> = .None,
+    /// `.Clear` removes it.
+    pub default_tag_setting: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub icon: Patch<str> = .Keep,
+}
+
+impl std.Json for ChannelEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        if x.kind is .Some(v) { w.field("type", v) }
+        discord.internal.write_patch(mut w, "topic", x.topic)
+        if x.nsfw is .Some(v) { w.field("nsfw", v) }
+        discord.internal.write_patch(mut w, "parent_id", x.parent_id)
+        if x.position is .Some(v) { w.field("position", v) }
+        if x.permission_overwrites is .Some(v) { w.field("permission_overwrites", v) }
+        if x.rate_limit_per_user is .Some(v) { w.field("rate_limit_per_user", v) }
+        if x.bitrate is .Some(v) { w.field("bitrate", v) }
+        if x.user_limit is .Some(v) { w.field("user_limit", v) }
+        discord.internal.write_patch(mut w, "rtc_region", x.rtc_region)
+        if x.available_tags is .Some(v) { w.field("available_tags", v) }
+        discord.internal.write_patch(mut w, "default_reaction_emoji", x.default_reaction_emoji)
+        if x.default_auto_archive_duration is .Some(v) { w.field("default_auto_archive_duration", v) }
+        if x.default_sort_order is .Some(v) { w.field("default_sort_order", v) }
+        if x.default_forum_layout is .Some(v) { w.field("default_forum_layout", v) }
+        if x.flags is .Some(v) { w.field("flags", v) }
+        if x.archived is .Some(v) { w.field("archived", v) }
+        if x.auto_archive_duration is .Some(v) { w.field("auto_archive_duration", v) }
+        if x.locked is .Some(v) { w.field("locked", v) }
+        if x.invitable is .Some(v) { w.field("invitable", v) }
+        if x.applied_tags is .Some(v) { w.field("applied_tags", v) }
+        if x.video_quality_mode is .Some(v) { w.field("video_quality_mode", v) }
+        if x.default_thread_rate_limit_per_user is .Some(v) { w.field("default_thread_rate_limit_per_user", v) }
+        discord.internal.write_patch(mut w, "default_tag_setting", x.default_tag_setting)
+        discord.internal.write_patch(mut w, "icon", x.icon)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// The answer to `request_channel_info`.
 @derive(Eq, Show, std.Json)
 pub struct ChannelInfo {
@@ -515,75 +596,6 @@ pub struct ChannelMention {
     @std.Json(rename: "type")
     pub kind: ChannelType = .GuildText,
     pub name: str = "",
-}
-
-/// A channel to make, or changes to one or to a thread. `.None` leaves a part as it is, and
-/// `.Some(.None)` removes it.
-///
-/// A new channel needs a `name`.
-@derive(Eq, Show, std.Json)
-pub struct ChannelOptions {
-    @std.Json(omit_empty)
-    pub name: Option<str> = .None,
-    @std.Json(rename: "type", omit_empty)
-    pub kind: Option<ChannelType> = .None,
-    @std.Json(omit_empty)
-    pub topic: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub nsfw: Option<bool> = .None,
-    /// The category.
-    @std.Json(omit_empty)
-    pub parent_id: Option<Option<ChannelId>> = .None,
-    @std.Json(omit_empty)
-    pub position: Option<u64> = .None,
-    /// All that should apply.
-    @std.Json(omit_empty)
-    pub permission_overwrites: Option<Vec<Overwrite>> = .None,
-    /// Seconds between messages of one user, at most six hours.
-    @std.Json(omit_empty)
-    pub rate_limit_per_user: Option<u64> = .None,
-    /// For voice channels.
-    @std.Json(omit_empty)
-    pub bitrate: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub user_limit: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub rtc_region: Option<Option<str>> = .None,
-    /// For forums.
-    @std.Json(omit_empty)
-    pub available_tags: Option<Vec<ForumTag>> = .None,
-    @std.Json(omit_empty)
-    pub default_reaction_emoji: Option<Option<DefaultReaction>> = .None,
-    @std.Json(omit_empty)
-    pub default_auto_archive_duration: Option<ArchiveAfter> = .None,
-    /// Of forum posts.
-    @std.Json(omit_empty)
-    pub default_sort_order: Option<ForumSort> = .None,
-    @std.Json(omit_empty)
-    pub default_forum_layout: Option<ForumLayout> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<ChannelFlags> = .None,
-    /// For threads, like the rest.
-    @std.Json(omit_empty)
-    pub archived: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub auto_archive_duration: Option<ArchiveAfter> = .None,
-    @std.Json(omit_empty)
-    pub locked: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub invitable: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub applied_tags: Option<Vec<ForumTagId>> = .None,
-    /// For voice channels.
-    @std.Json(omit_empty)
-    pub video_quality_mode: Option<VideoQuality> = .None,
-    /// What new threads start with, in seconds.
-    @std.Json(omit_empty)
-    pub default_thread_rate_limit_per_user: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub default_tag_setting: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub icon: Option<Option<str>> = .None,
 }
 
 /// When something was last pinned in a channel.
@@ -701,6 +713,49 @@ pub struct Command {
     pub dm_permission: Option<bool> = .None,
 }
 
+/// A command, changed. What is left out stays as it is. An empty list of `options` removes them
+/// all.
+@derive(Eq, Show)
+pub struct CommandEdit {
+    pub name: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub name_localizations: Patch<Map<str, str>> = .Keep,
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub description_localizations: Patch<Map<str, str>> = .Keep,
+    pub options: Option<Vec<CommandOption>> = .None,
+    /// Who can use it, unless a server says otherwise. `.Clear` removes it.
+    pub default_member_permissions: Patch<Permissions> = .Keep,
+    pub dm_permission: Option<bool> = .None,
+    pub contexts: Option<Vec<InteractionContextType>> = .None,
+    pub integration_types: Option<Vec<InstallType>> = .None,
+    /// `.Clear` removes it.
+    pub handler: Patch<CommandHandler> = .Keep,
+}
+
+impl std.Json for CommandEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "name_localizations", x.name_localizations)
+        discord.internal.write_patch(mut w, "description", x.description)
+        discord.internal.write_patch(mut w, "description_localizations", x.description_localizations)
+        if x.options is .Some(v) { w.field("options", v) }
+        discord.internal.write_patch(mut w, "default_member_permissions", x.default_member_permissions)
+        if x.dm_permission is .Some(v) { w.field("dm_permission", v) }
+        if x.contexts is .Some(v) { w.field("contexts", v) }
+        if x.integration_types is .Some(v) { w.field("integration_types", v) }
+        discord.internal.write_patch(mut w, "handler", x.handler)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// An option of a command, or a subcommand.
 @derive(Eq, Show, std.Json)
 pub struct CommandOption {
@@ -793,30 +848,83 @@ pub struct ContentScanMetadata {
 }
 
 /// Changes to the bot's own profile in a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show)
 pub struct CurrentMemberEdit {
-    /// `.Some(.None)` removes it.
-    @std.Json(omit_empty)
-    pub nick: Option<Option<str>> = .None,
-    /// From [[data_uri]].
-    @std.Json(omit_empty)
-    pub avatar: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub banner: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub bio: Option<Option<str>> = .None,
+    /// `.Clear` removes it.
+    pub nick: Patch<str> = .Keep,
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub avatar: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub banner: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub bio: Patch<str> = .Keep,
+}
+
+impl std.Json for CurrentMemberEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        discord.internal.write_patch(mut w, "nick", x.nick)
+        discord.internal.write_patch(mut w, "avatar", x.avatar)
+        discord.internal.write_patch(mut w, "banner", x.banner)
+        discord.internal.write_patch(mut w, "bio", x.bio)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// Changes to the bot itself.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show)
 pub struct CurrentUserEdit {
-    @std.Json(omit_empty)
     pub username: Option<str> = .None,
-    /// From [[data_uri]]. `.Some(.None)` removes it.
-    @std.Json(omit_empty)
-    pub avatar: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub banner: Option<Option<str>> = .None,
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub avatar: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub banner: Patch<str> = .Keep,
+}
+
+impl std.Json for CurrentUserEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.username is .Some(v) { w.field("username", v) }
+        discord.internal.write_patch(mut w, "avatar", x.avatar)
+        discord.internal.write_patch(mut w, "banner", x.banner)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
+/// Changes to the bot on a stage. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct CurrentVoiceStateEdit {
+    /// The stage that it is in.
+    pub channel_id: Option<ChannelId> = .None,
+    /// True for the audience, and false for a speaker.
+    pub suppress: Option<bool> = .None,
+    /// Raises its hand, in ISO 8601. `.Clear` removes it.
+    pub request_to_speak_timestamp: Patch<str> = .Keep,
+}
+
+impl std.Json for CurrentVoiceStateEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.channel_id is .Some(v) { w.field("channel_id", v) }
+        if x.suppress is .Some(v) { w.field("suppress", v) }
+        discord.internal.write_patch(mut w, "request_to_speak_timestamp", x.request_to_speak_timestamp)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// The emoji that a forum suggests for posts.
@@ -987,6 +1095,28 @@ pub struct Emoji {
     @std.Json(omit_empty)
     pub available: Option<bool> = .None,
     pub require_colons: bool = false,
+}
+
+/// Changes to an emoji. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct EmojiEdit {
+    pub name: Option<str> = .None,
+    /// Who may use it, in a server. Empty for everyone.
+    pub roles: Option<Vec<RoleId>> = .None,
+}
+
+impl std.Json for EmojiEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        if x.roles is .Some(v) { w.field("roles", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// Someone's right to something an app sells.
@@ -1167,55 +1297,79 @@ pub struct Guild {
     pub nsfw: Option<bool> = .None,
 }
 
-/// Changes to a server. `.None` leaves a part as it is, and `.Some(.None)` removes it.
-@derive(Eq, Show, std.Json)
+/// Changes to a server. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct GuildEdit {
-    @std.Json(omit_empty)
     pub name: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub description: Option<Option<str>> = .None,
-    /// From [[data_uri]].
-    @std.Json(omit_empty)
-    pub icon: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub banner: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub splash: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub icon: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub banner: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub splash: Patch<str> = .Keep,
     pub verification_level: Option<VerificationLevel> = .None,
-    @std.Json(omit_empty)
     pub default_message_notifications: Option<NotificationLevel> = .None,
     /// Whose pictures Discord scans.
-    @std.Json(omit_empty)
     pub explicit_content_filter: Option<ContentFilter> = .None,
-    @std.Json(omit_empty)
-    pub afk_channel_id: Option<Option<ChannelId>> = .None,
+    /// `.Clear` removes it.
+    pub afk_channel_id: Patch<ChannelId> = .Keep,
     /// Seconds.
-    @std.Json(omit_empty)
     pub afk_timeout: Option<AfkTimeout> = .None,
-    @std.Json(omit_empty)
-    pub system_channel_id: Option<Option<ChannelId>> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub system_channel_id: Patch<ChannelId> = .Keep,
     pub system_channel_flags: Option<SystemChannelFlags> = .None,
-    @std.Json(omit_empty)
-    pub rules_channel_id: Option<Option<ChannelId>> = .None,
-    @std.Json(omit_empty)
-    pub public_updates_channel_id: Option<Option<ChannelId>> = .None,
-    @std.Json(omit_empty)
-    pub safety_alerts_channel_id: Option<Option<ChannelId>> = .None,
-    @std.Json(omit_empty)
-    pub preferred_locale: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub rules_channel_id: Patch<ChannelId> = .Keep,
+    /// `.Clear` removes it.
+    pub public_updates_channel_id: Patch<ChannelId> = .Keep,
+    /// `.Clear` removes it.
+    pub safety_alerts_channel_id: Patch<ChannelId> = .Keep,
+    /// `.Clear` removes it.
+    pub preferred_locale: Patch<str> = .Keep,
     /// All that should be on.
-    @std.Json(omit_empty)
     pub features: Option<Vec<str>> = .None,
-    @std.Json(omit_empty)
     pub premium_progress_bar_enabled: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub discovery_splash: Option<Option<str>> = .None,
-    @std.Json(rename: "region", omit_empty)
-    pub region_: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub home_header: Option<Option<str>> = .None,
+    /// `.Clear` removes it.
+    pub discovery_splash: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub region_: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub home_header: Patch<str> = .Keep,
+}
+
+impl std.Json for GuildEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "description", x.description)
+        discord.internal.write_patch(mut w, "icon", x.icon)
+        discord.internal.write_patch(mut w, "banner", x.banner)
+        discord.internal.write_patch(mut w, "splash", x.splash)
+        if x.verification_level is .Some(v) { w.field("verification_level", v) }
+        if x.default_message_notifications is .Some(v) { w.field("default_message_notifications", v) }
+        if x.explicit_content_filter is .Some(v) { w.field("explicit_content_filter", v) }
+        discord.internal.write_patch(mut w, "afk_channel_id", x.afk_channel_id)
+        if x.afk_timeout is .Some(v) { w.field("afk_timeout", v) }
+        discord.internal.write_patch(mut w, "system_channel_id", x.system_channel_id)
+        if x.system_channel_flags is .Some(v) { w.field("system_channel_flags", v) }
+        discord.internal.write_patch(mut w, "rules_channel_id", x.rules_channel_id)
+        discord.internal.write_patch(mut w, "public_updates_channel_id", x.public_updates_channel_id)
+        discord.internal.write_patch(mut w, "safety_alerts_channel_id", x.safety_alerts_channel_id)
+        discord.internal.write_patch(mut w, "preferred_locale", x.preferred_locale)
+        if x.features is .Some(v) { w.field("features", v) }
+        if x.premium_progress_bar_enabled is .Some(v) { w.field("premium_progress_bar_enabled", v) }
+        discord.internal.write_patch(mut w, "discovery_splash", x.discovery_splash)
+        discord.internal.write_patch(mut w, "region", x.region_)
+        discord.internal.write_patch(mut w, "home_header", x.home_header)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// All emojis of a server.
@@ -1332,6 +1486,28 @@ pub struct GuildTemplate {
     pub serialized_source_guild: str = "null",
 }
 
+/// Changes to a template. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct GuildTemplateEdit {
+    pub name: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
+}
+
+impl std.Json for GuildTemplateEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "description", x.description)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// A user and a server.
 @derive(Eq, Show, std.Json)
 pub struct GuildUser {
@@ -1342,7 +1518,7 @@ pub struct GuildUser {
 /// Stops invites or direct messages during a raid.
 @derive(Eq, Show, std.Json)
 pub struct IncidentActions {
-    /// ISO 8601, at most 24 hours ahead. `.None` allows them again.
+    /// ISO 8601.
     pub invites_disabled_until: Option<str> = .None,
     pub dms_disabled_until: Option<str> = .None,
     /// Set by Discord, like the next one.
@@ -1350,6 +1526,29 @@ pub struct IncidentActions {
     pub dm_spam_detected_at: Option<str> = .None,
     @std.Json(omit_empty)
     pub raid_detected_at: Option<str> = .None,
+}
+
+/// Stops invites or direct messages during a raid. What is left out stays as it is.
+@derive(Copy, Eq, Show)
+pub struct IncidentActionsEdit {
+    /// At most 24 hours ahead. `.Clear` removes it.
+    pub invites_disabled_until: Patch<std.time.Timestamp> = .Keep,
+    /// At most 24 hours ahead. `.Clear` removes it.
+    pub dms_disabled_until: Patch<std.time.Timestamp> = .Keep,
+}
+
+impl std.Json for IncidentActionsEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        discord.internal.write_time(mut w, "invites_disabled_until", x.invites_disabled_until)
+        discord.internal.write_time(mut w, "dms_disabled_until", x.dms_disabled_until)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// What the link that adds the app asks for.
@@ -1510,119 +1709,11 @@ pub struct InviteTargetJob {
     pub error_message: Option<str> = .None,
 }
 
-/// A group of players in a game, who can talk to each other.
-@derive(Eq, Show, std.Json)
-pub struct Lobby {
-    pub id: LobbyId,
-    pub application_id: ApplicationId,
-    pub metadata: Option<Map<str, str>> = .None,
-    pub members: Vec<LobbyMember> = [],
-    pub linked_channel: Option<Channel> = .None,
-    pub flags: u64 = 0,
-    pub override_event_webhooks_url: Option<str> = .None,
-}
-
-/// Changes to a lobby.
-@derive(Eq, Show, std.Json)
-pub struct LobbyEdit {
-    @std.Json(omit_empty)
-    pub idle_timeout_seconds: Option<Option<u64>> = .None,
-    @std.Json(omit_empty)
-    pub metadata: Option<Option<Map<str, str>>> = .None,
-    @std.Json(omit_empty)
-    pub members: Option<Option<Vec<LobbyMemberOptions>>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<Option<u64>> = .None,
-    @std.Json(omit_empty)
-    pub override_event_webhooks_url: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub name: Option<Option<str>> = .None,
-}
-
-/// An invite to the server of a lobby's channel.
-@derive(Eq, Show, std.Json)
-pub struct LobbyInvite {
-    pub code: str = "",
-}
-
-/// The lobby to join, or to make.
-@derive(Eq, Show, std.Json)
-pub struct LobbyJoin {
-    @std.Json(omit_empty)
-    pub idle_timeout_seconds: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub lobby_metadata: Option<Map<str, str>> = .None,
-    @std.Json(omit_empty)
-    pub member_metadata: Option<Map<str, str>> = .None,
-    pub secret: str,
-    @std.Json(omit_empty)
-    pub flags: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub name: Option<str> = .None,
-}
-
-/// The channel to link to a lobby. `.None` takes the link away.
-@derive(Copy, Eq, Show, std.Json)
-pub struct LobbyLink {
-    @std.Json(omit_empty)
-    pub channel_id: Option<ChannelId> = .None,
-}
-
-/// A player in a lobby.
-@derive(Eq, Show, std.Json)
-pub struct LobbyMember {
-    pub id: UserId,
-    pub metadata: Option<Map<str, str>> = .None,
-    pub flags: LobbyMemberFlags = LobbyMemberFlags {},
-    pub additional_name: Option<str> = .None,
-}
-
-/// A player to put into a new lobby.
-@derive(Eq, Show, std.Json)
-pub struct LobbyMemberOptions {
-    pub id: UserId,
-    @std.Json(omit_empty)
-    pub metadata: Option<Map<str, str>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<LobbyMemberFlags> = .None,
-    @std.Json(omit_empty)
-    pub additional_name: Option<str> = .None,
-}
-
-/// Adds, changes or removes a player.
-@derive(Eq, Show, std.Json)
-pub struct LobbyMemberUpdate {
-    pub id: UserId,
-    @std.Json(omit_empty)
-    pub metadata: Option<Map<str, str>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<LobbyMemberFlags> = .None,
-    @std.Json(omit_empty)
-    pub additional_name: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub remove_member: Option<bool> = .None,
-}
-
-/// A message in a lobby.
-@derive(Eq, Show, std.Json)
-pub struct LobbyMessage {
-    pub id: MessageId,
-    @std.Json(rename: "type")
-    pub kind: MessageType = .Default,
-    pub content: str = "",
-    pub lobby_id: LobbyId,
-    pub channel_id: ChannelId,
-    pub author: User,
-    pub lobby_member: Option<MessageLobbyMember> = .None,
-    pub metadata: Map<str, str> = Map.new(),
-    pub moderation_metadata: Map<str, str> = Map.new(),
-    pub flags: MessageFlags = MessageFlags {},
-    pub application_id: Option<ApplicationId> = .None,
-}
-
 /// A user in a server.
 @derive(Eq, Show, std.Json)
 pub struct Member {
+    /// Of members from events and the cache. Missing in what requests return.
+    pub guild_id: Option<GuildId> = .None,
     /// Missing in messages, where the author is next to it.
     pub user: Option<User> = .None,
     pub nick: Option<str> = .None,
@@ -1648,28 +1739,40 @@ pub struct Member {
     pub collectibles: Option<Collectibles> = .None,
 }
 
-/// Changes to a member. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to a member. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct MemberEdit {
-    /// Empty to remove it.
-    @std.Json(omit_empty)
-    pub nick: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub nick: Patch<str> = .Keep,
     /// All of the roles the member should have.
-    @std.Json(omit_empty)
     pub roles: Option<Vec<RoleId>> = .None,
     /// Only while the member is in a voice channel.
-    @std.Json(omit_empty)
     pub mute: Option<bool> = .None,
-    @std.Json(omit_empty)
     pub deaf: Option<bool> = .None,
-    /// Moves the member to another voice channel. `.Some(.None)` disconnects them.
-    @std.Json(omit_empty)
-    pub channel_id: Option<Option<ChannelId>> = .None,
-    /// When a timeout ends, at most 28 days ahead, in ISO 8601. `.Some(.None)` ends it.
-    @std.Json(omit_empty)
-    pub communication_disabled_until: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
+    /// Moves the member to another voice channel, or out of all. `.Clear` removes it.
+    pub channel_id: Patch<ChannelId> = .Keep,
+    /// When a timeout ends, at most 28 days ahead. `.Clear` removes it.
+    pub communication_disabled_until: Patch<std.time.Timestamp> = .Keep,
     pub flags: Option<MemberFlags> = .None,
+}
+
+impl std.Json for MemberEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        discord.internal.write_patch(mut w, "nick", x.nick)
+        if x.roles is .Some(v) { w.field("roles", v) }
+        if x.mute is .Some(v) { w.field("mute", v) }
+        if x.deaf is .Some(v) { w.field("deaf", v) }
+        discord.internal.write_patch(mut w, "channel_id", x.channel_id)
+        discord.internal.write_time(mut w, "communication_disabled_until", x.communication_disabled_until)
+        if x.flags is .Some(v) { w.field("flags", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// A message in a channel.
@@ -1866,17 +1969,101 @@ pub struct Nameplate {
 pub struct NewAttachment {
     pub id: AttachmentId,
     @std.Json(omit_empty)
-    pub filename: Option<str> = .None,
+    pub filename: str = "",
     @std.Json(omit_empty)
-    pub description: Option<str> = .None,
+    pub description: str = "",
     @std.Json(omit_empty)
     pub duration_secs: Option<f64> = .None,
     @std.Json(omit_empty)
-    pub waveform: Option<str> = .None,
+    pub waveform: str = "",
     @std.Json(omit_empty)
-    pub title: Option<str> = .None,
+    pub title: str = "",
     @std.Json(omit_empty)
     pub is_spoiler: Option<bool> = .None,
+}
+
+/// A rule to make.
+@derive(Eq, Show, std.Json)
+pub struct NewAutoModerationRule {
+    pub name: str,
+    pub event_type: AutoModerationEvent,
+    pub trigger_type: AutoModerationTrigger,
+    @std.Json(omit_empty)
+    pub trigger_metadata: Option<AutoModerationFilter> = .None,
+    pub actions: Vec<AutoModerationAction>,
+    pub enabled: bool = false,
+    @std.Json(omit_empty)
+    pub exempt_roles: Vec<RoleId> = [],
+    @std.Json(omit_empty)
+    pub exempt_channels: Vec<ChannelId> = [],
+}
+
+/// A channel to make.
+@derive(Eq, Show, std.Json)
+pub struct NewChannel {
+    pub name: str,
+    @std.Json(rename: "type")
+    pub kind: ChannelType = .GuildText,
+    @std.Json(omit_empty)
+    pub topic: str = "",
+    pub nsfw: bool = false,
+    /// The category.
+    @std.Json(omit_empty)
+    pub parent_id: Option<ChannelId> = .None,
+    @std.Json(omit_empty)
+    pub position: Option<u64> = .None,
+    /// All that should apply.
+    @std.Json(omit_empty)
+    pub permission_overwrites: Vec<Overwrite> = [],
+    /// Seconds between messages of one user, at most six hours.
+    @std.Json(omit_empty)
+    pub rate_limit_per_user: Option<u64> = .None,
+    /// For voice channels.
+    @std.Json(omit_empty)
+    pub bitrate: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub user_limit: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub rtc_region: str = "",
+    /// For forums.
+    @std.Json(omit_empty)
+    pub available_tags: Vec<ForumTag> = [],
+    @std.Json(omit_empty)
+    pub default_reaction_emoji: Option<DefaultReaction> = .None,
+    @std.Json(omit_empty)
+    pub default_auto_archive_duration: Option<ArchiveAfter> = .None,
+    /// Of forum posts.
+    @std.Json(omit_empty)
+    pub default_sort_order: Option<ForumSort> = .None,
+    @std.Json(omit_empty)
+    pub default_forum_layout: Option<ForumLayout> = .None,
+    /// For voice channels.
+    @std.Json(omit_empty)
+    pub video_quality_mode: Option<VideoQuality> = .None,
+    /// What new threads start with, in seconds.
+    @std.Json(omit_empty)
+    pub default_thread_rate_limit_per_user: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub default_tag_setting: str = "",
+}
+
+/// An emoji to upload, of at most 256 KiB.
+@derive(Eq, Show, std.Json)
+pub struct NewEmoji {
+    pub name: str,
+    /// From [[data_uri]].
+    pub image: str,
+    /// Who may use it, in a server. Empty for everyone.
+    @std.Json(omit_empty)
+    pub roles: Vec<RoleId> = [],
+}
+
+/// A template to make from a server.
+@derive(Eq, Show, std.Json)
+pub struct NewGuildTemplate {
+    pub name: str,
+    @std.Json(omit_empty)
+    pub description: str = "",
 }
 
 /// An invite to make.
@@ -1906,52 +2093,15 @@ pub struct NewInvite {
     pub target_application_id: Option<ApplicationId> = .None,
 }
 
-/// A lobby to make.
+/// A user to add to a server.
 @derive(Eq, Show, std.Json)
-pub struct NewLobby {
+pub struct NewMember {
+    /// Of the user, with the `guilds.join` scope.
+    pub access_token: Token,
     @std.Json(omit_empty)
-    pub idle_timeout_seconds: Option<u64> = .None,
+    pub nick: str = "",
     @std.Json(omit_empty)
-    pub members: Option<Vec<LobbyMemberOptions>> = .None,
-    @std.Json(omit_empty)
-    pub metadata: Option<Map<str, str>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<u64> = .None,
-    @std.Json(omit_empty)
-    pub override_event_webhooks_url: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub name: Option<str> = .None,
-}
-
-/// A message for a lobby.
-@derive(Eq, Show, std.Json)
-pub struct NewLobbyMessage {
-    @std.Json(omit_empty)
-    pub content: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub embeds: Option<Vec<Embed>> = .None,
-    @std.Json(omit_empty)
-    pub allowed_mentions: Option<AllowedMentions> = .None,
-    @std.Json(omit_empty)
-    pub sticker_ids: Option<Vec<StickerId>> = .None,
-    @std.Json(omit_empty)
-    pub components: Option<Vec<Component>> = .None,
-    @std.Json(omit_empty)
-    pub flags: Option<MessageFlags> = .None,
-    @std.Json(omit_empty)
-    pub attachments: Option<Vec<NewAttachment>> = .None,
-    @std.Json(omit_empty)
-    pub poll: Option<NewPoll> = .None,
-    @std.Json(omit_empty)
-    pub shared_client_theme: Option<ClientTheme> = .None,
-    @std.Json(omit_empty)
-    pub message_reference: Option<MessageReference> = .None,
-    @std.Json(raw: true, omit_empty)
-    pub nonce: str = "",
-    @std.Json(omit_empty)
-    pub enforce_nonce: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub tts: Option<bool> = .None,
+    pub roles: Vec<RoleId> = [],
 }
 
 /// Something that new members should do.
@@ -1988,6 +2138,63 @@ pub struct NewPollAnswer {
     pub poll_media: PollMedia,
 }
 
+/// A role to make.
+@derive(Eq, Show, std.Json)
+pub struct NewRole {
+    @std.Json(omit_empty)
+    pub name: str = "",
+    @std.Json(omit_empty)
+    pub permissions: Option<Permissions> = .None,
+    @std.Json(omit_empty)
+    pub colors: Option<RoleColors> = .None,
+    /// Lists the members separately.
+    pub hoist: bool = false,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub icon: str = "",
+    @std.Json(omit_empty)
+    pub unicode_emoji: str = "",
+    pub mentionable: bool = false,
+    @std.Json(omit_empty)
+    pub color: Option<u64> = .None,
+}
+
+/// An event to plan. In a channel it needs `channel_id`, and elsewhere `entity_metadata` and
+/// `scheduled_end_time`.
+@derive(Eq, Show, std.Json)
+pub struct NewScheduledEvent {
+    pub name: str,
+    @std.Json(omit_empty)
+    pub description: str = "",
+    @std.Json(omit_empty)
+    pub channel_id: Option<ChannelId> = .None,
+    /// ISO 8601.
+    pub scheduled_start_time: str,
+    @std.Json(omit_empty)
+    pub scheduled_end_time: str = "",
+    pub entity_type: ScheduledEventType,
+    @std.Json(omit_empty)
+    pub entity_metadata: Option<ScheduledEventPlace> = .None,
+    /// The cover, from [[data_uri]].
+    @std.Json(omit_empty)
+    pub image: str = "",
+    @std.Json(omit_empty)
+    pub recurrence_rule: Option<RecurrenceRule> = .None,
+    pub privacy_level: ScheduledEventPrivacy = .GuildOnly,
+}
+
+/// A single date of a repeating event that is different.
+@derive(Eq, Show, std.Json)
+pub struct NewScheduledEventException {
+    /// When it would have started, in ISO 8601.
+    pub original_scheduled_start_time: str,
+    @std.Json(omit_empty)
+    pub scheduled_start_time: str = "",
+    @std.Json(omit_empty)
+    pub scheduled_end_time: str = "",
+    pub is_canceled: bool = false,
+}
+
 /// A sound to upload.
 @derive(Eq, Show, std.Json)
 pub struct NewSound {
@@ -2002,11 +2209,25 @@ pub struct NewSound {
     pub emoji_name: Option<str> = .None,
 }
 
+/// A stage to open.
+@derive(Eq, Show, std.Json)
+pub struct NewStageInstance {
+    pub channel_id: ChannelId,
+    pub topic: str,
+    @std.Json(omit_empty)
+    pub privacy_level: Option<StagePrivacy> = .None,
+    /// The event that it belongs to.
+    @std.Json(omit_empty)
+    pub guild_scheduled_event_id: Option<ScheduledEventId> = .None,
+    /// Pings everyone in the server.
+    pub send_start_notification: bool = false,
+}
+
 /// A thread to start.
 @derive(Eq, Show, std.Json)
 pub struct NewThread {
     pub name: str,
-    /// Only for a thread without a message. [[ChannelType.PrivateThread]] unless you say otherwise.
+    /// Only for a thread without a message. [[ChannelType.PublicThread]] unless you say otherwise.
     @std.Json(rename: "type", omit_empty)
     pub kind: Option<ChannelType> = .None,
     @std.Json(omit_empty)
@@ -2016,6 +2237,15 @@ pub struct NewThread {
     /// Whether members can add others to a private thread.
     @std.Json(omit_empty)
     pub invitable: Option<bool> = .None,
+}
+
+/// A webhook to make.
+@derive(Eq, Show, std.Json)
+pub struct NewWebhook {
+    pub name: str,
+    /// From [[data_uri]].
+    @std.Json(omit_empty)
+    pub avatar: str = "",
 }
 
 /// Such as the second Tuesday of a month: `n` 2, `day` 1.
@@ -2097,17 +2327,6 @@ pub struct OpenIdUser {
     pub locale: Option<str> = .None,
 }
 
-/// Changes to what a role or member may do in one channel.
-@derive(Copy, Eq, Show, std.Json)
-pub struct Overwrite {
-    /// The role's or member's id.
-    pub id: Snowflake,
-    @std.Json(rename: "type")
-    pub kind: OverwriteType = .Role,
-    pub allow: Permissions = Permissions {},
-    pub deny: Permissions = Permissions {},
-}
-
 /// A message that is pinned.
 @derive(Eq, Show, std.Json)
 pub struct Pin {
@@ -2121,22 +2340,6 @@ pub struct Pin {
 pub struct Pins {
     pub items: Vec<Pin> = [],
     pub has_more: bool = false,
-}
-
-/// One of your players, for a provisional account.
-@derive(Eq, Show, std.Json)
-pub struct PlayerToken {
-    @std.Json(omit_empty)
-    pub provisional_user_id: Option<UserId> = .None,
-    pub external_user_id: str,
-    @std.Json(omit_empty)
-    pub preferred_global_name: Option<str> = .None,
-}
-
-/// One of your players whose provisional account is separated again.
-@derive(Eq, Show, std.Json)
-pub struct PlayerUnmerge {
-    pub external_user_id: str,
 }
 
 /// A poll in a message.
@@ -2214,20 +2417,6 @@ pub struct PrimaryGuild {
     pub identity_enabled: Option<bool> = .None,
     pub tag: Option<str> = .None,
     pub badge: Option<str> = .None,
-}
-
-/// Access to a provisional account.
-@derive(Eq, Show, std.Json)
-pub struct ProvisionalToken {
-    pub token_type: str = "",
-    pub access_token: Token,
-    pub expires_in: u64 = 0,
-    @std.Json(rename: "scope")
-    pub scope_: str = "",
-    pub id_token: Token,
-    pub refresh_token: Option<Token> = .None,
-    pub scopes: Option<Vec<str>> = .None,
-    pub expires_at_s: Option<u64> = .None,
 }
 
 /// Someone bought something.
@@ -2371,27 +2560,41 @@ pub struct RoleConnectionMetadata {
     pub description_localizations: Option<Map<str, str>> = .None,
 }
 
-/// A role to make, or changes to one. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
-pub struct RoleOptions {
-    @std.Json(omit_empty)
+/// A role, changed. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct RoleEdit {
     pub name: Option<str> = .None,
-    @std.Json(omit_empty)
     pub permissions: Option<Permissions> = .None,
-    @std.Json(omit_empty)
     pub colors: Option<RoleColors> = .None,
     /// Lists the members separately.
-    @std.Json(omit_empty)
     pub hoist: Option<bool> = .None,
-    /// From [[data_uri]].
-    @std.Json(omit_empty)
-    pub icon: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
-    pub unicode_emoji: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub icon: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub unicode_emoji: Patch<str> = .Keep,
     pub mentionable: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub color: Option<Option<u64>> = .None,
+    /// `.Clear` removes it.
+    pub color: Patch<u64> = .Keep,
+}
+
+impl std.Json for RoleEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        if x.permissions is .Some(v) { w.field("permissions", v) }
+        if x.colors is .Some(v) { w.field("colors", v) }
+        if x.hoist is .Some(v) { w.field("hoist", v) }
+        discord.internal.write_patch(mut w, "icon", x.icon)
+        discord.internal.write_patch(mut w, "unicode_emoji", x.unicode_emoji)
+        if x.mentionable is .Some(v) { w.field("mentionable", v) }
+        discord.internal.write_patch(mut w, "color", x.color)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// A new place for a role.
@@ -2438,6 +2641,52 @@ pub struct ScheduledEvent {
     pub guild_scheduled_event_exceptions: Vec<ScheduledEventException> = [],
 }
 
+/// An event, changed. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct ScheduledEventEdit {
+    pub name: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
+    /// `.Clear` when an event moves from a channel to an external location. `.Clear` removes it.
+    pub channel_id: Patch<ChannelId> = .Keep,
+    /// ISO 8601.
+    pub scheduled_start_time: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub scheduled_end_time: Patch<str> = .Keep,
+    pub entity_type: Option<ScheduledEventType> = .None,
+    pub entity_metadata: Option<ScheduledEventPlace> = .None,
+    /// Starts, ends or cancels an event.
+    pub status: Option<ScheduledEventStatus> = .None,
+    /// The cover, from [[data_uri]]. `.Clear` removes it.
+    pub image: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub recurrence_rule: Patch<RecurrenceRule> = .Keep,
+    pub privacy_level: Option<ScheduledEventPrivacy> = .None,
+}
+
+impl std.Json for ScheduledEventEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "description", x.description)
+        discord.internal.write_patch(mut w, "channel_id", x.channel_id)
+        if x.scheduled_start_time is .Some(v) { w.field("scheduled_start_time", v) }
+        discord.internal.write_patch(mut w, "scheduled_end_time", x.scheduled_end_time)
+        if x.entity_type is .Some(v) { w.field("entity_type", v) }
+        if x.entity_metadata is .Some(v) { w.field("entity_metadata", v) }
+        if x.status is .Some(v) { w.field("status", v) }
+        discord.internal.write_patch(mut w, "image", x.image)
+        discord.internal.write_patch(mut w, "recurrence_rule", x.recurrence_rule)
+        if x.privacy_level is .Some(v) { w.field("privacy_level", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// One occurrence of a recurring event that differs from its schedule.
 @derive(Eq, Show, std.Json)
 pub struct ScheduledEventException {
@@ -2449,14 +2698,28 @@ pub struct ScheduledEventException {
 }
 
 /// Changes to one date of an event that repeats.
-@derive(Eq, Show, std.Json)
-pub struct ScheduledEventExceptionOptions {
-    @std.Json(omit_empty)
-    pub scheduled_start_time: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub scheduled_end_time: Option<str> = .None,
-    @std.Json(omit_empty)
+@derive(Eq, Show)
+pub struct ScheduledEventExceptionEdit {
+    /// `.Clear` removes it.
+    pub scheduled_start_time: Patch<str> = .Keep,
+    /// `.Clear` removes it.
+    pub scheduled_end_time: Patch<str> = .Keep,
     pub is_canceled: Option<bool> = .None,
+}
+
+impl std.Json for ScheduledEventExceptionEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        discord.internal.write_patch(mut w, "scheduled_start_time", x.scheduled_start_time)
+        discord.internal.write_patch(mut w, "scheduled_end_time", x.scheduled_end_time)
+        if x.is_canceled is .Some(v) { w.field("is_canceled", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// Someone became interested in an event, or no longer is.
@@ -2465,39 +2728,6 @@ pub struct ScheduledEventInterest {
     pub guild_scheduled_event_id: ScheduledEventId,
     pub user_id: UserId,
     pub guild_id: GuildId,
-}
-
-/// An event to plan, or changes to one. `.None` leaves a part out, or as it is.
-///
-/// A new one needs `name`, `scheduled_start_time` and `entity_type`. In a channel it needs
-/// `channel_id`, and elsewhere `entity_metadata` and `scheduled_end_time`.
-@derive(Eq, Show, std.Json)
-pub struct ScheduledEventOptions {
-    @std.Json(omit_empty)
-    pub name: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub description: Option<str> = .None,
-    /// `.Some(.None)` when an event moves from a channel to elsewhere.
-    @std.Json(omit_empty)
-    pub channel_id: Option<Option<ChannelId>> = .None,
-    /// ISO 8601.
-    @std.Json(omit_empty)
-    pub scheduled_start_time: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub scheduled_end_time: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub entity_type: Option<ScheduledEventType> = .None,
-    @std.Json(omit_empty)
-    pub entity_metadata: Option<ScheduledEventPlace> = .None,
-    /// Starts, ends or cancels an event.
-    @std.Json(omit_empty)
-    pub status: Option<ScheduledEventStatus> = .None,
-    /// The cover, from [[data_uri]].
-    @std.Json(omit_empty)
-    pub image: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub recurrence_rule: Option<Option<RecurrenceRule>> = .None,
-    pub privacy_level: ScheduledEventPrivacy = .GuildOnly,
 }
 
 /// Where an event takes place, if that isn't on Discord.
@@ -2585,17 +2815,31 @@ pub struct SoundDelete {
     pub guild_id: GuildId,
 }
 
-/// Changes to a sound. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to a sound. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct SoundEdit {
-    @std.Json(omit_empty)
     pub name: Option<str> = .None,
-    @std.Json(omit_empty)
     pub volume: Option<f64> = .None,
-    @std.Json(omit_empty)
-    pub emoji_id: Option<EmojiId> = .None,
-    @std.Json(omit_empty)
-    pub emoji_name: Option<str> = .None,
+    /// `.Clear` removes it.
+    pub emoji_id: Patch<EmojiId> = .Keep,
+    /// `.Clear` removes it.
+    pub emoji_name: Patch<str> = .Keep,
+}
+
+impl std.Json for SoundEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        if x.volume is .Some(v) { w.field("volume", v) }
+        discord.internal.write_patch(mut w, "emoji_id", x.emoji_id)
+        discord.internal.write_patch(mut w, "emoji_name", x.emoji_name)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// The channel that is followed.
@@ -2625,6 +2869,27 @@ pub struct StageInstance {
     pub discoverable_disabled: bool = false,
 }
 
+/// Changes to a stage. What is left out stays as it is.
+@derive(Eq, Show)
+pub struct StageInstanceEdit {
+    pub topic: Option<str> = .None,
+    pub privacy_level: Option<StagePrivacy> = .None,
+}
+
+impl std.Json for StageInstanceEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.topic is .Some(v) { w.field("topic", v) }
+        if x.privacy_level is .Some(v) { w.field("privacy_level", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// A sticker: one of Discord's own, or a server's.
 @derive(Eq, Show, std.Json)
 pub struct Sticker {
@@ -2646,15 +2911,28 @@ pub struct Sticker {
     pub sort_value: Option<u64> = .None,
 }
 
-/// Changes to a sticker. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to a sticker. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct StickerEdit {
-    @std.Json(omit_empty)
     pub name: Option<str> = .None,
-    @std.Json(omit_empty)
-    pub description: Option<str> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
     pub tags: Option<str> = .None,
+}
+
+impl std.Json for StickerEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "description", x.description)
+        if x.tags is .Some(v) { w.field("tags", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// A sticker in a message.
@@ -2899,6 +3177,29 @@ pub struct VoiceState {
     pub request_to_speak_timestamp: Option<str> = .None,
 }
 
+/// Changes to someone on a stage. What is left out stays as it is.
+@derive(Copy, Eq, Show)
+pub struct VoiceStateEdit {
+    /// The stage that they are in.
+    pub channel_id: Option<ChannelId> = .None,
+    /// True for the audience, and false for a speaker.
+    pub suppress: Option<bool> = .None,
+}
+
+impl std.Json for VoiceStateEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.channel_id is .Some(v) { w.field("channel_id", v) }
+        if x.suppress is .Some(v) { w.field("suppress", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
+}
+
 /// An address that posts messages to a channel.
 @derive(Eq, Show, std.Json)
 pub struct Webhook {
@@ -2920,16 +3221,28 @@ pub struct Webhook {
     pub url: Option<Token> = .None,
 }
 
-/// Changes to a webhook. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to a webhook. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct WebhookEdit {
-    @std.Json(omit_empty)
     pub name: Option<str> = .None,
-    /// From [[data_uri]]. `.Some(.None)` removes it.
-    @std.Json(omit_empty)
-    pub avatar: Option<Option<str>> = .None,
-    @std.Json(omit_empty)
+    /// From [[data_uri]]. `.Clear` removes it.
+    pub avatar: Patch<str> = .Keep,
     pub channel_id: Option<ChannelId> = .None,
+}
+
+impl std.Json for WebhookEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.name is .Some(v) { w.field("name", v) }
+        discord.internal.write_patch(mut w, "avatar", x.avatar)
+        if x.channel_id is .Some(v) { w.field("channel_id", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// The channel whose webhooks changed.
@@ -2963,15 +3276,28 @@ pub struct WelcomeScreen {
     pub welcome_channels: Vec<WelcomeChannel> = [],
 }
 
-/// Changes to the welcome screen. `.None` leaves a part as it is.
-@derive(Eq, Show, std.Json)
+/// Changes to the welcome screen. What is left out stays as it is.
+@derive(Eq, Show)
 pub struct WelcomeScreenEdit {
-    @std.Json(omit_empty)
     pub enabled: Option<bool> = .None,
-    @std.Json(omit_empty)
-    pub description: Option<str> = .None,
-    @std.Json(omit_empty)
+    /// `.Clear` removes it.
+    pub description: Patch<str> = .Keep,
     pub welcome_channels: Option<Vec<WelcomeChannel>> = .None,
+}
+
+impl std.Json for WelcomeScreenEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.enabled is .Some(v) { w.field("enabled", v) }
+        discord.internal.write_patch(mut w, "description", x.description)
+        if x.welcome_channels is .Some(v) { w.field("welcome_channels", v) }
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }
 
 /// What a server shows on other sites.
@@ -3025,4 +3351,26 @@ pub struct WidgetMember {
 pub struct WidgetSettings {
     pub enabled: bool = false,
     pub channel_id: Option<ChannelId> = .None,
+}
+
+/// Changes to the widget. What is left out stays as it is.
+@derive(Copy, Eq, Show)
+pub struct WidgetSettingsEdit {
+    pub enabled: Option<bool> = .None,
+    /// `.Clear` removes it.
+    pub channel_id: Patch<ChannelId> = .Keep,
+}
+
+impl std.Json for WidgetSettingsEdit {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let w = std.json.Writer.new()
+        w.begin_object()
+        if x.enabled is .Some(v) { w.field("enabled", v) }
+        discord.internal.write_patch(mut w, "channel_id", x.channel_id)
+        w.end_object()
+        std.json.put_raw(mut out, mut at, w.finish()) ?? ()
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { discord.internal.unread()? }
+    fn absent() -> Self fails { std.json.Bad } { discord.internal.unread()? }
 }

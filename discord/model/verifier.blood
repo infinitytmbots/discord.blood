@@ -39,7 +39,14 @@ pub fn Verifier.verify(v: Verifier, signature: str, timestamp: str, body: [u8]) 
 
 /// Also require the signed Unix timestamp to be close to the server's clock.
 /// Deduplicate interaction IDs separately before performing side effects.
-pub fn Verifier.verify_at(v: Verifier, signature: str, timestamp: str, body: [u8], now: std.time.Timestamp, tolerance_seconds: u64 = 300) -> bool {
+pub fn Verifier.verify_at(
+    v: Verifier,
+    signature: str,
+    timestamp: str,
+    body: [u8],
+    now: std.time.Timestamp,
+    tolerance_seconds: u64 = 300,
+) -> bool {
     if timestamp.is_empty() || timestamp.len() > 20 || now.ns < 0 { return false }
     let sent = std.num.parse_u64(timestamp) ?? return false
     let seconds = (now.ns / 1_000_000_000).to_u64()
