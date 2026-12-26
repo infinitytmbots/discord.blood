@@ -1,0 +1,72 @@
+/// What comes next, and how it ends.
+namespace discord.voice
+
+/// A packet of 20 ms that can be told apart.
+fn numbered(n: u8) -> Vec<u8> { [0xf8, n] }
+
+fn heard(p: Option<Packet>) -> i64 { if p is .Some(one) { if one.opus == SILENCE[..].to_vec() { 0 } else { one.opus[1].to_i64() } } else { -1 } }
+
+fn next(mut d: Deck, count: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for _ in 0..count { out.push(heard(deck_next(mut d))) }
+    out
+}
+
+fn whole(numbers: Vec<u8>) -> Source fails { discord.Error } {
+    .Whole { audio: Audio.from_packets([numbered(n) for n in numbers])?, next: 0 }
+}
+
+fn fed() -> Source { .Fed { packets: std.VecDeque.new(), waiting: 0, is_finished: false } }
+
+test "audio plays to its end, and then five packets of silence and nothing" {
+    let d = Deck {}
+    assert next(mut d, 1) == [-1]
+    let n = deck_load(mut d, whole([1, 2])?)
+    assert deck_ending(d, n) is .None && next(mut d, 8) == [1, 2, 0, 0, 0, 0, 0, -1]
+    assert deck_ending(d, n) == .Some(.Finished) && d.played == 1920
+}
+
+test "a pause is silent, and goes on where it was" {
+    let d = Deck {}
+    let n = deck_load(mut d, whole([1, 2, 3])?)
+    assert next(mut d, 1) == [1]
+    d.is_paused = true
+    assert next(mut d, 7) == [0, 0, 0, 0, 0, -1, -1] && deck_ending(d, n) is .None
+    d.is_paused = false
+    assert next(mut d, 2) == [2, 3]
+}
+
+test "each piece ends in its own way" {
+    let d = Deck {}
+    let first = deck_load(mut d, whole([1, 2])?)
+    let _ = next(mut d, 1)
+    let second = deck_load(mut d, whole([3, 4])?)
+    // No silence in between.
+    assert next(mut d, 1) == [3] && deck_ending(d, first) == .Some(.Replaced)
+    assert deck_end(mut d, .Stopped) && !deck_end(mut d, .Stopped)
+    assert deck_ending(d, second) == .Some(.Stopped) && next(mut d, 6) == [0, 0, 0, 0, 0, -1]
+    let last = deck_load(mut d, whole([5])?)
+    assert next(mut d, 1) == [5] && deck_ending(d, last) == .Some(.Finished) && deck_ending(d, first) == .Some(.Replaced)
+    for _ in 0..20 { let _ = deck_load(mut d, whole([1])?) }
+    assert deck_ending(d, first) == .Some(.Finished) && d.endings.len() == 16
+}
+
+test "a stream takes a second ahead, is silent when it runs dry, and ends when it's told" {
+    let d = Deck {}
+    let n = deck_load(mut d, fed())
+    for i in 0..50 { assert deck_feed(mut d, n, numbered(i.to_u8() + 1).view_of(), 960) is .Taken }
+    assert deck_feed(mut d, n, numbered(99).view_of(), 960) is .Full
+    assert next(mut d, 1) == [1] && deck_feed(mut d, n, numbered(51).view_of(), 960) is .Taken
+    assert next(mut d, 50)[49] == 51 && next(mut d, 6) == [0, 0, 0, 0, 0, -1] && deck_ending(d, n) is .None
+    assert deck_feed(mut d, n, numbered(52).view_of(), 960) is .Taken
+    deck_finish(mut d, n)
+    assert deck_feed(mut d, n, numbered(53).view_of(), 960) is .Over && deck_ending(d, n) is .None
+    assert next(mut d, 1) == [52] && deck_ending(d, n) == .Some(.Finished)
+    let other = deck_load(mut d, fed())
+    // The old stream has nothing to say any more.
+    assert deck_feed(mut d, n, numbered(1).view_of(), 960) is .Over
+    deck_finish(mut d, n)
+    assert deck_ending(d, other) is .None
+    deck_finish(mut d, other)
+    assert deck_ending(d, other) == .Some(.Finished)
+}

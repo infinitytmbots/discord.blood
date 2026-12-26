@@ -1,0 +1,465 @@
+/// Sound in voice channels.
+///
+/// - [[run]] goes around the bot in `main`, and keeps the connections.
+/// - [[join]] and [[leave]] take the bot into a voice channel and out of it.
+/// - [[play]] plays an [[Audio]], and [[stream]] takes packets one after the other.
+/// - [[pause]], [[resume]], [[stop]], [[wait]] and [[status]] are about what plays.
+///
+/// A bot has one call in each server, so the server's id says which one is meant:
+///
+/// ```blood
+/// discord.voice.join(ctx.client, guild, channel)?
+/// discord.voice.play(guild, discord.voice.Audio.open("song.opus")?)?
+/// ```
+///
+/// The package plays Opus audio. It doesn't receive or encode any, and has no video.
+namespace discord.voice
+
+/// What [[run]] needs besides `discord.Io`. The other functions only need [[Calls]].
+pub bundle Io = { Calls, Dave, Steady }
+
+/// Everything for `provide` in `main`, next to `discord.Live`. The encryption is [[Dave.Libdave]].
+pub bundle Live = { Host, Dave.Libdave, DaveLibrary }
+
+/// [[Live]] without the encryption, for use with another [[Dave]].
+pub bundle Host = { Calls.Live, Steady }
+
+/// The calls that the bot is in, which all of its handlers share. Write `needs { discord.voice.Calls }` on functions
+/// that play something.
+///
+/// Tests provide [[Calls.Fake]].
+pub shareable service Calls {
+    priv fn book() -> std.sync.Shared<std.sync.Mutex<Book>>
+    /// Hands a new call to [[run]].
+    priv fn post(move job: Job)
+    priv fn take(wait_ns: u64) -> Option<Job>
+    /// Opens a connection to a voice server.
+    priv fn dial(endpoint: str) -> Wire fails { Unreached }
+}
+
+/// All calls, by the server that they are in.
+priv struct Book {
+    calls: Map<u64, Call> = Map.new(),
+    last_id: u64 = 0,
+    /// The servers in which someone is calling the bot right now.
+    joining: Set<u64> = Set.new(),
+    /// How many calls [[run]] was given.
+    posted: u64 = 0,
+    is_running: bool = false,
+    /// Set for tests, where nothing is sent.
+    is_fake: bool = false,
+    /// Why there can't be any calls, such as a missing library.
+    trouble: Option<discord.Error> = .None,
+}
+
+/// What the tasks of a call share with the bot's handlers.
+priv struct Call {
+    /// Tells it from an earlier call in the same server.
+    id: u64,
+    channel: discord.ChannelId,
+    deck: Deck = Deck {},
+    gate: Gate = .Wait,
+    /// Everybody else in the channel.
+    others: Vec<discord.UserId> = [],
+    /// The token of the voice server that the call is connected to, once sound can be sent.
+    connected: Option<str> = .None,
+    /// The clock has something to play.
+    wants_to_speak: bool = false,
+    /// Discord knows that sound is coming.
+    may_speak: bool = false,
+    is_leaving: bool = false,
+    is_over: bool = false,
+    trouble: Option<discord.Error> = .None,
+    /// Why it is over.
+    farewell: Ended = .Left,
+}
+
+/// A new call for [[run]] to keep.
+priv struct Job { guild: discord.GuildId, id: u64, line: discord.internal.VoiceLine, options: discord.VoiceOptions }
+
+/// The real thing.
+pub layer Calls.Live: Calls
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    defer close_jobs(move jobs)
+    fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
+    fn post(move job: Job) {
+        match move jobs.try_send(move job) {
+            .Err(.Full { item }) | .Err(.Closed { item }) => close_job(move item),
+            .Ok(_) => (),
+        }
+    }
+    fn take(wait_ns: u64) -> Option<Job> { jobs.recv_timeout(wait_ns).ok() }
+    fn dial(endpoint: str) -> Wire fails { Unreached } { dial_server(endpoint)? }
+}
+
+/// For tests of a bot: joining always works, and what is played is over as soon as somebody waits for it. Nothing is
+/// sent, and [[run]] isn't needed.
+///
+/// ```blood
+/// provide { discord.Live, discord.voice.Calls.Fake } {
+///     let fake = discord.Fake.new()?
+///     defer fake.close()
+///     assert fake.run("/play") { ctx, event => try on_event(ctx, event) }? is .Handled
+///     assert discord.voice.status(guild) is .Some(now) && now.playback is .Playing
+/// }
+/// ```
+pub layer Calls.Fake: Calls {
+    let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(
+        Book { is_running: true, is_fake: true },
+    )
+    fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
+    fn post(move job: Job) { close_job(move job) }
+    fn take(_wait_ns: u64) -> Option<Job> { .None }
+    fn dial(_endpoint: str) -> Wire fails { Unreached } { fail Unreached { reason: "this is only a test" } }
+}
+
+priv fn close_job(move job: Job) {
+    let Job { line, .. } = move job
+    line.close()
+}
+
+priv fn close_jobs(move jobs: std.sync.Channel<Job>) {
+    std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
+}
+
+/// Looks at the calls, or changes something about them.
+priv fn with_book<T: std.Portable>(change: (mut Book) -> T from {}) -> T needs { Calls } {
+    let shared = Calls.book()
+    let out = std.sync.Shared.with_mutex(shared, change)
+    std.sync.Shared.release_mutex(move shared)
+    out
+}
+
+/// Changes the call in a server. `.None` if there is none, or if the bot is about to leave.
+priv fn with_call<T: std.Portable>(guild: discord.GuildId, change: (mut Call) -> T from {}) -> Option<T>
+    needs { Calls } {
+    let out: Option<T> = .None
+    with_book { mut b =>
+        let _ = b.calls.modify(guild.get()) { mut call =>
+            if !call.is_over && !call.is_leaving { out = .Some(change(mut call)) }
+        }
+    }
+    out
+}
+
+/// How often something that waits looks again.
+priv const LOOK_NS: u64 = 20 * MS
+
+/// Keeps the calls of the bot while `body` runs, which is the bot:
+///
+/// ```blood
+/// pub fn main() -> u8 {
+///     provide { discord.Live, discord.voice.Live } {
+///         discord.voice.run() {
+///             discord.cli.run(discord.Options { cache: [.VoiceStates] }) { ctx, c: Play => try c.run(ctx) }
+///         }
+///     }
+/// }
+/// ```
+///
+/// The bot needs the `GuildVoiceStates` intent, which `cache: [.VoiceStates]` adds. Each call takes two threads, next to
+/// those of the shards and of [[discord.Options.concurrency]]. Blood gives a process about 256 in all.
+///
+/// All calls end when `body` returns.
+@inline
+pub fn run<T: std.Portable>(body: () -> T) -> T needs { discord.Io, Io } {
+    let trouble: Option<discord.Error> = if (try Dave.version()) is .Err(e) { .Some(e.clone()) } else { .None }
+    with_book { mut b =>
+        b.is_running = true
+        b.trouble = trouble.clone()
+    }
+    scope {
+        let crew = fork { keep_calls() }
+        let out = body()
+        with_book { mut b => b.is_running = false }
+        crew.join_ok()
+        out
+    }
+}
+
+/// Takes the bot into a voice channel, or moves it there from another one in the same server, where what plays goes on.
+/// It returns once sound can be sent, and at once if the bot is there already.
+///
+/// The bot needs the permissions `Connect` and `Speak`. Discord doesn't say why it lets a bot in or not: if the channel
+/// is full, or the bot may not connect, this fails with `Error.Network` after `timeout_ms`.
+///
+/// Joining takes about a second, so call `ctx.defer_reply()` first.
+///
+/// On a stage the bot is in the audience until `ctx.api().edit_current_voice_state` changes that.
+pub fn join(
+    client: discord.Client,
+    guild: discord.GuildId,
+    channel: discord.ChannelId,
+    options: discord.VoiceOptions = discord.VoiceOptions {},
+) needs { Calls, std.sys.Clock } fails { discord.Error } {
+    let deadline = std.sys.Clock.now().saturating_add(options.timeout_ms.saturating_mul(MS))
+    loop {
+        match start_joining(guild, channel)? {
+            .There => return,
+            .Go => break,
+            .Busy => if std.sys.Clock.now() >= deadline { fail too_late() },
+        }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+    let done = try connect(client, guild, channel, options, deadline)
+    with_book { mut b => let _ = b.joining.remove(guild.get()) }
+    if done is .Err(e) { fail e.clone() }
+}
+
+priv fn too_late() -> discord.Error { .Network { reason: "the voice server didn't answer in time", sent: true } }
+
+/// What a call to [[join]] has to do.
+@derive(Copy)
+priv enum Turn {
+    /// Nothing: the bot is in the channel.
+    There,
+    /// Join. Nobody else does so in this server until it is done.
+    Go,
+    /// Wait for someone else who joins, or until the bot has left.
+    Busy,
+}
+
+priv fn start_joining(guild: discord.GuildId, channel: discord.ChannelId) -> Turn
+    needs { Calls } fails { discord.Error } {
+    let found: Result<Turn, discord.Error> = with_book { mut b =>
+        if b.trouble is .Some(e) { return .Err(e.clone()) }
+        if !b.is_running {
+            return .Err(.Config("voice needs `discord.voice.run() { .. }` around the bot in `main`"))
+        }
+        if b.is_fake {
+            let call = match move b.calls.remove(guild.get()) {
+                .Some(call) if !call.is_over => call,
+                _ => new_call(mut b, channel),
+            }
+            call.gate = .Nobody
+            call.channel = channel
+            b.calls.insert(guild.get(), call)
+            return .Ok(.There)
+        }
+        let turn: Turn = if b.joining.contains(guild.get()) {
+            .Busy
+        } else if b.calls.get_view(guild.get()) is .Some(call) && !call.is_over {
+            if call.is_leaving { .Busy } else if is_heard(call, channel) { .There } else { .Go }
+        } else {
+            .Go
+        }
+        if turn is .Go { let _ = b.joining.insert(guild.get()) }
+        .Ok(turn)
+    }
+    match move found { .Ok(turn) => turn, .Err(e) => fail e }
+}
+
+/// A call with a number of its own. Its audio is numbered from there, so that a [[Stream]] can't get into a later call.
+priv fn new_call(mut b: Book, channel: discord.ChannelId) -> Call {
+    b.last_id += 1
+    Call { id: b.last_id, channel, deck: Deck { number: b.last_id << 32 } }
+}
+
+/// Whether sound can be sent in this channel.
+priv fn is_heard(call: Call, channel: discord.ChannelId) -> bool {
+    call.channel == channel && call.connected.is_some() && !(call.gate is .Wait)
+}
+
+/// Gets the bot into the channel, and waits until it can be heard there.
+priv fn connect(
+    client: discord.Client,
+    guild: discord.GuildId,
+    channel: discord.ChannelId,
+    options: discord.VoiceOptions,
+    deadline: u64,
+) needs { Calls, std.sys.Clock } fails { discord.Error } {
+    // A call that is there already, and is only being repaired, needs nothing.
+    let is_repaired = with_call(guild) { mut call => call.channel } == .Some(channel)
+    if !is_repaired {
+        let _ = client.join_voice(guild, channel, options)?
+    }
+    // The call may have ended meanwhile.
+    while is_leaving(guild) && std.sys.Clock.now() < deadline { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+    let is_new = with_call(guild) { mut _call => () } is .None
+    if is_new {
+        let id = with_book { mut b =>
+            let call = new_call(mut b, channel)
+            let id = call.id
+            b.calls.insert(guild.get(), call)
+            id
+        }
+        Calls.post(Job { guild, id, line: discord.internal.voice_line(client), options })
+        with_book { mut b => b.posted += 1 }
+    }
+    loop {
+        let (is_ready, is_over, trouble) = with_book { mut b =>
+            let .Some(call) = b.calls.get_view(guild.get()) else { return (false, true, Option<discord.Error>.None) }
+            (is_heard(call, channel), call.is_over || call.is_leaving, call.trouble.clone())
+        }
+        if is_ready { return }
+        if is_over { fail (if trouble is .Some(e) { e.clone() } else { left_meanwhile() }) }
+        if std.sys.Clock.now() >= deadline {
+            // One that was there before goes on trying.
+            if is_new { let _ = leave(guild) }
+            fail too_late()
+        }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+priv fn is_leaving(guild: discord.GuildId) -> bool needs { Calls } {
+    with_book { mut b =>
+        if b.calls.get_view(guild.get()) is .Some(call) { call.is_leaving && !call.is_over } else { false }
+    }
+}
+
+priv fn left_meanwhile() -> discord.Error {
+    .Network { reason: "the bot left the voice channel before it was connected", sent: true }
+}
+
+/// Takes the bot out of the voice channel. False if it wasn't in one.
+pub fn leave(guild: discord.GuildId) -> bool needs { Calls } {
+    let is_fake = with_book { mut b => b.is_fake }
+    let was_there = with_call(guild) { mut call =>
+        call.is_leaving = true
+        call.is_over = is_fake
+        let _ = deck_end(mut call.deck, .Left)
+        true
+    }
+    was_there ?? false
+}
+
+/// Plays something in the server's voice channel, instead of what plays there now. It returns at once: [[wait]] for the
+/// end if something should follow.
+///
+/// While nobody listens, it plays on without being heard, as a radio does.
+///
+/// Fails with `Error.Missing` if the bot isn't in a voice channel of that server.
+pub fn play(guild: discord.GuildId, move audio: Audio) needs { Calls } fails { discord.Error } {
+    if audio.ends.is_empty() { fail .Invalid("there is nothing in this audio") }
+    let _ = load(guild, .Whole { audio, next: 0 })?
+}
+
+priv fn load(guild: discord.GuildId, source: Source) -> u64 needs { Calls } fails { discord.Error } {
+    let number = with_call(guild) { mut call =>
+        deck_load(mut call.deck, source.clone())
+    }
+    number ?? fail .Missing("the bot isn't in a voice channel of this server")
+}
+
+/// Holds what plays, until [[resume]]. False if nothing was playing.
+pub fn pause(guild: discord.GuildId) -> bool needs { Calls } { set_paused(guild, true) }
+
+/// Goes on with what was paused. False if nothing was.
+pub fn resume(guild: discord.GuildId) -> bool needs { Calls } { set_paused(guild, false) }
+
+priv fn set_paused(guild: discord.GuildId, is_paused: bool) -> bool needs { Calls } {
+    let changed = with_call(guild) { mut call =>
+        if call.deck.source is .Nothing || call.deck.is_paused == is_paused { return false }
+        call.deck.is_paused = is_paused
+        true
+    }
+    changed ?? false
+}
+
+/// Ends what plays. The bot stays in the channel. False if nothing was playing.
+pub fn stop(guild: discord.GuildId) -> bool needs { Calls } {
+    with_call(guild) { mut call => deck_end(mut call.deck, .Stopped) } ?? false
+}
+
+/// Waits until what plays now has ended, and says how. If nothing plays, it returns at once. If the bot isn't in a
+/// voice channel any more, it says why. A queue needs nothing more:
+///
+/// ```blood
+/// while next_song(guild) is .Some(path) {
+///     discord.voice.play(guild, discord.voice.Audio.open(path)?)?
+///     if !(discord.voice.wait(guild) is .Finished | .Stopped) { break }
+/// }
+/// ```
+///
+/// A handler that waits keeps one of the [[discord.Options.concurrency]] places. Raise that for a bot that plays in
+/// many servers.
+pub fn wait(guild: discord.GuildId) -> Ended needs { Calls, std.sys.Clock } {
+    let (number, id, farewell) = with_book { mut b =>
+        let .Some(call) = b.calls.get_view(guild.get()) else { return (0u64, 0u64, Option<Ended>.Some(.Left)) }
+        (call.deck.number, call.id, if call.is_leaving || call.is_over { Option<Ended>.Some(call.farewell) } else { .None })
+    }
+    if farewell is .Some(how) { return how }
+    loop {
+        let ending: Option<Ended> = with_book { mut b =>
+            let is_fake = b.is_fake
+            let call = b.calls.remove(guild.get()) ?? return .Some(.Left)
+            if is_fake { let _ = deck_end(mut call.deck, .Finished) }
+            let ending: Option<Ended> = if call.id != id { .Some(.Left) } else { deck_ending(call.deck, number) }
+            b.calls.insert(guild.get(), call)
+            ending
+        }
+        if ending is .Some(how) { return how }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+/// What the bot does in a server's voice channel, and with whom.
+@derive(Eq, Show)
+pub struct Status {
+    pub channel: discord.ChannelId,
+    pub playback: Playback,
+    /// How much has been played of what plays now, or of what played last.
+    pub position_ms: u64,
+    /// Everybody else in the channel, also other bots. A moment passes until someone who comes or goes shows up here.
+    pub others: Vec<discord.UserId>,
+}
+
+/// What the bot does in a server's voice channel. `.None` if it isn't in one.
+pub fn status(guild: discord.GuildId) -> Option<Status> needs { Calls } {
+    with_call(guild) { mut call =>
+        let playback: Playback = if call.deck.source is .Nothing {
+            .Nothing
+        } else if call.deck.is_paused {
+            .Paused
+        } else {
+            .Playing
+        }
+        Status {
+            channel: call.channel, playback, position_ms: call.deck.played * 1000 / SAMPLE_RATE,
+            others: call.others.clone(),
+        }
+    }
+}
+
+/// Sound that comes piece by piece: see [[stream]].
+@derive(Copy, Eq, Show)
+pub struct Stream { priv guild: discord.GuildId, priv number: u64, priv is_fake: bool }
+
+/// Plays packets that the bot brings one after the other, instead of what plays now. This is for sound without an end,
+/// such as a radio station, and for what is made while it plays, such as the output of ffmpeg:
+///
+/// ```blood
+/// let out = discord.voice.stream(guild)?
+/// for packet in reader.read(bytes)? { if !out.write(packet)? { break } }
+/// out.finish()
+/// ```
+pub fn stream(guild: discord.GuildId) -> Stream needs { Calls } fails { discord.Error } {
+    let number = load(guild, .Fed { packets: std.VecDeque.new(), waiting: 0, is_finished: false })?
+    Stream { guild, number, is_fake: with_book { mut b => b.is_fake } }
+}
+
+/// Adds one Opus packet. While a second of sound is waiting, or the bot is paused, this waits too, so the bot can write
+/// as fast as it likes. False if the stream is over, because something else plays or the bot has left.
+pub fn Stream.write(s: Stream, packet: [u8]) -> bool needs { Calls, std.sys.Clock } fails { discord.Error } {
+    let samples = check_packet(packet)?
+    loop {
+        let fed = with_call(s.guild) { mut call =>
+            // Nobody takes anything out of it, so it would be full at some time.
+            if s.is_fake && call.deck.number == s.number && call.deck.source is .Fed { .. } { return Fed.Taken }
+            deck_feed(mut call.deck, s.number, packet, samples)
+        }
+        match fed ?? .Over {
+            .Taken => return true,
+            .Over => return false,
+            .Full => std.sys.Clock.sleep(std.time.nanos(LOOK_NS)),
+        }
+    }
+}
+
+/// Lets the stream end once everything in it has been played.
+pub fn Stream.finish(s: Stream) needs { Calls } {
+    let _ = with_call(s.guild) { mut call => deck_finish(mut call.deck, s.number) }
+}

@@ -1,0 +1,34 @@
+{%- comment -%} The menus for the package and the version, and what is on the page, which docs.js lists. {%- endcomment -%}
+{%- assign file = page.url | split: '/' | last -%}
+{%- unless file contains '.html' %}{% assign file = '' %}{% endunless -%}
+{%- assign shown = page.version | default: site.version -%}
+{%- assign base = '/docs/' -%}
+{%- if page.version %}{% assign base = '/docs/' | append: page.version | append: '/' %}{% endif -%}
+{%- assign all = site.html_pages | where_exp: 'one', 'one.url contains "/docs/"' | sort: 'nav_order' -%}
+{%- assign packages = all | where_exp: 'one', 'one.version == page.version' -%}
+{%- assign versions = all | where_exp: 'one', 'one.version' | where_exp: 'one', 'one.version != site.version' | map: 'version' | uniq | sort | reverse -%}
+<nav aria-label="Docs" id="site-nav" class="site-nav docs-nav">
+  <label>Package
+    <select id="docs-package">
+      <option value="{{ base | relative_url }}">All packages</option>
+      {%- for one in packages %}{% if one.title != 'Reference' %}
+      <option value="{{ one.url | relative_url }}"{% if one.url == page.url %} selected{% endif %}>{{ one.title }}</option>
+      {%- endif %}{% endfor %}
+    </select>
+  </label>
+  <label>Version
+    <select id="docs-version">
+      <option value="{{ '/docs/' | append: file | relative_url }}">{{ site.version }} (latest)</option>
+      {%- for version in versions %}
+      {%- assign there = '/docs/' | append: version | append: '/' -%}
+      {%- assign same = there | append: file -%}
+      {%- assign found = all | where: 'url', same -%}
+      <option value="{% if found.size > 0 %}{{ same | relative_url }}{% else %}{{ there | relative_url }}{% endif %}"{% if version == shown %} selected{% endif %}>{{ version }}</option>
+      {%- endfor %}
+    </select>
+  </label>
+  {% if file != '' %}<script>document.documentElement.classList.add('listed')</script>
+  <input id="docs-filter" type="search" placeholder="Filter this page" aria-label="Filter this page">
+  <div id="docs-items"></div>{% endif %}
+</nav>
+<script defer src="{{ '/assets/docs.js' | relative_url }}"></script>

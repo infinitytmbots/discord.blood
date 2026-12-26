@@ -10,7 +10,8 @@ cd tools/api
 blood run -- generate          # writes the files
 blood run -- generate --check  # fails if they are out of date
 blood run -- update            # goes to Discord's newest commits, with a new version and changelog
-blood run -- reference         # writes docs/reference and the files for AI tools, from the comments in the code
+blood run -- reference         # writes docs/docs and the files for AI tools, from the comments in the code
+blood run -- archive           # keeps the reference of this version, before you raise it by hand
 blood test
 ```
 
@@ -23,6 +24,12 @@ The generator also writes tests, in `types_tests.blood` and `requests_tests.bloo
 | `rules.toml` | Our names for Discord's schemas, and everything that isn't as the generator would do it |
 | `comments.json` | Our comments on types and fields. Without one, a field gets the spec's description. An empty one leaves it out. The fields of a type come in the order they have here, which is also the order of their JSON |
 | `first_fields.json` | The fields that each type had at first. A field that came later is never required. The generator adds to it |
+
+## The website
+
+GitHub Pages builds it from `docs`: the start page is `docs/index.md`, the guides are in `docs/guides`, and the reference is in `docs/docs`. The reference of the newest version is written again with each change. Older versions keep theirs in a folder such as `docs/docs/0.4.0`, and the version menu lists what is there.
+
+Before you raise the first or second number of the version by hand, run `blood run -- archive`. `update` does it by itself, and `reference --check` fails in CI if one is missing. A release that raises only the last number replaces the pages of the one before it.
 
 ## Common changes
 

@@ -1,0 +1,143 @@
+/// The task that sends the sound of one call, a packet every 20 ms.
+namespace discord.voice
+
+/// Lets a thread go before others, for sound without gaps on a busy computer. `steady.c` has the details.
+pub shareable extern service Steady { priv fn set(is_on: u32) -> i32 = "discord_voice_steady" }
+
+/// Where the sound goes: one connection to a voice server.
+priv struct Line { socket: std.os.Fd, sealer: Sealer, dave: DaveSession }
+
+/// What to do now.
+priv enum Beat {
+    /// The call is over.
+    Over,
+    /// Look again after this many nanoseconds.
+    Rest(u64),
+    Send { packet: Packet, gate: Gate },
+}
+
+/// If the computer stood still for longer than this, such as a laptop that slept, the sound goes on from now. Before
+/// that it catches up, and listeners hear no gap, because their apps keep some sound in store.
+priv const LATEST_NS: u64 = 200 * MS
+
+/// Without sound, something has to go out now and then, so that routers keep the way open.
+priv const KEEP_ALIVE_NS: u64 = 5 * SECOND
+
+/// Sends the sound of a call until it is over. It has a thread of its own, so that neither the bot's handlers nor a
+/// broken connection to the voice gateway get in its way.
+priv fn keep_time(guild: discord.GuildId, id: u64, lines: std.sync.Channel<Line>)
+    needs { Calls, Dave, Steady, std.sys.Net, std.sys.Clock } {
+    let _ = Steady.set(1)
+    defer { let _ = Steady.set(0) }
+    let line: Option<Line> = .None
+    let due = std.sys.Clock.now()
+    let last_sent = due
+    let kept_alive: u64 = 0
+    loop {
+        loop {
+            match move lines.try_recv() {
+                .Ok(fresh) => close_line(std.mem.replace(mut line, .Some(fresh))),
+                .Err(_) => break,
+            }
+        }
+        match next_beat(guild, id) {
+            .Over => break,
+            .Rest(ns) => {
+                due = std.sys.Clock.now() + ns
+                sleep_until(due)
+            },
+            // Everything that can take a moment happens before the packet is due.
+            .Send { packet, gate } => {
+                let sealed = seal(mut line, packet, gate)
+                sleep_until(due)
+                if sealed is .Some(data) { send(line, data.view_of()) }
+                last_sent = std.sys.Clock.now()
+                due += packet.samples * SECOND / SAMPLE_RATE
+            },
+        }
+        let now = std.sys.Clock.now()
+        if now.saturating_sub(last_sent) >= KEEP_ALIVE_NS {
+            send(line, [(kept_alive >> (8 * i) & 255).to_u8() for i in 0..8])
+            kept_alive += 1
+            last_sent = now
+        }
+        if now > due + LATEST_NS { due = now }
+    }
+    close_line(move line)
+}
+
+/// Sleeps in ever shorter steps, because a long sleep can end late by as much as half of it.
+priv fn sleep_until(due: u64) needs { std.sys.Clock } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= due { return }
+        let left = due - now
+        std.sys.Clock.sleep(std.time.nanos(if left > 400_000 { left / 2 } else { left }))
+    }
+}
+
+/// How soon to look again for something to play, and whether Discord has been told that sound is coming.
+priv const IDLE_NS: u64 = 20 * MS
+priv const SOON_NS: u64 = 5 * MS
+
+priv fn next_beat(guild: discord.GuildId, id: u64) -> Beat needs { Calls } {
+    let beat = with_call(guild) { mut call =>
+        if call.id != id { return Beat.Over }
+        // What plays waits while there is no connection.
+        if call.connected.is_none() || call.gate is .Wait { return Beat.Rest(SOON_NS) }
+        let has_sound = !(call.deck.source is .Nothing) && !call.deck.is_paused
+        if has_sound && !call.may_speak {
+            call.wants_to_speak = true
+            return Beat.Rest(SOON_NS)
+        }
+        match deck_next(mut call.deck) {
+            .Some(Packet { opus, samples }) => Beat.Send { packet: Packet { opus: opus.clone(), samples }, gate: call.gate },
+            .None => {
+                // A stream that has run dry goes on in a moment.
+                if !has_sound { call.wants_to_speak = false }
+                Beat.Rest(IDLE_NS)
+            },
+        }
+    }
+    beat ?? .Over
+}
+
+/// Encrypts a packet for the listeners and then for Discord. One that can't be sent is lost, as sound is of no use
+/// later.
+priv fn seal(mut line: Option<Line>, packet: Packet, gate: Gate) -> Option<Vec<u8>> needs { Dave } {
+    match move line {
+        .None => {
+            line = .None
+            .None
+        },
+        .Some(l) => {
+            let is_silence = packet.opus == SILENCE[..].to_vec()
+            let inner: Option<Vec<u8>> = match gate {
+                .Wait | .Nobody => .None,
+                .Plain => .Some(packet.opus.clone()),
+                // Silence stays as it is, so that everybody knows it.
+                .Encrypted if is_silence => .Some(packet.opus.clone()),
+                .Encrypted => Dave.encrypt(l.dave, l.sealer.ssrc, packet.opus.view_of()),
+            }
+            let sealed: Option<Vec<u8>> = if inner is .Some(opus) {
+                (try seal_packet(mut l.sealer, opus.view_of(), packet.samples)).ok()
+            } else {
+                .None
+            }
+            line = .Some(l)
+            sealed
+        },
+    }
+}
+
+/// Sends one UDP packet. If it is lost, nobody can do anything about it.
+priv fn send(line: Option<Line>, data: [u8]) needs { std.sys.Net } {
+    if line is .Some(l) { if (try std.sys.Net.send(l.socket, data)) is .Err(_) {} }
+}
+
+priv fn close_line(move line: Option<Line>) needs { std.sys.Net } {
+    match move line {
+        .Some(Line { socket, .. }) => std.sys.Net.close_quiet(move socket),
+        .None => (),
+    }
+}

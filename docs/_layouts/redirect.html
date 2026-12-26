@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<meta charset="utf-8">
+<title>This page has moved</title>
+<link rel="canonical" href="{{ page.redirect.to }}">
+<!-- Search engines take this for a permanent move only without a delay. -->
+<meta http-equiv="refresh" content="0; url={{ page.redirect.to }}">
+<!-- Keeps the #place on the page. -->
+<script>if (location.hash) { document.querySelector("[http-equiv]").remove(); location.replace("{{ page.redirect.to }}" + location.hash) }</script>
+<p>This page has moved to <a href="{{ page.redirect.to }}">{{ page.redirect.to }}</a>.</p>
+</html>

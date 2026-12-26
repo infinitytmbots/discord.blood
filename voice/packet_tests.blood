@@ -1,0 +1,99 @@
+/// Packets and Opus, against the examples in the standards.
+namespace discord.voice
+
+fn hex(text: str) -> Vec<u8> {
+    let digits = text.replace(" ", "")
+    [(std.num.parse_u64_radix(digits[2 * i..2 * i + 2], 16) ?? 0).to_u8() for i in 0..digits.len() / 2]
+}
+
+fn key_of(bytes: Vec<u8>) -> [u8; 32] { array_of(bytes.view_of()) }
+
+test "HChaCha20 as in draft-irtf-cfrg-xchacha, section 2.2.1" {
+    let nonce: [u8; 24] = [0u8; 24]
+    let given = hex("000000090000004a0000000031415927")
+    for i in 0..16 { nonce[i] = given[i] }
+    let key = key_of(hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+    assert hchacha(key, nonce)[..].to_vec() == hex("82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")
+}
+
+test "XChaCha20-Poly1305 as in the same draft, appendix A.3.1" {
+    let nonce: [u8; 24] = [0u8; 24]
+    let given = hex("404142434445464748494a4b4c4d4e4f5051525354555657")
+    for i in 0..24 { nonce[i] = given[i] }
+    let key = key_of(hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"))
+    let plain = std.bytes.of_str("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.")
+    let out = std.bytes.Bytes.new()
+    xchacha_seal(key, nonce, hex("50515253c0c1c2c3c4c5c6c7").view_of(), plain.view_of(), mut out)?
+    assert out.view_of()[0..16].to_vec() == hex("bd6d179d3e83d43b9576579493c0e939")
+    assert out.view_of()[plain.len()..].to_vec() == hex("c0875924c1c7987947deafd8780acf49")
+}
+
+/// A packet that the server can't read.
+fn no_packet(why: str) -> Option<Vec<u8>> {
+    assert !why.is_empty()
+    .None
+}
+
+/// Takes a packet apart the way a voice server does.
+fn opened(packet: [u8], mode: str, key: [u8; 32]) -> Option<Vec<u8>> {
+    let nonce: [u8; 24] = [0u8; 24]
+    for i in 0..4 { nonce[i] = packet[packet.len() - 4 + i] }
+    let sealed = packet[12..packet.len() - 4]
+    let out = std.bytes.Bytes.new()
+    if mode == AES {
+        std.crypto.aes_gcm_open(key[..], nonce[0..12], packet[0..12], sealed, mut out) catch { e => return no_packet("$e") }
+    } else {
+        let rest: [u8; 12] = [0u8; 12]
+        std.crypto.chacha20_poly1305_open(hchacha(key, nonce), rest, packet[0..12], sealed, mut out) catch { e => return no_packet("$e") }
+    }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+test "packets are numbered, and the server can read them with either encryption" {
+    let key = key_of([i.to_u8() for i in 0..32])
+    for mode in [AES, XCHACHA] {
+        let s = new_sealer(mode, key[..], 0x01020304, 0xffff_fc40_0000_ffff)?
+        let first = seal_packet(mut s, [1u8, 2, 3], 960)?
+        let second = seal_packet(mut s, [4u8], 960)?
+        assert first.view_of()[0..12].to_vec() == [0x80, 0x78, 0xff, 0xff, 0xff, 0xff, 0xfc, 0x40, 1, 2, 3, 4]
+        // Both numbers start again at 0 when they are full.
+        assert second.view_of()[2..8].to_vec() == [0, 0, 0, 0, 0, 0]
+        assert first.view_of()[first.len() - 4..].to_vec() == [0, 0, 0, 0]
+        assert second.view_of()[second.len() - 4..].to_vec() == [0, 0, 0, 1]
+        assert opened(first.view_of(), mode, key) == .Some([1, 2, 3]) && opened(second.view_of(), mode, key) == .Some([4])
+        first[13] = first[13] ^ 1
+        assert opened(first.view_of(), mode, key) is .None
+    }
+    assert (try new_sealer(AES, [1u8, 2], 1, 0)) is .Err(_)
+}
+
+test "the faster encryption is used if the server has it" {
+    assert best_mode([XCHACHA, AES, "new"]) == .Some(AES) && best_mode([XCHACHA]) == .Some(XCHACHA)
+    assert best_mode(["xsalsa20_poly1305"]) is .None
+}
+
+test "our own address" {
+    let ask = address_question(0x01020304)
+    assert ask.len() == 74 && ask.view_of()[0..8].to_vec() == [0, 1, 0, 70, 1, 2, 3, 4]
+    let answer = ask.clone()
+    answer[1] = 2
+    let ip = std.bytes.of_str("203.0.113.9")
+    for i in 0..ip.len() { answer[8 + i] = ip[i] }
+    answer[72] = 0x12
+    answer[73] = 0x34
+    assert read_address(answer.view_of(), 0x01020304) == .Some(("203.0.113.9", 0x1234))
+    assert read_address(answer.view_of(), 5) is .None && read_address(ask.view_of(), 0x01020304) is .None
+    assert read_address(answer.view_of()[0..70], 0x01020304) is .None
+    // It is put into JSON, so nothing but an address may come through.
+    answer[8] = '"'
+    assert read_address(answer.view_of(), 0x01020304) is .None
+}
+
+test "how long a packet plays" {
+    assert samples_of(SILENCE) == .Some(960)
+    // 60 ms of speech, 2.5 ms, two times 20 ms, and three times 20 ms.
+    assert samples_of([3u8 << 3]) == .Some(2880) && samples_of([16u8 << 3]) == .Some(120)
+    assert samples_of([31u8 << 3 | 1]) == .Some(1920) && samples_of([31u8 << 3 | 3, 3]) == .Some(2880)
+    assert samples_of(Vec.new<u8>()) is .None && samples_of([255u8]) is .None
+    assert samples_of([31u8 << 3 | 3, 0]) is .None && samples_of([31u8 << 3 | 3, 63]) is .None
+}

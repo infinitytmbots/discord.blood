@@ -2,9 +2,31 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.5.0
+
+For Blood 0.0.23. Bots can play audio in voice channels now. Code for 0.4.0 works as before, except for a `match` that lists every `discord.Notice` or `discord.gateway.Fault`, and defaults outside the limits of their option: see [the migration guide](docs/guides/migrating.md).
+
+### Added
+
+- **`discord.voice`**, a new package that joins voice channels and plays Opus audio, on macOS and Linux. It plays files or packets that the bot writes one by one, pauses, tells how and when the sound has ended, and moves between channels. It encrypts calls end to end, as Discord requires, and repairs broken connections. It can't receive audio and has no video. See [the guide](docs/guides/voice.md).
+- `scripts/install-libdave.sh`, which gets Discord's library for that encryption. A bot with voice needs this file next to it. Other bots don't.
+- `client.join_voice` and `client.leave_voice`. `join_voice` returns the token, endpoint and session id of the voice server, so it also works for Lavalink or a voice connection of your own.
+- `discord.Notice.VoiceLost`, for a call that has lost its connection.
+- `FakeGateway` lets the bot into voice channels, and `Fault.RefuseVoice` keeps it out.
+- [examples/jukebox](examples/jukebox), a bot that plays songs from a folder.
+
+### Changed
+
+- The compiler refuses a default that doesn't fit `min`, `max`, `min_length` or `max_length`. Before, the bot could get a value that its own option doesn't allow.
+- The compiler refuses two commands with one name. Before, the bot stopped when it started.
+
+### Website
+
+- The website has a new layout: a start page, the [guide](https://discord.bloodpkgs.org/guides/) and the [docs](https://discord.bloodpkgs.org/docs/), with menus for the package and the version, from 0.4.0 on. Old addresses still work.
+
 ## 0.4.0
 
-For Blood 0.0.23. This release breaks most 0.3.0 code. Commands are structs with a handler each, all requests are in `ctx.api()`, and the library no longer sends any text of its own: the bot decides what users see. [The migration guide](docs/migrating.md) maps the old API to the new one, and the compiler finds almost all of the places.
+For Blood 0.0.23. This release breaks most 0.3.0 code. Commands are structs with a handler each, all requests are in `ctx.api()`, and the library no longer sends any text of its own: the bot decides what users see. [The migration guide](docs/guides/migrating.md) maps the old API to the new one, and the compiler finds almost all of the places.
 
 ### Breaking changes
 
@@ -133,14 +155,14 @@ For Blood 0.0.23. This release breaks most 0.3.0 code. Commands are structs with
 
 ## 0.3.0
 
-For Blood 0.0.22. The types come from Discord's own description now, and follow it by themselves. This breaks some code written for 0.2.0. For example, `m.kind == 19` is now `m.kind is .Reply`. The compiler finds these places, and [the migration guide](docs/migrating.md) shows what to write instead.
+For Blood 0.0.22. The types come from Discord's own description now, and follow it by themselves. This breaks some code written for 0.2.0. For example, `m.kind == 19` is now `m.kind is .Reply`. The compiler finds these places, and [the migration guide](docs/guides/migrating.md) shows what to write instead.
 
 ### Types and requests
 
 - Discord's OpenAPI file and gateway documentation now supply most types, enums, flags and events. They have about 90 more fields. Team member permissions keep Discord's original strings, including `*`.
 - What Discord writes as a number or a word has names, such as `MessageType`, `VerificationLevel` and `TeamRole`. A value that this version doesn't know is `Other`.
 - Flags are sets: `m.flags.contains(.Ephemeral)`, `MessageFlags.of([..])`, `with` and `without`.
-- `client.rest()` adds methods for Social SDK lobbies and provisional accounts, OpenID Connect, GitHub and Slack webhooks, the server guide, and users interested in individual occurrences of scheduled events. See [API coverage](docs/security-and-limits.md#connections-and-api-coverage) for exceptions.
+- `client.rest()` adds methods for Social SDK lobbies and provisional accounts, OpenID Connect, GitHub and Slack webhooks, the server guide, and users interested in individual occurrences of scheduled events. See [API coverage](docs/guides/security-and-limits.md#connections-and-api-coverage) for exceptions.
 - `discord.widget_image_url` is the picture of a server's widget.
 - A `null` that Discord's description doesn't mention counts as a missing field, instead of costing the bot the whole event or answer.
 - A refusal with status 429 stops all requests only if it has `X-RateLimit-Global: true`, as in nirn-proxy. Any other only holds back its route.
@@ -175,7 +197,7 @@ For Blood 0.0.22. The types come from Discord's own description now, and follow 
 
 ## 0.2.0
 
-For Blood 0.0.21. Slash commands, buttons and forms are enums now, and `discord.run` starts a bot. Everything but `discord.redis` is one package. This breaks code written for 0.1.0: see [Moving from 0.1.0](docs/migrating.md).
+For Blood 0.0.21. Slash commands, buttons and forms are enums now, and `discord.run` starts a bot. Everything but `discord.redis` is one package. This breaks code written for 0.1.0: see [Moving from 0.1.0](docs/guides/migrating.md).
 
 ### Commands
 

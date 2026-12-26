@@ -1,0 +1,213 @@
+/// The voice gateway, message by message.
+namespace discord.voice
+
+fn a_server() -> discord.VoiceServer {
+    discord.VoiceServer {
+        guild: discord.GuildId.new(100), channel: discord.ChannelId.new(200), user: discord.UserId.new(1),
+        session_id: "sess", token: std.Redacted.new("tok"), endpoint: "voice.discord.media:443",
+    }
+}
+
+/// A session at time 0.
+fn opened_session() -> Session needs { Dave } fails { discord.Error } {
+    let s = new_session(a_server(), Dave.open(discord.UserId.new(1))?, 1)
+    let _ = session_opened(mut s, 0)
+    s
+}
+
+const HELLO: str = r#"{"op":8,"d":{"v":8,"heartbeat_interval":13750.0}}"#
+const READY: str = r#"{"op":2,"d":{"ssrc":7,"ip":"203.0.113.1","port":50000,"modes":["aead_aes256_gcm_rtpsize","aead_xchacha20_poly1305_rtpsize"],"experiments":[]}}"#
+
+fn description(version: u64) -> str {
+    let key = std.json.encode([i.to_u8() for i in 0..32])
+    "{\"op\":4,\"d\":{\"mode\":\"aead_aes256_gcm_rtpsize\",\"secret_key\":$key,\"dave_protocol_version\":$version},\"seq\":4}"
+}
+
+/// A session that can send sound, with these people in the channel.
+fn established(version: u64, others: str) -> Session needs { Dave } fails { discord.Error } {
+    let s = opened_session()?
+    let _ = session_text(mut s, HELLO, 0, 0)
+    let _ = session_text(mut s, READY, 0, 0)
+    let _ = session_text(mut s, "{\"op\":11,\"d\":{\"user_ids\":[$others]}}", 0, 0)
+    let _ = session_text(mut s, description(version), 0, 0)
+    s
+}
+
+fn is_message(step: Step, op: u64) -> bool { step is .Send(text) && text.starts_with("{\"op\":$op,") }
+
+test "a login, from the first message to the first key" {
+    provide { Dave.Pretend } {
+        let s = new_session(a_server(), Dave.open(discord.UserId.new(1))?, 1)
+        assert session_opened(mut s, 0) == r#"{"op":0,"d":{"server_id":"100","session_id":"sess","token":"tok","user_id":"1","max_dave_protocol_version":1}}"#
+        assert session_text(mut s, HELLO, 0, 5).is_empty() && s.interval == 13_750 * MS
+        assert session_text(mut s, READY, 0, 0) == [.FindAddress { ip: "203.0.113.1", port: 50_000 }]
+        assert select_protocol(s, "198.51.100.2", 4000) == r#"{"op":1,"d":{"protocol":"udp","data":{"address":"198.51.100.2","port":4000,"mode":"aead_aes256_gcm_rtpsize"}}}"#
+        assert gate_of(s, 0) is .Wait
+        let steps = session_text(mut s, description(1), 0, 0)
+        assert steps.len() == 3 && is_message(steps[0], 15) && steps[1] == .Start { key: [i.to_u8() for i in 0..32] }
+        assert steps[2] == .SendBinary([26, 'k', 'e', 'y', 1])
+        assert speaking(s, true) == r#"{"op":5,"d":{"speaking":1,"delay":0,"ssrc":7}}"#
+    }
+}
+
+test "sound waits for the key while somebody is here, and plays on while nobody is" {
+    provide { Dave.Pretend } {
+        // It takes a moment until Discord has said who is here.
+        let alone = established(1, "")?
+        assert gate_of(alone, 0) is .Wait && gate_of(alone, SETTLE_NS) is .Nobody
+        // The bot itself doesn't count.
+        let _ = session_text(mut alone, r#"{"op":11,"d":{"user_ids":["1"]}}"#, 0, 0)
+        assert gate_of(alone, SETTLE_NS) is .Nobody
+        let _ = session_text(mut alone, r#"{"op":11,"d":{"user_ids":["5"]}}"#, 0, 0)
+        assert gate_of(alone, SETTLE_NS) is .Wait
+        let _ = session_text(mut alone, r#"{"op":13,"d":{"user_id":"5"}}"#, 0, 0)
+        assert gate_of(alone, SETTLE_NS) is .Nobody
+        // Without end-to-end encryption, as on a stage, nothing has to wait.
+        assert gate_of(established(0, "\"5\"")?, 0) is .Plain
+    }
+}
+
+test "a group that forms, changes and starts again" {
+    provide { Dave.Pretend } {
+        let s = established(1, "\"5\"")?
+        assert session_binary(mut s, [0u8, 5, 25, 1, 2]).is_empty() && s.seq == .Some(5)
+        assert session_binary(mut s, [0u8, 6, 27, 0, 9]) == [.SendBinary([28, 0, 9])]
+        // A commit with number 0 counts at once.
+        assert session_binary(mut s, [0u8, 7, 29, 0, 0, 11]).is_empty() && gate_of(s, 0) is .Encrypted
+        assert Dave.encrypt(s.dave, 7, [1u8]) == .Some([11, 1])
+        // Others have to be ready first. Until then, the old key goes on.
+        let steps = session_binary(mut s, [0u8, 8, 29, 1, 2, 12])
+        assert steps == [.Send(r#"{"op":23,"d":{"transition_id":258}}"#)] && Dave.encrypt(s.dave, 7, [1u8]) == .Some([11, 1])
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":9}}"#, 0, 0)
+        assert Dave.encrypt(s.dave, 7, [1u8]) == .Some([11, 1])
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":258},"seq":9}"#, 0, 0)
+        assert Dave.encrypt(s.dave, 7, [1u8]) == .Some([12, 1]) && s.seq == .Some(9)
+        // A new group is made while people are here: they can still hear with the old key.
+        assert session_text(mut s, r#"{"op":24,"d":{"transition_id":0,"epoch":1,"protocol_version":1}}"#, 0, 0).len() == 1
+        assert gate_of(s, 0) is .Encrypted
+        // The last one leaves. For the next one, there has to be a new key.
+        let _ = session_text(mut s, r#"{"op":13,"d":{"user_id":"5"}}"#, 0, 0)
+        let _ = session_text(mut s, r#"{"op":24,"d":{"transition_id":0,"epoch":1,"protocol_version":1}}"#, 0, 0)
+        assert gate_of(s, SETTLE_NS) is .Nobody
+        let _ = session_text(mut s, r#"{"op":11,"d":{"user_ids":["6"]}}"#, 0, 0)
+        assert gate_of(s, SETTLE_NS) is .Wait
+        assert session_binary(mut s, [0u8, 9, 30, 0, 3, 13]) == [.Send(r#"{"op":23,"d":{"transition_id":3}}"#)]
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":3}}"#, 0, 0)
+        assert gate_of(s, SETTLE_NS) is .Encrypted && Dave.encrypt(s.dave, 7, [1u8]) == .Some([13, 1])
+    }
+}
+
+test "a broken commit or welcome is reported, and the key offered again" {
+    provide { Dave.Pretend } {
+        for op in [29u8, 30] {
+            let s = established(1, "\"5\"")?
+            assert session_binary(mut s, [0u8, 1, op, 0, 4, 255]) == [
+                .Send(r#"{"op":31,"d":{"transition_id":4}}"#), .SendBinary([26, 'k', 'e', 'y', 1]),
+            ]
+        }
+        let s = established(1, "\"5\"")?
+        assert session_binary(mut s, [0u8, 1, 29, 0, 4, 0]).is_empty() && s.pending.is_empty()
+    }
+}
+
+test "the encryption can be turned off and on again" {
+    provide { Dave.Pretend } {
+        let s = established(1, "\"5\"")?
+        let _ = session_binary(mut s, [0u8, 1, 29, 0, 0, 11])
+        assert session_text(mut s, r#"{"op":21,"d":{"transition_id":2,"protocol_version":0}}"#, 0, 0).len() == 1
+        assert gate_of(s, 0) is .Encrypted
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":2}}"#, 0, 0)
+        assert gate_of(s, 0) is .Plain
+        assert session_text(mut s, r#"{"op":24,"d":{"transition_id":3,"epoch":1,"protocol_version":1}}"#, 0, 0).len() == 1
+        // Nothing in the clear any more, although the new key isn't there yet.
+        assert gate_of(s, 0) is .Wait
+        // With number 0 it happens at once.
+        let t = established(1, "\"5\"")?
+        assert session_text(mut t, r#"{"op":21,"d":{"transition_id":0,"protocol_version":0}}"#, 0, 0).is_empty()
+        assert gate_of(t, 0) is .Plain
+    }
+}
+
+test "heartbeats have the last number, and a server that doesn't answer is given up" {
+    provide { Dave.Pretend } {
+        let s = opened_session()?
+        assert session_tick(mut s, 0).is_empty()
+        let _ = session_text(mut s, HELLO, 0, 3 * SECOND)
+        assert session_tick(mut s, 2 * SECOND).is_empty()
+        assert session_tick(mut s, 3 * SECOND) == [.Send(r#"{"op":3,"d":{"t":3000,"seq_ack":-1}}"#)]
+        let _ = session_text(mut s, r#"{"op":6,"d":{"t":3000}}"#, 3 * SECOND, 0)
+        let _ = session_text(mut s, READY, 3 * SECOND, 0)
+        let _ = session_text(mut s, description(0), 3 * SECOND, 0)
+        assert session_tick(mut s, 17 * SECOND) == [.Send(r#"{"op":3,"d":{"t":17000,"seq_ack":4}}"#)]
+        assert session_tick(mut s, 31 * SECOND)[0] is .Reconnect { resume: true, .. }
+    }
+}
+
+test "a server that doesn't greet or finish is given up" {
+    provide { Dave.Pretend } {
+        let s = opened_session()?
+        assert session_tick(mut s, 19 * SECOND).is_empty()
+        assert session_tick(mut s, 20 * SECOND)[0] is .Reconnect { resume: false, .. }
+        let t = opened_session()?
+        let _ = session_text(mut t, HELLO, 0, 0)
+        assert is_message(session_tick(mut t, 1)[0], 3)
+        assert session_tick(mut t, 20 * SECOND)[0] is .Reconnect { resume: false, .. }
+        // People are here, and no key comes.
+        let u = established(1, "\"5\"")?
+        let _ = session_tick(mut u, 0)
+        let _ = session_text(mut u, r#"{"op":6,"d":{"t":0}}"#, 0, 0)
+        u.next_beat = 100 * SECOND
+        assert session_tick(mut u, 19 * SECOND).is_empty()
+        assert session_tick(mut u, 20 * SECOND)[0] is .Reconnect { resume: false, .. }
+    }
+}
+
+test "a broken connection goes on where it was, with the group and the last number" {
+    provide { Dave.Pretend } {
+        let s = established(1, "\"5\"")?
+        let _ = session_binary(mut s, [0u8, 7, 29, 0, 0, 11])
+        assert session_opened(mut s, 5) == r#"{"op":7,"d":{"server_id":"100","session_id":"sess","token":"tok","seq_ack":7}}"#
+        assert session_text(mut s, r#"{"op":9,"d":null}"#, 6, 0) == [.Resumed]
+        assert gate_of(s, 6) is .Encrypted && Dave.encrypt(s.dave, 7, [1u8]) == .Some([11, 1])
+        // Before Discord had said all, there is nothing to go back to.
+        let t = opened_session()?
+        let _ = session_text(mut t, READY, 0, 0)
+        assert session_opened(mut t, 5).starts_with(r#"{"op":0,"#)
+    }
+}
+
+test "messages that nobody understands change nothing, or end in a new connection" {
+    provide { Dave.Pretend } {
+        for text in ["", "[]", "{\"op\":99,\"d\":null}", "{\"op\":11,\"d\":null}", "{\"op\":22,\"d\":{\"transition_id\":null}}", "{\"op\":13,\"d\":{}}"] {
+            let s = established(1, "\"5\"")?
+            assert session_text(mut s, text, 0, 0).is_empty() && gate_of(s, 0) is .Wait && s.others.len() == 1
+        }
+        for text in ["{\"op\":2,\"d\":{}}", "{\"op\":4,\"d\":{}}", "{\"op\":8,\"d\":null}", "{\"op\":2,\"d\":{\"ssrc\":1,\"ip\":\"x\",\"port\":1,\"modes\":[\"none\"]}}"] {
+            let s = opened_session()?
+            assert session_text(mut s, text, 0, 0)[0] is .Reconnect { .. }
+        }
+        let odd: Vec<Vec<u8>> = [[1], [0, 1, 29], [0, 1, 29, 0], [0, 1, 77, 1, 2]]
+        for data in odd {
+            let s = established(1, "\"5\"")?
+            assert session_binary(mut s, data.view_of()).is_empty()
+        }
+        let fast = opened_session()?
+        let _ = session_text(mut fast, "{\"op\":8,\"d\":{\"heartbeat_interval\":0}}", 0, 0)
+        assert fast.interval == SECOND
+    }
+}
+
+test "close codes" {
+    assert fate_of(.None) is .Resume && fate_of(.Some(1006)) is .Resume && fate_of(.Some(1000)) is .Resume
+    assert fate_of(.Some(4015)) is .Resume && fate_of(.Some(4006)) is .Restart && fate_of(.Some(4009)) is .Restart
+    assert fate_of(.Some(4014)) is .Listen && fate_of(.Some(4022)) is .Listen
+    assert fate_of(.Some(4017)) is .Over(.Closed { code: 4017, .. }) && fate_of(.Some(4021)) is .Over(_)
+}
+
+test "the address of a voice server, as Discord sends it and as it documents it" {
+    // This is how it comes now, with the id of the channel.
+    assert server_url("seas.discord.media:443/1547901197162127424") == .Some("wss://seas.discord.media:443/1547901197162127424?v=8")
+    assert server_url("sweetwater-12345.discord.media:2048") == .Some("wss://sweetwater-12345.discord.media:2048/?v=8")
+    // Anything that could lead somewhere else, or change what is asked.
+    for odd in ["", "/x", "a@b:443", "host:443?v=3", "host:443/x#y", "ho st", "https://host"] { assert server_url(odd) is .None }
+}

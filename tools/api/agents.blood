@@ -19,7 +19,7 @@ struct Guide {
 }
 
 /// The value of `key: value` at the start of a line, without quotes.
-priv fn setting(text: str, key: str) -> Option<str> {
+fn setting(text: str, key: str) -> Option<str> {
     for line in text.split("\n") {
         if !line.starts_with("$key: ") { continue }
         let value = drop_start(line, "$key: ")
@@ -35,10 +35,11 @@ fn for_agents(root: str, pages: Map<str, str>) -> File needs { std.sys.Fs } fail
     let site = "${setting(config, "url") ?? ""}${setting(config, "baseurl") ?? ""}"
     let page = pattern(r"\A---\n(.*?)\n---\n")?
     let found: Vec<Guide> = []
-    for path in files_in(root, "docs", ".md")? { found.push(guide_of(page, site, file_name(path), read(root, path)?)?) }
-    pages.for_each { name, text => found.push(guide_of(page, site, "reference/$name", text)?) }
+    for path in guide_files(root)? { found.push(guide_of(page, site, drop_start(path, "docs/"), read(root, path)?)?) }
+    pages.for_each { name, text => found.push(guide_of(page, site, "docs/$name", text)?) }
     found.sort_by_key { one => (one.is_reference, one.parent.clone(), one.position, one.name.clone()) }
-    let intro = "# ${setting(config, "title") ?? ""}\n\n> ${setting(config, "description") ?? ""}\n"
+    let source = setting(config, "repository_url") ?? ""
+    let intro = "# ${setting(config, "title") ?? ""}\n\n> ${setting(config, "description") ?? ""}\n\nSource, examples and the skill for agents: $source\n"
     let index = "- [Every public item]($site/symbols.txt): one line each, with its page and what it is for"
     let reference = "${links(found, true)}\n\n## Optional\n\n$index"
     File { path: SHORT, text: "$intro\n## Guides\n\n${links(found, false)}\n\n## Reference\n\n$reference\n" }
@@ -53,13 +54,13 @@ priv fn links(found: Vec<Guide>, is_reference: bool) -> str {
 priv fn guide_of(page: regex.PcreMatcher, site: str, name: str, text: str) -> Guide fails { Trouble } {
     let .Some(parts) = first_match(page, text) else { fail Trouble { text: "docs/$name has no head" } }
     let head = parts[1].clone()
-    let is_reference = name.starts_with("reference/")
+    let is_reference = name.starts_with("docs/")
     let order = setting(head, "nav_order") ?? ""
-    if name != "reference/index.md" && !is_digits(order) { fail Trouble { text: "docs/$name needs a nav_order" } }
+    if name != "docs/index.md" && !is_digits(order) { fail Trouble { text: "docs/$name needs a nav_order" } }
     Guide {
         is_reference,
         parent: setting(head, "parent") ?? "",
-        position: if name == "reference/index.md" { 0 } else { order.parse_u64() ?? 0 },
+        position: if name == "docs/index.md" { 0 } else { order.parse_u64() ?? 0 },
         name: name.clone(),
         title: setting(head, "title") ?? "",
         url: "$site/${name.replace("index.md", "").replace(".md", ".html")}",
@@ -69,7 +70,8 @@ priv fn guide_of(page: regex.PcreMatcher, site: str, name: str, text: str) -> Gu
 
 /// Code in a guide, the skill or the README that no single test or example has, apart from its indentation. A block
 /// may leave out what is between its parts, which blank lines divide, but one file must have them all, in order. A
-/// manifest must be in an example, or be one that install.sh builds: those of `setup.md` and `scaling.md`.
+/// manifest must be in an example, or be one that install.sh builds: those of `setup.md`, `scaling.md` and
+/// `voice.md`.
 fn untested(root: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
     let sources: Vec<str> = []
     for path in files_in(root, "discord", "_tests.blood")? { sources.push(plain(read(root, path)?)) }
@@ -77,13 +79,13 @@ fn untested(root: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
         if path.split("/").len() == 3 { sources.push(plain(read(root, path)?)) }
     }
     let guides: Vec<str> = ["README.md"]
-    guides.append_move(files_in(root, "docs", ".md")?)
+    guides.append_move(guide_files(root)?)
     for skill in files_in(root, "skills", "")? {
         if std.sys.Fs.exists(std.path.join(root, "$skill/SKILL.md")) ?? false { guides.push("$skill/SKILL.md") }
     }
     let code = pattern(r"```rust\n(.*?)```")?
     let built: Vec<str> = []
-    for page in ["docs/setup.md", "docs/scaling.md"] {
+    for page in ["docs/guides/setup.md", "docs/guides/scaling.md", "docs/guides/voice.md"] {
         for block in all_matches(code, read(root, page)?) { if is_manifest(block[1]) { built.push(block[1].clone()) } }
     }
     let out: Vec<str> = []

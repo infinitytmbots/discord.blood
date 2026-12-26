@@ -1,8 +1,8 @@
 /// A stand-in for Discord's gateway, for tests.
 namespace discord.gateway
 
-/// Speaks Discord's side of the gateway: it greets, logs shards in, acknowledges heartbeats, and
-/// replays what a resuming shard has missed. It needs no network and no token.
+/// Speaks Discord's side of the gateway: it greets, logs shards in, acknowledges heartbeats, replays what a
+/// resuming shard has missed, and lets the bot into voice channels. It needs no network and no token.
 ///
 /// ```blood
 /// let gateway = discord.gateway.FakeGateway.new()
@@ -32,6 +32,8 @@ pub enum Fault {
     RefuseLogin(u64),
     /// Each frame that the shard sends takes this many milliseconds, as on a slow connection.
     SlowWrites(u64),
+    /// The next voice channel doesn't let the bot in, as when it is full.
+    RefuseVoice,
 }
 
 /// One shard's place at the fake.
@@ -50,6 +52,9 @@ priv struct Desk {
     logged_in: bool = false,
     /// How long each frame from the shard takes.
     write_ms: u64 = 0,
+    /// How many voice channels the bot has joined.
+    voices: u64 = 0,
+    refuse_voice: bool = false,
 }
 
 @derive(Eq)
@@ -109,6 +114,7 @@ pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0) {
             .RefuseLogin(code) => d.refuse_login = .Some(code),
             .AskToReconnect => d.outgoing.push(.Frame("{\"op\":7,\"d\":null}")),
             .SlowWrites(ms) => d.write_ms = ms,
+            .RefuseVoice => d.refuse_voice = true,
         }
     }
 }
@@ -179,6 +185,9 @@ priv struct Heard {
 @derive(std.Json)
 priv struct HeardLogin { shard: Vec<u64> = [], session_id: str = "", seq: u64 = 0 }
 
+@derive(std.Json)
+priv struct HeardVoice { guild_id: str = "0", channel_id: Option<str> = .None }
+
 /// Takes in a frame from the shard, and gets the answer ready.
 priv fn fake_hear(mut line: FakeLine, frame: str) -> bool needs { std.sys.Clock } {
     let shard = line.shard
@@ -218,6 +227,10 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
             }
             d.seq = next
         },
+        4 => {
+            let voice = std.json.decode<HeardVoice>(heard.d) catch { std.json.Bad { .. } => HeardVoice {} }
+            answer_voice(mut d, voice)
+        },
         6 => {
             if d.session.is_empty() || login.session_id != d.session { d.outgoing.push(.Frame("{\"op\":9,\"d\":false}")) } else {
                 d.logged_in = true
@@ -231,6 +244,18 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
     let write_ms = d.write_ms
     s.desks.insert(shard, d)
     write_ms
+}
+
+/// Lets the bot into a voice channel, or takes it out.
+priv fn answer_voice(mut d: Desk, voice: HeardVoice) {
+    if voice.channel_id.is_some() && std.mem.replace(mut d.refuse_voice, false) { return }
+    if voice.channel_id.is_some() { d.voices += 1 }
+    let channel = if voice.channel_id is .Some(id) { "\"$id\"" } else { "null" }
+    let session = "voice-${d.sessions}"
+    push_event(mut d, "VOICE_STATE_UPDATE", "{\"guild_id\":\"${voice.guild_id}\",\"channel_id\":$channel,\"user_id\":\"1\",\"session_id\":\"$session\"}")
+    if voice.channel_id.is_some() {
+        push_event(mut d, "VOICE_SERVER_UPDATE", "{\"guild_id\":\"${voice.guild_id}\",\"token\":\"voice-token-${d.voices}\",\"endpoint\":\"voice.discord.media:443/${voice.channel_id ?? ""}\"}")
+    }
 }
 
 priv fn renumber(frame: str, from: u64, to: u64) -> str {

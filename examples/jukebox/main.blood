@@ -1,0 +1,156 @@
+namespace jukebox
+
+/// Plays a song in your voice channel
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+struct Play {
+    /// Which song
+    @discord.SlashCommand(autocomplete)
+    song: str,
+}
+
+fn Play.run(c: Play, ctx: discord.Context)
+    needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs } fails { discord.Error } {
+    if !songs().contains(c.song) { return ctx.reply("I don't have that song.", ephemeral: true)? }
+    let guild = ctx.guild_id()?
+    let channel = channel_of(ctx, guild)? ?? return ctx.reply("Join a voice channel first.", ephemeral: true)?
+    ctx.defer_reply()?
+    discord.voice.join(ctx.client, guild, channel)?
+    if !Queue.add(guild, c.song) { return ctx.reply("${c.song} comes later.")? }
+    ctx.reply("Playing ${c.song}.")?
+    play_all(guild)?
+}
+
+/// The voice channel that the person is in.
+fn channel_of(ctx: discord.Context, guild: discord.GuildId) -> Option<discord.ChannelId>
+    needs { discord.Io } fails { discord.Error } {
+    let state = ctx.client.voice_state(guild, ctx.user()?.id) catch { e => if e.is_not_found() { return .None } else { fail e } }
+    state.channel_id
+}
+
+/// Plays one song after the other, and then leaves.
+fn play_all(guild: discord.GuildId)
+    needs { discord.voice.Calls, Queue, std.sys.Fs, std.sys.Clock } fails { discord.Error } {
+    defer {
+        Queue.clear(guild)
+        let _ = discord.voice.leave(guild)
+    }
+    while Queue.next(guild) is .Some(song) {
+        discord.voice.play(guild, discord.voice.Audio.open("songs/$song.opus")?)?
+        if !(discord.voice.wait(guild) is .Finished | .Stopped) { return }
+    }
+}
+
+/// Goes on with the next song
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(guild_only)
+struct Skip {}
+
+fn Skip.run(_: Skip, ctx: discord.Context) needs { discord.Io, discord.voice.Calls } fails { discord.Error } {
+    ctx.reply(if discord.voice.stop(ctx.guild_id()?) { "Skipped." } else { "Nothing is playing." })?
+}
+
+/// Stops the music, or goes on with it
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(guild_only)
+struct Pause {}
+
+fn Pause.run(_: Pause, ctx: discord.Context) needs { discord.Io, discord.voice.Calls } fails { discord.Error } {
+    let guild = ctx.guild_id()?
+    ctx.reply(
+        if discord.voice.pause(guild) { "Paused." }
+        else if discord.voice.resume(guild) { "Here it goes again." }
+        else { "Nothing is playing." },
+    )?
+}
+
+/// Sends the bot out of the voice channel
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(guild_only)
+struct Leave {}
+
+fn Leave.run(_: Leave, ctx: discord.Context) needs { discord.Io, discord.voice.Calls } fails { discord.Error } {
+    ctx.reply(if discord.voice.leave(ctx.guild_id()?) { "Bye!" } else { "I'm not in a voice channel." })?
+}
+
+/// Leaves when the last person has. `state` is about someone who has come, gone, moved or been muted.
+fn leave_if_alone(ctx: discord.Context, state: discord.VoiceState) needs { discord.voice.Calls } {
+    let now = discord.voice.status(state.guild_id ?? return) ?? return
+    // Where they were before, from the cache.
+    let .Some(.VoiceState { guild, state: old }) = ctx.before() else { return }
+    if old.channel_id != .Some(now.channel) || state.channel_id == old.channel_id { return }
+    if ctx.client.user() is .Some(me) && me.id == state.user_id { return }
+    // The voice server may not have said yet that they are gone.
+    if [user for user in now.others if user != state.user_id].is_empty() { let _ = discord.voice.leave(guild) }
+}
+
+/// The files in the folder `songs`, without `.opus`.
+fn songs() -> Vec<str> needs { std.sys.Fs } {
+    let files = std.sys.Fs.list("songs") catch { std.sys.IoError { .. } => return [] }
+    [f.name.replace(".opus", "") for f in files if f.name.ends_with(".opus")]
+}
+
+/// The songs that start with what someone has typed. Discord takes up to 25.
+fn songs_with(start: str) -> Vec<str> needs { std.sys.Fs } {
+    let found = [s.clone() for s in songs() if s.starts_with(start)]
+    found.slice(0, std.num.min(found.len(), 25))
+}
+
+/// What comes next in each server.
+shareable service Queue {
+    /// Adds a song. True if nobody plays the songs of this server yet, so that the caller has to.
+    fn add(guild: discord.GuildId, song: str) -> bool
+    fn next(guild: discord.GuildId) -> Option<str>
+    fn clear(guild: discord.GuildId)
+}
+
+layer Queue.Memory: Queue {
+    let waiting: std.sync.Mutex<Map<u64, Vec<str>>> = std.sync.Mutex.new(Map.new())
+    fn add(guild: discord.GuildId, song: str) -> bool {
+        waiting.with { mut all =>
+            let list = all.remove(guild.get())
+            let is_first = list.is_none()
+            let songs = list ?? []
+            songs.push(song.clone())
+            all.insert(guild.get(), songs)
+            is_first
+        }
+    }
+    fn next(guild: discord.GuildId) -> Option<str> {
+        waiting.with { mut all =>
+            let songs = all.remove(guild.get()) ?? return .None
+            if songs.is_empty() { return .None }
+            let song = songs[0].clone()
+            all.insert(guild.get(), songs.slice(1, songs.len()))
+            .Some(song)
+        }
+    }
+    fn clear(guild: discord.GuildId) { waiting.with { mut all => let _ = all.remove(guild.get()) } }
+}
+
+@derive(discord.Events)
+enum Bot {
+    Play(Play), Skip(Skip), Pause(Pause), Leave(Leave), Autocomplete(discord.Autocomplete),
+    VoiceStateUpdate(discord.VoiceState),
+}
+
+fn on_event(ctx: discord.Context, event: Bot)
+    needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs } fails { discord.Error } {
+    match event {
+        .Play(c) => c.run(ctx)?,
+        .Skip(c) => c.run(ctx)?,
+        .Pause(c) => c.run(ctx)?,
+        .Leave(c) => c.run(ctx)?,
+        .Autocomplete(typing) => ctx.respond(songs_with(typing.text))?,
+        .VoiceStateUpdate(state) => leave_if_alone(ctx, state),
+    }
+}
+
+fn bot() -> u8 needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs, std.sys.Env } {
+    let options = discord.Options { register: .Global, cache: [.VoiceStates] }
+    discord.cli.run(options) { ctx, event => try on_event(ctx, event) }
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live, discord.voice.Live, Queue.Memory } { discord.voice.run() { bot() } }
+}

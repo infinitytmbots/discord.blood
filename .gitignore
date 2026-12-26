@@ -8,6 +8,10 @@ __pycache__/
 *.exp
 *.o
 *.obj
+# The token of a test bot.
+.env
+# libdave, from scripts/install-libdave.sh
+/lib/
 /docs/_site/
 /docs/.jekyll-cache/
 /mwb-preview.html

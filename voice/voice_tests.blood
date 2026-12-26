@@ -1,0 +1,84 @@
+/// The functions that bots use, where nothing has to be connected.
+namespace discord.voice.api_tests
+
+const GUILD: discord.GuildId = discord.GuildId.new(100)
+const CHANNEL: discord.ChannelId = discord.ChannelId.new(200)
+
+fn some_audio() -> discord.voice.Audio fails { discord.Error } {
+    let packet: Vec<u8> = [0xf8, 0xff, 0xfe]
+    discord.voice.Audio.from_packets([packet.clone(), packet.clone()])?
+}
+
+test "with the fake, a bot can join, play and leave without Discord" {
+    provide { discord.Live, discord.voice.Calls.Fake } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert discord.voice.status(GUILD) is .None && !discord.voice.leave(GUILD) && !discord.voice.pause(GUILD)
+        assert (try discord.voice.play(GUILD, some_audio()?)) is .Err(.Missing(_)) && discord.voice.wait(GUILD) is .Left
+        discord.voice.join(f.client(), GUILD, CHANNEL)?
+        discord.voice.play(GUILD, some_audio()?)?
+        assert discord.voice.status(GUILD) is .Some(now) && now.playback is .Playing && now.channel == CHANNEL
+        assert discord.voice.pause(GUILD) && discord.voice.status(GUILD) is .Some(now) && now.playback is .Paused
+        assert discord.voice.resume(GUILD) && discord.voice.stop(GUILD) && !discord.voice.stop(GUILD)
+        discord.voice.play(GUILD, some_audio()?)?
+        assert discord.voice.wait(GUILD) is .Finished
+        let out = discord.voice.stream(GUILD)?
+        for _ in 0..200 { assert out.write([0xf8u8, 0xff, 0xfe])? }
+        out.finish()
+        assert discord.voice.wait(GUILD) is .Finished && !out.write([0xf8u8, 0xff, 0xfe])?
+        // Moving keeps the call, and leaving ends it.
+        discord.voice.play(GUILD, some_audio()?)?
+        discord.voice.join(f.client(), GUILD, discord.ChannelId.new(201))?
+        assert discord.voice.status(GUILD) is .Some(now) && now.playback is .Playing && now.channel.get() == 201
+        assert discord.voice.leave(GUILD) && discord.voice.status(GUILD) is .None
+        discord.voice.join(f.client(), GUILD, CHANNEL)?
+        assert discord.voice.status(GUILD) is .Some(now) && now.playback is .Nothing
+        assert (try discord.voice.play(GUILD, discord.voice.Audio.from_packets([])?)) is .Err(.Invalid(_))
+        // Nothing has asked Discord for anything.
+        assert f.sent().is_empty() && f.gateway().sent().is_empty()
+    }
+}
+
+/// Encryption that isn't there.
+layer NoDave: discord.voice.Dave {
+    fn version() -> u64 fails { discord.Error } { fail .Config("there is no lib/libdave") }
+    fn open(_user: discord.UserId) -> discord.voice.DaveSession { discord.voice.DaveSession { number: 0 } }
+    fn close(_session: discord.voice.DaveSession) {}
+    fn begin(_session: discord.voice.DaveSession, _version: u64, _channel: discord.ChannelId) -> Vec<u8> { [] }
+    fn set_sender(_session: discord.voice.DaveSession, _data: [u8]) {}
+    fn set_present(_session: discord.voice.DaveSession, _user: discord.UserId, _is_here: bool) {}
+    fn propose(_session: discord.voice.DaveSession, _data: [u8]) -> Vec<u8> { [] }
+    fn commit(_session: discord.voice.DaveSession, _data: [u8]) -> discord.voice.DaveChange { .Failed }
+    fn welcome(_session: discord.voice.DaveSession, _data: [u8]) -> discord.voice.DaveChange { .Failed }
+    fn use_key(_session: discord.voice.DaveSession, _ssrc: u32) -> bool { false }
+    fn encrypt(_session: discord.voice.DaveSession, _ssrc: u32, _opus: [u8]) -> Option<Vec<u8>> { .None }
+    fn reason(_session: discord.voice.DaveSession) -> str { "" }
+}
+
+test "joining says what is missing before it asks Discord" {
+    provide { discord.Live, discord.voice.Host, NoDave } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.voice.join(f.client(), GUILD, CHANNEL)) is .Err(.Config(why)) && why.contains("discord.voice.run")
+        let told = discord.voice.run() {
+            if (try discord.voice.join(f.client(), GUILD, CHANNEL)) is .Err(.Config(why)) { why.clone() } else { "" }
+        }
+        assert told == "there is no lib/libdave" && f.gateway().sent().is_empty()
+    }
+}
+
+test "with voice around it, a bot runs as before" {
+    provide { discord.Live, discord.voice.Host, discord.voice.Dave.Pretend } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]) })?
+        defer f.close()
+        let code = discord.voice.run() {
+            // The bot isn't connected, as when it is started with `try`.
+            if (try discord.voice.join(f.client(), GUILD, CHANNEL)) is .Err(.Config(_)) { 7u8 } else { 1u8 }
+        }
+        assert code == 7
+        let g = discord.Fake.new(discord.Options { cache: [.VoiceStates] })?
+        defer g.close()
+        let refused = discord.voice.run() { (try discord.voice.join(g.client(), GUILD, CHANNEL)) is .Err(.NotSent(.NoShard)) }
+        assert refused
+    }
+}

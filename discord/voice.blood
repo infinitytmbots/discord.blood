@@ -1,0 +1,318 @@
+/// Voice channels, as far as the gateway has a part in it: it lets the bot in, and says where the voice server is.
+/// The connection to that server, and the sound, are the package `discord.voice`.
+namespace discord
+
+/// Where a voice connection goes, and how it logs in there. See [[Client.join_voice]].
+@derive(Show)
+pub struct VoiceServer {
+    pub guild: GuildId,
+    pub channel: ChannelId,
+    /// The bot.
+    pub user: UserId,
+    pub session_id: str,
+    pub token: std.Redacted<str>,
+    /// The host and port, without a protocol. A path can follow.
+    pub endpoint: str,
+}
+
+/// How the bot joins a voice channel.
+@derive(Copy, Eq, Show)
+pub struct VoiceOptions {
+    /// Shows the bot as muted.
+    pub self_mute: bool = false,
+    /// Shows the bot as deafened, so that people see that it doesn't listen.
+    pub self_deaf: bool = true,
+    /// How long to wait for Discord.
+    pub timeout_ms: u64 = 15_000,
+}
+
+/// The bot's places in voice channels.
+priv struct VoiceDesk {
+    seats: Map<u64, Seat> = Map.new(),
+    /// Gateway commands for the shards, with the server that each is about.
+    outbox: std.VecDeque<(GuildId, str)> = std.VecDeque.new(),
+    has_ended: bool = false,
+}
+
+/// The bot's place in one server.
+priv struct Seat {
+    channel: Option<ChannelId> = .None,
+    /// Where the bot was when it asked for another channel.
+    before: Option<ChannelId> = .None,
+    user: UserId = UserId.new(0),
+    session_id: str = "",
+    token: str = "",
+    endpoint: str = "",
+    /// Set while the bot waits for the answer to its last request.
+    is_asking: bool = false,
+    /// What has come since the bot asked.
+    has_state: bool = false,
+    has_server: bool = false,
+    changes: u64 = 0,
+    /// When Discord last named a voice server.
+    named_at: u64 = 0,
+    /// The channel has changed, and the server for it hasn't come yet.
+    awaits_server: bool = false,
+    /// A server has come that no change of the channel had announced.
+    awaits_channel: bool = false,
+    is_lost: bool = false,
+}
+
+/// What is known about the bot's place in a server.
+@derive(Show)
+pub struct discord.internal.VoiceNews {
+    /// Where to connect. `.None` until Discord has said it all.
+    pub server: Option<VoiceServer>,
+    /// Goes up whenever Discord names a voice server, also if it is the same one with another token.
+    pub changes: u64,
+    /// The bot isn't in a voice channel, and hasn't asked for one.
+    pub has_left: bool,
+    /// It has left because someone took it out, or because the server is gone.
+    pub was_removed: bool,
+    /// Discord has taken back the voice server, and will name another one.
+    pub is_withdrawn: bool,
+    /// The shard has a new session, so Discord has forgotten that the bot was in a channel.
+    pub is_lost: bool,
+    /// The client has stopped.
+    pub has_ended: bool,
+}
+
+/// A handle to a client's places in voice channels that can outlive the client, for the package `discord.voice`.
+pub struct discord.internal.VoiceLine { priv desk: std.sync.Shared<std.sync.Mutex<VoiceDesk>> }
+
+/// See [[discord.internal.VoiceLine]]. Close it when it is of no more use.
+pub fn discord.internal.voice_line(c: Client) -> discord.internal.VoiceLine {
+    discord.internal.VoiceLine { desk: c.voice.share() }
+}
+
+/// Frees the handle.
+pub fn discord.internal.VoiceLine.close(move line: discord.internal.VoiceLine) {
+    let discord.internal.VoiceLine { desk } = move line
+    std.sync.Shared.release_mutex(move desk)
+}
+
+/// Asks Discord to let the bot into a channel. The answer shows up in [[discord.internal.VoiceLine.news]].
+pub fn discord.internal.VoiceLine.ask(
+    line: discord.internal.VoiceLine,
+    guild: GuildId,
+    channel: ChannelId,
+    options: VoiceOptions,
+) {
+    std.sync.Shared.with_mutex(line.desk) { mut d => ask_for(mut d, guild, channel, options) }
+}
+
+/// Takes the bot out of the voice channel of a server.
+pub fn discord.internal.VoiceLine.leave(line: discord.internal.VoiceLine, guild: GuildId) {
+    std.sync.Shared.with_mutex(line.desk) { mut d => leave_seat(mut d, guild) }
+}
+
+/// What is known about the bot's place in a server.
+pub fn discord.internal.VoiceLine.news(line: discord.internal.VoiceLine, guild: GuildId) -> discord.internal.VoiceNews {
+    std.sync.Shared.with_mutex(line.desk) { mut d => news_of(d, guild) }
+}
+
+/// Lets the bot into a voice channel, or moves it there from another one of the server, and returns where the voice
+/// server is. The package `discord.voice` does this for you, and plays sound: this is for a voice connection of
+/// your own.
+///
+/// Discord doesn't say why it lets a bot in or not. If the channel is full, or the bot doesn't have the `Connect`
+/// permission, this fails with [[Error.Network]] after `timeout_ms`. A bot that was in another channel stays there.
+///
+/// The client must be connected, and needs the `GuildVoiceStates` intent.
+pub fn Client.join_voice(c: Client, guild: GuildId, channel: ChannelId, options: VoiceOptions = VoiceOptions {})
+    -> VoiceServer needs { std.sys.Clock } fails { Error } {
+    if !c.intents().contains(.GuildVoiceStates) {
+        fail .Config("joining a voice channel needs the GuildVoiceStates intent. `cache: [.VoiceStates]` in the options adds it")
+    }
+    for name in ["VOICE_STATE_UPDATE", "VOICE_SERVER_UPDATE"] {
+        if c.options.ignore_events.contains(name) { fail .Config("joining a voice channel needs $name, which is in `ignore_events`") }
+    }
+    check_shard_is_here(c, guild)?
+    let deadline = std.sys.Clock.now().saturating_add(options.timeout_ms.saturating_mul(1_000_000))
+    std.sync.Shared.with_mutex(c.voice) { mut d => ask_for(mut d, guild, channel, options) }
+    loop {
+        let news = std.sync.Shared.with_mutex(c.voice) { mut d =>
+            let news = news_of(d, guild)
+            // The request may have gone out in the session that is gone.
+            if news.is_lost { ask_for(mut d, guild, channel, options) }
+            news
+        }
+        if news.server is .Some(server) && server.channel == channel { return server.clone() }
+        if news.has_ended { fail .NotSent(.Stopped) }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            std.sync.Shared.with_mutex(c.voice) { mut d => give_up_seat(mut d, guild) }
+            fail .Network {
+                reason: "Discord didn't let the bot into the voice channel. It may be full, or the bot may not be allowed to connect"
+                sent: true
+            }
+        }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, COLLECT_NS)))
+    }
+}
+
+/// Takes the bot out of the voice channel that it is in. `discord.voice.leave` does this too, and ends the call.
+pub fn Client.leave_voice(c: Client, guild: GuildId) fails { Error } {
+    check_shard_is_here(c, guild)?
+    std.sync.Shared.with_mutex(c.voice) { mut d => leave_seat(mut d, guild) }
+}
+
+priv fn check_shard_is_here(c: Client, guild: GuildId) fails { Error } {
+    if !c.state.with({ mut s => s.running.contains(shard_of(guild, s.total_shards)) }) { fail .NotSent(.NoShard) }
+}
+
+/// The JSON that puts the bot into a channel, or takes it out.
+priv fn voice_command(guild: GuildId, channel: Option<ChannelId>, options: VoiceOptions) -> str {
+    let place = if channel is .Some(id) { "\"$id\"" } else { "null" }
+    "{\"op\":4,\"d\":{\"guild_id\":\"$guild\",\"channel_id\":$place,\"self_mute\":${options.self_mute},\"self_deaf\":${options.self_deaf}}}"
+}
+
+priv fn ask_for(mut d: VoiceDesk, guild: GuildId, channel: ChannelId, options: VoiceOptions) {
+    let seat = d.seats.remove(guild.get()) ?? Seat {}
+    // Discord has nothing new to say to a bot that is in the channel already.
+    if seat.channel == .Some(channel) { d.outbox.push_back((guild, voice_command(guild, .None, VoiceOptions {}))) }
+    d.outbox.push_back((guild, voice_command(guild, .Some(channel), options)))
+    seat.before = if seat.channel == .Some(channel) { .None } else { seat.channel }
+    seat.is_asking = true
+    seat.has_state = false
+    seat.has_server = false
+    seat.is_lost = false
+    d.seats.insert(guild.get(), seat)
+}
+
+priv fn leave_seat(mut d: VoiceDesk, guild: GuildId) {
+    let _ = d.seats.remove(guild.get())
+    d.outbox.push_back((guild, voice_command(guild, .None, VoiceOptions {})))
+}
+
+/// Discord hasn't let the bot in, or hasn't named a server. If the bot is still in another channel, it stays there.
+priv fn give_up_seat(mut d: VoiceDesk, guild: GuildId) {
+    let seat = d.seats.remove(guild.get()) ?? return
+    if seat.channel is .None || seat.channel != seat.before { return leave_seat(mut d, guild) }
+    seat.is_asking = false
+    d.seats.insert(guild.get(), seat)
+}
+
+priv fn news_of(d: VoiceDesk, guild: GuildId) -> discord.internal.VoiceNews {
+    let has_ended = d.has_ended
+    let .Some(seat) = d.seats.get_view(guild.get()) else {
+        return discord.internal.VoiceNews {
+            server: .None, changes: 0, has_left: true, was_removed: false, is_withdrawn: false, is_lost: false, has_ended,
+        }
+    }
+    let is_complete = !seat.is_asking && !seat.endpoint.is_empty()
+    let server: Option<VoiceServer> = if seat.channel is .Some(channel) && is_complete {
+        .Some(VoiceServer {
+            guild, channel, user: seat.user, session_id: seat.session_id.clone(),
+            token: std.Redacted.new(seat.token.clone()), endpoint: seat.endpoint.clone(),
+        })
+    } else {
+        .None
+    }
+    // A seat that the bot leaves by itself is gone at once.
+    let was_removed = seat.channel.is_none() && !seat.is_asking && !seat.is_lost
+    let is_withdrawn = seat.channel.is_some() && !seat.is_asking && seat.changes > 0 && seat.endpoint.is_empty()
+    discord.internal.VoiceNews {
+        server, changes: seat.changes, has_left: was_removed, was_removed, is_withdrawn, is_lost: seat.is_lost,
+        has_ended,
+    }
+}
+
+/// A move is told in two events: mostly the channel comes first, and then the server. If a server comes alone, and the
+/// channel changes within this time, the two belong together.
+priv const REVERSED_NS: u64 = 1_000_000_000
+
+/// Takes in what an event says about the bot's own voice channels.
+priv fn learn_own_voice(c: Client, event: Event, shard: u64) needs { std.sys.Clock } {
+    if event is .Other { name, json } && c.options.raw {
+        let names: Vec<str> = ["READY", "GUILD_DELETE", "VOICE_SERVER_UPDATE", "VOICE_STATE_UPDATE"]
+        if names.contains(name) {
+            learn_own_voice(c, Event.from_json(name, std.bytes.of_str(json)), shard)
+        }
+        return
+    }
+    match event {
+        .VoiceStateUpdate(v) if is_own(c, v.user_id) => std.sync.Shared.with_mutex(c.voice) { mut d =>
+            let guild = v.guild_id ?? return
+            let seat = d.seats.remove(guild.get()) ?? return
+            let has_moved = seat.channel.is_some() && v.channel_id.is_some() && seat.channel != v.channel_id
+            if has_moved && !seat.is_asking {
+                let is_reversed = seat.awaits_channel && std.sys.Clock.now().saturating_sub(seat.named_at) < REVERSED_NS
+                if is_reversed { seat.changes += 1 }
+                seat.awaits_channel = false
+                seat.awaits_server = !is_reversed
+            }
+            seat.channel = v.channel_id
+            seat.user = v.user_id
+            if v.channel_id.is_some() {
+                seat.session_id = v.session_id.clone()
+                seat.has_state = true
+            }
+            settle_seat(mut seat)
+            d.seats.insert(guild.get(), seat)
+        },
+        .VoiceServerUpdate(v) => std.sync.Shared.with_mutex(c.voice) { mut d =>
+            let seat = d.seats.remove(v.guild_id.get()) ?? return
+            seat.token = v.token.expose().to_owned()
+            // Without one, the server is gone, and Discord names another one soon.
+            seat.endpoint = v.endpoint.clone() ?? ""
+            if !seat.endpoint.is_empty() {
+                seat.has_server = true
+                seat.changes += 1
+                seat.named_at = std.sys.Clock.now()
+                seat.awaits_channel = !seat.awaits_server && !seat.is_asking
+                seat.awaits_server = false
+            }
+            settle_seat(mut seat)
+            d.seats.insert(v.guild_id.get(), seat)
+        },
+        .Ready(_) => lose_seats(c, .Some(shard)),
+        .GuildDelete(g) if !g.unavailable => std.sync.Shared.with_mutex(c.voice) { mut d =>
+            let _ = d.seats.modify(g.id.get()) { mut seat =>
+                seat.channel = .None
+                seat.is_asking = false
+                seat.is_lost = false
+            }
+        },
+        _ => (),
+    }
+}
+
+/// The bot has what it asked for once both events are there.
+priv fn settle_seat(mut seat: Seat) {
+    if !seat.is_asking || !seat.has_state || !seat.has_server { return }
+    seat.is_asking = false
+    seat.awaits_server = false
+    seat.awaits_channel = false
+}
+
+priv fn is_own(c: Client, user: UserId) -> bool { (bot_id_of(c.token) ?? UserId.new(0)) == user }
+
+/// Discord keeps the bot in its voice channels only as long as the shard's session.
+priv fn lose_seats(c: Client, shard: Option<u64>) {
+    let total = c.state.with { mut s => s.total_shards }
+    std.sync.Shared.with_mutex(c.voice) { mut d =>
+        for id in d.seats.keys() {
+            if shard is .Some(n) && shard_of(GuildId.new(id), total) != n { continue }
+            let seat = d.seats.remove(id) ?? continue
+            seat.channel = .None
+            seat.endpoint = ""
+            seat.is_lost = true
+            d.seats.insert(id, seat)
+        }
+    }
+}
+
+/// The commands about voice for the servers of this shard, up to `room`.
+priv fn take_voice_commands(c: Client, shard: u64, room: u64) -> Vec<str> {
+    let total = c.state.with { mut s => s.total_shards }
+    std.sync.Shared.with_mutex(c.voice) { mut d =>
+        let out: Vec<str> = []
+        for _ in 0..d.outbox.len() {
+            let next = d.outbox.pop_front() ?? break
+            let is_ours = shard_of(next.0, total) == shard && out.len() < room
+            if is_ours { out.push(next.1) } else { d.outbox.push_back(next) }
+        }
+        out
+    }
+}

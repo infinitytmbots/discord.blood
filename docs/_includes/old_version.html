@@ -1,0 +1,4 @@
+{%- assign newest = '/docs/' | append: page.name | replace: 'index.md', '' | replace: '.md', '.html' -%}
+{%- if page.version != site.version %}
+<p class="old-version">This is version {{ page.version }}. <a href="{{ newest | relative_url }}">Go to {{ site.version }}</a>, the latest one.</p>
+{% endif -%}

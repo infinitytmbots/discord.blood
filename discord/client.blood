@@ -140,6 +140,7 @@ pub struct Client {
     /// Shards that have a connection or are about to get one.
     priv open_shards: std.sync.Atomic<u64>,
     priv log: std.sync.Shared<std.sync.Mutex<Log>>,
+    priv voice: std.sync.Shared<std.sync.Mutex<VoiceDesk>>,
     /// Set in tests.
     priv gateway: Option<discord.gateway.FakeGateway>,
 }
@@ -214,18 +215,20 @@ priv fn assemble(
         token: std.Redacted.new(token.expose().to_owned()), options: options.clone(), prefix: "discord:$id", api,
         events: std.sync.Channel.new(QUEUE), queued_bytes: std.sync.Atomic.new(0u64),
         state: std.sync.Mutex.new(ClientState {}), stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(),
-        open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}), gateway,
+        open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}),
+        voice: std.sync.Shared.new_mutex(VoiceDesk {}), gateway,
     }
 }
 
 /// Frees the client. Write `defer client.close()` right after making it.
 pub fn Client.close(move c: Client) {
-    let Client { api, events, state, gateway, log, quit, .. } = move c
+    let Client { api, events, state, gateway, log, voice, quit, .. } = move c
     api.close()
     quit.close()
     std.sync.Channel.release(move events)
     let _ = std.sync.Mutex.into_inner(move state)
     std.sync.Shared.release_mutex(move log)
+    std.sync.Shared.release_mutex(move voice)
     match move gateway {
         .Some(g) => g.close(),
         .None => (),
@@ -445,6 +448,9 @@ priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u
             )
         }
         while batch.pop_front() is .Some(command) { shard.send(command)? }
+        if standing is .InCharge {
+            for command in take_voice_commands(c, id, shard.command_space()) { shard.send(command)? }
+        }
         if standing is .Retired {
             pass_on(c, shard.take_waiting())
             // The bot still gets what this shard has taken in.
@@ -490,6 +496,7 @@ priv fn take_in(c: Client, move item: Queued, id: u64, mut held: std.VecDeque<Qu
     mark_new(c, mut item)
     item.before = look_before(c, item.event)
     remember(c, item.event, id)
+    learn_own_voice(c, item.event, id)
     let (active, claimed) = collect(c, mut item)
     if !claimed {
         let _ = c.queued_bytes.fetch_add(item.bytes, .Relaxed)

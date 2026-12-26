@@ -1,7 +1,11 @@
-/// Writes `docs/reference` from the `///` comments of every public item.
+/// Writes the reference, `docs/docs`, from the `///` comments of every public item.
 namespace api
 
-const REFERENCE: str = "docs/reference"
+/// The newest version is here, and older ones in a folder for each, such as `docs/docs/0.4.0`.
+const REFERENCE: str = "docs/docs"
+
+/// The oldest version with a reference on the website.
+const FIRST_KEPT: str = "0.4.0"
 
 /// A page of the reference.
 struct Package {
@@ -122,36 +126,42 @@ fn packages() -> Vec<Package> {
             folders: ["discord", "discord/commands"],
             title: "discord",
             about: "running a bot, its commands, buttons and forms, and the fake for tests",
-            guide: "[Start here](../index.html) · [Cheat sheet](../cheat-sheet.html) · [Tests](../testing.html)",
+            guide: "[Start here](../guides/) · [Cheat sheet](../guides/cheat-sheet.html) · [Tests](../guides/testing.html)",
         },
         Package {
             folders: ["discord/model", "discord/model/generated"],
             title: "discord types",
             about: "messages, embeds, components, events and permissions",
-            guide: "[Options](../commands.html) · [Replies](../messages.html) · [Events](../events.html)",
+            guide: "[Commands](../guides/commands.html) · [Replies](../guides/messages.html) · [Events](../guides/events.html)",
             parts: type_parts(),
         },
         Package {
             folders: ["discord/rest", "discord/rest/generated"],
             title: "discord.rest",
             about: "Discord's HTTP API with rate limits, retries and uploads",
-            guide: "[The parts alone](../parts.html)",
+            guide: "[The parts alone](../guides/parts.html)",
         },
         Package {
             folders: ["discord/gateway"],
             title: "discord.gateway",
             about: "one gateway shard with login, heartbeats and resuming",
-            guide: "[The parts alone](../parts.html)",
+            guide: "[The parts alone](../guides/parts.html)",
         },
         Package {
             folders: ["discord/store"], title: "discord.store", about: "what a bot remembers, in memory",
-            guide: "[Scaling](../scaling.html)",
+            guide: "[Scaling](../guides/scaling.html)",
         },
         Package {
             folders: ["redis"],
             title: "discord.redis",
             about: "what the processes of a bot share, and events for workers, in Redis",
-            guide: "[Scaling](../scaling.html#events-for-workers)",
+            guide: "[Scaling](../guides/scaling.html#events-for-workers)",
+        },
+        Package {
+            folders: ["voice"],
+            title: "discord.voice",
+            about: "joining voice channels and playing Opus audio, with Discord's end-to-end encryption",
+            guide: "[Voice](../guides/voice.html)",
         },
     ]
 }
@@ -393,10 +403,10 @@ priv fn package_page(root: str, package: Package, order: u64) -> str needs { std
             let first = group[0].name.clone()
             line.push("[`${first.split(".")[0]}`](#${address(first)})")
         }
-        contents.push("**$title:** ${std.text.join(line, ", ")}")
+        contents.push("**$title:** ${std.text.join(line, ", ")}\n{: .contents }")
     }
     let text: Vec<str> = [
-        "---\ntitle: ${package.title}\ndescription: \"Reference for ${package.title} in Blood: ${package.about}.\"\nparent: Reference\nnav_order: $order\n---",
+        "---\ntitle: ${package.title}\ndescription: \"Reference for ${package.title} in Blood: ${package.about}.\"\nnav_order: $order\nnav_exclude: true\nredirect_from: /reference/${slug(package.title)}.html\n---",
         "<!-- Written by tools/api. Change the comments in the code instead. -->",
         "{% raw %}",
         "# ${package.title}",
@@ -434,7 +444,7 @@ fn symbol_index(root: str) -> File needs { std.sys.Fs } fails { Trouble } {
     let lines: Vec<str> = [
         "# Every public item of discord.blood",
         "",
-        "One on each line: the name, where it is under https://discord.bloodpkgs.org/reference/, and what it is for.",
+        "One on each line: the name, where it is under https://discord.bloodpkgs.org/docs/, and what it is for.",
         "Written by tools/api from the comments in the code.",
     ]
     for package in packages() {
@@ -484,9 +494,8 @@ priv fn reference_pages(root: str) -> Map<str, str> needs { std.sys.Fs } fails {
         title: Reference
         description: "Every public function and type of the Discord library for the Blood programming language."
         nav_order: 90
-        has_children: true
-        has_toc: false
-        permalink: /reference/
+        nav_exclude: true
+        redirect_from: /reference/
         ---
 
         <!-- Written by tools/api. Change the comments in the code instead. -->
@@ -527,10 +536,63 @@ fn reference(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
     if dead.is_empty() { 0 } else { 1 }
 }
 
+/// The start page and the guides.
+fn guide_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let out = files_in(root, "docs", ".md")?
+    out.append_move(files_in(root, "docs/guides", ".md")?)
+    out
+}
+
+/// Keeps the reference as it is now for people who stay on this version, before the next one changes it.
+fn archive(root: str, version: str) needs { std.sys.Fs } fails { Trouble } {
+    let folder = "$REFERENCE/$version"
+    std.sys.Fs.make_dir_all(std.path.join(root, folder)) catch { e => fail Trouble { text: "$e" } }
+    for path in files_in(root, REFERENCE, ".md")? {
+        write(root, "$folder/${file_name(path)}", archived(read(root, path)?, file_name(path), version))?
+    }
+}
+
+/// A page of the reference as the one of an old version. It has no links to the guides, which are about the newest.
+priv fn archived(page: str, name: str, version: str) -> str {
+    let out: Vec<str> = []
+    for line in page.split("\n") {
+        if line.starts_with("Guide: ") { continue }
+        if line.starts_with("redirect_from: ") {
+            out.append_move(["version: $version", "search_exclude: true", "sitemap: false"])
+            out.push("canonical_url: https://discord.bloodpkgs.org/docs/${name.replace("index.md", "").replace(".md", ".html")}")
+        } else if line.starts_with("<!-- Written by") {
+            out.append_move(["<!-- Kept by tools/api from $version. -->", "", "{% include old_version.html %}"])
+        } else {
+            out.push(line.clone())
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// The last release of each version before `current` that the website has a reference of. Fixes, which raise only the
+/// last number, share one.
+priv fn older_releases(changelog: str, current: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let last = ""
+    for line in changelog.split("\n") {
+        if last == FIRST_KEPT { break }
+        if !line.starts_with("## ") { continue }
+        let one = drop_start(line, "## ")
+        if last.is_empty() {
+            // What is above the current version isn't out yet.
+            if one == current { last = one }
+            continue
+        }
+        if !is_patch(last, one) { out.push(one.clone()) }
+        last = one
+    }
+    out
+}
+
 /// The guides, and the reference as it will be written, by their paths.
 priv fn site(root: str, pages: Map<str, str>) -> Map<str, str> needs { std.sys.Fs } fails { Trouble } {
     let out: Map<str, str> = Map.new()
-    for path in files_in(root, "docs", ".md")? { out.insert(path.clone(), read(root, path)?) }
+    for path in guide_files(root)? { out.insert(path.clone(), read(root, path)?) }
     for name in pages.keys() { out.insert("$REFERENCE/$name", pages.get_cloned(name) ?? "") }
     out
 }
@@ -550,6 +612,12 @@ priv fn reference_problems(root: str, pages: Map<str, str>, agents: File) -> Vec
     }
     if !is_current(root, agents) {
         problems.push("${agents.path} is out of date: run `blood run -- reference` in tools/api")
+    }
+    let current = setting(read(root, "docs/_config.yml")?, "version") ?? ""
+    for old in older_releases(read(root, "CHANGELOG.md")?, current) {
+        if !(std.sys.Fs.exists(std.path.join(root, "$REFERENCE/$old/index.md")) ?? false) {
+            problems.push("$REFERENCE/$old is missing: run `blood run -- archive` in tools/api at the tag v$old, and copy it here")
+        }
     }
     for line in untested(root)? { problems.push("no test has this code from $line") }
     for line in dead_links(site(root, pages)?) { problems.push("$line leads nowhere") }

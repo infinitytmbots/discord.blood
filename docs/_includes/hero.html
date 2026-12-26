@@ -6,13 +6,15 @@
   </filter>
 </svg>
 <div class="hero">
-  <h1>the <mark>agent-first</mark> library<br>for modern <mark>Discord bots</mark>.</h1>
-  <p>Each command is a struct, with the function that answers below it. The compiler reports mistakes that Discord would refuse, and you can try commands without a token. So an agent that writes your bot can check its own work.</p>
+  <h1>the <mark>agent-first</mark> library <br>for modern <mark>Discord bots</mark>.</h1>
+  <p>discord.blood is a library for writing Discord bots in <a href="https://blood-lang.org/">Blood</a>, a programming language. Each command is a struct, with the function that answers below it. The compiler reports mistakes that Discord would refuse, and you can try commands without a token. So an agent that writes your bot can check its own work.</p>
   <p class="hero-agent"><b>Tell your agent</b> <span>Build a Discord bot with <a href="https://github.com/infinitytmbots/discord.blood">https://github.com/infinitytmbots/discord.blood</a> and read its skill.</span></p>
   <p class="hero-links">
-    <a class="hero-start" href="{{ '/setup.html' | relative_url }}">Or write it yourself</a>
-    <a href="{{ '/cheat-sheet.html' | relative_url }}">Cheat sheet</a>
-    <a href="https://github.com/infinitytmbots/discord.blood">GitHub</a>
+    <a class="hero-start" href="{{ '/guides/setup.html' | relative_url }}">Or write it yourself</a>
+    <a href="{{ '/docs/' | relative_url }}">Docs</a>
+    <a href="{{ '/guides/cheat-sheet.html' | relative_url }}">Cheat sheet</a>
   </p>
-  <img src="{{ '/assets/demo.gif' | relative_url }}" width="880" height="440" alt="Code on the left, Discord on the right. A doc comment, a struct and its field become the command /hello with its description and its option, and the bot answers &quot;Hello, ada!&quot;">
+  <p class="hero-note">From the makers of <a href="https://discortics.com/">Discortics</a>, a Discord bot in more than 90,000 servers.</p>
+  <p class="hero-note">Not for production yet: nobody has audited the TLS and cryptography of Blood 0.0.23. Use a test bot. <a href="{{ '/guides/security-and-limits.html' | relative_url }}">Security and limits</a></p>
 </div>
+<div class="demo"><img src="{{ '/assets/demo.gif' | relative_url }}" width="880" height="440" alt="Code on the left, Discord on the right. A doc comment, a struct and its field become the command /hello with its description and its option, and the bot answers &quot;Hello, ada!&quot;"></div>

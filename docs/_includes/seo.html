@@ -1,0 +1,88 @@
+{%- comment -%}
+  What search engines, link previews and AI tools read about a page. `seo_title` is the title for them: it says what the
+  page is about to someone who sees nothing else.
+{%- endcomment -%}
+{%- assign home = '/' | absolute_url -%}
+{%- assign url = page.url | replace: '/index.html', '/' | absolute_url -%}
+{%- assign canonical = page.canonical_url | default: url -%}
+{%- assign shown = page.version | default: site.version -%}
+{%- if page.url contains '/docs/' -%}
+  {%- assign section = 'Docs' -%}{%- assign section_url = '/docs/' | absolute_url -%}
+  {%- if page.title == 'Reference' -%}{%- assign topic = 'API reference' -%}{%- else -%}{%- assign topic = page.title | append: ' API reference' -%}{%- endif -%}
+  {%- if page.version -%}{%- assign topic = topic | append: ', ' | append: page.version -%}{%- endif -%}
+{%- else -%}
+  {%- assign section = 'Guide' -%}{%- assign section_url = '/guides/' | absolute_url -%}
+  {%- assign topic = page.seo_title | default: page.title -%}
+{%- endif -%}
+{%- assign title = topic -%}
+{%- unless title contains 'discord.blood' -%}{%- assign title = title | append: ' | discord.blood' -%}{%- endunless -%}
+{%- assign about = page.description | default: site.description -%}
+{%- assign image = page.image.path | absolute_url -%}
+<title>{{ title | escape }}</title>
+<meta name="description" content="{{ about | escape }}">
+<link rel="canonical" href="{{ canonical }}">
+<meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}">
+<meta property="og:site_name" content="discord.blood">
+<meta property="og:title" content="{{ title | escape }}">
+<meta property="og:description" content="{{ about | escape }}">
+<meta property="og:url" content="{{ canonical }}">
+<meta property="og:image" content="{{ image }}">
+<meta property="og:image:width" content="{{ page.image.width }}">
+<meta property="og:image:height" content="{{ page.image.height }}">
+<meta property="og:image:alt" content="{{ page.image.alt | escape }}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@{{ site.twitter.username }}">
+<meta name="twitter:creator" content="@{{ site.twitter.username }}">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "{{ home }}#library",
+      "name": "discord.blood",
+      "description": {{ site.description | jsonify }},
+      "url": "{{ home }}",
+      "codeRepository": "{{ site.repository_url }}",
+      "sameAs": ["{{ site.repository_url }}"],
+      "programmingLanguage": { "@type": "ComputerLanguage", "name": "Blood", "url": "https://blood-lang.org/" },
+      "version": "{{ site.version }}",
+      "license": "https://opensource.org/license/mit",
+      "author": {
+        "@type": "Person",
+        "name": {{ site.author | jsonify }},
+        "url": "https://github.com/infinitytmbots",
+        "sameAs": ["https://x.com/{{ site.twitter.username }}"],
+        "affiliation": { "@type": "Organization", "name": "Discortics", "url": "https://discortics.com/" }
+      }
+    },
+    { "@type": "WebSite", "@id": "{{ home }}#site", "name": "discord.blood", "url": "{{ home }}", "about": { "@id": "{{ home }}#library" } }
+    {%- if page.url != '/' %},
+    {
+      "@type": "{% if section == 'Docs' %}APIReference{% else %}TechArticle{% endif %}",
+      "headline": {{ topic | jsonify }},
+      "description": {{ about | jsonify }},
+      "url": "{{ canonical }}",
+      "image": "{{ image }}",
+      "inLanguage": "en",
+      {%- if section == 'Docs' %}
+      "version": "{{ shown }}",
+      {%- endif %}
+      "about": { "@id": "{{ home }}#library" },
+      "author": { "@type": "Person", "name": {{ site.author | jsonify }}, "url": "https://github.com/infinitytmbots" },
+      "isPartOf": { "@id": "{{ home }}#site" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "discord.blood", "item": "{{ home }}" },
+        { "@type": "ListItem", "position": 2, "name": "{{ section }}", "item": "{{ section_url }}" }
+        {%- if canonical != section_url %},
+        { "@type": "ListItem", "position": 3, "name": {{ page.title | jsonify }}, "item": "{{ canonical }}" }
+        {%- endif %}
+      ]
+    }
+    {%- endif %}
+  ]
+}
+</script>

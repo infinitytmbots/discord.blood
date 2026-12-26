@@ -1,0 +1,29 @@
+---
+layout: table_wrappers
+---
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ '/assets/css/just-the-docs-default.css' | relative_url }}">
+  {% include seo.html %}
+  {% include head_custom.html %}
+</head>
+<body class="landing">
+  <a class="skip-to-main" href="#main-content">Skip to main content</a>
+  <header class="landing-header">
+    <a href="{{ '/' | relative_url }}" class="site-title">{% include title.html %}</a>
+    {% include components/aux_nav.html %}
+  </header>
+  <main id="main-content" class="main-content">
+    {{ content }}
+  </main>
+  <footer class="landing-footer">
+    <a href="https://github.com/infinitytmbots/discord.blood/blob/main/CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/infinitytmbots/discord.blood/issues">Issues</a>
+    <a href="https://github.com/infinitytmbots/discord.blood/blob/main/LICENSE">MIT license</a>
+    {% include nav_footer_custom.html %}
+  </footer>
+</body>
+</html>

@@ -1,8 +1,8 @@
-title: "discord.blood: the agent-first library for Discord bots"
-description: "Commands are structs, and buttons and forms are enums, in Blood. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work."
-version: 0.4.0
+title: discord.blood
+description: "discord.blood is a library for writing Discord bots in the Blood programming language. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work."
+version: 0.5.0
 remote_theme: just-the-docs/just-the-docs@v0.12.0
-plugins: [jekyll-remote-theme, jekyll-seo-tag, jekyll-sitemap]
+plugins: [jekyll-remote-theme, jekyll-sitemap, jekyll-redirect-from]
 url: https://discord.bloodpkgs.org
 baseurl: ""
 color_scheme: blood
@@ -10,12 +10,15 @@ defaults:
   - scope: { path: "" }
     values: { layout: default, image: { path: /assets/preview.png, width: 2560, height: 1280, alt: "discord.blood: the agent-first library for modern Discord bots" } }
 heading_anchors: true
-aux_links:
-  GitHub: https://github.com/infinitytmbots/discord.blood
+# Finds `create_message` in `Client.create_message`, and leads to it.
+search: { heading_level: 4, tokenizer_separator: '/[\s\-/.()\[\]{}<>:,`]+/' }
+# The links are in _includes/components/aux_nav.html. The theme shows them only if this is set.
+aux_links: { GitHub: https://github.com/infinitytmbots/discord.blood }
 callouts:
   warning: { title: Warning, color: red }
   note: { title: Note, color: grey-dk }
+# For _includes/seo.html
 author: Joshua Varghese
+repository_url: https://github.com/infinitytmbots/discord.blood
 twitter:
   username: joshuav003
-  card: summary_large_image

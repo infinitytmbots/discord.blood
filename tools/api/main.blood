@@ -3,7 +3,8 @@
 ///     blood run -- generate                  writes the files for the commits in pins.json
 ///     blood run -- generate --check          changes nothing, and fails if the files are out of date
 ///     blood run -- update [--report FILE]    goes to Discord's newest commits, with a new version and changelog
-///     blood run -- reference [--check]       writes docs/reference and docs/llms.txt
+///     blood run -- reference [--check]       writes docs/docs and docs/llms.txt
+///     blood run -- archive                   keeps the reference of this version, before you raise it by hand
 namespace api
 
 @derive(cli.Command)
@@ -23,6 +24,8 @@ enum Tool {
         @cli.Command(help: "Change nothing, and fail if something is out of date, has no comment or isn't tested")
         check: bool,
     },
+    /// Keeps the reference of this version on the website, before you raise the version by hand
+    Archive,
 }
 
 pub fn main() -> u8 {
@@ -33,6 +36,10 @@ pub fn main() -> u8 {
             match tool {
                 .Generate(check) => generate(root, check)?,
                 .Reference(check) => reference(root, check)?,
+                .Archive => {
+                    archive(root, version(root)?)?
+                    0
+                },
                 .Update(report) => {
                     update(root, report) catch {
                         Problem { text } => fail Problem { text: "$text\nChange tools/api/rules.toml, and then run `blood run -- update` in tools/api yourself." },

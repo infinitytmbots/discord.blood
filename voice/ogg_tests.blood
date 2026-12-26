@@ -1,0 +1,101 @@
+/// Ogg files, whole, in pieces and broken.
+namespace discord.voice
+
+/// One page with whole or torn packets.
+fn page(serial: u8, flags: u8, lengths: Vec<u8>, body: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = ['O', 'g', 'g', 'S', 0, flags, 0, 0, 0, 0, 0, 0, 0, 0, serial, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    out.push(lengths.len().to_u8())
+    out.append_cloned(lengths)
+    out.append_cloned(body)
+    out
+}
+
+fn head(channels: u8 = 2, family: u8 = 0) -> Vec<u8> {
+    let out = std.bytes.of_str("OpusHead")
+    out.append_move([1, channels, 0x38, 1, 0x80, 0xbb, 0, 0, 0, 0, family])
+    out
+}
+
+/// A packet of 20 ms with this many bytes.
+fn sound(size: u64, fill: u8) -> Vec<u8> {
+    let out = Vec.filled(size, fill)
+    out[0] = 0xf8
+    out
+}
+
+/// A file with a packet of 10 bytes, one of 600 that goes over two pages, and one of 255.
+fn file() -> Vec<u8> {
+    let out = page(7, 2, [19], head())
+    out.append_move(page(9, 2, [4], [1, 2, 3, 4]))
+    out.append_move(page(7, 0, [12], std.bytes.of_str("OpusTags....")))
+    let body = sound(10, 1)
+    let long = sound(600, 2)
+    body.push_bytes(long.view_of()[0..510])
+    out.append_move(page(7, 0, [10, 255, 255], body))
+    out.append_move(page(9, 0, [4], [0xf8, 2, 3, 4]))
+    let end = long.view_of()[510..].to_vec()
+    end.append_move(sound(255, 3))
+    out.append_move(page(7, 5, [90, 255, 0], end))
+    out
+}
+
+test "a file has its packets, also those over several pages, and nothing else" {
+    let audio = Audio.from_ogg(file().view_of())?
+    assert audio.ends == [10, 610, 865] && audio.duration_ms() == 60
+    assert packet_of(audio, 1) == .Some(sound(600, 2)) && packet_of(audio, 2) == .Some(sound(255, 3)) && packet_of(audio, 3) is .None
+}
+
+test "it doesn't matter in which pieces a file arrives" {
+    let all = OggReader.new()
+    let whole = all.read(file().view_of())?
+    for size in [1u64, 7, 100, 1000] {
+        let reader = OggReader.new()
+        let got: Vec<Vec<u8>> = []
+        let at: u64 = 0
+        while at < file().len() {
+            let end = std.num.min(at + size, file().len())
+            got.append_move(reader.read(file().view_of()[at..end])?)
+            at = end
+        }
+        assert got == whole
+    }
+}
+
+test "one stream can follow another" {
+    let two = file()
+    let second = page(8, 2, [19], head())
+    second.append_move(page(8, 0, [10], sound(10, 9)))
+    two.append_move(second)
+    assert Audio.from_ogg(two.view_of())?.ends.len() == 4
+}
+
+test "other files fail with what to do" {
+    let mp3 = std.bytes.of_str("ID3 this is a song in some other format, and longer than the head of a page")
+    assert (try Audio.from_ogg(mp3.view_of())) is .Err(.Invalid(why)) && why.contains("ffmpeg")
+    // Ogg with Vorbis in it, one with nothing, and one with six channels.
+    let vorbis = page(1, 2, [4], [1, 2, 3, 4])
+    vorbis.append_move(page(1, 0, [4], [1, 2, 3, 4]))
+    assert (try Audio.from_ogg(vorbis.view_of())) is .Err(.Invalid(_))
+    assert (try Audio.from_ogg(page(1, 2, [19], head()).view_of())) is .Err(.Invalid(_))
+    assert (try Audio.from_ogg(Vec.new<u8>())) is .Err(.Invalid(_))
+    assert (try Audio.from_ogg(page(1, 2, [19], head(6, 1)).view_of())) is .Err(.Invalid(why)) && why.contains("6")
+}
+
+test "damaged files don't hang or stop the bot" (seed: u64) {
+    provide { std.sys.Random.Fixed } {
+        let bytes = file()
+        for i in 0..20 { bytes[(seed * 7919 + i * 104_729) % bytes.len()] = ((seed + 1) * (i + 3) % 256).to_u8() }
+        for cut in 0..=bytes.len() {
+            // Either there is something to play, or the file is refused.
+            match (try Audio.from_ogg(bytes.view_of()[0..cut])) {
+                .Ok(audio) => assert audio.duration_ms() > 0,
+                .Err(e) => assert e is .Invalid(_),
+            }
+        }
+    }
+}
+
+test "packets of the bot's own must be Opus" {
+    assert Audio.from_packets([sound(10, 1), SILENCE[..].to_vec()])?.duration_ms() == 40
+    assert (try Audio.from_packets([[]])) is .Err(.Invalid(_)) && (try Audio.from_packets([sound(1301, 1)])) is .Err(.Invalid(_))
+}

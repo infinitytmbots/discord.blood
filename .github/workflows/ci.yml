@@ -23,7 +23,7 @@ jobs:
               (cd tools/api && blood run -- generate --check)
               (cd tools/api && blood run -- reference --check)
               blood check
-              blood lint discord/*.blood discord/*/*.blood discord/*/*/*.blood redis/*.blood examples/*/*.blood
+              blood lint discord/*.blood discord/*/*.blood discord/*/*/*.blood redis/*.blood voice/*.blood examples/*/*.blood
               python3 .github/scripts/refusals.py
               bash .github/scripts/install.sh
           - name: Linux
@@ -32,6 +32,10 @@ jobs:
           - name: Linux, release
             run: |
               blood test --release
+          - name: libdave
+            run: |
+              sh scripts/install-libdave.sh
+              DISCORD_TEST_LIBDAVE=1 blood test voice
           - name: Redis
             run: |
               docker run -d --rm --name redis -p 127.0.0.1:6399:6379 redis:7

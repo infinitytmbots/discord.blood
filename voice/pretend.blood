@@ -1,0 +1,68 @@
+/// Encryption that isn't any, for tests.
+namespace discord.voice
+
+/// Stands in for the encryption in tests of this package, and of others that talk to a voice server. It protects
+/// nothing: a packet gets the number of its key in front, so that a test can see which one was used.
+///
+/// The group is as simple: a commit or welcome that ends with a byte makes that the key, one that ends with 0 is
+/// for somebody else, and one that ends with 255 is broken.
+pub layer Dave.Pretend: Dave {
+    let sessions: std.sync.Mutex<Map<u64, PretendSession>> = std.sync.Mutex.new(Map.new())
+    fn version() -> u64 { 1 }
+    fn open(_user: discord.UserId) -> DaveSession {
+        sessions.with { mut all =>
+            let number: u64 = 1
+            for used in all.keys() { number = std.num.max(number, used + 1) }
+            all.insert(number, PretendSession {})
+            DaveSession { number }
+        }
+    }
+    fn close(session: DaveSession) { sessions.with { mut all => let _ = all.remove(session.number) } }
+    fn begin(session: DaveSession, version: u64, _channel: discord.ChannelId) -> Vec<u8> {
+        sessions.with { mut all =>
+            let is_known = all.modify(session.number) { mut one => one.group = .None }
+            if is_known { ['k', 'e', 'y', version.to_u8()] } else { [] }
+        }
+    }
+    fn set_sender(_session: DaveSession, _data: [u8]) {}
+    fn set_present(session: DaveSession, user: discord.UserId, is_here: bool) {
+        sessions.with { mut all =>
+            let _ = all.modify(session.number) { mut one =>
+                if is_here { let _ = one.present.insert(user.get()) } else { let _ = one.present.remove(user.get()) }
+            }
+        }
+    }
+    fn propose(_session: DaveSession, data: [u8]) -> Vec<u8> { data.to_vec() }
+    fn commit(session: DaveSession, data: [u8]) -> DaveChange {
+        sessions.with { mut all => change_pretend(mut all, session, data) }
+    }
+    fn welcome(session: DaveSession, data: [u8]) -> DaveChange {
+        sessions.with { mut all => change_pretend(mut all, session, data) }
+    }
+    fn use_key(session: DaveSession, _ssrc: u32) -> bool {
+        sessions.with { mut all =>
+            let _ = all.modify(session.number) { mut one => one.key = one.group }
+            if all.get_view(session.number) is .Some(one) { one.key.is_some() } else { false }
+        }
+    }
+    fn encrypt(session: DaveSession, _ssrc: u32, opus: [u8]) -> Option<Vec<u8>> {
+        let key: Option<u8> = sessions.with { mut all =>
+            if all.get_view(session.number) is .Some(one) { one.key } else { Option<u8>.None }
+        }
+        let out: Vec<u8> = [key ?? return .None]
+        out.push_bytes(opus)
+        .Some(out)
+    }
+    fn reason(_session: DaveSession) -> str { "it only pretends" }
+}
+
+priv struct PretendSession { group: Option<u8> = .None, key: Option<u8> = .None, present: Set<u64> = Set.new() }
+
+priv fn change_pretend(mut all: Map<u64, PretendSession>, session: DaveSession, data: [u8]) -> DaveChange {
+    if data.is_empty() { return .Failed }
+    let key = data[data.len() - 1]
+    if key == 255 { return .Failed }
+    if key == 0 { return .Ignored }
+    let is_known = all.modify(session.number) { mut one => one.group = .Some(key) }
+    if is_known { .Done } else { .Failed }
+}

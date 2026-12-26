@@ -187,6 +187,13 @@ pre,
     font-size: 1rem !important;
   }
 
+  h4 {
+    margin-top: 1.75rem;
+    font: 700 0.875rem / 1.5 $mono-font-family !important;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
   strong {
     color: #fff;
   }
@@ -339,7 +346,270 @@ p.note::before {
   background: $muted;
 }
 
+// The sections at the top
+
+.aux-nav .site-button[aria-current] {
+  color: #fff;
+  box-shadow: inset 0 -2px $red;
+}
+
+// On a phone they are always there, not only in the open menu.
+.sections {
+  width: 100%;
+  padding: 0 0.25rem;
+
+  .aux-nav {
+    height: auto;
+    padding: 0;
+  }
+
+  .site-button {
+    padding: 0.5rem 0.75rem;
+  }
+
+  @include mq(md) {
+    display: none;
+  }
+}
+
+.main-header .aux-nav {
+  display: none;
+
+  @include mq(md) {
+    display: block;
+  }
+}
+
+// The menus next to the reference
+
+.docs-nav {
+  label {
+    display: block;
+    margin: 0 $sp-6 $sp-3;
+    color: $muted;
+    font-size: 0.8125rem;
+  }
+
+  select,
+  input {
+    display: block;
+    width: 100%;
+    height: 2.25rem;
+    margin-top: 0.25rem;
+    padding: 0 0.6rem;
+    border: 1px solid $border-color;
+    border-radius: 2px;
+    background: $code-background-color;
+    color: #fff;
+    font: 400 0.8125rem $mono-font-family;
+
+    &:focus {
+      outline: 1px solid $red;
+    }
+  }
+
+  input {
+    width: calc(100% - #{$sp-6 * 2});
+    margin: $sp-5 $sp-6 $sp-3;
+  }
+
+  a,
+  summary {
+    display: block;
+    padding: 0.2rem $sp-6;
+    overflow: hidden;
+    color: $muted;
+    font: 400 0.8125rem / 1.5 $mono-font-family;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:hover {
+      color: #fff;
+    }
+  }
+
+  summary {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+    color: $body-text-color;
+    font-family: $body-font-family;
+    cursor: pointer;
+  }
+
+  details a {
+    padding-left: $sp-8;
+  }
+
+  a[aria-current] {
+    color: #fff;
+    box-shadow: inset 2px 0 $red;
+  }
+
+  // What belongs to a type shows only while the reader is there, or searches for it.
+  .docs-member {
+    display: none;
+    padding-left: $sp-8;
+  }
+
+  details .docs-member {
+    padding-left: $sp-10;
+  }
+
+  .open .docs-member,
+  .filtered .docs-member {
+    display: block;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+}
+
+// These pages are too long to glide over.
+.listed {
+  scroll-behavior: auto !important;
+}
+
+// The menu has the same list, except on a phone, where it is closed.
+.listed .contents {
+  @include mq(md) {
+    display: none;
+  }
+}
+
+.main-content .old-version {
+  max-width: none;
+  padding: 0.7rem 1rem;
+  background: $code-background-color;
+  box-shadow: inset 2px 0 $red;
+  color: #fff;
+}
+
 // The start page
+
+.landing-header,
+.landing-footer,
+.landing .main-content {
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+
+  @include mq(lg) {
+    padding: 0 4rem;
+  }
+}
+
+.landing-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 4.5rem;
+
+  .site-title {
+    flex-grow: 0;
+    height: auto;
+    padding: 0.5rem 0;
+    text-decoration: none;
+  }
+
+  .aux-nav {
+    height: auto;
+    padding: 0;
+  }
+
+  .site-button {
+    padding: 0.5rem 0.9rem;
+    font-size: 0.9375rem;
+  }
+}
+
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  padding-top: 2rem;
+  padding-bottom: 3rem;
+  font-size: 0.875rem;
+
+  a {
+    margin-right: 1.5rem;
+    color: $muted;
+  }
+}
+
+.landing .main-content {
+  .demo {
+    margin-bottom: 5rem;
+
+    img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+  }
+
+  section {
+    margin-bottom: 4.5rem;
+  }
+
+  h2 {
+    margin-top: 0;
+    font-size: 1.5rem !important;
+    line-height: 1.35;
+  }
+
+  .split {
+    @include mq(lg) {
+      display: grid;
+      grid-template-columns: 5fr 8fr;
+      grid-gap: 4rem;
+
+      > * {
+        min-width: 0;
+      }
+    }
+  }
+
+  .split div.highlighter-rouge {
+    margin-top: 0;
+  }
+
+  .questions {
+    @include mq(md) {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-gap: 0 4rem;
+
+      h2 {
+        grid-column: 1 / -1;
+      }
+    }
+
+    h3 {
+      margin-top: 1.25rem;
+    }
+  }
+
+  .next ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    grid-gap: 2rem;
+    max-width: none;
+    padding: 0;
+
+    li {
+      margin: 0;
+      padding-top: 1rem;
+      border-top: 2px solid $red;
+      color: $muted;
+
+      &::before {
+        content: none;
+      }
+    }
+  }
+}
 
 .filters {
   position: absolute;
@@ -372,7 +642,11 @@ mark {
 }
 
 .main-content .hero {
-  margin-bottom: 3.5rem;
+  margin: 3rem 0 3.5rem;
+
+  @include mq(lg) {
+    margin-top: 5rem;
+  }
 
   h1 {
     margin: 0 0 1.5rem;
@@ -387,7 +661,8 @@ mark {
     }
 
     @include mq(lg) {
-      font-size: 2.5rem !important;
+      font-size: 3.25rem !important;
+      line-height: 1.45;
     }
   }
 
@@ -395,17 +670,11 @@ mark {
     max-width: 40rem;
     font-size: 1.0625rem;
   }
-
-  img {
-    display: block;
-    width: 100%;
-    height: auto;
-    margin-top: 2rem;
-  }
 }
 
 .main-content .hero .hero-agent {
-  max-width: none;
+  display: inline-block;
+  max-width: 100%;
   padding: 1rem 1.3rem;
   background: $code-background-color;
   font: 400 0.875rem / 1.6 $mono-font-family;
@@ -416,6 +685,11 @@ mark {
     font-size: 0.8125rem;
     font-weight: 400;
   }
+}
+
+.main-content .hero .hero-note {
+  color: $muted;
+  font-size: 0.875rem;
 }
 
 .hero-links {

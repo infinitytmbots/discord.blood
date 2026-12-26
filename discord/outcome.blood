@@ -104,6 +104,10 @@ pub enum Notice {
     /// A shard lost its connection, or couldn't connect. It tries again by itself, so one of these is nothing to
     /// worry about, and one after the other means that the bot is offline. `code` is Discord's, if it sent one.
     Disconnected { shard: u64, code: Option<u64>, reason: str },
+    /// A call lost its connection to the voice server. If `is_over`, the bot has left the voice channel, and it was
+    /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This comes
+    /// from the package `discord.voice`.
+    VoiceLost { guild: GuildId, code: Option<u64>, reason: str, is_over: bool },
     /// A gateway command that was accepted, and then couldn't be sent.
     Dropped { command: str, reason: NotSent },
     /// [[Client.register]] has told Discord about the bot's commands, when it started.
@@ -158,6 +162,10 @@ priv fn log_line(notice: Notice) -> str {
         .Disconnected { shard, code, reason } => {
             let number = if code is .Some(c) && !reason.contains("$c") { " (code $c)" } else { "" }
             "shard $shard has no connection, and tries again: $reason$number"
+        },
+        .VoiceLost { guild, code, reason, is_over } => {
+            let number = if code is .Some(c) && !reason.contains("$c") { " (code $c)" } else { "" }
+            "the call in server $guild ${if is_over { "is over" } else { "has no connection, and tries again" }}: $reason$number"
         },
         .Dropped { command, reason } => "a gateway command was dropped ($reason): $command",
         .Registered(done) => registered_line(done),

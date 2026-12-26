@@ -1,14 +1,27 @@
 ---
-title: Start here
-description: "Write a Discord bot in Blood, step by step: your first command, replies, buttons, forms, a database and a server."
-nav_order: 1
-permalink: /
+layout: landing
+title: discord.blood
+seo_title: "discord.blood: a Discord bot library for the Blood language"
+description: "discord.blood is a library for Discord bots in the Blood programming language. The compiler finds mistakes before Discord does, and tests need no token."
+nav_exclude: true
+nav_order: 0
 ---
 
 {% include hero.html %}
 
+<section class="split" markdown="1">
+<div markdown="1">
 ## A whole bot
 
+It has one command, `/since`, which shows when an account was created.
+
+- The struct is the command, and its fields are the options.
+- The `///` comments are the descriptions that people see in Discord.
+- `Since.run` answers. `ctx` knows who asked, and where.
+
+[What each line means](guides/setup.html#what-the-code-means)
+</div>
+<div markdown="1">
 ```rust
 namespace mybot
 
@@ -29,35 +42,80 @@ pub fn main() -> u8 {
     }
 }
 ```
+</div>
+</section>
 
-It has one command, `/since`, which shows when an account was created. The next page explains each line.
+<section class="split" markdown="1">
+<div markdown="1">
+## Mistakes show up before Discord sees them
 
-{: .warning }
-> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.23. Use a test bot. See [Security and limits](security-and-limits.html).
+Discord refuses a command with a missing description, a name in capitals or a text that is too long. Here, the bot doesn't compile, and the message says what to change.
+</div>
+<div markdown="1">
+```text
+$ blood check
+rejected derive_attr: Since.who: Discord shows a description here:
+write a `///` comment above it
+```
+</div>
+</section>
 
-## The guide
+<section class="split" markdown="1">
+<div markdown="1">
+## Try it without a token
 
-Read these in order, and stop when your bot does what you want. You don't need to know Blood, but it helps if you have programmed before.
+`try` runs a command against a fake Discord on your computer. The same fake is there for tests, with buttons, forms and errors from Discord.
 
-1. [Set up](setup.html): from an empty folder to a bot that answers
-2. [Commands](commands.html): options, choices and subcommands
-3. [Replies](messages.html): embeds, private answers, files
-4. [Channels, roles and messages](actions.html): everything besides answering
-5. [Buttons and menus](components.html)
-6. [Forms](forms.html)
-7. [Permissions and errors](errors.html): who may do what, and what happens when something fails
-8. [Messages and other events](events.html)
-9. [A database](database.html)
-10. [Tests](testing.html)
-11. [Put it online](hosting.html)
+[Tests](guides/testing.html)
+</div>
+<div markdown="1">
+```text
+$ blood run -- try /since who:500
+user500 joined Discord on <t:1420070400:D>
+```
+</div>
+</section>
 
-## Look something up
+<section class="next" markdown="1">
+## Where to go
 
-- [Cheat sheet](cheat-sheet.html): common tasks in a line or two
-- [Something doesn't work](troubleshooting.html): messages you may see, and what to do
-- [Coming from discord.js, discord.py or poise](coming-from.html)
-- [Reference](reference/): every function and type
+- [**Guide**](guides/)<br>From an empty folder to a bot on a server. You don't need to know Blood.
+- [**Docs**](docs/)<br>Every function and type, for each version.
+- [**Coming from another library**](guides/coming-from.html)<br>discord.js, discord.py and poise, side by side.
+- [**A moderation bot**](guides/examples.html)<br>A complete one, to read and to copy from.
+</section>
 
-[When you need more](more.html) is about bigger bots.
+<section class="questions" markdown="1">
+## Questions
 
-Next: [Set up](setup.html)
+<div markdown="1">
+### What is discord.blood?
+
+A library for writing Discord bots in [Blood](https://blood-lang.org/), a programming language. It has slash commands, buttons, forms, events, voice, sharding and Discord's HTTP API.
+</div>
+<div markdown="1">
+### Do I need to know Blood?
+
+No, but it helps if you have programmed before. [The guide](guides/) starts with an empty folder and explains Blood as it comes up.
+</div>
+<div markdown="1">
+### How does it compare to discord.js?
+
+discord.js is mature, and far more bots use it. discord.blood checks your commands when you build the bot, and has a fake Discord for tests. [See both side by side](guides/coming-from.html).
+</div>
+<div markdown="1">
+### Is it ready for production?
+
+Not yet. The library is tested on the real Discord, but nobody has audited Blood's TLS and cryptography. [What has been tested](guides/security-and-limits.html).
+</div>
+<div markdown="1">
+### Who makes it?
+
+Joshua Varghese, who also made [Discortics](https://discortics.com/), a Discord bot in more than 90,000 servers.
+</div>
+<div markdown="1">
+### Which discord.blood is this?
+
+Several projects have that name. This one is [infinitytmbots/discord.blood](https://github.com/infinitytmbots/discord.blood) on GitHub, and these are its docs.
+</div>
+</section>

@@ -303,11 +303,35 @@ priv fn option_specs(s: std.meta.Schema, fields: Vec<std.meta.Field>, path: str)
         if !seen.insert(name.clone()) { fail refuse(at, "two options are called `$name`") }
         let more = option_details(s, at, f.attrs, kind_of(s, at, ty)?)?
         if fill == .Must { more.required = true }
+        check_default(at, f.r#default, more)?
         out.push(OptionSpec {
             field: f.name.clone(), name, description: description_of(at, f.doc, 100)?, ty, fill, more,
         })
     }
     out
+}
+
+/// Discord never sees the default, so nothing else would notice that it breaks the limits of its own option. Only a
+/// default that is written out can be checked, and not a constant.
+priv fn check_default(at: str, written: std.meta.Default, limits: Bounds) fails { std.meta.Refused } {
+    let std.meta.Default.Literal { value } = written else { return }
+    if value is std.meta.Literal.Str { value: text } {
+        let n = characters(text)
+        if n < (limits.min_length ?? 0) || n > (limits.max_length ?? n) {
+            fail refuse(at, "the default has more or fewer characters than `min_length` and `max_length` allow")
+        }
+        return
+    }
+    let number = match value {
+        std.meta.Literal.I64 { value: n } => n.to_f64(),
+        std.meta.Literal.U64 { value: n } => n.to_f64(),
+        std.meta.Literal.Int { low, .. } => low.to_i64().to_f64(),
+        std.meta.Literal.F64 { bits } | std.meta.Literal.Float { bits } => std.f64.from_bits(bits),
+        _ => return,
+    }
+    if limits.min is .Some(min) && number < min.to_f64() || limits.max is .Some(max) && number > max.to_f64() {
+        fail refuse(at, "the default isn't between `min` and `max`")
+    }
 }
 
 /// The largest whole number that Discord can represent exactly.

@@ -44,7 +44,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.4.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -138,6 +138,7 @@ In `Click.run`, `ctx.update(..)` changes the message with the button. `main` cal
 | a private channel | overwrites for `guild.everyone()`, the member **and the bot**, or it locks itself out: see the cheat sheet |
 | waiting for the next message | `ctx.client.wait_for(30_000) { event => .. }`. It blocks one of 32 handlers, so use buttons or forms for anything many users do at once |
 | what the bot keeps | nothing, unless the options say so, such as `cache: [.Messages]`. `ctx.before()` is then the state before a change |
+| music and other audio | the package `discord.voice`: see [the guide](https://discord.bloodpkgs.org/guides/voice.html) before you write any of it, because it needs a dependency with `allow_ffi: true`, the library libdave, and `discord.voice.run() { .. }` in `main`. Then `discord.voice.join(ctx.client, guild, channel)?`, `play(guild, discord.voice.Audio.open("song.opus")?)?`, `wait(guild)`, `stop(guild)` and `leave(guild)`. It plays only Opus: convert with `ffmpeg -i song.mp3 -c:a libopus song.opus`. The queue is the bot's own: copy from `examples/jukebox`. Tests provide `discord.voice.Calls.Fake` |
 | a server the bot was added to | `GuildCreate(discord.GuildCreate)` with `is_new` |
 
 ## Tests
