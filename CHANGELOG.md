@@ -4,7 +4,7 @@ The packages share a version. Upgrade the client and workers together when the s
 
 ## Unreleased
 
-- `tools/dispatch.py` generates an event enum and its handler from a list of command types. See [Several files](docs/modules.md).
+- `blood run routes.main` generates an event enum and its handler from a list of command types. See [Several files](docs/modules.md).
 
 ## 0.4.0
 

@@ -1,0 +1,4 @@
+Package {
+    name: "routes"
+    entry: "routes.main"
+}

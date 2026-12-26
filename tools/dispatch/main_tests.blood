@@ -1,0 +1,27 @@
+namespace routes
+
+test "an ordered list generates matching variants and fallible handlers" {
+    let result = render(["club", "club.music.Stop", "club.games.Quiz"])
+    assert result is .Ok(_)
+    if result is .Ok(source) {
+        assert source.contains("namespace club\n")
+        assert source.contains("    Stop(club.music.Stop),\n    Quiz(club.games.Quiz),")
+        assert source.contains(".Stop(c) => c.run(ctx)?,\n        .Quiz(c) => c.run(ctx)?,")
+    }
+}
+
+test "two paths cannot introduce the same variant" {
+    assert render(["club", "music.Play", "games.Play"]) is .Err("duplicate variant: Play")
+}
+
+test "a router needs a namespace and at least one command" {
+    assert render([]) is .Err(_)
+    assert render(["club"]) is .Err(_)
+}
+
+test "reject invalid paths before emitting source" {
+    for path in ["", ".Ping", "Ping.", "club..Ping", "Ping()", "Ping\nEcho", "9Bot"] {
+        assert render([path.clone(), "Echo"]) is .Err(_)
+        assert render(["club", path.clone()]) is .Err(_)
+    }
+}
