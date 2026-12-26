@@ -9,6 +9,24 @@ nav_order: 1
 
 When `main.blood` gets long, give each topic a file of its own. A command is a struct with its function, so you can move both together.
 
+If every variant calls `c.run(ctx)?`, generate `Bot` and `on_event` together. From the repository root:
+
+```sh
+blood run routes.main -- --output examples/scaled/routes.blood scaled Ping Echo
+blood run routes.main -- --check examples/scaled/routes.blood scaled Ping Echo
+blood run scaled.main -- try ping
+```
+
+After the optional file flag and path, give the namespace followed by the command types in order.
+Qualified names like `club.music.Play club.games.Quiz` need public types and public `run` methods.
+Each final name must be unique. Blood checks handler signatures when you compile the bot.
+
+Omit `--output` and its path to preview the code. Use a separate file: `--output` replaces it.
+Regenerate when the list changes. Use `--check` to detect stale output without writing anything.
+The bot has no runtime dependency on the generator.
+
+For a shared check, a fallback or additional services, write the match yourself, as below.
+
 **`music.blood`**:
 
 ```rust

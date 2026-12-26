@@ -15,13 +15,3 @@ struct Echo {
 }
 
 fn Echo.run(c: Echo, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply(c.text)? }
-
-@derive(discord.Events)
-enum Bot { Ping(Ping), Echo(Echo) }
-
-fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
-    match event {
-        .Ping(c) => c.run(ctx)?,
-        .Echo(c) => c.run(ctx)?,
-    }
-}
