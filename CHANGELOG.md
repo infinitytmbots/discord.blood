@@ -2,6 +2,10 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## Unreleased
+
+- `tools/dispatch.py` generates an event enum and its handler from a list of command types. See [Several files](docs/modules.md).
+
 ## 0.4.0
 
 For Blood 0.0.23. This release breaks most 0.3.0 code. Commands are structs with a handler each, all requests are in `ctx.api()`, and the library no longer sends any text of its own: the bot decides what users see. [The migration guide](docs/migrating.md) maps the old API to the new one, and the compiler finds almost all of the places.

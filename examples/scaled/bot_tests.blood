@@ -4,6 +4,8 @@ test "the bot answers, whatever brings it the command" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
+        assert fake.run("/ping") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Pong!"
         assert fake.run("/echo text:Hello") { ctx, event => try on_event(ctx, event) }? is .Handled
         assert fake.reply().content == "Hello"
     }

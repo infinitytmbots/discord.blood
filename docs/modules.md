@@ -9,6 +9,18 @@ nav_order: 1
 
 When `main.blood` gets long, give each topic a file of its own. A command is a struct with its function, so you can move both together.
 
+When every variant just calls `c.run(ctx)?`, you can generate both `Bot` and `on_event` from one list of command types. From a checkout of this repository, with Python 3.9 or newer:
+
+```sh
+python3 tools/dispatch.py scaled Ping Echo --output examples/scaled/routes.blood
+```
+
+The first argument is the namespace. The rest are types in dispatch order, for example `club.music.Play club.games.Quiz`. Each final name must be unique. Commands in another namespace need a public type and a public `run` method. Blood checks the handler signatures when you compile the bot.
+
+Leave out `--output` to preview the code. Use a separate file: `--output` replaces it. Rerun the command when the list changes, or use `--check` instead of `--output` to check for drift. The bot itself doesn't need Python.
+
+For a shared check, a fallback or additional services, write the match yourself, as below.
+
 **`music.blood`**:
 
 ```rust
