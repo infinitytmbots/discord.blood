@@ -200,8 +200,11 @@ priv fn is_collecting(c: Client) -> bool {
 
 priv fn is_fetching(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.fetches.is_empty() } }
 
-/// Lets every collector return.
-priv fn end_collecting(c: Client) { std.sync.Shared.with_mutex(c.log) { mut log => log.ended = true } }
+/// Lets every collector return, and every call end.
+priv fn end_collecting(c: Client) {
+    std.sync.Shared.with_mutex(c.log) { mut log => log.ended = true }
+    std.sync.Shared.with_mutex(c.voice) { mut d => d.has_ended = true }
+}
 
 priv struct MemberFetch {
     guild: discord.GuildId,

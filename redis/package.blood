@@ -1,7 +1,7 @@
 /// Lets several processes run one bot: they share its state, and hand each other events, through Redis.
 Package {
     name: "discord.redis"
-    version: "0.4.0"
+    version: "0.5.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

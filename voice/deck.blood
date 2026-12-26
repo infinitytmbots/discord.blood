@@ -1,0 +1,153 @@
+/// What plays in one call: which packet comes next, and when it's over. Does no I/O.
+namespace discord.voice
+
+/// How a piece of audio came to its end.
+@derive(Copy, Eq, Show)
+pub enum Ended {
+    /// It was played to the end.
+    Finished,
+    /// [[stop]] was called.
+    Stopped,
+    /// Something else was played instead.
+    Replaced,
+    /// The bot has left the voice channel, because it was told to or has stopped.
+    Left,
+    /// Someone took the bot out of the voice channel, or the channel or the server is gone.
+    Removed,
+    /// The connection to the voice channel broke, and couldn't be repaired. The [[discord.Observer]] hears why.
+    Lost,
+}
+
+/// What a call does with sound.
+@derive(Copy, Eq, Show)
+pub enum Playback { Nothing, Playing, Paused }
+
+priv enum Source {
+    Nothing,
+    Whole { audio: Audio, next: u64 },
+    /// Packets that a [[Stream]] brings.
+    Fed { packets: std.VecDeque<Vec<u8>>, waiting: u64, is_finished: bool },
+}
+
+priv struct Deck {
+    source: Source = .Nothing,
+    /// Which piece of audio this is, counted from 1.
+    number: u64 = 0,
+    is_paused: bool = false,
+    /// How many samples of it have been played.
+    played: u64 = 0,
+    /// Packets of silence that are due when the sound stops.
+    silence: u64 = 0,
+    /// How the latest pieces ended.
+    endings: std.VecDeque<(u64, Ended)> = std.VecDeque.new(),
+}
+
+@derive(Eq, Show)
+priv struct Packet { opus: Vec<u8>, samples: u64 }
+
+/// How many samples a [[Stream]] may be ahead.
+priv const MOST_AHEAD: u64 = SAMPLE_RATE
+
+/// Puts something on, instead of what plays now. Returns its number.
+priv fn deck_load(mut d: Deck, move source: Source) -> u64 {
+    deck_end(mut d, .Replaced)
+    d.number += 1
+    d.source = source
+    d.is_paused = false
+    d.played = 0
+    d.number
+}
+
+/// Ends what plays. False if nothing does.
+priv fn deck_end(mut d: Deck, how: Ended) -> bool {
+    if d.source is .Nothing { return false }
+    d.source = .Nothing
+    d.is_paused = false
+    if d.endings.len() >= 16 { let _ = d.endings.pop_front() }
+    d.endings.push_back((d.number, how))
+    true
+}
+
+/// How the audio with this number ended, or `.None` while it plays.
+priv fn deck_ending(d: Deck, number: u64) -> Option<Ended> {
+    for i in 0..d.endings.len() { if d.endings.get(i) is .Some(one) && one.0 == number { return .Some(one.1) } }
+    if number == d.number && !(d.source is .Nothing) { return .None }
+    // It ended so long ago that nobody remembers how, or nothing has ever been played.
+    .Some(.Finished)
+}
+
+/// The packet to send now, or `.None` if there is nothing to say.
+priv fn deck_next(mut d: Deck) -> Option<Packet> {
+    if !d.is_paused {
+        let (packet, is_over) = take_packet(mut d.source)
+        if is_over { let _ = deck_end(mut d, .Finished) }
+        if packet is .Some(opus) {
+            let samples = samples_of(opus.view_of()) ?? 960
+            d.played += samples
+            d.silence = SILENT_PACKETS
+            return .Some(Packet { opus: opus.clone(), samples })
+        }
+    }
+    if d.silence == 0 { return .None }
+    d.silence -= 1
+    .Some(Packet { opus: SILENCE[..].to_vec(), samples: 960 })
+}
+
+/// The next packet of a source, and whether that was the last.
+priv fn take_packet(mut source: Source) -> (Option<Vec<u8>>, bool) {
+    match move source {
+        .Nothing => {
+            source = .Nothing
+            (.None, false)
+        },
+        .Whole { audio, next } => {
+            let packet = packet_of(audio, next)
+            let is_over = next + 1 >= audio.ends.len()
+            source = .Whole { audio, next: next + 1 }
+            (packet, is_over)
+        },
+        .Fed { packets, waiting, is_finished } => {
+            let packet = packets.pop_front()
+            if packet is .Some(p) { waiting = waiting.saturating_sub(samples_of(p.view_of()) ?? 0) }
+            let is_over = is_finished && packets.is_empty()
+            source = .Fed { packets, waiting, is_finished }
+            (packet, is_over)
+        },
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum Fed { Taken, Full, Over }
+
+/// Adds a packet to the stream with this number.
+priv fn deck_feed(mut d: Deck, number: u64, opus: [u8], samples: u64) -> Fed {
+    if d.number != number { return .Over }
+    match move d.source {
+        .Fed { packets, waiting, is_finished } => {
+            let result: Fed = if is_finished { .Over } else if waiting >= MOST_AHEAD { .Full } else { .Taken }
+            if result is .Taken {
+                packets.push_back(opus.to_vec())
+                waiting += samples
+            }
+            d.source = .Fed { packets, waiting, is_finished }
+            result
+        },
+        other => {
+            d.source = other
+            .Over
+        },
+    }
+}
+
+/// Lets the stream with this number end after what it has.
+priv fn deck_finish(mut d: Deck, number: u64) {
+    if d.number != number { return }
+    match move d.source {
+        .Fed { packets, waiting, .. } => {
+            let is_empty = packets.is_empty()
+            d.source = .Fed { packets, waiting, is_finished: true }
+            if is_empty { let _ = deck_end(mut d, .Finished) }
+        },
+        other => d.source = other,
+    }
+}

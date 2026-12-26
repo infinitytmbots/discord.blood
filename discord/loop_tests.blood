@@ -138,17 +138,6 @@ struct City {
 @derive(discord.Events)
 enum Typing { City(City) }
 
-/// The same name
-@derive(discord.SlashCommand, Copy)
-@discord.SlashCommand(name: "stop")
-struct Halt {}
-
-@derive(discord.Events, Copy)
-enum Again { Halt(Halt) }
-
-@derive(discord.Events, Copy)
-enum Twice { One(Slash), Other(Again) }
-
 @derive(discord.Components, Copy)
 enum Yes { Cancel, Go { id: u64 } }
 
@@ -171,7 +160,6 @@ test "an enum that can't work is refused before anything is sent" {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().run { _, _c: Typing => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("discord.Autocomplete")
-        assert (try f.client().run { _, _c: Twice => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("two commands are called `stop`")
         assert f.sent().is_empty()
     }
 }

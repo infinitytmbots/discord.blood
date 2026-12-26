@@ -28,10 +28,10 @@ pub struct SlashCommandAttrs {
     /// used on: a [[User]], [[Member]] or [[Message]].
     pub menu: Menu = .User,
 
-    /// The least and the greatest number.
+    /// The least and the greatest number. The default of the option has to fit, too.
     pub min: i64 = 0,
     pub max: i64 = 0,
-    /// How long a text may be.
+    /// How long a text may be, and the default of the option.
     pub min_length: i64 = 0,
     pub max_length: i64 = 0,
     /// Asks the bot for suggestions while people type: see `discord.Autocomplete`.
@@ -125,9 +125,11 @@ pub trait SlashCommand {
 /// top, and what fits none of them is left out.
 @deriver(
     discord.internal.derive_events,
+    outputs: ["default", "const EACH_COMMAND_OF_{T}_HAS_ITS_OWN_NAME"],
     uses: [
         Rules, std.Option, discord.internal.rules, discord.internal.rules_within, discord.internal.all_commands,
         discord.internal.all_ids, discord.internal.first_rules, discord.internal.Payload,
+        discord.internal.own_names, discord.internal.no_clash,
     ],
 )
 pub trait Events {
@@ -365,6 +367,16 @@ pub fn discord.internal.all_commands(lists: Vec<Vec<Command>>) -> Vec<Command> {
     for list in lists { out.append_cloned(list) }
     out
 }
+
+/// False if two commands have one name. A slash command can share its name with one in a menu.
+pub fn discord.internal.own_names(list: Vec<Command>) -> bool {
+    let seen: Set<str> = Set.new()
+    for c in list { if !seen.insert("${c.kind}/${c.name}") { return false } }
+    true
+}
+
+/// For a constant that the derive of [[Events]] writes, which the compiler refuses if this is false.
+pub fn discord.internal.no_clash(ok: bool) -> bool requires ok { ok }
 
 /// Bits of `flags` below.
 priv const GUILD_ONLY: u64 = 1

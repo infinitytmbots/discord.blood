@@ -1,0 +1,120 @@
+/// The packets that go to the voice server over UDP: their header, their encryption, and the question for our own
+/// address. Does no I/O.
+namespace discord.voice
+
+/// How packets are encrypted on the way to Discord, in Discord's words. Every voice server has the second one, and the
+/// first is faster.
+priv const AES: str = "aead_aes256_gcm_rtpsize"
+priv const XCHACHA: str = "aead_xchacha20_poly1305_rtpsize"
+
+/// The one to use of those that the server has.
+priv fn best_mode(modes: Vec<str>) -> Option<str> {
+    for mode in [AES, XCHACHA] { if modes.contains(mode) { return .Some(mode.clone()) } }
+    .None
+}
+
+priv enum Cipher { Aes(std.crypto.AesGcmKey), XChaCha([u8; 32]) }
+
+/// Turns Opus packets into encrypted ones for one connection, and counts them.
+priv struct Sealer { cipher: Cipher, ssrc: u32, sequence: u32, timestamp: u32, count: u32 = 0 }
+
+@derive(Copy, Show)
+priv struct BadKey {}
+
+/// `start` is random, because the first numbers shouldn't be guessable.
+priv fn new_sealer(mode: str, key: [u8], ssrc: u32, start: u64) -> Sealer fails { BadKey } {
+    if key.len() != 32 { fail BadKey {} }
+    let cipher: Cipher = if mode == AES {
+        .Aes(std.crypto.AesGcmKey.new(key) catch { _ => fail BadKey {} })
+    } else {
+        .XChaCha(array_of(key))
+    }
+    Sealer { cipher, ssrc, sequence: (start & 0xffff).to_u32(), timestamp: (start >> 32).to_u32() }
+}
+
+priv fn array_of(bytes: [u8]) -> [u8; 32] {
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32 { out[i] = bytes[i] }
+    out
+}
+
+/// One packet, ready to send. `samples` is how long it plays.
+priv fn seal_packet(mut s: Sealer, opus: [u8], samples: u64) -> Vec<u8> fails { std.crypto.AeadError } {
+    let header = std.bytes.Bytes.with_capacity(12)
+    header.push_byte(0x80)
+    header.push_byte(0x78)
+    header.push_u16_be((s.sequence & 0xffff).to_u16())
+    header.push_u32_be(s.timestamp)
+    header.push_u32_be(s.ssrc)
+    // The number of the packet is the first part of the nonce. The rest is zero.
+    let nonce: [u8; 24] = [0u8; 24]
+    for i in 0..4 { nonce[i] = (s.count >> (24 - 8 * i).to_u32() & 255).to_u8() }
+    let sealed = std.bytes.Bytes.with_capacity(opus.len() + 16)
+    match s.cipher {
+        .Aes(key) => key.seal(nonce[0..12], header.view_of(), opus, mut sealed)?,
+        .XChaCha(key) => xchacha_seal(key, nonce, header.view_of(), opus, mut sealed)?,
+    }
+    let out = std.bytes.Bytes.into_vec(move header)
+    out.push_bytes(sealed.view_of())
+    out.push_bytes(nonce[0..4])
+    s.sequence = (s.sequence + 1) & 0xffff
+    s.timestamp = s.timestamp.wrapping_add(samples.to_u32())
+    s.count = s.count.wrapping_add(1)
+    out
+}
+
+/// XChaCha20-Poly1305 is ChaCha20-Poly1305 with a key that is made from the first 16 bytes of a longer nonce.
+priv fn xchacha_seal(key: [u8; 32], nonce: [u8; 24], aad: [u8], plain: [u8], mut out: std.bytes.Bytes)
+    fails { std.crypto.AeadError } {
+    let rest: [u8; 12] = [0u8; 12]
+    for i in 0..8 { rest[4 + i] = nonce[16 + i] }
+    std.crypto.chacha20_poly1305_seal(hchacha(key, nonce), rest, aad, plain, mut out) catch {
+        _ => fail .InputTooLong,
+    }
+}
+
+/// HChaCha20, from the ChaCha20 block: that adds the state it started with, so this takes it away again.
+priv fn hchacha(key: [u8; 32], nonce: [u8; 24]) -> [u8; 32] {
+    let words = nonce[..]
+    let rest: [u8; 12] = [0u8; 12]
+    for i in 0..12 { rest[i] = nonce[4 + i] }
+    let block: [u8; 64] = [0u8; 64]
+    std.crypto.chacha20_block(key, le32(words, 0), rest, mut block)
+    let start: [u32; 8] = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, le32(words, 0), le32(words, 4), le32(words, 8), le32(words, 12),
+    ]
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..8 {
+        let word = le32(block[..], if i < 4 { 4 * i } else { 32 + 4 * i }).wrapping_sub(start[i])
+        for j in 0..4 { out[4 * i + j] = (word >> (8 * j).to_u32() & 255).to_u8() }
+    }
+    out
+}
+
+priv fn le32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24
+}
+
+/// Asks the voice server which address our packets come from.
+priv fn address_question(ssrc: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(74)
+    out.push_u16_be(1)
+    out.push_u16_be(70)
+    out.push_u32_be(ssrc)
+    for _ in 0..66 { out.push_byte(0) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Our address and port, if this is the answer to [[address_question]].
+priv fn read_address(answer: [u8], ssrc: u32) -> Option<(str, u64)> {
+    if answer.len() < 74 || be16(answer, 0) != 2 || be16(answer, 2) != 70 { return .None }
+    if (be16(answer, 4) << 16 | be16(answer, 6)) != ssrc.to_u64() { return .None }
+    let end: u64 = 8
+    while end < 72 && answer[end] != 0 { end += 1 }
+    let ip = std.text.from_utf8_lossy(answer[8..end])
+    // It goes back to Discord as JSON.
+    if (try std.sys.Ipv4Addr.parse(ip)) is .Err(_) { return .None }
+    .Some((ip, be16(answer, 72)))
+}
+
+priv fn be16(b: [u8], at: u64) -> u64 { b[at].to_u64() << 8 | b[at + 1].to_u64() }

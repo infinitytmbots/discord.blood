@@ -1,0 +1,665 @@
+/// Whole calls: a bot on a fake gateway, a scripted voice server, and a real UDP socket that hears the sound.
+namespace discord.voice
+
+const GUILD: discord.GuildId = discord.GuildId.new(100)
+const CHANNEL: discord.ChannelId = discord.ChannelId.new(200)
+const OTHER: discord.ChannelId = discord.ChannelId.new(201)
+
+/// The same as [[Calls.Live]], with a script instead of Discord.
+layer Calls.Scripted(script: Script): Calls {
+    let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    defer close_jobs(move jobs)
+    fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
+    fn post(move job: Job) {
+        match move jobs.try_send(move job) {
+            .Err(.Full { item }) | .Err(.Closed { item }) => close_job(move item),
+            .Ok(_) => (),
+        }
+    }
+    fn take(wait_ns: u64) -> Option<Job> { jobs.recv_timeout(wait_ns).ok() }
+    fn dial(_endpoint: str) -> Wire fails { Unreached } { dial_script(script)? }
+}
+
+/// Collects what the bot does without a word.
+shareable service Notes { fn all() -> Vec<str> }
+
+layer Notes.Kept: Notes, discord.Observer {
+    let kept: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn all() -> Vec<str> { kept.with { mut k => k.clone() } }
+    fn observe(notice: discord.Notice) { kept.with { mut k => k.push("$notice") } }
+}
+
+/// Everything but the calls, which need a script.
+bundle Quiet = { http.Client.Host, discord.store.Memory, discord.CacheFilter.KeepAll, Dave.Pretend, Steady, Notes.Kept }
+
+/// Where the sound arrives.
+struct Ear { socket: std.os.Fd, port: u64, heard: std.sync.Mutex<Vec<Sound>>, is_done: std.sync.Atomic<bool> }
+
+/// One packet, and when it came.
+struct Sound { at: u64, data: Vec<u8> }
+
+fn new_ear() -> Ear needs { std.sys.Net } fails { std.sys.IoError } {
+    let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    let port = std.sys.Net.local_port(socket) ?? 0
+    std.sys.Net.set_nonblocking(socket, true) ?? ()
+    Ear { socket, port: port.to_u64(), heard: std.sync.Mutex.new([]), is_done: std.sync.Atomic.new(false) }
+}
+
+fn close_ear(move ear: Ear) needs { std.sys.Net } {
+    let Ear { socket, heard, .. } = move ear
+    std.sys.Net.close_quiet(move socket)
+    let _ = std.sync.Mutex.into_inner(move heard)
+}
+
+/// Answers questions for the address, and keeps everything else.
+fn hear(ear: Ear) needs { std.sys.Net, std.sys.Clock } {
+    while !ear.is_done.load(.Acquire) {
+        let data = std.bytes.Bytes.new()
+        match (try std.sys.Net.recv_from(ear.socket, mut data, 2048)) {
+            .Ok(info) => {
+                let bytes = std.bytes.Bytes.into_vec(move data)
+                if bytes.len() == 74 && be16(bytes.view_of(), 0) == 1 {
+                    let answer = bytes.clone()
+                    answer[1] = 2
+                    let ip = std.bytes.of_str("198.51.100.7")
+                    for i in 0..ip.len() { answer[8 + i] = ip[i] }
+                    answer[72] = 1
+                    let _ = try std.sys.Net.send_to(ear.socket, info.addr, answer.view_of())
+                } else {
+                    ear.heard.with { mut h => h.push(Sound { at: std.sys.Clock.now(), data: bytes.clone() }) }
+                }
+            },
+            .Err(_) => std.sys.Clock.sleep(std.time.nanos(200_000)),
+        }
+    }
+}
+
+/// What the listeners heard: `key:packet` for each one that was encrypted for them, and `-` for silence.
+fn heard_words(ear: Ear) -> Vec<str> {
+    let key = key_of([i.to_u8() for i in 0..32])
+    let out: Vec<str> = []
+    for one in ear.heard.with({ mut h => h.clone() }) {
+        // A sign that keeps the way open.
+        if one.data.len() == 8 { continue }
+        let .Some(opus) = opened(one.data.view_of(), AES, key) else {
+            out.push("?")
+            continue
+        }
+        out.push(if opus == SILENCE[..].to_vec() { "-" } else if opus.len() == 3 { "${opus[0]}:${opus[2]}" } else { "clear:${opus[1]}" })
+    }
+    out
+}
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * MS)) }
+
+/// For when there is no call.
+fn nowhere() -> Status { Status { channel: OTHER, playback: .Nothing, position_ms: 0, others: [] } }
+
+/// Packets of 20 ms with the numbers from `first` on.
+fn song(first: u64, count: u64) -> Audio fails { discord.Error } {
+    Audio.from_packets([numbered(((first + i) % 256).to_u8()) for i in 0..count])?
+}
+
+fn a_fake() -> discord.Fake needs { discord.Io } fails { discord.Error } {
+    discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildVoiceStates]) })?
+}
+
+bundle Test = { discord.Io, Io, Notes, std.sys.TlsRoots, std.sys.Random, std.sys.Net, std.sys.Poll, http.HostLookup }
+
+/// Runs `body` in a bot that is logged in, next to somebody who listens.
+fn on_air(f: discord.Fake, ear: Ear, body: (discord.Client) -> ()) needs { Test } {
+    scope {
+        let listener = fork { hear(ear) }
+        let bot = fork { let _ = try f.client().for_each_event { _ => () } }
+        for _ in 0..500 { if f.client().user() is .None { nap(5) } }
+        run() { body(f.client()) }
+        f.client().stop()
+        bot.join_ok()
+        ear.is_done.store(true, .Release)
+        listener.join_ok()
+    }
+}
+
+/// What the bot told the voice server, by the number of the message.
+fn told(script: Script) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in with_script(script, { mut x => x.heard.clone() }) {
+        out.push(if one.starts_with("{\"op\":") { "${one[6..one.find(",") ?? one.len()]}" } else { one.clone() })
+    }
+    out
+}
+
+@derive(Copy, std.Json)
+struct Wish { d: WishDetails }
+
+@derive(Copy, std.Json)
+struct WishDetails { channel_id: Option<discord.ChannelId> }
+
+/// The voice channels that the bot asked the gateway for, with 0 for leaving.
+fn gateway_heard(f: discord.Fake) -> Vec<discord.ChannelId> {
+    let out: Vec<discord.ChannelId> = []
+    for text in f.gateway().sent() {
+        if !text.starts_with("{\"op\":4,") { continue }
+        if (try std.json.decode<Wish>(text)) is .Ok(wish) { out.push(wish.d.channel_id ?? discord.ChannelId.new(0)) }
+    }
+    out
+}
+
+/// Waits until something holds, but not for ever.
+fn until(holds: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..3000 {
+        if holds() { return true }
+        nap(5)
+    }
+    false
+}
+
+test "a call from the beginning to the end" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 5)?
+        let seen = std.sync.Mutex.new<Vec<str>>([])
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let joined = try join(client, GUILD, CHANNEL)
+                seen.with { mut s => s.push("${joined.is_ok()} ${status(GUILD) == .Some(Status { channel: CHANNEL, playback: .Nothing, position_ms: 0, others: [discord.UserId.new(5)] })}") }
+                let played = try play(GUILD, audio.clone())
+                let ended = wait(GUILD)
+                seen.with { mut s => s.push("${played.is_ok()} $ended ${(status(GUILD) ?? nowhere()).position_ms}") }
+                nap(200)
+                let left = leave(GUILD)
+                let again = leave(GUILD)
+                seen.with { mut s => s.push("$left $again ${status(GUILD).is_none()} ${(try play(GUILD, audio.clone())) is .Err(.Missing(_))} ${wait(GUILD)}") }
+                let _ = until() { gateway_heard(f).len() >= 2 }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == ["true true", "true Ended.Finished 100", "true false true true Ended.Left"]
+        assert heard_words(ear) == ["1:1", "1:2", "1:3", "1:4", "1:5", "-", "-", "-", "-", "-"]
+        // Log in, say where we are, ask for no sound, offer a key, speak, and stop speaking.
+        assert [t.clone() for t in told(script) if t != "3"] == ["0", "1", "15", "binary 26", "5", "5"]
+        assert with_script(script, { mut x => x.hang_ups.clone() }) == [1000]
+        assert gateway_heard(f) == [CHANNEL, discord.ChannelId.new(0)]
+        assert Notes.all().is_empty()
+    }
+}
+
+/// Whether the packets that the listeners heard are these, in order, whatever their keys are. A few may be missing at
+/// the end, because sound that was sent just before leaving can be lost.
+fn numbers(ear: Ear) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for word in heard_words(ear) { if word != "-" { out.push(std.num.parse_u64(word[(word.find(":") ?? 0) + 1..]) ?? 999) } }
+    out
+}
+
+fn keys_of(ear: Ear) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in heard_words(ear) {
+        if word == "-" { continue }
+        let key = "${word[0..word.find(":") ?? 0]}"
+        if out.is_empty() || out[out.len() - 1] != key { out.push(key) }
+    }
+    out
+}
+
+test "people come and go while something plays, and nobody misses a packet" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 60)?
+        let counted = std.sync.Atomic.new(false)
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(300)
+                with_script(script) { mut x => arrive(mut x, 6) }
+                nap(300)
+                let both = (status(GUILD) ?? nowhere()).others.len()
+                with_script(script) { mut x => depart(mut x, 6) }
+                let one_left = until() { (status(GUILD) ?? nowhere()).others == [discord.UserId.new(5)] }
+                counted.store(both == 2 && one_left, .Release)
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        assert counted.load(.Acquire)
+        assert numbers(ear) == [i + 1 for i in 0..60] && keys_of(ear) == ["1", "2", "3"]
+        assert [t.clone() for t in told(script) if t == "23"].len() == 2 && Notes.all().is_empty()
+    }
+}
+
+test "what plays goes on unheard while the bot is alone, and waits for the key of the first who comes" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 100)?
+        let position = std.sync.Atomic.new(0u64)
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(1000)
+                position.store((status(GUILD) ?? nowhere()).position_ms, .Release)
+                with_script(script) { mut x => arrive(mut x, 5) }
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        assert position.load(.Acquire) >= 700 && position.load(.Acquire) <= 1300
+        let got = numbers(ear)
+        assert got.len() >= 30 && got.len() <= 66 && got[got.len() - 1] == 100
+        assert got == [101 - got.len() + i for i in 0..got.len()]
+    }
+}
+
+test "a broken connection goes on where it was, and nobody hears it" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 60)?
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(200)
+                with_script(script) { mut x =>
+                    x.outgoing.push_back(.Closed { code: .None, reason: "the cable" })
+                    // While the bot is away, somebody comes. That mustn't be lost.
+                    x.others.push(6)
+                    x.log.push((x.seq + 1, .Text("{\"op\":11,\"d\":{\"user_ids\":[\"6\"]},\"seq\":${x.seq + 1}}")))
+                    x.seq += 1
+                    x.log.push((x.seq + 1, .Binary([0, (x.seq + 1).to_u8(), 29, 0, 9, 9])))
+                    x.seq += 1
+                }
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        assert numbers(ear) == [i + 1 for i in 0..60] && keys_of(ear) == ["1", "9"]
+        assert with_script(script, { mut x => x.dials }) == 2 && [t.clone() for t in told(script) if t == "7"].len() == 1
+        // Anything but 1000, or Discord ends the session.
+        assert with_script(script, { mut x => x.hang_ups.clone() }) == [4000, 1000]
+        assert Notes.all().len() == 1 && Notes.all()[0].contains("the cable") && gateway_heard(f)[0] == CHANNEL
+    }
+}
+
+test "a session that is gone is replaced, and what plays waits for the new one" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 40)?
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(200)
+                with_script(script) { mut x =>
+                    x.outgoing.push_back(.Closed { code: .Some(4015), reason: "crashed" })
+                    x.refuse_with = .Some(4006)
+                }
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        let got = numbers(ear)
+        assert got == [i + 1 for i in 0..40]
+        // The bot leaves and joins again, or Discord would have nothing new to say.
+        assert gateway_heard(f)[0..3].to_vec() == [CHANNEL, discord.ChannelId.new(0), CHANNEL]
+        assert [t.clone() for t in told(script) if t == "0"].len() == 2
+    }
+}
+
+test "the bot moves when it wants to, and when a moderator does" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 100)?
+        let places = std.sync.Mutex.new<Vec<discord.ChannelId>>([])
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                // Again is nothing new.
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(200)
+                if (try join(client, GUILD, OTHER)) is .Ok(_) && status(GUILD) is .Some(now) { places.with { mut p => p.push(now.channel) } }
+                nap(200)
+                // Discord closes the old connection a moment before it says why.
+                with_script(script) { mut x => x.outgoing.push_back(.Closed { code: .None, reason: "cut" }) }
+                nap(150)
+                f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"200","user_id":"1","session_id":"voice-1"}"#)
+                f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"moved","endpoint":"x.discord.media:443"}"#)
+                let _ = until() { status(GUILD) is .Some(now) && now.channel == CHANNEL }
+                if status(GUILD) is .Some(now) { places.with { mut p => p.push(now.channel) } }
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        assert std.sync.Mutex.into_inner(move places) == [OTHER, CHANNEL] && numbers(ear) == [i + 1 for i in 0..100]
+        assert gateway_heard(f)[0..2].to_vec() == [CHANNEL, OTHER]
+        assert [t.clone() for t in told(script) if t == "0"].len() == 3 && Notes.all().is_empty()
+    }
+}
+
+test "a bot that is thrown out stops, and a new login of the shard brings it back" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 1000)?
+        let seen = std.sync.Mutex.new<Vec<str>>([])
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(100)
+                // The gateway forgets the bot, and with it the call.
+                f.gateway().fail_with(.ForgetSession)
+                f.gateway().fail_with(.Break)
+                let _ = until() { gateway_heard(f).len() >= 2 }
+                let before = (status(GUILD) ?? nowhere()).position_ms
+                let goes_on = until() { status(GUILD) is .Some(now) && now.position_ms > before + 200 }
+                seen.with { mut s => s.push("$goes_on") }
+                with_script(script) { mut x => x.outgoing.push_back(.Closed { code: .Some(4014), reason: "disconnected" }) }
+                f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":null,"user_id":"1","session_id":"x"}"#)
+                let how = wait(GUILD)
+                // It still knows when somebody asks later.
+                seen.with { mut s => s.push("$how ${status(GUILD).is_none()} ${wait(GUILD)}") }
+                // It can come back.
+                let again = try join(client, GUILD, CHANNEL)
+                seen.with { mut s => s.push("${again.is_ok()}") }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == ["true", "Ended.Removed true Ended.Removed", "true"]
+        assert [n.clone() for n in Notes.all() if n.contains("VoiceLost")].is_empty()
+    }
+}
+
+test "a call that Discord ends without a word, or that can't be repaired, is over, and the observer hears why" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let ends = std.sync.Mutex.new<Vec<Ended>>([])
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                for code in [4014u64, 4017] {
+                    let _ = try join(client, GUILD, CHANNEL)
+                    let _ = try stream(GUILD)
+                    with_script(script) { mut x => x.outgoing.push_back(.Closed { code: .Some(code), reason: "closed with code $code" }) }
+                    let how = wait(GUILD)
+                    ends.with { mut e => e.push(how) }
+                }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move ends) == [.Lost, .Lost]
+        assert Notes.all().len() == 2 && Notes.all()[0].contains("4014") && Notes.all()[1].contains("4017")
+        // A stream that says nothing for five seconds sends a sign.
+        assert ear.heard.with({ mut h => [one.data.len() for one in h] }).contains(8)
+    }
+}
+
+test "joining fails if the voice server can't be reached, and the bot leaves" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.refusals = 1000 }
+        let f = a_fake()?
+        defer f.close()
+        let failed = std.sync.Atomic.new(false)
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let e = try join(client, GUILD, CHANNEL, timeout_ms: 1500)
+                failed.store(e is .Err(.Network { .. }) && status(GUILD).is_none(), .Release)
+                let _ = until() { !gateway_heard(f).is_empty() && gateway_heard(f)[gateway_heard(f).len() - 1].get() == 0 }
+            }
+        }
+        assert failed.load(.Acquire) && gateway_heard(f)[gateway_heard(f).len() - 1].get() == 0
+    }
+}
+
+test "streams, pauses and replacements" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.version = 0 }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(200, 5)?
+        let seen = std.sync.Mutex.new<Vec<str>>([])
+        let took = std.sync.Atomic.new(0u64)
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let began = std.sys.Clock.now()
+                if (try stream(GUILD)) is .Ok(out) {
+                    // Two seconds of sound: the second half has to wait for the first.
+                    for i in 0..100 { let _ = try out.write(numbered(i.to_u8() + 1).view_of()) }
+                    took.store((std.sys.Clock.now() - began) / MS, .Release)
+                    let paused = pause(GUILD)
+                    let again = pause(GUILD)
+                    nap(300)
+                    let before = status(GUILD)
+                    nap(100)
+                    seen.with { mut s => s.push("$paused $again ${before == status(GUILD)} ${resume(GUILD)} ${resume(GUILD)}") }
+                    out.finish()
+                    let how = wait(GUILD)
+                    let late = out.write(numbered(1).view_of()) ?? true
+                    seen.with { mut s => s.push("$how $late ${stop(GUILD)}") }
+                    let wrong = try out.write([1u8, 2])
+                    seen.with { mut s => s.push("${wrong is .Err(.Invalid(_)) || wrong is .Ok(false)}") }
+                }
+                if (try stream(GUILD)) is .Ok(out) {
+                    let _ = try out.write(numbered(150).view_of())
+                    nap(100)
+                    let _ = try play(GUILD, audio.clone())
+                    seen.with { mut s => s.push("${out.write(numbered(151).view_of()) ?? true} ${stop(GUILD)} ${wait(GUILD)}") }
+                }
+                nap(150)
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == ["true false true true false", "Ended.Finished false false", "true", "false true Ended.Stopped"]
+        assert took.load(.Acquire) >= 900 && took.load(.Acquire) < 1500
+        let got = [w.clone() for w in heard_words(ear) if w != "-"]
+        assert got[0..100].to_vec() == ["clear:${i + 1}" for i in 0..100] && got[100] == "clear:150"
+    }
+}
+
+/// Runs `go` in a bot that is logged in. A bot that can't be made does nothing, and then the test fails.
+fn with_listener(ear: Ear, script: Script, go: (discord.Client, discord.Fake) -> ()) needs { Test } {
+    match move (try a_fake()) {
+        .Ok(f) => {
+            on_air(f, ear) { client => go(client, f) }
+            f.close()
+        },
+        .Err(_) => (),
+    }
+}
+
+test "a stream from an earlier call can't get into the next one" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let seen = std.sync.Mutex.new<Vec<bool>>([])
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, _f =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let old = (try stream(GUILD)).ok() ?? return
+                let _ = leave(GUILD)
+                let _ = try join(client, GUILD, OTHER)
+                let new = (try stream(GUILD)).ok() ?? return
+                let wrong = old.write(numbered(9).view_of()) ?? true
+                old.finish()
+                let right = new.write(numbered(1).view_of()) ?? false
+                seen.with { mut s => s.append_move([wrong, right]) }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [false, true]
+    }
+}
+
+test "Discord hears that sound is coming before the first packet" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.version = 0 }
+        let audio = song(1, 10)?
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, _f =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                let _ = wait(GUILD)
+                nap(100)
+            }
+        }
+        let first = ear.heard.with { mut h => h[0].at }
+        assert with_script(script, { mut x => x.spoke_at }) is .Some(at) && at < first
+    }
+}
+
+test "a voice server that Discord takes back gets nothing more, and the next one goes on" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let audio = song(1, 60)?
+        let quiet = std.sync.Atomic.new(false)
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, f =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try play(GUILD, audio.clone())
+                nap(200)
+                f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"gone","endpoint":null}"#)
+                nap(300)
+                let before = ear.heard.with { mut h => h.len() }
+                nap(200)
+                let has_ended = with_script(script) { mut x => !x.hang_ups.is_empty() }
+                quiet.store(has_ended && ear.heard.with({ mut h => h.len() }) == before, .Release)
+                f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"next","endpoint":"next.discord.media:443"}"#)
+                let _ = wait(GUILD)
+                nap(150)
+            }
+        }
+        assert quiet.load(.Acquire) && numbers(ear) == [i + 1 for i in 0..60] && Notes.all().is_empty()
+    }
+}
+
+test "two people who call the bot at the same time get one call" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let seen = std.sync.Mutex.new<Vec<bool>>([])
+        let asked = std.sync.Mutex.new<Vec<discord.ChannelId>>([])
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, f =>
+                scope {
+                    let one = fork { (try join(client, GUILD, CHANNEL, timeout_ms: 5000)).is_ok() }
+                    let two = fork { (try join(client, GUILD, CHANNEL, timeout_ms: 5000)).is_ok() }
+                    let both: Vec<bool> = [one.join_ok(), two.join_ok()]
+                    seen.with { mut s => s.append_cloned(both) }
+                }
+                nap(400)
+                seen.with { mut s => s.push(status(GUILD).is_some()) }
+                asked.with { mut a => a.append_move(gateway_heard(f)) }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [true, true, true]
+        assert std.sync.Mutex.into_inner(move asked) == [CHANNEL]
+    }
+}
+
+test "joining also works if the first voice session is gone at once" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x =>
+            x.others = [5]
+            x.refuse_with = .Some(4006)
+        }
+        let seen = std.sync.Mutex.new<Vec<bool>>([])
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, _f =>
+                let joined = try join(client, GUILD, CHANNEL, timeout_ms: 5000)
+                nap(300)
+                seen.with { mut s => s.append_move([joined.is_ok(), status(GUILD).is_some()]) }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [true, true]
+    }
+}
+
+test "joining has worked only once the bot can be heard" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x =>
+            x.others = [5]
+            x.is_stuck = true
+        }
+        let seen = std.sync.Mutex.new<Vec<bool>>([])
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, _f =>
+                let joined = try join(client, GUILD, CHANNEL, timeout_ms: 1500)
+                seen.with { mut s => s.append_move([joined is .Err(.Network { .. }), status(GUILD).is_none()]) }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [true, true]
+    }
+}

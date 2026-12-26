@@ -1,0 +1,142 @@
+/// The end-to-end encryption that Discord requires in voice channels, which it calls DAVE.
+namespace discord.voice
+
+/// The number of a session of [[Dave]].
+@derive(Copy, Eq, Show)
+pub struct DaveSession { pub number: u64 }
+
+/// What became of a change to the group of people who can hear each other.
+@derive(Copy, Eq, Show)
+pub enum DaveChange {
+    /// The group has changed. Its new key is used once Discord says so.
+    Done,
+    /// It wasn't about our group.
+    Ignored,
+    Failed,
+}
+
+/// Discord's end-to-end encryption, [DAVE](https://daveprotocol.com). Everybody in a voice channel is in a group that
+/// agrees on keys, and Discord only passes the messages on.
+///
+/// [[Dave.Libdave]] uses Discord's own library. Another implementation can take its place:
+///
+/// ```blood
+/// provide { discord.Live, discord.voice.Host, MyDave } { .. }
+/// ```
+///
+/// Two tasks use one session at the same time: one calls `encrypt`, and one everything else.
+pub shareable service Dave {
+    /// The highest version of the protocol, at least 1. Fails if it can't be used here, and says why.
+    fn version() -> u64 fails { discord.Error }
+    /// A session for the bot, in one call.
+    fn open(user: discord.UserId) -> DaveSession fails { discord.Error }
+    fn close(session: DaveSession)
+    /// Leaves the group, and gets ready for a new one. Returns the key package for Discord.
+    fn begin(session: DaveSession, version: u64, channel: discord.ChannelId) -> Vec<u8>
+    /// Who Discord is, as the one that proposes who comes and goes.
+    fn set_sender(session: DaveSession, data: [u8])
+    /// Someone came or left. Only people who are here may be in the group.
+    fn set_present(session: DaveSession, user: discord.UserId, is_here: bool)
+    /// Takes in who should come and go, and returns the commit for Discord, or nothing.
+    fn propose(session: DaveSession, data: [u8]) -> Vec<u8>
+    fn commit(session: DaveSession, data: [u8]) -> DaveChange
+    fn welcome(session: DaveSession, data: [u8]) -> DaveChange
+    /// Uses the key of the group as it is now, for the sound with this number. False if there is none.
+    fn use_key(session: DaveSession, ssrc: u32) -> bool
+    /// One Opus packet, encrypted for the group. `.None` if that isn't possible.
+    fn encrypt(session: DaveSession, ssrc: u32, opus: [u8]) -> Option<Vec<u8>>
+    /// Why a change last failed, for the log.
+    fn reason(session: DaveSession) -> str
+}
+
+/// The C functions of `dave.c`.
+pub shareable extern service DaveLibrary {
+    priv fn load() -> i32 = "discord_voice_dave_load"
+    priv fn trouble(mut out: [u8]) -> i64 = "discord_voice_dave_trouble"
+    priv fn version() -> u32 = "discord_voice_dave_version"
+    priv fn open(user: u64) -> u64 = "discord_voice_dave_open"
+    priv fn close(session: u64) = "discord_voice_dave_close"
+    priv fn begin(session: u64, version: u32, group: u64) -> i64 = "discord_voice_dave_begin"
+    priv fn take(session: u64, mut out: [u8]) -> i64 = "discord_voice_dave_take"
+    priv fn reason(session: u64, mut out: [u8]) -> i64 = "discord_voice_dave_reason"
+    priv fn sender(session: u64, data: [u8]) = "discord_voice_dave_sender"
+    priv fn user(session: u64, user: u64, is_here: u32) = "discord_voice_dave_user"
+    priv fn proposals(session: u64, data: [u8]) -> i64 = "discord_voice_dave_proposals"
+    priv fn commit(session: u64, data: [u8]) -> i32 = "discord_voice_dave_commit"
+    priv fn welcome(session: u64, data: [u8]) -> i32 = "discord_voice_dave_welcome"
+    priv fn use_key(session: u64, ssrc: u32) -> i32 = "discord_voice_dave_use_key"
+    priv fn encrypt(session: u64, ssrc: u32, opus: [u8], mut out: [u8]) -> i64 = "discord_voice_dave_encrypt"
+}
+
+/// Discord's own library, [libdave](https://github.com/discord/libdave). `scripts/install-libdave.sh` gets it.
+///
+/// It is a file, `libdave.dylib` or `libdave.so`, which is loaded from the first of these places that has it: the
+/// folder `lib` next to the program, `/usr/local/lib`, and the folder `lib` where the bot was started.
+pub layer Dave.Libdave: Dave needs { DaveLibrary } {
+    fn version() -> u64 fails { discord.Error } {
+        if DaveLibrary.load() != 0 {
+            fail .Config("voice needs Discord's library libdave: ${library_trouble()}. scripts/install-libdave.sh of discord.blood puts it there")
+        }
+        DaveLibrary.version().to_u64()
+    }
+    fn open(user: discord.UserId) -> DaveSession fails { discord.Error } {
+        let number = DaveLibrary.open(user.get())
+        if number == 0 { fail .Config("libdave has no room for another call") }
+        DaveSession { number }
+    }
+    fn close(session: DaveSession) { DaveLibrary.close(session.number) }
+    fn begin(session: DaveSession, version: u64, channel: discord.ChannelId) -> Vec<u8> {
+        answer_of(session, DaveLibrary.begin(session.number, version.to_u32(), channel.get()))
+    }
+    fn set_sender(session: DaveSession, data: [u8]) { DaveLibrary.sender(session.number, data) }
+    fn set_present(session: DaveSession, user: discord.UserId, is_here: bool) {
+        DaveLibrary.user(session.number, user.get(), if is_here { 1 } else { 0 })
+    }
+    fn propose(session: DaveSession, data: [u8]) -> Vec<u8> {
+        answer_of(session, DaveLibrary.proposals(session.number, data))
+    }
+    fn commit(session: DaveSession, data: [u8]) -> DaveChange {
+        match DaveLibrary.commit(session.number, data) { 0 => .Done, 1 => .Ignored, _ => .Failed }
+    }
+    fn welcome(session: DaveSession, data: [u8]) -> DaveChange {
+        if DaveLibrary.welcome(session.number, data) == 0 { .Done } else { .Failed }
+    }
+    fn use_key(session: DaveSession, ssrc: u32) -> bool { DaveLibrary.use_key(session.number, ssrc) == 0 }
+    fn encrypt(session: DaveSession, ssrc: u32, opus: [u8]) -> Option<Vec<u8>> {
+        // The packet, its tag and nonce, and some room to spare.
+        let room = opus.len() + 256
+        let out: Vec<u8> = Vec.filled(room, 0u8)
+        let size = DaveLibrary.encrypt(session.number, ssrc, opus, mut out.items.slice_mut(0, room))
+        if size < 0 { return .None }
+        out.truncate(size.to_u64())
+        .Some(out)
+    }
+    fn reason(session: DaveSession) -> str { library_reason(session) }
+}
+
+/// The answer that the library holds for us.
+priv fn answer_of(session: DaveSession, size: i64) -> Vec<u8> needs { DaveLibrary } {
+    if size <= 0 { return [] }
+    let room = size.to_u64()
+    let out: Vec<u8> = Vec.filled(room, 0u8)
+    if DaveLibrary.take(session.number, mut out.items.slice_mut(0, room)) != size { return [] }
+    out
+}
+
+priv const TEXT: u64 = 1200
+
+priv fn library_trouble() -> str needs { DaveLibrary } {
+    let out: Vec<u8> = Vec.filled(TEXT, 0u8)
+    let size = DaveLibrary.trouble(mut out.items.slice_mut(0, TEXT))
+    text_of(out, size)
+}
+
+priv fn library_reason(session: DaveSession) -> str needs { DaveLibrary } {
+    let out: Vec<u8> = Vec.filled(TEXT, 0u8)
+    let size = DaveLibrary.reason(session.number, mut out.items.slice_mut(0, TEXT))
+    text_of(out, size)
+}
+
+priv fn text_of(bytes: [u8], size: i64) -> str {
+    std.text.from_utf8_lossy(bytes[0..std.num.clamp(size, 0, TEXT.to_i64()).to_u64()])
+}

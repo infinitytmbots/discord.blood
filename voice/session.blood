@@ -1,0 +1,331 @@
+/// The voice gateway's protocol: what to send, and what a message means. Does no I/O.
+namespace discord.voice
+
+/// Our side of the conversation with one voice server. It outlives connections, because a broken one is resumed.
+priv struct Session {
+    server: discord.VoiceServer,
+    dave: DaveSession,
+    /// The highest version of the encryption that we have.
+    best_version: u64,
+    /// The number of our sound.
+    ssrc: u32 = 0,
+    mode: str = "",
+    /// When Discord had said all that is needed to send sound. Only then can the session be resumed.
+    established_at: Option<u64> = .None,
+    /// Nanoseconds between heartbeats. 0 before Hello.
+    interval: u64 = 0,
+    opened_at: u64 = 0,
+    next_beat: u64 = 0,
+    /// When the last heartbeat went out, if it wasn't acknowledged yet.
+    beat_sent: Option<u64> = .None,
+    /// The number of the last message that had one.
+    seq: Option<u64> = .None,
+    /// Everybody else in the channel.
+    others: Set<u64> = Set.new(),
+    /// The version of the encryption that is in use. 0 is none, which only stages have.
+    version: u64 = 0,
+    /// Changes that everybody gets ready for, with the version that each brings.
+    pending: Map<u64, u64> = Map.new(),
+    /// Whether the group has given us a key.
+    has_key: bool = false,
+    /// Since when somebody is here without us having a key.
+    waiting_since: Option<u64> = .None,
+}
+
+/// What follows from a message or from time passing.
+@derive(Eq, Show)
+priv enum Step {
+    Send(str),
+    SendBinary(Vec<u8>),
+    /// Open UDP to this address, and find out our own.
+    FindAddress { ip: str, port: u64 },
+    /// Sound can be sent, encrypted with this key on its way to Discord.
+    Start { key: Vec<u8> },
+    /// The connection is back, and the session goes on.
+    Resumed,
+    /// Drop the connection and open another. Without `resume`, the session is of no more use.
+    Reconnect { reason: str, resume: bool },
+}
+
+/// What may be done with sound at the moment.
+@derive(Copy, Eq, Show)
+priv enum Gate {
+    /// Nothing yet. What plays has to wait.
+    Wait,
+    /// Nobody is here, so it plays on without being sent.
+    Nobody,
+    Plain,
+    Encrypted,
+}
+
+/// What a close code means.
+@derive(Eq, Show)
+priv enum Fate {
+    /// Connect again and go on.
+    Resume,
+    /// The session is gone. Ask Discord for a new one.
+    Restart,
+    /// The bot was moved or thrown out, or the server is gone. The gateway says which.
+    Listen,
+    /// Trying again can't help.
+    Over(discord.Error),
+}
+
+priv const MS: u64 = 1_000_000
+priv const SECOND: u64 = 1_000_000_000
+
+/// How long the server may take to greet, and to say all that is needed.
+priv const GREETING_NS: u64 = 20 * SECOND
+
+/// The server says right after the login who is here. Until then nobody knows that there is nobody.
+priv const SETTLE_NS: u64 = SECOND
+
+/// How long a group may take to agree on a key.
+priv const KEY_NS: u64 = 20 * SECOND
+
+@derive(std.Json)
+priv struct WireFrame {
+    op: u64,
+    seq: Option<u64> = .None,
+    @std.Json(raw: true)
+    d: str = "null",
+}
+
+@derive(Copy, std.Json)
+priv struct WireHello { heartbeat_interval: f64 }
+
+@derive(std.Json)
+priv struct WireReady { ssrc: u32, ip: str, port: u16, modes: Vec<str> }
+
+@derive(std.Json)
+priv struct WireDescription { mode: str, secret_key: Vec<u8>, dave_protocol_version: Option<u64> = .None }
+
+@derive(std.Json)
+priv struct WirePeople { user_ids: Vec<discord.UserId> = [], user_id: Option<discord.UserId> = .None }
+
+@derive(Copy, std.Json)
+priv struct WireChange { transition_id: u64 = 0, protocol_version: u64 = 0, epoch: u64 = 0 }
+
+priv fn new_session(server: discord.VoiceServer, dave: DaveSession, best_version: u64) -> Session {
+    Session { server: server.clone(), dave, best_version }
+}
+
+/// Starts over on a new connection, and returns the first message: a login, or the wish to go on.
+priv fn session_opened(mut s: Session, now: u64) -> str {
+    s.interval = 0
+    s.opened_at = now
+    s.beat_sent = .None
+    let session = std.json.encode(s.server.session_id)
+    let token = std.json.encode(s.server.token.expose().to_owned())
+    let about = "\"server_id\":\"${s.server.guild}\",\"session_id\":$session,\"token\":$token"
+    if s.established_at.is_some() { return "{\"op\":7,\"d\":{$about,\"seq_ack\":${last_seq(s)}}}" }
+    "{\"op\":0,\"d\":{$about,\"user_id\":\"${s.server.user}\",\"max_dave_protocol_version\":${s.best_version}}}"
+}
+
+priv fn last_seq(s: Session) -> str { if s.seq is .Some(n) { "$n" } else { "-1" } }
+
+/// Handles one message in JSON. `jitter` is random, and spreads the first heartbeats of many calls.
+priv fn session_text(mut s: Session, text: str, now: u64, jitter: u64) -> Vec<Step> needs { Dave } {
+    let f = std.json.decode<WireFrame>(text) catch { std.json.Bad { .. } => return [] }
+    if f.seq is .Some(n) { s.seq = .Some(n) }
+    match f.op {
+        2 => {
+            let ready = std.json.decode<WireReady>(f.d) catch { bad => return [broken("Ready", bad)] }
+            let mode = best_mode(ready.modes) ?? return [
+                .Reconnect { reason: "the voice server has no encryption that this package knows", resume: false },
+            ]
+            s.ssrc = ready.ssrc
+            s.mode = mode
+            [.FindAddress { ip: ready.ip.clone(), port: ready.port.to_u64() }]
+        },
+        4 => {
+            let d = std.json.decode<WireDescription>(f.d) catch { bad => return [broken("Session Description", bad)] }
+            if d.mode != s.mode || d.secret_key.len() != 32 {
+                return [.Reconnect { reason: "the voice server answered with another encryption", resume: false }]
+            }
+            s.established_at = .Some(now)
+            s.version = d.dave_protocol_version ?? 0
+            // This package doesn't listen, so Discord needn't send what the others say.
+            let out: Vec<Step> = [.Send("{\"op\":15,\"d\":{\"any\":0}}"), .Start { key: d.secret_key.clone() }]
+            if s.version > 0 { begin_group(mut s, mut out) }
+            out
+        },
+        6 => {
+            s.beat_sent = .None
+            []
+        },
+        8 => {
+            let hello = std.json.decode<WireHello>(f.d) catch { bad => return [broken("Hello", bad)] }
+            // A tiny interval would make us send without end, and a huge one never.
+            s.interval = std.num.clamp(hello.heartbeat_interval, 1000.0, 600_000.0).to_u64() * MS
+            s.next_beat = now + jitter % s.interval
+            []
+        },
+        9 => [.Resumed],
+        11 => {
+            for user in (std.json.decode<WirePeople>(f.d) catch { std.json.Bad { .. } => return [] }).user_ids {
+                if user == s.server.user { continue }
+                let _ = s.others.insert(user.get())
+                Dave.set_present(s.dave, user, true)
+            }
+            []
+        },
+        13 => {
+            let who = std.json.decode<WirePeople>(f.d) catch { std.json.Bad { .. } => return [] }
+            if who.user_id is .Some(user) {
+                let _ = s.others.remove(user.get())
+                Dave.set_present(s.dave, user, false)
+            }
+            []
+        },
+        21 => {
+            let change = std.json.decode<WireChange>(f.d) catch { std.json.Bad { .. } => return [] }
+            prepared(mut s, change.transition_id, change.protocol_version)
+        },
+        22 => {
+            let change = std.json.decode<WireChange>(f.d) catch { std.json.Bad { .. } => return [] }
+            execute(mut s, change.transition_id)
+            []
+        },
+        24 => {
+            let change = std.json.decode<WireChange>(f.d) catch { std.json.Bad { .. } => return [] }
+            let out: Vec<Step> = []
+            // The first epoch means that a new group is made.
+            if change.epoch == 1 {
+                s.version = change.protocol_version
+                begin_group(mut s, mut out)
+            }
+            out
+        },
+        _ => [],
+    }
+}
+
+priv fn broken(name: str, bad: std.json.Bad) -> Step {
+    .Reconnect { reason: "unexpected $name: ${bad.format()}", resume: false }
+}
+
+/// Handles one binary message. All of them are about the group.
+priv fn session_binary(mut s: Session, data: [u8]) -> Vec<Step> needs { Dave } {
+    if data.len() < 3 { return [] }
+    s.seq = .Some(be16(data, 0))
+    let body = data[3..]
+    match data[2] {
+        25 => {
+            Dave.set_sender(s.dave, body)
+            []
+        },
+        27 => {
+            let commit = Dave.propose(s.dave, body)
+            if commit.is_empty() { [] } else { [.SendBinary(framed(28, commit.view_of()))] }
+        },
+        29 | 30 if body.len() >= 2 => {
+            let id = be16(body, 0)
+            let change = if data[2] == 29 { Dave.commit(s.dave, body[2..]) } else { Dave.welcome(s.dave, body[2..]) }
+            match change {
+                .Done => prepared(mut s, id, s.version),
+                .Ignored => [],
+                .Failed => {
+                    // Discord takes us out of the group, and lets us in again with a new key package.
+                    let out: Vec<Step> = [.Send("{\"op\":31,\"d\":{\"transition_id\":$id}}")]
+                    begin_group(mut s, mut out)
+                    out
+                },
+            }
+        },
+        _ => [],
+    }
+}
+
+priv fn framed(op: u8, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [op]
+    out.push_bytes(body)
+    out
+}
+
+/// Gets ready for a new group, and offers our key to it.
+priv fn begin_group(mut s: Session, mut out: Vec<Step>) needs { Dave } {
+    s.pending.clear()
+    // Whoever comes next can't have the old key. Those who are here still do, until the new group is ready.
+    if s.others.is_empty() { s.has_key = false }
+    let package = Dave.begin(s.dave, s.version, s.server.channel)
+    if package.is_empty() {
+        out.push(.Reconnect { reason: "the encryption library made no key: ${Dave.reason(s.dave)}", resume: false })
+        return
+    }
+    out.push(.SendBinary(framed(26, package.view_of())))
+}
+
+/// We are ready for a change. Discord says when it happens, unless its number is 0.
+priv fn prepared(mut s: Session, id: u64, version: u64) -> Vec<Step> needs { Dave } {
+    s.pending.insert(id, version)
+    if id != 0 { return [.Send("{\"op\":23,\"d\":{\"transition_id\":$id}}")] }
+    execute(mut s, 0)
+    []
+}
+
+priv fn execute(mut s: Session, id: u64) needs { Dave } {
+    s.version = s.pending.remove(id) ?? return
+    s.has_key = s.version > 0 && Dave.use_key(s.dave, s.ssrc)
+}
+
+/// What is due at `now`.
+priv fn session_tick(mut s: Session, now: u64) -> Vec<Step> {
+    let can_resume = s.established_at.is_some()
+    let age = now.saturating_sub(s.opened_at)
+    if age >= GREETING_NS && (s.interval == 0 || !can_resume) {
+        return [.Reconnect { reason: "the voice server didn't finish its greeting", resume: can_resume }]
+    }
+    let is_waiting = can_resume && s.version > 0 && !s.has_key && !s.others.is_empty()
+    s.waiting_since = if is_waiting { .Some(s.waiting_since ?? now) } else { .None }
+    if s.waiting_since is .Some(at) && now.saturating_sub(at) >= KEY_NS {
+        return [.Reconnect { reason: "the people in the channel didn't agree on a key", resume: false }]
+    }
+    if s.interval == 0 || now < s.next_beat { return [] }
+    if s.beat_sent is .Some(_) { return [.Reconnect { reason: "the voice server stopped answering", resume: can_resume }] }
+    s.next_beat = now + s.interval
+    s.beat_sent = .Some(now)
+    [.Send("{\"op\":3,\"d\":{\"t\":${now / MS},\"seq_ack\":${last_seq(s)}}}")]
+}
+
+/// Where to connect. Discord names the server as `host:port`, and may add a path. `.None` if that isn't an address.
+priv fn server_url(endpoint: str) -> Option<str> {
+    let (host, path) = match (try endpoint.find("/")) {
+        .Ok(at) => ("${endpoint[0..at]}", "${endpoint[at..]}"),
+        .Err(_) => (endpoint.clone(), "/"),
+    }
+    if host.is_empty() || path.starts_with("//") { return .None }
+    for c in ["@", "?", "#", " "] { if endpoint.contains(c) { return .None } }
+    .Some("wss://$host$path?v=8")
+}
+
+/// Tells Discord where our packets come from. It may be sent only once.
+priv fn select_protocol(s: Session, ip: str, port: u64) -> str {
+    "{\"op\":1,\"d\":{\"protocol\":\"udp\",\"data\":{\"address\":\"$ip\",\"port\":$port,\"mode\":\"${s.mode}\"}}}"
+}
+
+/// Discord drops a bot that sends sound without having said this.
+priv fn speaking(s: Session, is_on: bool) -> str {
+    let mode: u64 = if is_on { 1 } else { 0 }
+    "{\"op\":5,\"d\":{\"speaking\":$mode,\"delay\":0,\"ssrc\":${s.ssrc}}}"
+}
+
+/// What may be done with sound.
+priv fn gate_of(s: Session, now: u64) -> Gate {
+    let .Some(since) = s.established_at else { return .Wait }
+    if s.version == 0 { return .Plain }
+    if s.has_key { return .Encrypted }
+    if s.others.is_empty() && now.saturating_sub(since) >= SETTLE_NS { .Nobody } else { .Wait }
+}
+
+/// What to do when the server has closed the connection.
+priv fn fate_of(code: Option<u64>) -> Fate {
+    match code ?? 1006 {
+        4001 | 4002 | 4003 | 4004 | 4005 | 4006 | 4009 | 4011 | 4012 | 4016 | 4020 => .Restart,
+        4014 | 4022 => .Listen,
+        4017 => .Over(.Closed { code: 4017, reason: "this channel needs end-to-end encryption" }),
+        4021 => .Over(.Closed { code: 4021, reason: "the bot is rate limited" }),
+        // 4015 is a crash of the server, and all others are a connection that broke.
+        _ => .Resume,
+    }
+}

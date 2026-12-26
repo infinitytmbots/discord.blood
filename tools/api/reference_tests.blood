@@ -47,8 +47,8 @@ test "a link to a page or a heading that isn't there is found" {
         "<h2 id=\"here\">Here</h2>",
     ]
     pages.insert("docs/errors.md", std.text.join(errors, "\n"))
-    pages.insert("docs/reference/discord.md", "[i](../setup.html#notes) [j](../errors.html#here) [k](#fn-x)")
-    let dead: Vec<str> = ["docs/errors.md: setup.html#gone", "docs/errors.md: nowhere.html", "docs/reference/discord.md: #fn-x"]
+    pages.insert("docs/docs/discord.md", "[i](../setup.html#notes) [j](../errors.html#here) [k](#fn-x)")
+    let dead: Vec<str> = ["docs/docs/discord.md: #fn-x", "docs/errors.md: setup.html#gone", "docs/errors.md: nowhere.html"]
     assert dead_links(pages) == dead
 }
 
@@ -68,4 +68,23 @@ test "the list of symbols names each item once, without code" {
     assert full_name("discord", "discord.cli.run") == "discord.cli.run" && full_name("discord", "Client.run") == "discord.Client.run"
     assert first_sentence(["Types a command, from its options", "to the answer:", "", "```blood", "fake.run(..)", "```"]) == "Types a command, from its options to the answer:"
     assert first_sentence(["See [[Client]]. More."]) == "See `Client`"
+}
+
+test "the page of an old version says so, and doesn't lead to the guides" {
+    let page = "---\ntitle: discord\nredirect_from: /reference/discord.html\n---\n\n<!-- Written by tools/api. -->\n\n# discord\n\nGuide: [Tests](../guides/testing.html)\n\nText."
+    let old = archived(page, "discord.md", "0.4.0")
+    assert old.contains("\nversion: 0.4.0\n") && old.contains("\ncanonical_url: https://discord.bloodpkgs.org/docs/discord.html\n")
+    assert old.contains("{% include old_version.html %}") && old.ends_with("Text.")
+    assert !old.contains("redirect_from") && !old.contains("../guides")
+}
+
+test "the last release of each older version needs its reference, from 0.4.0 on" {
+    let log = "# Changelog\n\n## 0.7.0\n\n## 0.6.1\n\n## 0.6.0\n\n## 0.5.2\n\n### Fixed\n\n## 0.5.1\n\n## 0.4.0\n\n## 0.3.0\n"
+    // 0.7.0 is being written, and isn't out yet.
+    assert older_releases(log, "0.6.1") == ["0.5.2", "0.4.0"]
+    assert older_releases(log, "0.4.0").is_empty()
+}
+
+test "only a fix leaves the reference of the version before it out" {
+    assert is_patch("0.4.0", "0.4.1") && !is_patch("0.4.9", "0.5.0") && !is_patch("0.9.0", "1.0.0")
 }

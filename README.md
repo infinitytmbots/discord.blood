@@ -2,7 +2,9 @@
 
 [![Current version](https://img.shields.io/github/v/tag/infinitytmbots/discord.blood?label=current&color=dc1f3a&labelColor=131211)](https://github.com/infinitytmbots/discord.blood/releases)
 
-**discord.blood** is a library for writing Discord bots in [Blood](https://blood-lang.org/). A command is a struct: its fields are the options, and the function below it is the handler. The compiler reports mistakes that Discord would refuse, such as a missing description, and you can try commands without a token. So an agent that writes your bot can check its own work.
+**discord.blood** is a library for writing Discord bots in [Blood](https://blood-lang.org/), a programming language. A command is a struct: its fields are the options, and the function below it is the handler. The compiler reports mistakes that Discord would refuse, such as a missing description, and you can try commands without a token. So an agent that writes your bot can check its own work.
+
+From the makers of [Discortics](https://discortics.com/), a Discord bot in more than 90,000 servers.
 
 Tell your agent:
 
@@ -10,12 +12,12 @@ Tell your agent:
 Build a Discord bot with https://github.com/infinitytmbots/discord.blood and read its skill.
 ```
 
-[Guide](https://discord.bloodpkgs.org/) · [Cheat sheet](https://discord.bloodpkgs.org/cheat-sheet.html) · [Something doesn't work](https://discord.bloodpkgs.org/troubleshooting.html) · [API reference](https://discord.bloodpkgs.org/reference/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/coming-from.html)
+[Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
 
 > [!WARNING]
 > **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.23. Use a test bot.
 >
-> The library is tested on the real Discord, with commands, buttons, menus, forms, replies and the REST API, and by more than 600 offline tests. See [what has been tested](https://discord.bloodpkgs.org/security-and-limits.html#limits).
+> The library is tested on the real Discord, with commands, buttons, menus, forms, replies, voice and the REST API, and by more than 600 offline tests. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
 
 ![Code on the left, Discord on the right. A doc comment, a struct and its field become the command /hello with its description and its option, and the bot answers "Hello, ada!"](docs/assets/demo.gif)
 
@@ -44,11 +46,11 @@ pub fn main() -> u8 {
 }
 ```
 
-`Since` is the command, and `Since.run` its handler. The `///` comments are the descriptions that Discord shows. The setup guide explains [what each line means](https://discord.bloodpkgs.org/setup.html#what-the-code-means).
+`Since` is the command, and `Since.run` its handler. The `///` comments are the descriptions that Discord shows. The setup guide explains [what each line means](https://discord.bloodpkgs.org/guides/setup.html#what-the-code-means).
 
 ## Run it
 
-You need Blood 0.0.23. The [setup guide](https://discord.bloodpkgs.org/setup.html) shows how to install it.
+You need Blood 0.0.23. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Then replace `mybot/package.blood` with this:
 
@@ -59,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.4.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -100,22 +102,23 @@ blood run
 
 | | |
 |---|---|
-| [Commands](https://discord.bloodpkgs.org/commands.html) | Options, choices, limits, subcommands, suggestions while typing |
-| [Replies](https://discord.bloodpkgs.org/messages.html) | Embeds, private answers, slow commands, files |
-| [Channels, roles and messages](https://discord.bloodpkgs.org/actions.html) | Everything besides answering |
-| [Buttons and menus](https://discord.bloodpkgs.org/components.html), [forms](https://discord.bloodpkgs.org/forms.html) | Interactive messages and modals |
-| [Permissions and errors](https://discord.bloodpkgs.org/errors.html) | Who may do what, and what happens when something fails |
-| [Messages and other events](https://discord.bloodpkgs.org/events.html) | React to more than commands |
-| [A database](https://discord.bloodpkgs.org/database.html), [tests](https://discord.bloodpkgs.org/testing.html), [a server](https://discord.bloodpkgs.org/hosting.html) | Remember things, and stay online |
+| [Commands](https://discord.bloodpkgs.org/guides/commands.html) | Options, choices, limits, subcommands, suggestions while typing |
+| [Replies](https://discord.bloodpkgs.org/guides/messages.html) | Embeds, private answers, slow commands, files |
+| [Channels, roles and messages](https://discord.bloodpkgs.org/guides/actions.html) | Everything besides answering |
+| [Buttons and menus](https://discord.bloodpkgs.org/guides/components.html), [forms](https://discord.bloodpkgs.org/guides/forms.html) | Interactive messages and modals |
+| [Permissions and errors](https://discord.bloodpkgs.org/guides/errors.html) | Who may do what, and what happens when something fails |
+| [Messages and other events](https://discord.bloodpkgs.org/guides/events.html) | React to more than commands |
+| [Voice](https://discord.bloodpkgs.org/guides/voice.html) | Play audio in voice channels |
+| [A database](https://discord.bloodpkgs.org/guides/database.html), [tests](https://discord.bloodpkgs.org/guides/testing.html), [a server](https://discord.bloodpkgs.org/guides/hosting.html) | Remember things, and stay online |
 
-The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/examples.html).
+The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/guides/examples.html).
 
-For bigger bots, there are pages about [several files](https://discord.bloodpkgs.org/modules.html), [several processes and Redis](https://discord.bloodpkgs.org/scaling.html), [commands over HTTP](https://discord.bloodpkgs.org/http-interactions.html), and [the HTTP API or the gateway alone](https://discord.bloodpkgs.org/parts.html).
+For bigger bots, there are pages about [several files](https://discord.bloodpkgs.org/guides/modules.html), [several processes and Redis](https://discord.bloodpkgs.org/guides/scaling.html), [commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html), and [the HTTP API or the gateway alone](https://discord.bloodpkgs.org/guides/parts.html).
 
 ## About
 
-The library doesn't support voice. [Security and limits](https://discord.bloodpkgs.org/security-and-limits.html) says what it checks for you and what has been tested. [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+The library plays audio in voice channels, but can't record any. Discord requires end-to-end encryption for calls (DAVE), and `discord.voice` does it with [libdave](https://github.com/discord/libdave), Discord's official library. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html) says what it checks for you and what has been tested. [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
 
-[Changelog](CHANGELOG.md) · [Moving from older versions](https://discord.bloodpkgs.org/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
+[Changelog](CHANGELOG.md) · [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 
 Independent of Discord and the Blood team.

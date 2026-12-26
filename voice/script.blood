@@ -1,0 +1,174 @@
+/// A stand-in for Discord's voice server, for the tests of this package.
+namespace discord.voice
+
+/// Speaks the server's side: it greets, lets the bot in, answers heartbeats, makes a group of those who are there, and
+/// repeats what a resuming bot has missed.
+priv struct Script { shared: std.sync.Shared<std.sync.Mutex<ScriptState>> }
+
+priv struct ScriptState {
+    /// Where the sound goes: a UDP socket of the test, on this computer.
+    port: u64,
+    /// The version of the encryption. 0 is none.
+    version: u64 = 1,
+    /// Everybody else in the channel.
+    others: Vec<u64> = [],
+    interval_ms: u64 = 13_750,
+    /// Messages on their way to the bot.
+    outgoing: std.VecDeque<Got> = std.VecDeque.new(),
+    /// Everything that had a number, to repeat it.
+    log: Vec<(u64, Got)> = [],
+    seq: u64 = 0,
+    /// The key of the group. The next one has the next number.
+    key: u8 = 0,
+    heard: Vec<str> = [],
+    hang_ups: Vec<u64> = [],
+    /// When the bot first said that sound is coming.
+    spoke_at: Option<u64> = .None,
+    dials: u64 = 0,
+    /// How many of the next connections fail.
+    refusals: u64 = 0,
+    /// The code that the next message from the bot is answered with.
+    refuse_with: Option<u64> = .None,
+    is_silent: bool = false,
+    /// Takes no key package, so that the group is never ready.
+    is_stuck: bool = false,
+}
+
+priv struct ScriptLine { script: Script }
+
+priv fn new_script(port: u64) -> Script { Script { shared: std.sync.Shared.new_mutex(ScriptState { port }) } }
+
+priv fn share_script(s: Script) -> Script { Script { shared: s.shared.share() } }
+
+priv fn close_script(move s: Script) {
+    let Script { shared } = move s
+    std.sync.Shared.release_mutex(move shared)
+}
+
+priv fn with_script<T>(s: Script, change: (mut ScriptState) -> T) -> T { std.sync.Shared.with_mutex(s.shared, change) }
+
+priv fn dial_script(s: Script) -> Wire fails { Unreached } {
+    let is_refused = with_script(s) { mut x =>
+        x.dials += 1
+        if x.refusals > 0 {
+            x.refusals -= 1
+            return true
+        }
+        x.outgoing.clear()
+        false
+    }
+    if is_refused { fail Unreached { reason: "connection refused" } }
+    .Scripted(ScriptLine { script: share_script(s) })
+}
+
+/// Sends JSON with the next number.
+priv fn say_text(mut x: ScriptState, op: u64, d: str) {
+    x.seq += 1
+    keep_said(mut x, .Text("{\"op\":$op,\"d\":$d,\"seq\":${x.seq}}"))
+}
+
+/// Sends something about the group with the next number.
+priv fn say_binary(mut x: ScriptState, op: u8, body: Vec<u8>) {
+    x.seq += 1
+    let data: Vec<u8> = [(x.seq >> 8 & 255).to_u8(), (x.seq & 255).to_u8(), op]
+    data.append_cloned(body)
+    keep_said(mut x, .Binary(data))
+}
+
+priv fn keep_said(mut x: ScriptState, message: Got) {
+    x.log.push((x.seq, message.clone()))
+    x.outgoing.push_back(message.clone())
+}
+
+/// Somebody comes, and the group gets a new key once the bot is ready.
+priv fn arrive(mut x: ScriptState, user: u64) {
+    x.others.push(user)
+    say_text(mut x, 11, "{\"user_ids\":[\"$user\"]}")
+    if x.version > 0 { change_key(mut x) }
+}
+
+priv fn depart(mut x: ScriptState, user: u64) {
+    x.others = [one for one in x.others if one != user]
+    say_text(mut x, 13, "{\"user_id\":\"$user\"}")
+    if x.version == 0 { return }
+    if x.others.is_empty() { say_text(mut x, 24, "{\"transition_id\":0,\"epoch\":1,\"protocol_version\":1}") } else { change_key(mut x) }
+}
+
+/// Announces a commit with the next key. The bot says when it is ready.
+priv fn change_key(mut x: ScriptState) {
+    x.key += 1
+    say_binary(mut x, 29, [0, x.key, x.key])
+}
+
+@derive(std.Json)
+priv struct HeardFrame {
+    op: u64,
+    @std.Json(raw: true)
+    d: str = "null",
+}
+
+@derive(Copy, std.Json)
+priv struct HeardDetails { transition_id: u64 = 0, seq_ack: i64 = -1, t: u64 = 0 }
+
+/// Takes in a message from the bot, and gets the answer ready.
+priv fn script_hear(mut line: ScriptLine, step: Step) needs { std.sys.Clock } {
+    // A real message takes a moment to arrive.
+    std.sys.Clock.sleep(std.time.nanos(2 * MS))
+    let now = std.sys.Clock.now()
+    with_script(line.script) { mut x =>
+        if step is .SendBinary(data) {
+            x.heard.push("binary ${data[0]}")
+            // A key package. If somebody is there, they and the bot make a group at once.
+            if data[0] == 26 && !x.others.is_empty() && !x.is_stuck {
+                x.key += 1
+                say_binary(mut x, 29, [0, 0, x.key])
+            }
+            return
+        }
+        let .Send(text) = step else { return }
+        x.heard.push(text.clone())
+        if std.mem.replace(mut x.refuse_with, .None) is .Some(code) {
+            x.outgoing.push_back(.Closed { code: .Some(code), reason: "closed with code $code" })
+            return
+        }
+        let frame = std.json.decode<HeardFrame>(text) catch { std.json.Bad { .. } => return }
+        let details = std.json.decode<HeardDetails>(frame.d) catch { std.json.Bad { .. } => HeardDetails {} }
+        match frame.op {
+            0 => {
+                x.log.clear()
+                x.outgoing.push_back(.Text("{\"op\":8,\"d\":{\"v\":8,\"heartbeat_interval\":${x.interval_ms}}}"))
+                x.outgoing.push_back(.Text("{\"op\":2,\"d\":{\"ssrc\":7,\"ip\":\"127.0.0.1\",\"port\":${x.port},\"modes\":[\"$AES\",\"$XCHACHA\"]}}"))
+                let ids = [std.json.encode("$user") for user in x.others]
+                if !ids.is_empty() { say_text(mut x, 11, "{\"user_ids\":[${std.text.join(ids, ",")}]}") }
+            },
+            1 => {
+                let key = std.json.encode([i.to_u8() for i in 0..32])
+                say_text(mut x, 4, "{\"mode\":\"$AES\",\"secret_key\":$key,\"dave_protocol_version\":${x.version}}")
+            },
+            3 => if !x.is_silent { x.outgoing.push_back(.Text("{\"op\":6,\"d\":{\"t\":${details.t}}}")) },
+            7 => {
+                x.outgoing.push_back(.Text("{\"op\":8,\"d\":{\"v\":8,\"heartbeat_interval\":${x.interval_ms}}}"))
+                x.outgoing.push_back(.Text("{\"op\":9,\"d\":null}"))
+                for one in x.log.clone() { if one.0.to_i64() > details.seq_ack { x.outgoing.push_back(one.1.clone()) } }
+            },
+            5 => if x.spoke_at.is_none() { x.spoke_at = .Some(now) },
+            23 => say_text(mut x, 22, "{\"transition_id\":${details.transition_id}}"),
+            _ => (),
+        }
+    }
+}
+
+priv fn script_say(mut line: ScriptLine, deadline: u64) -> Got needs { std.sys.Clock } {
+    loop {
+        if with_script(line.script, { mut x => x.outgoing.pop_front() }) is .Some(message) { return message }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .Nothing }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, 2 * MS)))
+    }
+}
+
+priv fn script_hang_up(move line: ScriptLine, code: u16) {
+    let ScriptLine { script } = move line
+    with_script(script) { mut x => x.hang_ups.push(code.to_u64()) }
+    close_script(move script)
+}

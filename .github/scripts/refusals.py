@@ -55,6 +55,12 @@ COMMANDS = {
     "Ban.b: `max_length` doesn't go on an option of this type": option("b: Color", "max_length: 5") + "\n@derive(discord.Choices)\nenum Color { Red }",
     "Ban.a: `channels` doesn't go on an option of this type": option("a: discord.UserId", 'channels: "GuildText"'),
     "Ban.a: no number fits between `min` and `max`": option("a: i64", "min: 5, max: 4"),
+    "Ban.a: the default isn't between `min` and `max`": option("a: u64 = 6", "min: 10"),
+    "Ban.b: the default isn't between `min` and `max`": option("b: i64 = 11", "max: 10"),
+    "Ban.c: the default isn't between `min` and `max`": option("c: i64 = -1", "min: 0"),
+    "Ban.d: the default isn't between `min` and `max`": option("d: f64 = 10.5", "max: 10"),
+    "Ban.e: the default has more or fewer characters than `min_length` and `max_length` allow": option('e: str = "üü"', "max_length: 1"),
+    "Ban.f: the default has more or fewer characters than `min_length` and `max_length` allow": option('f: str = ""', "min_length: 2"),
     "Ban.a: no text fits between `min_length` and `max_length`": option("a: str", "min_length: 5, max_length: 4"),
     "Ban.a: `max_length` goes from 0 to 6000": option("a: str", "max_length: 6001"),
     "Ban.a: there is no channel type `Text`": option("a: discord.Channel", 'channels: "Text"'),
@@ -80,6 +86,15 @@ COMMANDS = {
     "Everything: put the variant with `discord.Event` last": command() + "\n@derive(discord.Events)\nenum Bot { Everything(discord.Event), Ban(Ban) }",
     "MessageCreate: the event with this name holds a `discord.Message`": "@derive(discord.Events)\nenum Bot { MessageCreate(discord.User) }",
     "MessageCreated: there is no event with this name": "@derive(discord.Events)\nenum Bot { MessageCreated(discord.Message) }",
+}
+
+PING = command(name="Ping")
+PONG = command(attrs='name: "ping"', name="Pong")
+
+# The compiler only gets to these if nothing else is wrong.
+CLASHES = {
+    "EACH_COMMAND_OF_Bot_HAS_ITS_OWN_NAME": f"{PING}\n{PONG}\n@derive(discord.Events)\nenum Bot {{ Ping(Ping), Pong(Pong) }}",
+    "EACH_COMMAND_OF_All_HAS_ITS_OWN_NAME": f"{PING}\n{PONG}\n@derive(discord.Events)\nenum Some {{ Ping(Ping) }}\n@derive(discord.Events)\nenum All {{ Some(Some), Pong(Pong) }}",
 }
 
 COMPONENTS = {
@@ -113,7 +128,7 @@ def enum(trait, code):
 def main():
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder) / "repo"
-        shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(".git", ".blood", "docs"))
+        shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns(".git", ".blood", ".env", ".claude", "docs"))
         bad = work / "examples" / "bad"
         bad.mkdir()
         deps = "caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]"
@@ -122,21 +137,24 @@ def main():
         workspace.write_text(workspace.read_text().replace('"examples/first"', '"examples/first", "examples/bad"', 1))
         cases = list(COMMANDS.items())
         cases += [(want, enum(trait, code)) for trait, bad_ones in (("Components", COMPONENTS), ("Modals", MODALS)) for want, code in bad_ones.items()]
-        for n, (_, code) in enumerate(cases):
-            (bad / f"case{n}.blood").write_text(f"namespace bad.case{n}\n\n{code}\n")
         # Blood keeps what it has built outside the workspace, so it is told to use this folder.
         env = os.environ | {"NO_COLOR": "1", "BLOOD_DB": str(Path(folder) / "store")}
         subprocess.run(["blood", "pkg", "lock"], cwd=work, check=True, capture_output=True, env=env)
-        run = subprocess.run(["blood", "check", "--all-errors", "examples/bad"], cwd=work, capture_output=True, text=True, env=env)
-        said = run.stdout + run.stderr
         problems = []
-        for n, (want, _) in enumerate(cases):
-            lines = [line for line in said.splitlines() if f"case{n}.blood:" in line and "rejected" in line]
-            if not any(want in line for line in lines):
-                problems.append(f"case {n}: expected `{want}`, got: {lines[0][:300] if lines else 'nothing'}")
-        print("\n".join(problems) or f"{len(cases)} mistakes are refused with the right words")
-        if "--show" in sys.argv:
-            print(said)
+        for some in (cases, list(CLASHES.items())):
+            for old in bad.glob("case*.blood"):
+                old.unlink()
+            for n, (_, code) in enumerate(some):
+                (bad / f"case{n}.blood").write_text(f"namespace bad.case{n}\n\n{code}\n")
+            run = subprocess.run(["blood", "check", "--all-errors", "examples/bad"], cwd=work, capture_output=True, text=True, env=env)
+            said = run.stdout + run.stderr
+            for n, (want, _) in enumerate(some):
+                lines = [line for line in said.splitlines() if f"case{n}.blood:" in line and "rejected" in line]
+                if not any(want in line for line in lines):
+                    problems.append(f"expected `{want}`, got: {lines[0][:300] if lines else 'nothing'}")
+            if "--show" in sys.argv:
+                print(said)
+        print("\n".join(problems) or f"{len(cases) + len(CLASHES)} mistakes are refused with the right words")
         return 1 if problems else 0
 
 

@@ -239,6 +239,7 @@ priv fn retire_all(c: Client, plan: Plan) -> Option<u64> needs { Io } {
         (s.last_set, lost)
     }
     dropped(lost)
+    lose_seats(c, .None)
     Observer.observe(.Resharded { shards: plan.count })
     while c.open_shards.load(.Acquire) > 0 { if !rest(c, SOON_MS) { return .None } }
     .Some(set)
@@ -271,6 +272,7 @@ priv fn take_over(c: Client, plan: Plan, set: u64) needs { Io } {
         dropped(lost)
         if ready && ready_at is .None { ready_at = .Some(now) }
         if ready && !fetching {
+            lose_seats(c, .None)
             if c.options.resume_after_restart { for id in 0..plan.count { save_identity(c, id) } }
             Observer.observe(.Resharded { shards: plan.count })
             return

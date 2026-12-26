@@ -1,0 +1,519 @@
+/// The task that keeps one call: it talks to the voice server, and connects again when that breaks.
+namespace discord.voice
+
+/// A connection to a voice server.
+priv enum Wire { Live(http.WsConn), Scripted(ScriptLine) }
+
+@derive(Eq)
+priv struct Unreached { reason: str }
+
+/// What came in.
+priv enum Got {
+    Text(str),
+    Binary(Vec<u8>),
+    /// Nothing in the given time.
+    Nothing,
+    Closed { code: Option<u64>, reason: str },
+}
+
+/// How a conversation with one voice server ended.
+priv enum End {
+    /// The bot has left, or the client has stopped.
+    Left,
+    /// Discord has named another server, or the same one with another token, or will do so soon.
+    Moved,
+    /// The shard has a new session, and Discord has forgotten the call.
+    Forgotten,
+    /// The connection is gone. With `can_resume`, the session may go on over another one.
+    Broken { code: Option<u64>, reason: str, can_resume: bool },
+    /// Discord ended it, and says with the gateway's events what comes next.
+    Closed { code: Option<u64>, reason: str },
+    Failed(discord.Error),
+}
+
+/// How long the gateway may take to say what comes next.
+priv const NEWS_NS: u64 = 5 * SECOND
+
+/// How often in a row a call may break before it is given up.
+priv const MOST_FAILURES: u64 = 5
+
+/// Everything that talking to a voice server takes.
+priv bundle Talk = {
+    Calls, Dave, discord.Observer, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.TlsRoots,
+}
+
+/// What a WebSocket takes.
+priv bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+
+/// Gives each new call a task, until [[run]] ends.
+priv fn keep_calls() needs { Talk, Steady, std.tasks.Tasks } {
+    let started: u64 = 0
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        loop {
+            let (posted, is_running) = with_book { mut b => (b.posted, b.is_running) }
+            while started < posted {
+                started += 1
+                // The task takes the call itself, because it can't be handed over.
+                tasks.push_linear(move fork {
+                    match Calls.take(SECOND) {
+                        .Some(job) => keep_call(move job),
+                        .None => (),
+                    }
+                })
+            }
+            if !is_running { break }
+            std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+        }
+        std.Vec.drain_with(move tasks) { move one => one.join_ok() }
+    }
+}
+
+/// Keeps one call until it is over.
+priv fn keep_call(move job: Job) needs { Talk, Steady, std.tasks.Tasks } {
+    let Job { guild, id, line, options } = move job
+    let lines: std.sync.Channel<Line> = std.sync.Channel.new(0)
+    let sessions: Vec<DaveSession> = []
+    scope {
+        let clock = fork { keep_time(guild, id, lines) }
+        let trouble = conduct(guild, id, line, options, lines, mut sessions)
+        if trouble is .Some(e) {
+            let code: Option<u64> = if e is .Closed { code, .. } { .Some(code) } else { .None }
+            discord.Observer.observe(.VoiceLost { guild, code, reason: "$e", is_over: true })
+        }
+        let how: Ended = if trouble.is_some() { .Lost } else if line.news(guild).was_removed { .Removed } else { .Left }
+        change_call(guild, id) { mut call =>
+            let _ = deck_end(mut call.deck, how)
+            if !call.is_leaving { call.farewell = how }
+            call.is_leaving = true
+            call.trouble = trouble.clone()
+        }
+        clock.join_ok()
+    }
+    for one in sessions { Dave.close(one) }
+    std.sync.Channel.close_drain(move lines) { move one => close_line(.Some(move one)) }
+    let news = line.news(guild)
+    // If somebody is just calling the bot again, its place belongs to the next call.
+    let is_wanted = with_book { mut b => b.joining.contains(guild.get()) }
+    if !news.has_left && !news.has_ended && !is_wanted { line.leave(guild) }
+    change_call(guild, id) { mut call =>
+        call.is_over = true
+        call.connected = .None
+    }
+    line.close()
+}
+
+/// Changes the call of a task, also while it ends. Nothing happens if there is another call by now.
+priv fn change_call(guild: discord.GuildId, id: u64, change: (mut Call) -> ()) needs { Calls } {
+    with_book { mut b =>
+        let call = b.calls.remove(guild.get()) ?? return
+        if call.id == id { change(mut call) }
+        b.calls.insert(guild.get(), call)
+    }
+}
+
+/// True if the bot wants to leave.
+priv fn wants_to_leave(guild: discord.GuildId, id: u64) -> bool needs { Calls } {
+    with_book { mut b =>
+        if !b.is_running { return true }
+        if b.calls.get_view(guild.get()) is .Some(call) { call.id != id || call.is_leaving } else { true }
+    }
+}
+
+/// Goes from one voice server to the next until the call is over. Returns why, if nobody wanted that. `sessions` gets
+/// what the caller has to close once the clock has stopped.
+priv fn conduct(
+    guild: discord.GuildId,
+    id: u64,
+    line: discord.internal.VoiceLine,
+    options: discord.VoiceOptions,
+    lines: std.sync.Channel<Line>,
+    mut sessions: Vec<DaveSession>,
+) -> Option<discord.Error> needs { Talk } {
+    let failures: u64 = 0
+    loop {
+        let news = match await_server(guild, id, line, options) {
+            .Here(news) => news,
+            .Left => return .None,
+            .Late => return .Some(.Network { reason: "Discord named no voice server in time", sent: true }),
+        }
+        let .Some(server) = news.server else { return .None }
+        change_call(guild, id) { mut call => call.channel = server.channel }
+        // The clock may just be encrypting with the last one, but not with those before.
+        if sessions.len() > 1 { if (try sessions.swap_remove(0)) is .Ok(old) { Dave.close(old) } }
+        let began = std.sys.Clock.now()
+        let end = match (try Dave.open(server.user)) {
+            .Err(e) => End.Failed(e),
+            .Ok(dave) => {
+                let best = Dave.version() ?? 0
+                let s = new_session(server, dave, best)
+                sessions.push(dave)
+                talk(mut s, guild, id, line, news.changes, lines)
+            },
+        }
+        change_call(guild, id) { mut call =>
+            call.connected = .None
+            call.gate = .Wait
+            call.others = []
+            call.may_speak = false
+        }
+        // One that held for a while has nothing to do with those before.
+        if std.sys.Clock.now().saturating_sub(began) >= 60 * SECOND { failures = 0 }
+        match end {
+            .Left => return .None,
+            .Moved => (),
+            .Forgotten => line.ask(guild, server.channel, options),
+            .Failed(e) => return .Some(e),
+            .Closed { code, reason } => if !await_news(guild, id, line, news.changes) {
+                return .Some(.Closed { code: code ?? 0, reason })
+            },
+            .Broken { code, reason, .. } => {
+                failures += 1
+                if failures > MOST_FAILURES { return .Some(.Network { reason, sent: true }) }
+                discord.Observer.observe(.VoiceLost { guild, code, reason, is_over: false })
+                if failures > 1 && !rest(guild, id, SECOND << (failures - 2).to_u32()) { return .None }
+                line.ask(guild, server.channel, options)
+            },
+        }
+    }
+}
+
+/// Waits. False if the bot wants to leave meanwhile.
+priv fn rest(guild: discord.GuildId, id: u64, ns: u64) -> bool needs { Calls, std.sys.Clock } {
+    let until = std.sys.Clock.now() + ns
+    while std.sys.Clock.now() < until {
+        if wants_to_leave(guild, id) { return false }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+    true
+}
+
+priv enum Found { Here(discord.internal.VoiceNews), Left, Late }
+
+/// How long Discord may take to replace a voice server that it has taken back.
+priv const REPLACE_NS: u64 = 60 * SECOND
+
+/// Waits until Discord has named a voice server.
+priv fn await_server(
+    guild: discord.GuildId,
+    id: u64,
+    line: discord.internal.VoiceLine,
+    options: discord.VoiceOptions,
+) -> Found needs { Calls, std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    let channel: Option<discord.ChannelId> = with_call(guild) { mut call => call.channel }
+    loop {
+        if wants_to_leave(guild, id) { return .Left }
+        let news = line.news(guild)
+        if news.has_ended || news.has_left { return .Left }
+        if news.is_lost && channel is .Some(place) { line.ask(guild, place, options) }
+        if news.server.is_some() { return .Here(news) }
+        let patience = if news.is_withdrawn { REPLACE_NS } else { options.timeout_ms.saturating_mul(MS) }
+        if std.sys.Clock.now().saturating_sub(began) >= patience { return .Late }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+/// Waits until the gateway says what became of the bot's place. False if it says nothing.
+priv fn await_news(guild: discord.GuildId, id: u64, line: discord.internal.VoiceLine, changes: u64) -> bool
+    needs { Calls, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + NEWS_NS
+    while std.sys.Clock.now() < deadline {
+        let news = line.news(guild)
+        if news.changes != changes || news.has_left || news.is_lost || news.has_ended { return true }
+        if wants_to_leave(guild, id) { return true }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+    false
+}
+
+/// How many connections in a row may fail before the session is given up.
+priv const MOST_TRIES: u64 = 3
+
+/// Talks to one voice server, over as many connections as it takes. The sound goes on meanwhile.
+priv fn talk(
+    mut s: Session,
+    guild: discord.GuildId,
+    id: u64,
+    line: discord.internal.VoiceLine,
+    changes: u64,
+    lines: std.sync.Channel<Line>,
+) -> End needs { Talk } {
+    let tries: u64 = 0
+    loop {
+        let began = std.sys.Clock.now()
+        let end = match (try Calls.dial(s.server.endpoint)) {
+            .Err(e) => End.Broken { code: .None, reason: e.reason, can_resume: true },
+            .Ok(wire) => {
+                let door = Door { wire, socket: .None }
+                let end = listen(mut door, mut s, guild, id, line, changes, lines)
+                let Door { wire, socket } = move door
+                // Any code but 1000 lets the session go on.
+                hang_up(move wire, if end is .Broken { .. } { 4000 } else { 1000 })
+                close_socket(move socket)
+                end
+            },
+        }
+        let .Broken { code, reason: why, can_resume } = end else { return end.clone() }
+        let reason = why.clone()
+        match fate_of(code) {
+            .Resume => (),
+            .Restart => return .Broken { code, reason, can_resume: false },
+            .Listen => return .Closed { code, reason },
+            .Over(e) => return .Failed(e),
+        }
+        // If the bot is being moved, the old connection breaks first. The sound goes on while this waits.
+        if what_follows(line, guild, changes) is .Some(next) { return next }
+        // One that held for a while has nothing to do with those before.
+        tries = if std.sys.Clock.now().saturating_sub(began) >= 60 * SECOND { 1 } else { tries + 1 }
+        if !can_resume || tries >= MOST_TRIES { return .Broken { code, reason, can_resume: false } }
+        discord.Observer.observe(.VoiceLost { guild, code, reason, is_over: false })
+        if tries > 1 && !rest(guild, id, SECOND) { return .Left }
+    }
+}
+
+/// How long to wait for the reason why a connection broke.
+priv const REASON_NS: u64 = 500 * MS
+
+/// What the gateway says shortly after a connection broke, if it says anything.
+priv fn what_follows(line: discord.internal.VoiceLine, guild: discord.GuildId, changes: u64) -> Option<End>
+    needs { std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    loop {
+        let news = line.news(guild)
+        if news.has_ended || news.has_left { return .Some(.Left) }
+        if news.is_lost { return .Some(.Forgotten) }
+        if news.changes != changes || news.is_withdrawn { return .Some(.Moved) }
+        // Without a server, the bot has asked for another channel, and the answer is on its way.
+        let patience = if news.server.is_none() { NEWS_NS } else { REASON_NS }
+        if std.sys.Clock.now().saturating_sub(began) >= patience { return .None }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+/// One connection to a voice server, and the UDP socket until the clock has it.
+priv struct Door { wire: Wire, socket: Option<std.os.Fd> }
+
+/// How long to wait for a message before looking at everything else.
+priv const READ_NS: u64 = 20 * MS
+
+/// Keeps one connection until it breaks or isn't wanted any more.
+priv fn listen(
+    mut door: Door,
+    mut s: Session,
+    guild: discord.GuildId,
+    id: u64,
+    line: discord.internal.VoiceLine,
+    changes: u64,
+    lines: std.sync.Channel<Line>,
+) -> End needs { Talk } {
+    if !write(mut door.wire, .Send(session_opened(mut s, std.sys.Clock.now()))) { return lost(s) }
+    loop {
+        if wants_to_leave(guild, id) { return .Left }
+        let news = line.news(guild)
+        if news.has_ended || news.has_left { return .Left }
+        if news.is_lost { return .Forgotten }
+        if news.changes != changes || news.is_withdrawn { return .Moved }
+        let steps = session_tick(mut s, std.sys.Clock.now())
+        if speaking_wish(guild, id, gate_of(s, std.sys.Clock.now()), s.others) is .Some(is_on) {
+            if !write(mut door.wire, .Send(speaking(s, is_on))) { return lost(s) }
+            // Only now may the clock send sound.
+            change_call(guild, id) { mut call => call.may_speak = is_on }
+        }
+        match read(mut door.wire, std.sys.Clock.now() + READ_NS) {
+            .Nothing => (),
+            .Text(text) => {
+                let jitter = discord.internal.random_u64()
+                steps.append_move(session_text(mut s, text, std.sys.Clock.now(), jitter))
+            },
+            .Binary(data) => steps.append_move(session_binary(mut s, data.view_of())),
+            .Closed { code, reason } => return .Broken { code, reason, can_resume: s.established_at.is_some() },
+        }
+        for step in steps { if follow(mut door, s, step, guild, id, lines) is .Some(end) { return end.clone() } }
+    }
+}
+
+priv fn lost(s: Session) -> End {
+    .Broken { code: .None, reason: "the connection broke", can_resume: s.established_at.is_some() }
+}
+
+/// Lets the clock know what may be done with sound, and the bot who is here. Returns whether Discord must hear that
+/// sound begins or ends.
+priv fn speaking_wish(guild: discord.GuildId, id: u64, gate: Gate, others: Set<u64>) -> Option<bool>
+    needs { Calls } {
+    let wish: Option<bool> = with_call(guild) { mut call =>
+        if call.id != id { return Option<bool>.None }
+        call.gate = gate
+        if call.others.len() != others.len() || !call.others.all({ one => others.contains(one.get()) }) {
+            call.others = [discord.UserId.new(one) for one in others.items_view()]
+        }
+        if call.connected.is_none() || call.wants_to_speak == call.may_speak { return .None }
+        .Some(call.wants_to_speak)
+    } ?? .None
+    wish
+}
+
+/// Does what a step says. Returns how the connection ends, if it does.
+priv fn follow(
+    mut door: Door,
+    s: Session,
+    step: Step,
+    guild: discord.GuildId,
+    id: u64,
+    lines: std.sync.Channel<Line>,
+) -> Option<End> needs { Talk } {
+    match step {
+        .Send(_) | .SendBinary(_) => if !write(mut door.wire, step) { return .Some(lost(s)) },
+        .FindAddress { ip, port } => {
+            let own = match move (try find_address(ip, port, s.ssrc)) {
+                .Ok(Address { socket, ip, port }) => {
+                    close_socket(std.mem.replace(mut door.socket, .Some(socket)))
+                    select_protocol(s, ip, port)
+                },
+                .Err(e) => return .Some(.Broken { code: .None, reason: e.reason, can_resume: false }),
+            }
+            if !write(mut door.wire, .Send(own)) { return .Some(lost(s)) }
+        },
+        .Start { key } => {
+            let sealer = new_sealer(s.mode, key.view_of(), s.ssrc, discord.internal.random_u64()) catch {
+                BadKey {} => return .Some(.Broken { code: .None, reason: "the voice server sent no key", can_resume: false }),
+            }
+            let socket = match std.mem.replace(mut door.socket, .None) {
+                .Some(fd) => fd,
+                .None => return .Some(.Broken { code: .None, reason: "the voice server was too fast", can_resume: false }),
+            }
+            give_line(lines, Line { socket, sealer, dave: s.dave })
+            change_call(guild, id) { mut call => call.connected = .Some(s.server.token.expose().to_owned()) }
+        },
+        // It has forgotten whether we speak.
+        .Resumed => change_call(guild, id) { mut call => call.may_speak = false },
+        .Reconnect { reason, resume } => return .Some(.Broken { code: .None, reason: reason.clone(), can_resume: resume }),
+    }
+    .None
+}
+
+/// Hands a socket to the clock.
+priv fn give_line(lines: std.sync.Channel<Line>, move line: Line) needs { std.sys.Net } {
+    match move lines.try_send(move line) {
+        .Err(.Full { item }) | .Err(.Closed { item }) => close_line(.Some(item)),
+        .Ok(_) => (),
+    }
+}
+
+/// How long the voice server may take to say where our packets come from, and how often it is asked. UDP can lose a
+/// packet on the way.
+priv const ADDRESS_NS: u64 = 5 * SECOND
+priv const ASK_AGAIN_NS: u64 = 500 * MS
+
+/// A socket, and where its packets come from as Discord sees it.
+priv struct Address { socket: std.os.Fd, ip: str, port: u64 }
+
+/// Opens UDP to the voice server, and asks it how that looks from there.
+priv fn find_address(ip: str, port: u64, ssrc: u32) -> Address
+    needs { std.sys.Net, std.sys.Clock } fails { Unreached } {
+    let place = std.sys.SocketAddr.parse_ip(ip, port.to_u16()) catch { _ => fail Unreached { reason: "the voice server named no address for UDP: $ip" } }
+    let socket = std.sys.dial_udp(place) catch { e => fail Unreached { reason: "can't open UDP: $e" } }
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.set_nonblocking(socket, true) catch { e => fail Unreached { reason: "can't use UDP: $e" } }
+    let began = std.sys.Clock.now()
+    let next = began
+    loop {
+        let now = std.sys.Clock.now()
+        if now.saturating_sub(began) >= ADDRESS_NS {
+            fail Unreached { reason: "the voice server doesn't answer over UDP. A firewall may block it" }
+        }
+        if now >= next {
+            if (try std.sys.Net.send(socket, address_question(ssrc).view_of())) is .Err(_) {}
+            next = now + ASK_AGAIN_NS
+        }
+        let answer = std.bytes.Bytes.new()
+        if (try std.sys.Net.recv_upto(socket, mut answer, 2048)) is .Ok(_) {
+            if read_address(answer.view_of(), ssrc) is .Some(found) {
+                return Address { socket, ip: found.0.clone(), port: found.1 }
+            }
+            continue
+        }
+        std.sys.Clock.sleep(std.time.nanos(5 * MS))
+    }
+}
+
+priv fn close_socket(move socket: Option<std.os.Fd>) needs { std.sys.Net } {
+    match move socket {
+        .Some(fd) => std.sys.Net.close_quiet(move fd),
+        .None => (),
+    }
+}
+
+/// The largest message to accept. A welcome to a channel with very many people is the longest.
+priv const LARGEST_MESSAGE: u64 = 4_194_304
+
+/// Opens a connection to a voice server.
+priv fn dial_server(endpoint: str) -> Wire
+    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Unreached } {
+    let url = server_url(endpoint) ?? fail Unreached { reason: "Discord named no address for the voice server: $endpoint" }
+    let config = http.WsDialConfig { client: http.WsClientConfig {
+        max_frame_bytes: LARGEST_MESSAGE, max_message_bytes: LARGEST_MESSAGE,
+    } }
+    .Live(http.WsConn.connect(url, [], .None, config) catch { e => fail Unreached { reason: "$e" } })
+}
+
+/// Sends a message. False if the connection broke.
+priv fn write(mut wire: Wire, step: Step) -> bool needs { Web } {
+    match move wire {
+        .Live(ws) => {
+            let deadline = std.sys.Clock.now() + 10 * SECOND
+            let is_sent = match step {
+                .Send(text) => (try ws.send_text(text, deadline)) is .Ok(_),
+                .SendBinary(data) => (try ws.send_binary(data.view_of(), deadline)) is .Ok(_),
+                _ => true,
+            }
+            wire = .Live(ws)
+            is_sent
+        },
+        .Scripted(line) => {
+            script_hear(mut line, step)
+            wire = .Scripted(line)
+            true
+        },
+    }
+}
+
+/// Waits for a message until `deadline`.
+priv fn read(mut wire: Wire, deadline: u64) -> Got needs { Web } {
+    match move wire {
+        .Live(ws) => {
+            let got = read_live(mut ws, deadline)
+            wire = .Live(ws)
+            got
+        },
+        .Scripted(line) => {
+            let got = script_say(mut line, deadline)
+            wire = .Scripted(line)
+            got
+        },
+    }
+}
+
+priv fn read_live(mut ws: http.WsConn, deadline: u64) -> Got needs { Web } {
+    loop {
+        match (try ws.next_event(deadline)) {
+            .Ok(.Some(.Message(.Text(text)))) => return .Text(text),
+            .Ok(.Some(.Message(.Binary(data)))) => return .Binary(data),
+            .Ok(.Some(.Closed(.Clean(.Status { code, reason })))) => return .Closed {
+                code: .Some(code.to_u64()), reason: if reason.is_empty() { "closed with code $code" } else { reason },
+            },
+            .Ok(.Some(.Closed(_))) | .Ok(.None) => return .Closed { code: .None, reason: "the connection ended" },
+            .Ok(.Some(_)) => (),
+            .Err(.Transport(.Timeout {})) => return .Nothing,
+            .Err(e) => return .Closed { code: .None, reason: "$e" },
+        }
+    }
+}
+
+priv fn hang_up(move wire: Wire, code: u16) needs { Web } {
+    match move wire {
+        .Live(ws) => ws.close(.Status { code, reason: "" }, 500),
+        .Scripted(line) => script_hang_up(move line, code),
+    }
+}

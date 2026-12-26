@@ -1,0 +1,102 @@
+/// Reads the Opus packets out of an Ogg file. Does no I/O.
+namespace discord.voice
+
+/// Takes the Opus packets out of an Ogg stream, such as the output of ffmpeg, while it arrives:
+///
+/// ```blood
+/// let reader = discord.voice.OggReader.new()
+/// for packet in reader.read(bytes)? { let _ = stream.write(packet) }
+/// ```
+///
+/// [[Audio.open]] does it for a whole file.
+pub struct OggReader {
+    /// What isn't a whole page yet.
+    priv rest: Vec<u8>,
+    /// The packet that goes on in the next page.
+    priv part: Vec<u8>,
+    /// The number of the stream with the sound, once it has been seen. A file can also have pictures.
+    priv serial: Option<u32>,
+    /// Pages of other streams that have begun, to say what is wrong with a file without Opus.
+    priv others: u64,
+}
+
+/// Makes a reader for one stream.
+pub fn OggReader.new() -> OggReader { OggReader { rest: [], part: [], serial: .None, others: 0 } }
+
+/// The most that a page can have: its head, 255 lengths, and 255 times 255 bytes.
+priv const MAX_PAGE: u64 = 65_307
+
+/// Longer than any packet of sound, but not than a cover picture in the comments.
+priv const MAX_PACKET: u64 = 64 * 1024 * 1024
+
+/// Reads the next bytes, and returns the packets that are whole now. Fails if this isn't Ogg with Opus in it.
+pub fn OggReader.read(mut r: OggReader, bytes: [u8]) -> Vec<Vec<u8>> fails { discord.Error } {
+    let out: Vec<Vec<u8>> = []
+    r.rest.push_bytes(bytes)
+    let at: u64 = 0
+    while r.rest.len() - at >= 27 {
+        if r.rest[at] != 'O' || r.rest[at + 1] != 'g' || r.rest[at + 2] != 'g' || r.rest[at + 3] != 'S' { fail not_opus() }
+        let lengths = r.rest[at + 26].to_u64()
+        let body = at + 27 + lengths
+        if r.rest.len() < body { break }
+        let size: u64 = 0
+        for i in 0..lengths { size += r.rest[at + 27 + i].to_u64() }
+        if r.rest.len() < body + size { break }
+        r.page(at, lengths, mut out)?
+        at = body + size
+    }
+    if at > 0 { r.rest = r.rest.slice(at, r.rest.len()) }
+    // A page is never longer, so this isn't one.
+    if r.rest.len() > MAX_PAGE { fail not_opus() }
+    out
+}
+
+priv fn not_opus() -> discord.Error {
+    .Invalid("this isn't an Ogg file with Opus audio. Convert it with: ffmpeg -i song.mp3 -c:a libopus song.opus")
+}
+
+/// Reads one whole page.
+priv fn OggReader.page(mut r: OggReader, start: u64, lengths: u64, mut out: Vec<Vec<u8>>) fails { discord.Error } {
+    let flags = r.rest[start + 5]
+    let serial = le32(r.rest.view_of(), start + 14)
+    let at = start + 27 + lengths
+    if flags & 2 != 0 {
+        // A stream begins. Files can have several, one after the other.
+        if r.rest.view_of()[at..].starts_with(std.bytes.of_str("OpusHead")) {
+            check_head(r.rest.view_of()[at..])?
+            r.serial = .Some(serial)
+            r.part = []
+        } else if r.serial is .None {
+            r.others += 1
+        }
+    }
+    let is_ours = if r.serial is .Some(n) { n == serial } else { false }
+    if !is_ours {
+        // All streams begin before any of them goes on.
+        if r.serial is .None && flags & 2 == 0 { fail not_opus() }
+        return
+    }
+    // The start of this packet was lost.
+    let is_torn = flags & 1 != 0 && r.part.is_empty()
+    if flags & 1 == 0 { r.part = [] }
+    for i in 0..lengths {
+        let length = r.rest[start + 27 + i].to_u64()
+        r.part.push_bytes(r.rest.view_of()[at..at + length])
+        at += length
+        if r.part.len() > MAX_PACKET { fail not_opus() }
+        if length < 255 {
+            let packet = std.mem.replace(mut r.part, [])
+            if std.mem.replace(mut is_torn, false) { continue }
+            let is_text = ["OpusHead", "OpusTags"].any({ start => packet.view_of().starts_with(std.bytes.of_str(start)) })
+            if !is_text && samples_of(packet.view_of()).is_some() { out.push(packet) }
+        }
+    }
+}
+
+/// Discord takes one or two channels.
+priv fn check_head(head: [u8]) fails { discord.Error } {
+    if head.len() < 19 { fail not_opus() }
+    if head[9] == 0 || head[9] > 2 || head[18] != 0 {
+        fail .Invalid("Discord plays one or two channels, and this file has ${head[9]}. Convert it with: ffmpeg -i song.opus -ac 2 -c:a libopus stereo.opus")
+    }
+}

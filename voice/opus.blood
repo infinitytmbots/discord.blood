@@ -1,0 +1,34 @@
+/// What this package has to know about Opus: how long a packet is, and what silence looks like.
+namespace discord.voice
+
+/// Opus on Discord counts time in this many samples a second, whatever the sound was recorded with.
+priv const SAMPLE_RATE: u64 = 48_000
+
+/// A packet of 20 ms without sound.
+priv const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe]
+
+/// Discord asks for this many packets of silence when the sound stops, so that listeners don't hear a click.
+priv const SILENT_PACKETS: u64 = 5
+
+/// How many samples a packet has, from its first bytes: see RFC 6716, section 3.1. `.None` if that isn't an Opus
+/// packet, which can have up to 120 ms.
+priv fn samples_of(packet: [u8]) -> Option<u64> {
+    if packet.is_empty() { return .None }
+    let config = (packet[0] >> 3).to_u64()
+    let size = config & 3
+    let frame: u64 = if config < 12 {
+        // Speech: 10, 20, 40 or 60 ms.
+        if size == 3 { 2880 } else { 480 << size }
+    } else if config < 16 {
+        480 << (config & 1)
+    } else {
+        120 << size
+    }
+    let frames: u64 = match packet[0] & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => if packet.len() < 2 { 0 } else { (packet[1] & 63).to_u64() },
+    }
+    let samples = frame * frames
+    if samples == 0 || samples > 5760 { .None } else { .Some(samples) }
+}

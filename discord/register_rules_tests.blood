@@ -44,6 +44,14 @@ test "a translated command is checked like the original" {
     assert is_command_name("größe") && is_command_name("नमस्ते") && !is_command_name("Roll") && !is_command_name("a b")
 }
 
+test "two commands of a list can't have one name, except in different menus" {
+    let slash = Command.new("ban", "d")
+    let menu = Command { kind: .User, ..Command.new("ban", "") }
+    assert (try check_commands([slash.clone(), menu.clone()])).is_ok() && discord.internal.own_names([slash.clone(), menu])
+    assert (try check_commands([slash.clone(), slash.clone()])) is .Err(.Config(_))
+    assert !discord.internal.own_names([slash.clone(), slash])
+}
+
 test "a group can't hold another group" {
     let show = CommandOption { kind: .SubCommand, name: "show", description: "d" }
     let inner = CommandOption { kind: .SubCommandGroup, name: "inner", description: "d", options: [show.clone()] }

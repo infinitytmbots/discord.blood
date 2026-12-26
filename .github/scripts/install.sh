@@ -14,12 +14,12 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.4.0
+    git -C "$work/repo" tag v0.5.0
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
 cd "$work/app"
-python3 - "$root/docs/setup.md" "$source_url" <<'P'
+python3 - "$root/docs/guides/setup.md" "$source_url" <<'P'
 import os, re, sys
 from pathlib import Path
 code = re.findall(r"```rust\n(.*?)```", Path(sys.argv[1]).read_text(), re.S)
@@ -45,7 +45,7 @@ grep -q "DISCORD_TOKEN" out.txt
 mkdir "$work/scaled"
 cd "$work/scaled"
 cp "$root"/examples/scaled/{bot,main}.blood .
-python3 - "$root/docs" "$source_url" <<'P'
+python3 - "$root/docs/guides" "$source_url" <<'P'
 import re, sys
 from pathlib import Path
 blocks = lambda name: re.findall(r"```rust\n(.*?)```", (Path(sys.argv[1]) / name).read_text(), re.S)
@@ -57,3 +57,21 @@ Path("package.blood").write_text(manifest.replace("https://github.com/infinitytm
 P
 blood pkg lock
 blood check
+
+# And with the voice package, which has C code. Neither building nor starting the bot needs libdave.
+mkdir -p "$work/jukebox/songs"
+cd "$work/jukebox"
+cp "$root/examples/jukebox/main.blood" .
+python3 - "$root/docs/guides" "$source_url" <<'P'
+import re, sys
+from pathlib import Path
+blocks = lambda name: re.findall(r"```rust\n(.*?)```", (Path(sys.argv[1]) / name).read_text(), re.S)
+manifest = blocks("setup.md")[1].replace('"mybot', '"jukebox')
+dep = next(b for b in blocks("voice.md") if b.startswith("Dep {"))
+manifest = manifest.replace("    ]\n    grants: [\n", dep + "    ]\n    grants: [\n")
+Path("package.blood").write_text(manifest.replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
+P
+blood pkg lock
+blood check
+blood run -- try "/play song:x" >out.txt 2>&1
+grep -q "I don't have that song." out.txt

@@ -1,0 +1,17 @@
+/// Plays sound in voice channels: joining, moving and leaving, Opus audio, and Discord's encryption. For macOS and
+/// Linux. The encryption is Discord's own library, libdave, a file of its own: see `scripts/install-libdave.sh`.
+Package {
+    name: "discord.voice"
+    version: "0.5.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "discord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["discord_voice_*"]
+        macos: Link { c_sources: ["dave.c", "steady.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"] }
+        linux: Link { c_sources: ["dave.c", "steady.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"], libs: ["dl"] }
+    }
+}

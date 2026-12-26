@@ -1,6 +1,6 @@
 # Every public item of discord.blood
 
-One on each line: the name, where it is under https://discord.bloodpkgs.org/reference/, and what it is for.
+One on each line: the name, where it is under https://discord.bloodpkgs.org/docs/, and what it is for.
 Written by tools/api from the comments in the code.
 
 ## discord
@@ -147,6 +147,10 @@ discord.Client.serve discord.html#client-serve Gets commands, clicks and forms o
 discord.Web discord.html#web The endpoint as a part of your own web server
 discord.Client.claim discord.html#client-claim Marks an interaction as taken
 discord.Client.receive discord.html#client-receive Checks a request with an interaction, and puts it into the queue for `Client.work`
+discord.VoiceServer discord.html#voiceserver Where a voice connection goes, and how it logs in there
+discord.VoiceOptions discord.html#voiceoptions How the bot joins a voice channel
+discord.Client.join_voice discord.html#client-join_voice Lets the bot into a voice channel, or moves it there from another one of the server, and returns where the voice server is
+discord.Client.leave_voice discord.html#client-leave_voice Takes the bot out of the voice channel that it is in
 
 ## discord
 discord.AccessToken discord-types.html#accesstoken Lets an app act for a user, from OAuth2
@@ -1269,7 +1273,7 @@ discord.rest.Client.delete_webhook discord-rest.html#client-delete_webhook Delet
 discord.rest.Client.delete_webhook_with_token discord-rest.html#client-delete_webhook_with_token Works without a bot
 
 ## discord.gateway
-discord.gateway.FakeGateway discord-gateway.html#fakegateway Speaks Discord's side of the gateway: it greets, logs shards in, acknowledges heartbeats, and replays what a resuming shard has missed
+discord.gateway.FakeGateway discord-gateway.html#fakegateway Speaks Discord's side of the gateway: it greets, logs shards in, acknowledges heartbeats, replays what a resuming shard has missed, and lets the bot into voice channels
 discord.gateway.Fault discord-gateway.html#fault What a `FakeGateway` does wrong
 discord.gateway.FakeGateway.new discord-gateway.html#fakegateway-new Makes a fake gateway
 discord.gateway.FakeGateway.share discord-gateway.html#fakegateway-share A second handle to the same fake
@@ -1329,3 +1333,40 @@ discord.redis.Subscriber.ack discord-redis.html#subscriber-ack Says that an even
 discord.redis.Subscriber.retry discord-redis.html#subscriber-retry Leave the event pending for another attempt, including by this same worker
 discord.redis.Live discord-redis.html#live Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or `rediss://user:password@host` for TLS
 discord.redis.Io discord-redis.html#io What this package needs
+
+## discord.voice
+discord.voice.Audio discord-voice.html#audio Opus audio, ready to be played with `play`
+discord.voice.Audio.open discord-voice.html#audio-open Reads an Ogg file with Opus audio, such as `song.opus`
+discord.voice.Audio.from_ogg discord-voice.html#audio-from_ogg Audio from the bytes of an Ogg file, for example one that was downloaded
+discord.voice.Audio.from_packets discord-voice.html#audio-from_packets Audio from Opus packets that you have already
+discord.voice.Audio.duration_ms discord-voice.html#audio-duration_ms How long it plays, in milliseconds
+discord.voice.DaveSession discord-voice.html#davesession The number of a session of `Dave`
+discord.voice.DaveChange discord-voice.html#davechange What became of a change to the group of people who can hear each other
+discord.voice.Dave discord-voice.html#dave Discord's end-to-end encryption, [DAVE](https://daveprotocol.com)
+discord.voice.Dave.Libdave discord-voice.html#dave-libdave Discord's own library, [libdave](https://github.com/discord/libdave)
+discord.voice.Ended discord-voice.html#ended How a piece of audio came to its end
+discord.voice.Playback discord-voice.html#playback What a call does with sound
+discord.voice.OggReader discord-voice.html#oggreader Takes the Opus packets out of an Ogg stream, such as the output of ffmpeg, while it arrives:
+discord.voice.OggReader.new discord-voice.html#oggreader-new Makes a reader for one stream
+discord.voice.OggReader.read discord-voice.html#oggreader-read Reads the next bytes, and returns the packets that are whole now
+discord.voice.Dave.Pretend discord-voice.html#dave-pretend Stands in for the encryption in tests of this package, and of others that talk to a voice server
+discord.voice.Io discord-voice.html#io What `run` needs besides `discord.Io`
+discord.voice.Live discord-voice.html#live Everything for `provide` in `main`, next to `discord.Live`
+discord.voice.Host discord-voice.html#host `Live` without the encryption, for use with another `Dave`
+discord.voice.Calls discord-voice.html#calls The calls that the bot is in, which all of its handlers share
+discord.voice.Calls.Live discord-voice.html#calls-live The real thing
+discord.voice.Calls.Fake discord-voice.html#calls-fake For tests of a bot: joining always works, and what is played is over as soon as somebody waits for it
+discord.voice.run discord-voice.html#fn-run Keeps the calls of the bot while `body` runs, which is the bot:
+discord.voice.join discord-voice.html#fn-join Takes the bot into a voice channel, or moves it there from another one in the same server, where what plays goes on
+discord.voice.leave discord-voice.html#fn-leave Takes the bot out of the voice channel
+discord.voice.play discord-voice.html#fn-play Plays something in the server's voice channel, instead of what plays there now
+discord.voice.pause discord-voice.html#fn-pause Holds what plays, until `resume`
+discord.voice.resume discord-voice.html#fn-resume Goes on with what was paused
+discord.voice.stop discord-voice.html#fn-stop Ends what plays
+discord.voice.wait discord-voice.html#fn-wait Waits until what plays now has ended, and says how
+discord.voice.Status discord-voice.html#status What the bot does in a server's voice channel, and with whom
+discord.voice.status discord-voice.html#fn-status What the bot does in a server's voice channel
+discord.voice.Stream discord-voice.html#stream Sound that comes piece by piece: see `stream`
+discord.voice.stream discord-voice.html#fn-stream Plays packets that the bot brings one after the other, instead of what plays now
+discord.voice.Stream.write discord-voice.html#stream-write Adds one Opus packet
+discord.voice.Stream.finish discord-voice.html#stream-finish Lets the stream end once everything in it has been played

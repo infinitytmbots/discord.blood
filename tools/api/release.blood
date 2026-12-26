@@ -9,11 +9,16 @@ fn version_places() -> Vec<VersionPlace> {
     let out: Vec<VersionPlace> = [
         VersionPlace { path: "discord/package.blood", start: "version: \"", end: "\"" },
         VersionPlace { path: "redis/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "voice/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "docs/guides/voice.md", start: "discord.blood/v", end: "/scripts" },
         VersionPlace { path: "discord/rest/client.blood", start: "VERSION: str = \"", end: "\"" },
         VersionPlace { path: "docs/_config.yml", start: "version: ", end: "" },
         VersionPlace { path: ".github/scripts/install.sh", start: "tag v", end: "" },
     ]
-    for path in ["README.md", "docs/setup.md", "docs/scaling.md", "skills/discord-blood/SKILL.md"] {
+    for path in [
+        "README.md", "docs/guides/setup.md", "docs/guides/scaling.md", "docs/guides/voice.md",
+        "skills/discord-blood/SKILL.md",
+    ] {
         out.push(VersionPlace { path: path.clone(), start: "discord.blood\", tag: \"v", end: "\"" })
     }
     out
@@ -78,9 +83,14 @@ fn version_after(old: str, release: Release) -> str {
     }
 }
 
-/// Writes the new version everywhere, and `text` into the changelog.
+/// True if both have the same numbers but for the last. Their reference is one page on the website.
+fn is_patch(old: str, new: str) -> bool { old[0..old.rfind(".") ?? 0] == new[0..new.rfind(".") ?? 0] }
+
+/// Writes the new version everywhere, and `text` into the changelog. The reference of the old version is kept,
+/// unless the new one only fixes it.
 fn bump(root: str, new: str, text: str) needs { std.sys.Fs } fails { Problem, Trouble } {
     let old = version(root)?
+    if !is_patch(old, new) { archive(root, old)? }
     for place in version_places() {
         let file = read(root, place.path)?
         write(root, place.path, file.replace("${place.start}$old${place.end}", "${place.start}$new${place.end}"))?

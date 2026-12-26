@@ -1,0 +1,62 @@
+/// A piece of audio that can be played.
+namespace discord.voice
+
+/// Opus audio, ready to be played with [[play]]. It is held in memory: one hour takes about 45 MB. For more than
+/// that, or for sound without an end, use [[stream]].
+///
+/// This package doesn't decode or encode anything. ffmpeg makes a file that fits from almost everything else:
+///
+/// ```sh
+/// ffmpeg -i song.mp3 -c:a libopus song.opus
+/// ```
+@derive(Eq)
+pub struct Audio {
+    /// All packets, one after the other.
+    priv bytes: Vec<u8>,
+    /// Where each one ends.
+    priv ends: Vec<u64>,
+    priv samples: u64,
+}
+
+/// Reads an Ogg file with Opus audio, such as `song.opus`.
+pub fn Audio.open(path: str) -> Audio needs { std.sys.Fs } fails { discord.Error } {
+    let bytes = std.sys.Fs.read(path) catch { e => fail .Config("can't read the audio file $path: $e") }
+    Audio.from_ogg(bytes)?
+}
+
+/// Audio from the bytes of an Ogg file, for example one that was downloaded.
+pub fn Audio.from_ogg(bytes: [u8]) -> Audio fails { discord.Error } {
+    let reader = OggReader.new()
+    let audio = Audio.from_packets(reader.read(bytes)?)?
+    if audio.ends.is_empty() { fail not_opus() }
+    audio
+}
+
+/// Audio from Opus packets that you have already. Discord's own apps send 20 ms in each, but any length works.
+pub fn Audio.from_packets(packets: Vec<Vec<u8>>) -> Audio fails { discord.Error } {
+    let audio = Audio { bytes: [], ends: [], samples: 0 }
+    for packet in packets {
+        audio.samples += check_packet(packet.view_of())?
+        audio.bytes.push_bytes(packet.view_of())
+        audio.ends.push(audio.bytes.len())
+    }
+    audio
+}
+
+/// How long it plays, in milliseconds.
+pub fn Audio.duration_ms(a: Audio) -> u64 { a.samples * 1000 / SAMPLE_RATE }
+
+priv fn packet_of(a: Audio, i: u64) -> Option<Vec<u8>> {
+    if i >= a.ends.len() { return .None }
+    let start = if i == 0 { 0 } else { a.ends[i - 1] }
+    .Some(a.bytes.view_of()[start..a.ends[i]].to_vec())
+}
+
+/// More than this doesn't fit into one UDP packet with everything around it. 20 ms at Opus's highest rate are 1276.
+priv const LARGEST_PACKET: u64 = 1300
+
+/// How many samples a packet from the bot has.
+priv fn check_packet(packet: [u8]) -> u64 fails { discord.Error } {
+    if packet.len() > LARGEST_PACKET { fail .Invalid("an Opus packet has up to $LARGEST_PACKET bytes, and this one ${packet.len()}") }
+    samples_of(packet) ?? fail .Invalid("that isn't an Opus packet")
+}

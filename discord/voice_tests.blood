@@ -1,0 +1,206 @@
+/// Joining and leaving voice channels, as far as the gateway has a part in it.
+namespace discord.voice_join_tests
+
+const GUILD: discord.GuildId = discord.GuildId.new(100)
+const CHANNEL: discord.ChannelId = discord.ChannelId.new(200)
+const OTHER: discord.ChannelId = discord.ChannelId.new(201)
+
+fn options() -> discord.Options { discord.Options { intents: .Only([.Guilds, .GuildVoiceStates]) } }
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+/// Runs `body` next to a client that is logged in.
+fn connected(f: discord.Fake, body: () -> ()) needs { discord.Io } {
+    scope {
+        let bot = fork { let _ = try f.client().for_each_event { _ => () } }
+        for _ in 0..500 { if f.client().user() is .None { nap(5) } }
+        body()
+        f.client().stop()
+        bot.join_ok()
+    }
+}
+
+/// What the client told the gateway about voice.
+fn said(f: discord.Fake) -> Vec<str> { [s.clone() for s in f.gateway().sent() if s.contains("\"op\":4,")] }
+
+test "joining waits for both events and has what a voice connection needs" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        let got = std.sync.Mutex.new<Vec<discord.VoiceServer>>([])
+        connected(f) {
+            if (try f.client().join_voice(GUILD, CHANNEL)) is .Ok(server) { got.with { mut g => g.push(server.clone()) } }
+        }
+        let servers = std.sync.Mutex.into_inner(move got)
+        assert servers.len() == 1
+        let s = servers[0].clone()
+        assert s.guild == GUILD && s.channel == CHANNEL && s.user == discord.UserId.new(1)
+        assert s.session_id == "voice-1" && s.token.expose() == "voice-token-1" && s.endpoint == "voice.discord.media:443/200"
+        assert said(f) == [
+            r#"{"op":4,"d":{"guild_id":"100","channel_id":"200","self_mute":false,"self_deaf":true}}"#,
+        ]
+    }
+}
+
+test "moving, and joining the same channel again, get a new server" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        let tokens = std.sync.Mutex.new<Vec<str>>([])
+        connected(f) {
+            for channel in [CHANNEL, OTHER, OTHER] {
+                if (try f.client().join_voice(GUILD, channel, self_deaf: false)) is .Ok(s) && s.channel == channel {
+                    tokens.with { mut t => t.push(s.token.expose().to_owned()) }
+                }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move tokens) == ["voice-token-1", "voice-token-2", "voice-token-3"]
+        // Discord sends no news to a bot that joins where it is already, so it leaves first.
+        assert [s.contains("\"channel_id\":null") for s in said(f)] == [false, false, true, false]
+    }
+}
+
+test "leaving tells Discord" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        connected(f) {
+            let _ = try f.client().join_voice(GUILD, CHANNEL)
+            let _ = try f.client().leave_voice(GUILD)
+            for _ in 0..1000 { if said(f).len() < 2 { nap(5) } }
+        }
+        assert said(f).len() == 2 && said(f)[1].contains(r#""channel_id":null"#)
+    }
+}
+
+test "a channel that doesn't let the bot in fails, and the bot takes back what it asked for" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        f.gateway().fail_with(.RefuseVoice)
+        let refused = std.sync.Atomic.new(false)
+        connected(f) {
+            refused.store((try f.client().join_voice(GUILD, CHANNEL, timeout_ms: 300)) is .Err(.Network { .. }), .Release)
+            for _ in 0..1000 { if said(f).len() < 2 { nap(5) } }
+        }
+        assert refused.load(.Acquire) && said(f)[1].contains(r#""channel_id":null"#)
+    }
+}
+
+test "without the intent or a connection, joining says what is missing" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]) })?
+        defer f.close()
+        let e = try f.client().join_voice(GUILD, CHANNEL)
+        assert e is .Err(.Config(why)) && why.contains("GuildVoiceStates")
+        let g = discord.Fake.new(options())?
+        defer g.close()
+        assert (try g.client().join_voice(GUILD, CHANNEL)) is .Err(.NotSent(.NoShard))
+        assert (try g.client().leave_voice(GUILD)) is .Err(.NotSent(.NoShard))
+        let h = discord.Fake.new(discord.Options { ignore_events: ["VOICE_SERVER_UPDATE"], ..options() })?
+        defer h.close()
+        assert (try h.client().join_voice(GUILD, CHANNEL)) is .Err(.Config(_))
+    }
+}
+
+/// What the package `discord.voice` sees of one server.
+fn news(line: discord.internal.VoiceLine) -> discord.internal.VoiceNews { line.news(GUILD) }
+
+test "a call hears of moves, a new session, being thrown out and the end" {
+    provide { http.Client.Host, discord.store.Memory, discord.CacheFilter.KeepAll, discord.Observer.Quiet } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        let line = discord.internal.voice_line(f.client())
+        let seen = std.sync.Mutex.new<Vec<str>>([])
+        connected(f) {
+            let _ = try f.client().join_voice(GUILD, CHANNEL)
+            let first = news(line).changes
+            // A moderator moves the bot.
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"201","user_id":"1","session_id":"voice-1"}"#)
+            f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"new","endpoint":"other.discord.media:443"}"#)
+            for _ in 0..1000 { if news(line).changes == first { nap(5) } }
+            if news(line).server is .Some(s) && s.channel == OTHER && s.token.expose() == "new" {
+                seen.with { mut x => x.push("moved") }
+            }
+            // Somebody else leaves, which is none of its business.
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":null,"user_id":"7","session_id":"x"}"#)
+            // The gateway forgets the session, so that the bot isn't in the channel any more.
+            f.gateway().fail_with(.ForgetSession)
+            f.gateway().fail_with(.Break)
+            for _ in 0..2000 { if !news(line).is_lost { nap(10) } }
+            if news(line).is_lost && !news(line).has_left { seen.with { mut x => x.push("lost") } }
+            line.ask(GUILD, OTHER, discord.VoiceOptions {})
+            for _ in 0..1000 { if news(line).server is .None { nap(5) } }
+            if !news(line).is_lost && news(line).server.is_some() { seen.with { mut x => x.push("back") } }
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":null,"user_id":"1","session_id":"x"}"#)
+            for _ in 0..1000 { if !news(line).has_left { nap(5) } }
+            if news(line).was_removed && !news(line).has_ended { seen.with { mut x => x.push("left") } }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == ["moved", "lost", "back", "left"]
+        assert news(line).has_ended
+        line.close()
+    }
+}
+
+test "a move counts also if its two events come in the other order" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        let line = discord.internal.voice_line(f.client())
+        let seen = std.sync.Mutex.new<Vec<discord.ChannelId>>([])
+        connected(f) {
+            let _ = try f.client().join_voice(GUILD, CHANNEL)
+            let first = news(line).changes
+            f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"new","endpoint":"other.discord.media:443"}"#)
+            for _ in 0..1000 { if news(line).changes == first { nap(5) } }
+            let second = news(line).changes
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"201","user_id":"1","session_id":"voice-1"}"#)
+            for _ in 0..1000 { if news(line).changes == second { nap(5) } }
+            if news(line).changes == second { return }
+            if news(line).server is .Some(s) && s.token.expose() == "new" { seen.with { mut x => x.push(s.channel) } }
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [OTHER]
+        line.close()
+    }
+}
+
+test "two quick moves are two changes, and none has the token of the one before" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        let line = discord.internal.voice_line(f.client())
+        let counts = std.sync.Mutex.new<Vec<u64>>([])
+        connected(f) {
+            let _ = try f.client().join_voice(GUILD, CHANNEL)
+            let first = news(line).changes
+            // The channel comes first, as it mostly does, right after the bot has joined.
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"201","user_id":"1","session_id":"voice-1"}"#)
+            for _ in 0..100 { if !(news(line).server is .Some(s) && s.channel == OTHER) { nap(5) } }
+            counts.with { mut c => c.push(news(line).changes - first) }
+            f.gateway().emit("VOICE_SERVER_UPDATE", r#"{"guild_id":"100","token":"new","endpoint":"other.discord.media:443"}"#)
+            for _ in 0..100 { if news(line).changes == first { nap(5) } }
+            counts.with { mut c => c.push(news(line).changes - first) }
+        }
+        assert std.sync.Mutex.into_inner(move counts) == [0, 1]
+        line.close()
+    }
+}
+
+test "a bot that is in the channel, but gets no voice server, leaves again" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(options())?
+        defer f.close()
+        f.gateway().fail_with(.RefuseVoice)
+        connected(f) {
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"200","user_id":"1","session_id":"voice-1"}"#)
+            scope {
+                let joining = fork { let _ = try f.client().join_voice(GUILD, CHANNEL, timeout_ms: 800) }
+                nap(300)
+                f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"100","channel_id":"200","user_id":"1","session_id":"voice-1"}"#)
+                joining.join_ok()
+            }
+            for _ in 0..200 { if said(f).len() < 2 { nap(5) } }
+        }
+        assert said(f).len() == 2 && said(f)[1].contains(r#""channel_id":null"#)
+    }
+}

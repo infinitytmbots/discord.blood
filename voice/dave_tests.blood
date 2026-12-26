@@ -1,0 +1,35 @@
+/// libdave itself. These run if `DISCORD_TEST_LIBDAVE` is set, and the library is in one of its places. The rest of the
+/// group's life needs Discord, and is tested against [[Dave.Pretend]].
+namespace discord.voice
+
+test "libdave loads, and has sessions that don't get mixed up" {
+    provide { std.sys.Host, DaveLibrary, Dave.Libdave } {
+        let _ = std.sys.Env.var("DISCORD_TEST_LIBDAVE") ?? return
+        assert Dave.version()? >= 1
+        let a = Dave.open(discord.UserId.new(1))?
+        let b = Dave.open(discord.UserId.new(2))?
+        assert a != b
+        // Each key package is new, and has the user in it.
+        let first = Dave.begin(a, 1, discord.ChannelId.new(5))
+        let second = Dave.begin(a, 1, discord.ChannelId.new(5))
+        assert first.len() > 100 && first != second
+        // Nobody is in the group yet, so there is no key, and nothing goes out in the clear.
+        assert !Dave.use_key(a, 7) && Dave.encrypt(a, 7, SILENCE) is .None
+        // What Discord could send broken must fail, and not crash.
+        let nothing: Vec<u8> = []
+        for bad in [nothing, [0u8], Vec.filled(500, 0xffu8)] {
+            Dave.set_sender(b, bad)
+            assert Dave.propose(b, bad).is_empty() && !(Dave.commit(b, bad) is .Done) && Dave.welcome(b, bad) is .Failed
+        }
+        Dave.set_present(b, discord.UserId.new(9), true)
+        Dave.set_present(b, discord.UserId.new(9), false)
+        Dave.close(a)
+        // The number of a closed session leads nowhere, also when its place is taken again.
+        let c = Dave.open(discord.UserId.new(3))?
+        assert c != a && Dave.begin(a, 1, discord.ChannelId.new(5)).is_empty() && Dave.encrypt(a, 7, SILENCE) is .None
+        Dave.close(a)
+        assert Dave.begin(c, 1, discord.ChannelId.new(5)).len() > 100
+        Dave.close(b)
+        Dave.close(c)
+    }
+}

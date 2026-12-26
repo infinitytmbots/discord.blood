@@ -100,7 +100,13 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let all_ids = std.meta.declared_use(s, "discord.internal.all_ids")?
     let every_id: std.meta.Expr = quote { $all_ids([..$ids]) }
     let rules_body = rules_match(mut b, s, move rules, variants.len())?
-    std.meta.emit(b, [
+    let own = std.meta.named_ty(mut b, s.target)
+    // Only here are all commands known. The compiler works out constants, and names this one if it can't.
+    let own_names = std.meta.declared_use(s, "discord.internal.own_names")?
+    let no_clash = std.meta.declared_use(s, "discord.internal.no_clash")?
+    let checked: std.meta.Expr = quote { $no_clash($own_names($this.commands::<$own>())) }
+    let checked_ty = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
+    let fns: Vec<std.meta.ImplFn> = [
         std.meta.ImplFn { name: "commands", overflow: .Default, body: commands },
         std.meta.ImplFn { name: "ids", overflow: .Default, body: every_id },
         std.meta.ImplFn { name: "wants", overflow: .Default, body: every_want },
@@ -110,5 +116,15 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         std.meta.ImplFn { name: "rules", overflow: .Default, body: rules_body },
         std.meta.ImplFn { name: "blocked", overflow: .Default, body: blocked },
         std.meta.ImplFn { name: "invalid", overflow: .Default, body: invalid },
-    ])
+    ]
+    std.meta.items(
+        b,
+        [
+            std.meta.Item.Impl { trait_def: this, self_type: own, fns },
+            std.meta.Item.Const {
+                name: "EACH_COMMAND_OF_${std.meta.def_info(s, s.target).name}_HAS_ITS_OWN_NAME", ty: checked_ty,
+                value: checked,
+            },
+        ],
+    )
 }

@@ -1,0 +1,110 @@
+/// A packet every 20 ms, whatever else the computer and the bot do.
+namespace discord.voice
+
+/// Keeps a processor busy.
+fn burn(until_ns: u64) -> u64 needs { std.sys.Clock } {
+    let x: u64 = 1
+    while std.sys.Clock.now() < until_ns { for i in 0..100_000 { x = (x ^ (x << 7) ^ i) & 0xffff_ffff_ffff } }
+    x
+}
+
+/// How late each packet came, in microseconds, if the one with the best time was right.
+fn delays(ear: Ear) -> Vec<u64> {
+    let times = ear.heard.with { mut h => [one.at for one in h if one.data.len() != 8] }
+    if times.is_empty() { return [] }
+    let start = times[0]
+    for i in 0..times.len() { start = std.num.min(start, times[i].saturating_sub(i * 20 * MS)) }
+    let out = [times[i].saturating_sub(start + i * 20 * MS) / 1000 for i in 0..times.len()]
+    out.sort()
+    out
+}
+
+/// Listens with the same care as the clock, or the test would measure itself.
+fn listen_closely(ear: Ear) needs { Steady, std.sys.Net, std.sys.Clock } {
+    let _ = Steady.set(1)
+    hear(ear)
+    let _ = Steady.set(0)
+}
+
+test "the sound is steady while every processor is busy and handlers are slow" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let audio = song(1, 150)?
+        provide { Calls.Scripted(script) } {
+            scope {
+                let listener = fork { listen_closely(ear) }
+                let bot = fork { let _ = try f.client().for_each_event { _ => () } }
+                for _ in 0..500 { if f.client().user() is .None { nap(5) } }
+                run() {
+                    let _ = try join(f.client(), GUILD, CHANNEL)
+                    let until_ns = std.sys.Clock.now() + 3200 * MS
+                    scope {
+                        let hogs: Vec<std.tasks.Task<u64, std.tasks.NoError>> = Vec.new_linear()
+                        for _ in 0..2 * std.tasks.Tasks.width() { hogs.push_linear(move fork { burn(until_ns) }) }
+                        let _ = try play(GUILD, audio.clone())
+                        // A handler that asks a thousand times a second.
+                        while std.sys.Clock.now() < until_ns {
+                            let _ = status(GUILD)
+                            nap(1)
+                        }
+                        std.Vec.drain_with(move hogs) { move one => let _ = one.join_ok() }
+                    }
+                    let _ = wait(GUILD)
+                    nap(150)
+                }
+                f.client().stop()
+                bot.join_ok()
+                ear.is_done.store(true, .Release)
+                listener.join_ok()
+            }
+        }
+        assert numbers(ear) == [i + 1 for i in 0..150]
+        let late = delays(ear)
+        dbg("half ${late[late.len() / 2]} us, 99% ${late[late.len() * 99 / 100]} us, worst ${late[late.len() - 1]} us")
+        // Apps keep more than this in store.
+        assert late[late.len() / 2] < 40_000
+        // Elsewhere the system decides, and a virtual machine can stand still for longer than this.
+        if std.os.target() is .MacOs { assert late[late.len() - 1] < 40_000 }
+    }
+}
+
+test "a computer that stood still doesn't send everything at once" {
+    provide { std.sys.Clock.Test } {
+        // Short steps, and never past the time.
+        sleep_until(20 * MS)
+        assert std.sys.Clock.now() >= 20 * MS && std.sys.Clock.now() < 21 * MS
+        sleep_until(5 * MS)
+        assert std.sys.Clock.now() < 21 * MS
+    }
+}
+
+/// A session that is closed offers no key.
+fn is_open(number: u64) -> bool needs { Dave } { !Dave.begin(DaveSession { number }, 1, CHANNEL).is_empty() }
+
+test "a session of the encryption stays open until the clock is done with it" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let f = a_fake()?
+        defer f.close()
+        let open = std.sync.Mutex.new<Vec<bool>>([])
+        provide { Calls.Scripted(script) } {
+            on_air(f, ear) { client =>
+                for channel in [CHANNEL, OTHER, CHANNEL] { let _ = try join(client, GUILD, channel) }
+                open.with { mut o => for number in 1u64..4 { o.push(is_open(number)) } }
+            }
+            open.with { mut o => for number in 1u64..4 { o.push(is_open(number)) } }
+        }
+        // The last two while the call goes on, and none after it.
+        assert std.sync.Mutex.into_inner(move open) == [false, true, true, false, false, false]
+    }
+}

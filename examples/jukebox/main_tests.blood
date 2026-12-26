@@ -1,0 +1,113 @@
+namespace jukebox
+
+const GUILD: discord.GuildId = discord.GuildId.new(200)
+
+/// Songs of 20 ms, made of silence.
+fn write_songs() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let song: Vec<u8> = []
+    song.append_move(page(2, "OpusHead\u{1}\u{2}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}"))
+    song.append_move(page(0, "OpusTags"))
+    song.append_move(["OggS".byte(0), "OggS".byte(1), "OggS".byte(2), "OggS".byte(3)])
+    song.append_move(Vec.filled(22, 0u8))
+    song.append_move([1u8, 3, 0xf8, 0xff, 0xfe])
+    std.sys.Fs.make_dir_all("songs")?
+    for name in ["blue", "blues"] { std.sys.Fs.write("songs/$name.opus", song)? }
+}
+
+/// One page of an Ogg file.
+fn page(flags: u8, body: str) -> Vec<u8> {
+    let out = std.bytes.of_str("OggS")
+    out.append_move([0u8, flags])
+    out.append_move(Vec.filled(20, 0u8))
+    out.append_move([1u8, body.len().to_u8()])
+    out.append_move(std.bytes.of_str(body))
+    out
+}
+
+/// Puts the person into a voice channel.
+fn sit_down(fake: discord.Fake) {
+    fake.api().reply("GET /guilds/200/voice-states/500", .Json(r#"{"user_id":"500","channel_id":"7","session_id":"x"}"#))
+}
+
+test "songs play one after the other, and then the bot leaves" {
+    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+        write_songs()?
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        sit_down(fake)
+        assert fake.run("/play song:blue") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Playing blue." && discord.voice.status(GUILD) is .None
+        // Somebody else's command plays already.
+        assert Queue.add(GUILD, "blue")
+        sit_down(fake)
+        assert fake.run("/play song:blues") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "blues comes later."
+        assert fake.run("/pause") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Nothing is playing."
+        discord.voice.play(GUILD, discord.voice.Audio.open("songs/blue.opus")?)?
+        assert fake.run("/skip") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Skipped."
+        play_all(GUILD)?
+        assert discord.voice.status(GUILD) is .None && Queue.next(GUILD) is .None
+        assert fake.run("/leave") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "I'm not in a voice channel."
+    } }
+}
+
+test "a song that isn't in the folder, and a person who isn't in a channel" {
+    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+        write_songs()?
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        assert fake.run("/play song:../secret") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "I don't have that song."
+        fake.api().reply("GET /guilds/200/voice-states/500", .Status { status: 404, json: r#"{"code":10065,"message":"Unknown Voice State"}"# })
+        assert fake.run("/play song:blue") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Join a voice channel first."
+    } }
+}
+
+/// Someone is in this channel now, or in none.
+fn sits(fake: discord.Fake, user: u64, channel: Option<u64>) {
+    let place = if channel is .Some(id) { "\"$id\"" } else { "null" }
+    let json = "{\"guild_id\":\"200\",\"channel_id\":$place,\"user_id\":\"$user\",\"session_id\":\"x\"}"
+    fake.gateway().emit("VOICE_STATE_UPDATE", json)
+}
+
+/// Runs the bot in channel 7 while these people go, and returns whether it is still there.
+fn stays(go: (discord.Fake) -> ()) -> bool
+    needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs } fails { discord.Error } {
+    let fake = discord.Fake.new(discord.Options { cache: [.VoiceStates], concurrency: 1 })?
+    defer fake.close()
+    discord.voice.join(fake.client(), GUILD, discord.ChannelId.new(7))?
+    sits(fake, 500, .Some(7))
+    sits(fake, 501, .Some(8))
+    go(fake)
+    scope {
+        let bot = fork { let _ = try fake.client().run { ctx, event => try on_event(ctx, event) } }
+        std.sys.Clock.sleep(std.time.nanos(700_000_000))
+        fake.client().stop()
+        bot.join_ok()
+    }
+    discord.voice.status(GUILD).is_some()
+}
+
+test "the bot leaves when the last person has" {
+    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } {
+        assert !stays { fake => sits(fake, 500, .None) }?
+        assert stays { fake => sits(fake, 501, .None) }?
+        assert stays { fake => sits(fake, 500, .Some(7)) }?
+    }
+}
+
+test "a song that can't be read doesn't leave the bot behind" {
+    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+        write_songs()?
+        std.sys.Fs.write("songs/broken.opus", std.bytes.of_str("not a song"))?
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        sit_down(fake)
+        assert fake.run("/play song:broken") { ctx, event => try on_event(ctx, event) }? is .Failed { .. }
+        assert discord.voice.status(GUILD) is .None && Queue.add(GUILD, "blue")
+    } }
+}
