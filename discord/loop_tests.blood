@@ -23,18 +23,30 @@ enum Action { Command(Slash), Message(discord.Event) }
 struct Board {
     gate: std.sync.Atomic<bool>, inside: std.sync.Atomic<u64>, most: std.sync.Atomic<u64>, done: std.sync.Atomic<u64>,
     order: std.sync.Mutex<Vec<u64>>,
+    /// How many messages have to be handled at once before the first one is done.
+    together: u64,
 }
 
-fn new_board() -> Board {
+fn new_board(together: u64 = 1) -> Board {
     Board {
         gate: std.sync.Atomic.new(false), inside: std.sync.Atomic.new(0u64), most: std.sync.Atomic.new(0u64),
-        done: std.sync.Atomic.new(0u64), order: std.sync.Mutex.new([]),
+        done: std.sync.Atomic.new(0u64), order: std.sync.Mutex.new([]), together,
     }
 }
 
 fn close_board(move b: Board) -> Vec<u64> {
     let Board { order, .. } = move b
     std.sync.Mutex.into_inner(move order)
+}
+
+/// Raises a number to `x`, if that is more.
+fn raise(number: std.sync.Atomic<u64>, x: u64) {
+    let old = number.load(.Acquire)
+    while x > old {
+        let (there, is_done) = number.compare_exchange(old, x, .AcqRel, .Acquire)
+        if is_done { return }
+        old = there
+    }
 }
 
 fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
@@ -61,9 +73,12 @@ fn on_action(ctx: discord.Context, action: Action, b: Board) needs { discord.Io 
         },
         .Command(.Stop(_)) => ctx.client.stop(),
         .Message(.MessageCreate(m)) => {
-            let now = b.inside.fetch_add(1, .AcqRel) + 1
-            if now > b.most.load(.Acquire) { b.most.store(now, .Release) }
-            nap(5)
+            raise(b.most, b.inside.fetch_add(1, .AcqRel) + 1)
+            // The others have to come while this one is busy, however long that takes on this machine.
+            for _ in 0..1000 { if b.most.load(.Acquire) < b.together { nap(10) } }
+            if b.most.load(.Acquire) < b.together { ctx.client.stop() }
+            // Long enough for one more to come, if the bot let it.
+            nap(20)
             b.order.with { mut list => list.push(m.id.get()) }
             let _ = b.inside.fetch_sub(1, .AcqRel)
             if b.done.fetch_add(1, .AcqRel) == 39 { ctx.client.stop() }
@@ -93,7 +108,7 @@ test "a slow command doesn't hold up the next one" {
 fn messages(concurrency: u64) -> (u64, Vec<u64>) needs { discord.Io } fails { discord.Error } {
     let f = discord.Fake.new(discord.Options { concurrency })?
     defer f.close()
-    let b = new_board()
+    let b = new_board(concurrency)
     for id in 0..40 {
         f.gateway().emit(
             "MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}",
@@ -109,7 +124,7 @@ fn messages(concurrency: u64) -> (u64, Vec<u64>) needs { discord.Io } fails { di
 test "no more run at once than allowed, and with one they keep their order" {
     provide { discord.Live } {
         let (most, all) = messages(4)?
-        assert most > 1 && most <= 4 && all.len() == 40
+        assert most == 4 && all.len() == 40
         let (one, order) = messages(1)?
         assert one == 1 && order == [i for i in 0..40]
     }
