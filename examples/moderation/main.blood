@@ -12,14 +12,7 @@ struct Ban {
 }
 
 fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
-    ctx.reply(discord.MessageOptions {
-        content: "Ban ${c.who.mention()}?"
-        components: [.buttons([
-            discord.Button.new(.Danger, Click.Ban { who: c.who.id, delete: c.delete }, "Ban"),
-            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
-        ])]
-        ephemeral: true
-    })?
+    discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id, delete: c.delete })?
 }
 
 /// Warns members
@@ -50,11 +43,18 @@ struct ListWarnings {
     who: discord.User,
 }
 
-fn ListWarnings.run(c: ListWarnings, ctx: discord.Context) needs { discord.Io, Warnings } fails { discord.Error } {
-    // A message has room for the last nine.
-    let all = Warnings.of(ctx.guild_id()?, c.who.id)
-    let list = all[all.len().saturating_sub(9)..].to_vec()
-    ctx.reply(if list.is_empty() { "None." } else { std.text.join(list, "\n") }, ephemeral: true)?
+/// The page is in the buttons, so they work after a restart, too.
+fn show_warnings(ctx: discord.Context, who: discord.UserId, number: u64)
+    needs { discord.Io, Warnings } fails { discord.Error } {
+    let newest_first = Warnings.of(ctx.guild_id()?, who)
+    newest_first.reverse()
+    // A message has room for nine.
+    let page = discord.kit.Page.of(newest_first, number, 9)
+    discord.kit.show(ctx, discord.MessageOptions {
+        content: if page.items.is_empty() { "None." } else { std.text.join(page.items, "\n") }
+        components: page.buttons() { n => Click.Warnings { who, page: n } }
+        ephemeral: true
+    })?
 }
 
 /// In the menu of a message.
@@ -62,8 +62,24 @@ fn ListWarnings.run(c: ListWarnings, ctx: discord.Context) needs { discord.Io, W
 @discord.SlashCommand(menu: .Message, name: "Report", guild_only)
 struct Report { message: discord.Message }
 
-fn Report.run(c: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+fn Report.run(c: Report, ctx: discord.Context)
+    needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    if ctx.user()?.id == c.message.author.id { fail .Refused("You can't report yourself.") }
+    discord.kit.cooldown(ctx, "report", seconds: 30)?
     ctx.show_modal(Form.Report { channel: c.message.channel_id, message: c.message.id, what: "" })?
+}
+
+/// Lists what this bot can do
+@derive(discord.SlashCommand, Copy)
+struct Help {}
+
+fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { discord.Error } {
+    let page = discord.kit.Page.of(discord.kit.help(discord.commands<Bot>()), number)
+    discord.kit.show(ctx, discord.MessageOptions {
+        content: std.text.join(page.items, "\n")
+        components: page.buttons() { n => Click.Help { page: n } }
+        ephemeral: true
+    })?
 }
 
 @derive(discord.Choices, Copy)
@@ -73,7 +89,9 @@ enum Period { LastHour, LastDay, LastWeek }
 enum Click {
     @discord.Components(permission: .BanMembers)
     Ban { who: discord.UserId, delete: Option<Period> },
-    Cancel,
+    @discord.Components(permission: .ModerateMembers)
+    Warnings { who: discord.UserId, page: u64 },
+    Help { page: u64 },
 }
 
 @derive(discord.Modals)
@@ -95,17 +113,37 @@ enum Form {
 struct Settings { reports: discord.ChannelId }
 
 @derive(discord.Events)
-enum Bot { Ban(Ban), Warn(Warn), Report(Report), Click(Click), Form(Form) }
+enum Bot { Ban(Ban), Warn(Warn), Report(Report), Help(Help), Click(Click), Form(Form) }
 
+/// Everything that the bot says when something isn't done.
 fn on_event(ctx: discord.Context, event: Bot, settings: Settings)
     needs { discord.Io, Warnings } fails { discord.Error } {
+    handle(ctx, event, settings) catch {
+        discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+        discord.kit.Error.Cooldown { until } => {
+            discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
+        },
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.ClickedAlready => return,
+        e => {
+            discord.kit.tell(ctx, "That didn't work.") ?? ()
+            fail e
+        },
+    }
+}
+
+fn handle(ctx: discord.Context, event: Bot, settings: Settings)
+    needs { discord.Io, Warnings } fails { discord.Error, discord.kit.Error } {
     match event {
         .Ban(c) => c.run(ctx)?,
         .Warn(.Add(c)) => c.run(ctx)?,
-        .Warn(.List(c)) => c.run(ctx)?,
+        .Warn(.List(c)) => show_warnings(ctx, c.who.id, 1)?,
         .Report(c) => c.run(ctx)?,
+        .Help(_) => show_help(ctx, 1)?,
         .Click(.Ban { who, delete }) => ban(ctx, who, delete)?,
-        .Click(.Cancel) => ctx.update(closing("Nothing happened."))?,
+        .Click(.Warnings { who, page }) => show_warnings(ctx, who, page)?,
+        .Click(.Help { page }) => show_help(ctx, page)?,
         .Form(.Report { channel, message, what }) => {
             let link = "https://discord.com/channels/${ctx.guild_id()?}/$channel/$message"
             let report = discord.Embed.new().with_title("Report").with_description(what).with_url(link)
@@ -115,10 +153,11 @@ fn on_event(ctx: discord.Context, event: Bot, settings: Settings)
     }
 }
 
-fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>) needs { discord.Io } fails { discord.Error } {
-    ctx.defer_update()?
-    // The permission is checked already. This is about whose role is higher.
-    if !outranks(ctx, who)? { return ctx.update(closing("You need a higher role than they have."))? }
+/// Someone clicked on "Ban". The button has checked the permission already.
+fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>)
+    needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.once(ctx)?
+    discord.kit.check_rank(ctx, who)?
     let seconds: u64 = match delete {
         .None => 0,
         .Some(.LastHour) => 3600,
@@ -126,36 +165,7 @@ fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>) needs 
         .Some(.LastWeek) => 604_800,
     }
     ctx.api().ban_member(ctx.guild_id()?, who, "Asked for by ${ctx.user()?.username}", seconds)?
-    ctx.update(closing("${discord.user_mention(who)} is banned."))?
-}
-
-/// Whether the highest role of the person who clicked is above that of `who`. Discord checks this only for the
-/// bot, so without it, moderators could use the bot against each other.
-fn outranks(ctx: discord.Context, who: discord.UserId) -> bool needs { discord.Io } fails { discord.Error } {
-    let id = ctx.guild_id()?
-    let me = ctx.user()?.id
-    let guild = ctx.api().get_guild(id)?
-    if who == guild.owner_id || who == me { return false }
-    if me == guild.owner_id { return true }
-    let target = match (try ctx.api().get_member(id, who)) {
-        .Ok(member) => height(guild, member),
-        // Someone who isn't in the server can be banned, too.
-        .Err(e) if e.code() == .Some(10007) => return true,
-        .Err(e) => fail e.clone(),
-    }
-    height(guild, ctx.api().get_member(id, me)?) > target
-}
-
-/// The position of the member's highest role.
-fn height(guild: discord.Guild, member: discord.Member) -> i64 {
-    let top: i64 = 0
-    for role in guild.roles { if member.roles.contains(role.id) { top = std.num.max(top, role.position) } }
-    top
-}
-
-/// Changes a question to its answer, and takes the buttons away.
-fn closing(text: str) -> discord.MessageEdit {
-    discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) }
+    ctx.update("${discord.user_mention(who)} is banned.")?
 }
 
 pub fn main() -> u8 {

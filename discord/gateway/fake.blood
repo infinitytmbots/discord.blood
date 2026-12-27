@@ -40,8 +40,8 @@ pub enum Fault {
 priv struct Desk {
     /// Frames on their way to the shard, each due after the one before it.
     outgoing: Vec<Outgoing> = [],
-    /// Every event so far, with its number, to replay.
-    log: Vec<(u64, str)> = [],
+    /// Every event so far, with its number, name and content, to replay.
+    log: Vec<(u64, str, str)> = [],
     seq: u64 = 0,
     sessions: u64 = 0,
     session: str = "",
@@ -154,9 +154,13 @@ priv fn drop_script(move script: Option<Script>) {
 
 priv fn push_event(mut d: Desk, name: str, json: str) {
     d.seq += 1
-    let frame = "{\"op\":0,\"s\":${d.seq},\"t\":${std.json.encode(name)},\"d\":$json}"
-    d.log.push((d.seq, frame.clone()))
-    if d.logged_in { d.outgoing.push(.Frame(frame)) }
+    d.log.push((d.seq, name.clone(), json.clone()))
+    if d.logged_in { d.outgoing.push(.Frame(event_frame(d.seq, name, json))) }
+}
+
+/// An event as Discord writes it, with the parts in the same order.
+priv fn event_frame(seq: u64, name: str, json: str) -> str {
+    "{\"t\":${std.json.encode(name)},\"s\":$seq,\"op\":0,\"d\":$json}"
 }
 
 priv fn dial_fake(script: Script, shard: u64) -> Wire fails { Unreached } {
@@ -217,13 +221,12 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
             let early = std.mem.replace(mut d.log, [])
             d.seq += 1
             let ready = "{\"v\":10,\"user\":{\"id\":\"1\",\"username\":\"fake\",\"bot\":true},\"guilds\":[],\"session_id\":\"${d.session}\",\"resume_gateway_url\":\"wss://resume.discord.gg\",\"shard\":${std.json.encode(login.shard)},\"application\":{\"id\":\"1\",\"flags\":0}}"
-            d.outgoing.push(.Frame("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":$ready}"))
+            d.outgoing.push(.Frame(event_frame(1, "READY", ready)))
             let next: u64 = 1
             for e in early {
                 next += 1
-                let moved = renumber(e.1, e.0, next)
-                d.log.push((next, moved.clone()))
-                d.outgoing.push(.Frame(moved))
+                d.log.push((next, e.1.clone(), e.2.clone()))
+                d.outgoing.push(.Frame(event_frame(next, e.1, e.2)))
             }
             d.seq = next
         },
@@ -234,9 +237,9 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
         6 => {
             if d.session.is_empty() || login.session_id != d.session { d.outgoing.push(.Frame("{\"op\":9,\"d\":false}")) } else {
                 d.logged_in = true
-                for e in d.log { if e.0 > login.seq { d.outgoing.push(.Frame(e.1.clone())) } }
+                for e in d.log { if e.0 > login.seq { d.outgoing.push(.Frame(event_frame(e.0, e.1, e.2))) } }
                 d.seq += 1
-                d.outgoing.push(.Frame("{\"op\":0,\"s\":${d.seq},\"t\":\"RESUMED\",\"d\":{}}"))
+                d.outgoing.push(.Frame(event_frame(d.seq, "RESUMED", "{}")))
             }
         },
         _ => (),
@@ -256,10 +259,6 @@ priv fn answer_voice(mut d: Desk, voice: HeardVoice) {
     if voice.channel_id.is_some() {
         push_event(mut d, "VOICE_SERVER_UPDATE", "{\"guild_id\":\"${voice.guild_id}\",\"token\":\"voice-token-${d.voices}\",\"endpoint\":\"voice.discord.media:443/${voice.channel_id ?? ""}\"}")
     }
-}
-
-priv fn renumber(frame: str, from: u64, to: u64) -> str {
-    "{\"op\":0,\"s\":$to${frame["{\"op\":0,\"s\":$from".len()..].clone()}"
 }
 
 /// How often a fake looks for something new to say, since tests can add it from another task.

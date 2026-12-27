@@ -32,29 +32,31 @@ pub struct Error { pub reason: str }
 
 impl std.Show for Error { fn show(e: Self, mut out: str) { out.push("the store failed: ${e.reason}") } }
 
-/// How much [[Bounded]] holds before it drops what was used least recently.
+/// How much [[Bounded]] holds before it drops what was used least recently. Locks and counts come on top, because they
+/// must stay until their time is up.
 @derive(Copy, Eq, Show)
 pub struct Config {
     pub max_entries: u64 = 100_000,
-    /// Keys and values together, without overhead.
+    /// Keys and values together, compressed as they are kept, and without overhead.
     pub max_bytes: u64 = 67_108_864,
 }
 
-/// Counters and locks are few and short-lived. They have their own room, so that a full cache can't
-/// push them out.
-priv const MAX_LOCKS: u64 = 100_000
+/// Counters and locks have their own room, so that a full cache can't push them out. It holds this many at first, and
+/// grows with them: see [[make_room]].
+priv const FIRST_LOCKS: u64 = 1024
 
-priv struct Shelves { entries: cache.Cache<str, str>, locks: cache.Cache<str, str> }
+/// `starts` has what the client's keys start with: see [[short]].
+priv struct Shelves { entries: cache.Cache<str, Packed>, locks: cache.Cache<str, str>, starts: Vec<str> = [] }
 
 priv fn new_shelves(config: Config) -> std.sync.Mutex<Shelves> {
     std.sync.Mutex.new(Shelves {
         entries: new_cache(cache.Config { max_entries: config.max_entries, max_weight: config.max_bytes }),
-        locks: new_cache(cache.Config { max_entries: MAX_LOCKS }),
+        locks: new_cache(cache.Config { max_entries: FIRST_LOCKS }),
     })
 }
 
 /// A cache with `config`, or one with room for a single entry if its limits make no sense.
-priv fn new_cache(config: cache.Config) -> cache.Cache<str, str> {
+priv fn new_cache<V>(config: cache.Config) -> cache.Cache<str, V> {
     cache.Cache.new(config) catch { cache.Error.InvalidConfig => new_cache(cache.Config { max_entries: 1 }) }
 }
 
@@ -104,25 +106,68 @@ pub layer Bounded(config: Config): Store needs { std.sys.Clock } {
 
 priv fn ttl_ns(ttl_ms: u64) -> u64 { std.num.max(ttl_ms, 1).saturating_mul(1_000_000) }
 
-priv fn shelf_get(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) -> Option<str> {
-    shelves.with { mut s =>
-        let held = s.locks.get_at(key, now)
-        if held.is_some() { held } else { s.entries.get_at(key, now) }
+/// The key as [[Shelves.entries]] has it. The client's keys are long and all of a kind start the same, so the start is
+/// kept once, in [[Shelves.starts]]: `discord:123:channel:456` becomes `2:456`. That is about a fifth of what a small
+/// entry takes. Other keys stay as they are, after a `-`.
+priv fn short(mut s: Shelves, key: str) -> str {
+    let len = start_len(key)
+    if len == 0 { return "-$key" }
+    for i in 0..s.starts.len() {
+        if s.starts[i].len() == len && key.starts_with(s.starts[i]) { return "$i:${key[len..]}" }
     }
+    if s.starts.len() == MAX_STARTS { return "-$key" }
+    s.starts.push(key[0..len].clone())
+    "${s.starts.len() - 1}:${key[len..]}"
+}
+
+/// A client has about ten kinds of keys. More than a few clients rarely share a store.
+priv const MAX_STARTS: u64 = 64
+
+/// How long the start is that keys of a kind share, such as `discord:123:channel:`. 0 if it isn't one of the client's.
+priv fn start_len(key: str) -> u64 {
+    if !key.starts_with("discord:") { return 0 }
+    let colons: u64 = 0
+    for i in 0..key.len() {
+        if key.byte(i) != ':' { continue }
+        colons += 1
+        if colons == 3 { return i + 1 }
+    }
+    0
+}
+
+priv fn shelf_get(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) -> Option<str> {
+    let found = shelves.with { mut s =>
+        let held = s.locks.get_at(key, now)
+        if held is .Some(text) { return (Option<str>.Some(text), Option<Packed>.None) }
+        (Option<str>.None, s.entries.get_at(short(mut s, key), now))
+    }
+    if found.0.is_some() { return found.0 }
+    if found.1 is .Some(packed) { text_of(packed) } else { .None }
 }
 
 priv fn shelf_set(shelves: std.sync.Mutex<Shelves>, key: str, value: str, ttl_ms: u64, now: u64) {
+    let packed = pack(value)
     shelves.with { mut s =>
         let _ = s.locks.remove_at(key, now)
-        let _ = s.entries.put_weighted_with_ttl(
-            key.clone(), value.clone(), key.len() + value.len(), ttl_ns(ttl_ms), now,
-        )
+        let place = short(mut s, key)
+        let weight = place.len() + packed.bytes.len()
+        let _ = s.entries.put_weighted_with_ttl(place, packed, weight, ttl_ns(ttl_ms), now)
     }
+}
+
+/// Makes room for one more lock or counter. They must stay until their time is up, or a cooldown would end early. So
+/// only those go whose time is up, and if most are still needed, the room doubles.
+priv fn make_room(mut s: Shelves, now: u64) {
+    let room = s.locks.config().max_entries
+    if s.locks.len() < room { return }
+    let _ = s.locks.purge_expired(now)
+    if s.locks.len() > room / 2 { let _ = s.locks.resize(room * 2, 0, now) ?? 0 }
 }
 
 priv fn shelf_set_if_absent(shelves: std.sync.Mutex<Shelves>, key: str, value: str, ttl_ms: u64, now: u64) -> bool {
     shelves.with { mut s =>
-        if s.locks.contains_at(key, now) || s.entries.contains_at(key, now) { return false }
+        if s.locks.contains_at(key, now) || s.entries.contains_at(short(mut s, key), now) { return false }
+        make_room(mut s, now)
         let _ = s.locks.put_with_ttl(key.clone(), value.clone(), ttl_ns(ttl_ms), now)
         true
     }
@@ -136,9 +181,15 @@ priv fn shelf_increment(shelves: std.sync.Mutex<Shelves>, key: str, ttl_ms: u64,
     shelves.with { mut s =>
         let as_count: Option<Option<u64>> = s.locks.with_get_mut_at(key, now) { mut count => counted(mut count, used) }
         if as_count is .Some(n) { return n }
-        let as_set: Option<Option<u64>> = s.entries.with_get_mut_at(key, now) { mut count => counted(mut count, used) }
+        let as_set: Option<Option<u64>> = s.entries.with_get_mut_at(short(mut s, key), now) { mut packed =>
+            let count = text_of(packed) ?? return Option<u64>.None
+            let n = counted(mut count, used)
+            packed = pack(count)
+            n
+        }
         if as_set is .Some(n) { return n }
         let initial = used.saturating_add(1)
+        make_room(mut s, now)
         let _ = s.locks.put_with_ttl(key.clone(), "$initial", ttl_ns(ttl_ms), now)
         .Some(initial)
     }
@@ -155,6 +206,6 @@ priv fn counted(mut count: str, used: u64) -> Option<u64> {
 priv fn shelf_delete(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) {
     shelves.with { mut s =>
         let _ = s.locks.remove_at(key, now)
-        let _ = s.entries.remove_at(key, now)
+        let _ = s.entries.remove_at(short(mut s, key), now)
     }
 }

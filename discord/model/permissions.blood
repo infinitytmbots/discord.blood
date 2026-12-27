@@ -26,6 +26,14 @@ pub fn Permissions.missing(set: Permissions, wanted: Permissions) -> Vec<Permiss
 
 impl std.Show for Permissions { fn show(x: Self, mut out: str) { out.push_u64(x.bits) } }
 
+/// With more than 64 bits, the number is too long for the quick way, and left to the usual one.
+impl discord.internal.Quick for Permissions {
+    fn blank() -> Self { Permissions {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } {
+        x.bits = read_quoted_whole(bytes, mut at)?
+    }
+}
+
 /// Discord sends permissions as a decimal string, because there may be more than 64 of them one
 /// day. The ones past the 64th are dropped.
 impl std.Json for Permissions {

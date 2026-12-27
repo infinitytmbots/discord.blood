@@ -28,10 +28,11 @@ test "shutdown does not discard events checkpointed for resume" {
         defer after.close()
         let resumed = std.sync.Atomic.new(false)
         let replay = std.sync.Atomic.new(0u64)
-        after.for_each_event { e =>
+        after.run { _ctx, e: Event =>
             if e is .MessageCreate(_) { let _ = replay.fetch_add(1, .SeqCst) }
             if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
             if e is .Ready(_) { after.stop() }
+            Result<(), Error>.Ok(())
         }?
         assert resumed.load(.Acquire)
         assert handled + replay.load(.SeqCst) == 1300
@@ -45,7 +46,10 @@ test "restart restores identity when Discord sends only RESUMED" {
         defer fake.close()
         let c = fake.client()
         fake.gateway().emit("GUILD_CREATE", r#"{"id":"200"}"#)
-        c.for_each_event { e => if e is .GuildCreate(_) { c.stop() } }?
+        c.run { _ctx, e: Event =>
+            if e is .GuildCreate(_) { c.stop() }
+            Result<(), Error>.Ok(())
+        }?
         assert c.user().is_some()
         let g = fake.gateway()
         let after = assemble(
@@ -54,9 +58,10 @@ test "restart restores identity when Discord sends only RESUMED" {
         )
         defer after.close()
         let resumed = std.sync.Atomic.new(false)
-        after.for_each_event { e =>
+        after.run { _ctx, e: Event =>
             if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
             if e is .Ready(_) { after.stop() }
+            Result<(), Error>.Ok(())
         }?
         assert resumed.load(.Acquire)
         assert after.user().is_some() && after.guild_ids() == [discord.GuildId.new(200)]
@@ -69,7 +74,10 @@ test "resuming an existing session works with zero identify quota" {
         let fake = Fake.new(options)?
         defer fake.close()
         let c = fake.client()
-        c.for_each_event { e => if e is .Ready(_) { c.stop() } }?
+        c.run { _ctx, e: Event =>
+            if e is .Ready(_) { c.stop() }
+            Result<(), Error>.Ok(())
+        }?
         assert c.user().is_some()
         let g = fake.gateway()
         let after = assemble(
@@ -82,9 +90,10 @@ test "resuming an existing session works with zero identify quota" {
             .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":0,"reset_after":5000,"max_concurrency":1}}"#),
         )
         let resumed = std.sync.Atomic.new(false)
-        after.for_each_event { e =>
+        after.run { _ctx, e: Event =>
             if e is .Resumed { .. } { resumed.store(true, .Release); after.stop() }
             if e is .Ready(_) { after.stop() }
+            Result<(), Error>.Ok(())
         }?
         assert resumed.load(.Acquire)
     }
@@ -120,16 +129,16 @@ test "a fresh READY reconciles only that shard and a temporary outage keeps memb
 
 /// What the bot gets of an event that arrives on shard 0.
 priv fn received(c: Client, name: str, json: str) -> discord.Event needs { Io } {
-    let held = std.VecDeque.new<Queued>()
     let raw = discord.Event.Other { name: name.clone(), json: json.clone() }
     let event = if c.options.raw { raw } else { discord.Event.from_json(name, std.bytes.of_str(json)) }
-    let _ = take_in(c, Queued { event, bytes: 0, at: 1 }, 0, mut held)
-    let got = held.pop_front() ?? return .Resumed { shard: 0 }
+    let got = Queued { event: std.Box.new(event), bytes: 0, at: 1 }
+    let collecting = false
+    if !take_in(c, mut got, 0, mut collecting) { return .Resumed { shard: 0 } }
     // Another process reads the JSON out of Redis.
-    if got.event is .Other { json: sent, .. } {
+    if got.event.view() is .Other { json: sent, .. } {
         discord.Event.from_json(name, std.bytes.of_str(sent))
     } else {
-        got.event.clone()
+        got.event.get()
     }
 }
 
@@ -198,7 +207,7 @@ test "fetch_members inside a handler can finish with less than one chunk of queu
                     pause(std.time.millis(10))
                 }
             }
-            let ended = try c.for_each_event { event =>
+            let ended = try c.run { _ctx, event: Event =>
                 if event is .Ready(_) {
                     let count = fetch_with_busy_queue(c)
                     received.store(count, .Release)
@@ -208,6 +217,7 @@ test "fetch_members inside a handler can finish with less than one chunk of queu
                     let _ = forwarded.fetch_add(1, .Relaxed)
                     if chunk.nonce == "manual" { c.stop() }
                 }
+                Result<(), Error>.Ok(())
             }
             send.join_ok()
             assert ended.is_ok()
@@ -266,7 +276,7 @@ test "a standalone worker drains accepted events and stops without a gateway" {
         let fake = Fake.new(Options { concurrency: 1 })?
         defer fake.close()
         let c = fake.client()
-        for _ in 0..2 { assert try_give(c, Queued { event: fake.message("test"), bytes: 0, at: 0 }).is_none() }
+        for _ in 0..2 { assert try_give(c, Queued { event: std.Box.new(fake.message("test")), bytes: 0, at: 0 }).is_none() }
         let seen = std.sync.Atomic.new(0u64)
         let done = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(move done)
@@ -284,7 +294,7 @@ test "a standalone worker drains accepted events and stops without a gateway" {
             worker.join_ok()
             assert stopped && seen.load(.Acquire) == 2
         }
-        assert try_give(c, Queued { event: fake.message("late"), bytes: 0, at: 0 }).is_some()
+        assert try_give(c, Queued { event: std.Box.new(fake.message("late")), bytes: 0, at: 0 }).is_some()
     }
 }
 
@@ -325,7 +335,10 @@ test "the bot's status outlives its session" {
         let c = f.client()
         let ready = std.sync.Atomic.new(0u64)
         scope {
-            let bot = fork { c.for_each_event { e => if e is .Ready(_) { let _ = ready.fetch_add(1, .SeqCst) } }? }
+            let bot = fork { c.run { _ctx, e: Event =>
+                if e is .Ready(_) { let _ = ready.fetch_add(1, .SeqCst) }
+                Result<(), Error>.Ok(())
+            }? }
             while ready.load(.SeqCst) < 1 { pause_ms(5) }
             assert (try c.set_presence(discord.Presence.new(.Idle))).is_ok()
             pause_ms(400)
@@ -371,4 +384,98 @@ test "an interaction over HTTP counts its size in the queue until it is taken" {
         assert queued(f.client()) == body.len()
         assert f.client().next_event() is .Some(_) && queued(f.client()) == 0
     }
+}
+
+test "a shard reads what the bot, the cache or the client needs, and nothing else" {
+    provide { Live } {
+        let fake = Fake.new(Options { cache: [.Channels] })?
+        defer fake.close()
+        let c = fake.client()
+        assert needed_events(c) is .None
+        c.state.with { mut s => s.wants = .Some(["MESSAGE_CREATE"]) }
+        let names = needed_events(c) ?? []
+        for name in ["MESSAGE_CREATE", "INTERACTION_CREATE", "READY", "GUILD_DELETE", "GUILD_CREATE", "CHANNEL_UPDATE", "THREAD_CREATE"] {
+            assert names.contains(name)
+        }
+        for name in ["MESSAGE_UPDATE", "PRESENCE_UPDATE", "GUILD_UPDATE", "TYPING_START", "VOICE_SERVER_UPDATE"] { assert !names.contains(name) }
+        c.state.with { mut s => s.wants = .Some(["MESSAGE_CREATE", "*"]) }
+        assert needed_events(c) is .None
+    }
+}
+
+/// Something of everything, so that it can be read as any event.
+fn anything(name: str) -> str {
+    let is_text = name == "PRESENCE_UPDATE" || name.starts_with("VOICE_CHANNEL_")
+    let status = if is_text { "\"online\"" } else { "1" }
+    let kind = if name.starts_with("INTEGRATION_") { "\"discord\"" } else { "0" }
+    "{\"status\":$status,\"type\":$kind,$ANYTHING"
+}
+
+const ANYTHING: str = r#""presences":[{"user":{"id":"4"},"status":"online"}],"sound_id":"1","rule_id":"1","token":"t","action":{"type":1},"guild_scheduled_event_id":"1","id":"1","guild_id":"2","channel_id":"3","user_id":"4","message_id":"5","application_id":"6","sku_id":"7","role_id":"8","creator_id":"4","name":"x","user":{"id":"4","username":"ada"},"author":{"id":"4","username":"ada"},"member":{"roles":[]},"role":{"id":"8","name":"r"},"roles":[],"ids":["1"],"members":[{"user":{"id":"4","username":"ada"},"roles":[]}],"threads":[{"id":"9","type":11}],"emojis":[],"emoji":{"id":null,"name":"x"},"stickers":[],"chunk_index":0,"chunk_count":1,"session_id":"s","guilds":[],"application":{"id":"6"},"owner_id":"4"}"#
+
+test "the client learns from the events on its list, and from no others" {
+    let names: Vec<str> = [
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE", "AUTO_MODERATION_ACTION_EXECUTION", "AUTO_MODERATION_RULE_CREATE",
+        "AUTO_MODERATION_RULE_DELETE", "AUTO_MODERATION_RULE_UPDATE", "CHANNEL_CREATE", "CHANNEL_DELETE",
+        "CHANNEL_INFO", "CHANNEL_PINS_UPDATE", "CHANNEL_UPDATE", "ENTITLEMENT_CREATE", "ENTITLEMENT_DELETE",
+        "ENTITLEMENT_UPDATE", "GUILD_AUDIT_LOG_ENTRY_CREATE", "GUILD_BAN_ADD", "GUILD_BAN_REMOVE", "GUILD_CREATE",
+        "GUILD_DELETE", "GUILD_EMOJIS_UPDATE", "GUILD_INTEGRATIONS_UPDATE", "GUILD_MEMBERS_CHUNK", "GUILD_MEMBER_ADD",
+        "GUILD_MEMBER_REMOVE", "GUILD_MEMBER_UPDATE", "GUILD_ROLE_CREATE", "GUILD_ROLE_DELETE", "GUILD_ROLE_UPDATE",
+        "GUILD_SCHEDULED_EVENT_CREATE", "GUILD_SCHEDULED_EVENT_DELETE", "GUILD_SCHEDULED_EVENT_UPDATE",
+        "GUILD_SCHEDULED_EVENT_USER_ADD", "GUILD_SCHEDULED_EVENT_USER_REMOVE", "GUILD_SOUNDBOARD_SOUNDS_UPDATE",
+        "GUILD_SOUNDBOARD_SOUND_CREATE", "GUILD_SOUNDBOARD_SOUND_DELETE", "GUILD_SOUNDBOARD_SOUND_UPDATE",
+        "GUILD_STICKERS_UPDATE", "GUILD_UPDATE", "INTEGRATION_CREATE", "INTEGRATION_DELETE", "INTEGRATION_UPDATE",
+        "INVITE_CREATE", "INVITE_DELETE", "MESSAGE_CREATE", "MESSAGE_DELETE", "MESSAGE_DELETE_BULK",
+        "MESSAGE_POLL_VOTE_ADD", "MESSAGE_POLL_VOTE_REMOVE", "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE",
+        "MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI", "MESSAGE_UPDATE", "PRESENCE_UPDATE",
+        "RATE_LIMITED", "READY", "SOUNDBOARD_SOUNDS", "STAGE_INSTANCE_CREATE", "STAGE_INSTANCE_DELETE",
+        "STAGE_INSTANCE_UPDATE", "SUBSCRIPTION_CREATE", "SUBSCRIPTION_DELETE", "SUBSCRIPTION_UPDATE", "THREAD_CREATE",
+        "THREAD_DELETE", "THREAD_LIST_SYNC", "THREAD_MEMBERS_UPDATE", "THREAD_MEMBER_UPDATE", "THREAD_UPDATE",
+        "TYPING_START", "USER_UPDATE", "VOICE_CHANNEL_EFFECT_SEND", "VOICE_CHANNEL_START_TIME_UPDATE",
+        "VOICE_CHANNEL_STATUS_UPDATE", "VOICE_SERVER_UPDATE", "VOICE_STATE_UPDATE", "WEBHOOKS_UPDATE",
+    ]
+    let all: Vec<Cached> = [.Guilds, .Channels, .Members, .Messages, .VoiceStates, .Presences]
+    let choices: Vec<Vec<Cached>> = [[], all.clone()]
+    for kind in all { choices.push([kind]) }
+    provide { Host, discord.rest_tests.Counted } {
+        for cache in choices {
+            let fake = Fake.new(Options { cache: cache.clone() })?
+            defer fake.close()
+            let c = fake.client()
+            c.state.with { mut s => s.wants = .Some([]) }
+            let read = needed_events(c) ?? []
+            for name in names {
+                let before = discord.store.Store.get("calls")?
+                let event = Event.from_json(name, std.bytes.of_str(anything(name)))
+                if event is .Malformed { reason, .. } { let _ = dbg("$name: $reason") }
+                assert !(event is .Malformed { .. } | .Other { .. })
+                learn(c, event, 0)
+                // Also which servers there are, and who the bot is. That isn't in the store.
+                let is_kept_here = name == "READY" || name == "GUILD_CREATE" || name == "GUILD_DELETE"
+                let is_used = is_kept_here || discord.store.Store.get("calls")? != before
+                if is_used != c.learned.contains(name) { let _ = dbg("$name, ${cache.len()} kinds: used $is_used") }
+                assert is_used == c.learned.contains(name)
+                assert !is_used || read.contains(name) || (name == "GUILD_CREATE" && cache.is_empty())
+            }
+        }
+    }
+}
+
+test "the client knows its servers without reading all of them" {
+    provide { Live } {
+        let fake = Fake.new()?
+        defer fake.close()
+        let c = fake.client()
+        learn_unread(c, "GUILD_CREATE", r#"{"channels":[{"id":"9"}],"id":"201","name":"Home"}"#, 0)
+        // Written in a way that needs a second look.
+        learn_unread(c, "GUILD_CREATE", "{ \"id\" : \"202\" , \"unavailable\" : null }", 0)
+        learn_unread(c, "GUILD_CREATE", "nonsense", 0)
+        for id in ["201", "202"] { assert !is_new(received(c, "GUILD_CREATE", "{\"id\":\"$id\",\"name\":\"x\"}")) }
+        assert is_new(received(c, "GUILD_CREATE", r#"{"id":"203","name":"x"}"#))
+    }
+}
+
+test "an event is cheap to hand on, whatever it holds" {
+    // It changes hands many times on its way to the bot, and each time all of this is copied.
+    assert std.mem.size_of<Queued>() <= 128
 }

@@ -20,6 +20,8 @@ priv struct Session {
     /// Hand events on without reading them.
     raw: bool = false,
     ignore_events: Vec<str> = [],
+    /// See [[Config.needed]].
+    needed: Option<Vec<str>> = .None,
     saved: Option<Saved> = .None,
     /// Nanoseconds between heartbeats. 0 before Hello.
     interval: u64 = 0,
@@ -46,7 +48,7 @@ priv enum Step {
     Nothing,
     /// Send this now.
     Send(str),
-    Event(discord.Event),
+    Event(std.Box<discord.Event>),
     /// Drop the connection and open another, after a pause. A new session follows if `saved` is
     /// gone.
     Reconnect { reason: str, pause: bool },
@@ -97,8 +99,10 @@ priv fn session_opened(mut s: Session) {
 
 /// Handles one frame. `jitter` is random, and spreads the first heartbeats of many bots.
 priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Step {
+    // Nearly every frame is an event as Discord usually writes it. All others are read below.
+    if !s.raw && quick_dispatch(mut s, text) is .Some(event) { return .Event(event) }
     let f = std.json.decode<WireFrame>(text) catch {
-        bad => return .Event(.Malformed { name: "", reason: bad.format() }),
+        bad => return .Event(std.Box.new(discord.Event.Malformed { name: "", reason: bad.format() })),
     }
     match f.op {
         0 => dispatch(mut s, f, now),
@@ -128,6 +132,80 @@ priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Ste
     }
 }
 
+/// See [[Config.needed]].
+priv fn is_needed(s: Session, name: str) -> bool { if s.needed is .Some(names) { names.contains(name) } else { true } }
+
+/// Whether to leave out the event that Discord calls `name`: see [[Config.ignore_events]].
+priv fn is_ignored(s: Session, name: str) -> bool {
+    match name {
+        // The session and the client need these themselves.
+        "READY" | "RESUMED" | "GUILD_CREATE" | "GUILD_DELETE" => false,
+        _ => s.ignore_events.contains(name),
+    }
+}
+
+/// Notes the number of an event, to resume after it.
+priv fn count_event(mut s: Session, seq: u64) {
+    if s.saved is .Some(old) { s.saved = .Some(Saved { seq, ..old.clone() }) }
+}
+
+/// What comes before `d` in the frame of an event, and where `d` starts.
+priv struct Head { name: str, seq: u64, start: u64 }
+
+/// Reads a frame up to `d`, which is most of it, and which only the event's own type can read in one pass. `.None` if it
+/// isn't an event, or if anything is unusual about it.
+priv fn head_of(frame: str) -> Option<Head> {
+    try { read_head(frame)? } catch { discord.internal.Odd {} => .None }
+}
+
+priv fn read_head(frame: str) -> Option<Head> fails { discord.internal.Odd } {
+    let bytes = std.bytes.of_str(frame)
+    let (op, seq, name) = (Option<u64>.None, Option<u64>.None, Option<str>.None)
+    let key = discord.internal.Key {}
+    let at: u64 = 0
+    discord.internal.open_object(bytes, mut at, 0)?
+    while discord.internal.next_key(bytes, mut at, mut key)? {
+        match frame[key.start..key.start + key.len] {
+            "op" if op is .None => discord.internal.Quick.fill(mut op, bytes, mut at, 1)?,
+            "s" if seq is .None => discord.internal.Quick.fill(mut seq, bytes, mut at, 1)?,
+            "t" if name is .None => discord.internal.Quick.fill(mut name, bytes, mut at, 1)?,
+            "d" if op == .Some(0) => return .Some(Head { name: name ?? return .None, seq: seq ?? return .None, start: at }),
+            _ => return .None,
+        }
+    }
+    .None
+}
+
+/// The event in a frame, which is read only once this way. `.None` if the frame has to be read by the book: because
+/// something is unusual about it, or because the session has more to do with this event.
+priv fn quick_dispatch(mut s: Session, frame: str) -> Option<std.Box<discord.Event>> {
+    let head = head_of(frame) ?? return .None
+    if head.name == "READY" || head.name == "RESUMED" || is_ignored(s, head.name) { return .None }
+    // Usually, `d` is the last thing before the last `}`. If it isn't, it can't be read as one value.
+    if !frame.ends_with("}") { return .None }
+    let d = frame[head.start..frame.len() - 1]
+    let event = if is_needed(s, head.name) {
+        discord.internal.event_from_json(head.name, std.bytes.of_str(d))
+    } else {
+        std.Box.new(discord.Event.Other { name: head.name.clone(), json: d.clone() })
+    }
+    match event.view() {
+        .Malformed { .. } => return .None,
+        // Nobody has read this one yet.
+        .Other { .. } => if !is_one_value(d) { return .None },
+        _ => (),
+    }
+    count_event(mut s, head.seq)
+    .Some(event)
+}
+
+/// Whether this is one JSON value, and nothing else.
+priv fn is_one_value(json: str) -> bool {
+    let at: u64 = 0
+    std.json.skip_value(std.bytes.of_str(json), mut at) catch { std.json.Bad { .. } => return false }
+    at == json.len()
+}
+
 priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
     let name = f.t.clone() ?? ""
     if name == "READY" {
@@ -140,18 +218,19 @@ priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
         let resume_at = if is_gateway_url(url) { url } else { "" }
         s.saved = .Some(Saved { id: ready.session_id.clone(), seq: f.s ?? 0, url: resume_at })
         s.ready_at = .Some(now)
-    } else if f.s is .Some(seq) && s.saved is .Some(old) {
-        s.saved = .Some(Saved { seq, ..old.clone() })
+    } else if f.s is .Some(seq) {
+        count_event(mut s, seq)
     }
     if name == "RESUMED" { s.ready_at = .Some(now) }
-    if !s.ignore_events.is_empty() && name != "READY" && name != "RESUMED" && name != "GUILD_CREATE" && name != "GUILD_DELETE" && s.ignore_events.contains(name) {
-        return .Nothing
-    }
-    if s.raw { return .Event(.Other { name, json: f.d.clone() }) }
+    if is_ignored(s, name) { return .Nothing }
+    if s.raw { return .Event(std.Box.new(discord.Event.Other { name, json: f.d.clone() })) }
     if name == "RESUMED" {
-        return .Event(.Resumed { shard: s.shard })
+        return .Event(std.Box.new(discord.Event.Resumed { shard: s.shard }))
     }
-    .Event(discord.Event.from_json(name, std.bytes.of_str(f.d)))
+    if name != "READY" && !is_needed(s, name) {
+        return .Event(std.Box.new(discord.Event.Other { name, json: f.d.clone() }))
+    }
+    .Event(discord.internal.event_from_json(name, std.bytes.of_str(f.d)))
 }
 
 /// The token is sent to this address, so it must be Discord's and encrypted.

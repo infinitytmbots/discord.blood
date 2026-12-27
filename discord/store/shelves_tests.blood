@@ -1,0 +1,23 @@
+/// What the memory keeps inside, which nobody sees from outside.
+namespace discord.store
+
+test "locks and counts whose time is up make room for new ones" {
+    let shelves = new_shelves(Config { max_entries: 10 })
+    let room = shelves.with { s => s.locks.config().max_entries }
+    // Many times more than there is room for, but never more at once.
+    for round in 0..10 {
+        let now = round * 10_000_000
+        for i in 0..room / 4 {
+            assert shelf_set_if_absent(shelves, "lock $round $i", "x", 5, now)
+            assert shelf_increment(shelves, "count $round $i", 5, now, 0) == .Some(1)
+        }
+    }
+    assert std.sync.Mutex.into_inner(move shelves).locks.config().max_entries == room
+}
+
+test "only so many starts of keys are kept" {
+    let shelves = new_shelves(Config {})
+    for i in 0..MAX_STARTS + 10 { shelf_set(shelves, "discord:$i:guild:5", "$i", 60_000, 0) }
+    for i in 0..MAX_STARTS + 10 { assert shelf_get(shelves, "discord:$i:guild:5", 0) == .Some("$i") }
+    assert std.sync.Mutex.into_inner(move shelves).starts.len() == MAX_STARTS
+}

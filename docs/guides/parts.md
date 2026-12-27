@@ -3,7 +3,7 @@ title: The parts alone
 seo_title: Discord webhooks and HTTP API in Blood
 description: "Post to a Discord webhook, or use only the HTTP API or only the gateway from Blood, without the full client."
 parent: When you need more
-nav_order: 7
+nav_order: 8
 redirect_from: /parts.html
 ---
 

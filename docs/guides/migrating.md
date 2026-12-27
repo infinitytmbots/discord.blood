@@ -3,11 +3,17 @@ title: Moving from older versions
 seo_title: Upgrade discord.blood to a newer version
 description: "What changed between versions of discord.blood, and what to write instead."
 parent: When you need more
-nav_order: 9
+nav_order: 10
 redirect_from: /migrating.html
 ---
 
 # Moving from older versions
+
+## From 0.5.0 to 0.5.1
+
+Your code stays the same. Install Blood 0.0.25 as in [Set up](setup.html), write `v0.5.1` as the `tag` in `package.blood`, and run `blood pkg lock`.
+
+If your bot runs on Debian or Ubuntu, add `MALLOC_TRIM_THRESHOLD_` as in [Put it online](hosting.html#4-start-it-with-the-server). It needs less memory then.
 
 ## From 0.4.0 to 0.5.0
 
@@ -78,7 +84,7 @@ enum Bot { Ban(Ban) }
 | `fail .Refused("No.")` | `return ctx.reply("No.", ephemeral: true)?` |
 | `impl discord.Failure for MyError` | leave it out: any error that can be shown will do |
 | `words: discord.Words { .. }`, also in a `Translation` | write your own answers in your function |
-| `cooldown: 10` | keep the time of the last use in a service of your own |
+| `cooldown: 10` | [`discord.kit.cooldown(ctx, "name", seconds: 10)?`](kit.html#cooldowns) |
 | `owner_only` | compare `ctx.user()?.id` with your id |
 | `bot_permission: .BanMembers` | look at `ctx.interaction()?.app_permissions`, or let Discord refuse. It also meant `guild_only`, so add that |
 | `client.can_ban_member(i, who)?` | compare the roles, as `outranks` in the [moderation bot](examples.html) does |

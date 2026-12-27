@@ -1,6 +1,6 @@
 ---
 name: discord-blood
-description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.cli.run`, `discord.SlashCommand`, `discord.Components`, `discord.Modals`, `discord.Context` or `discord.Fake`.
+description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.cli.run`, `discord.SlashCommand`, `discord.Components`, `discord.Modals`, `discord.Context`, `discord.Fake` or `discord.kit`.
 ---
 
 # discord.blood
@@ -44,7 +44,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -141,6 +141,52 @@ In `Click.run`, `ctx.update(..)` changes the message with the button. `main` cal
 | music and other audio | the package `discord.voice`: see [the guide](https://discord.bloodpkgs.org/guides/voice.html) before you write any of it, because it needs a dependency with `allow_ffi: true`, the library libdave, and `discord.voice.run() { .. }` in `main`. Then `discord.voice.join(ctx.client, guild, channel)?`, `play(guild, discord.voice.Audio.open("song.opus")?)?`, `wait(guild)`, `stop(guild)` and `leave(guild)`. It plays only Opus: convert with `ffmpeg -i song.mp3 -c:a libopus song.opus`. The queue is the bot's own: copy from `examples/jukebox`. Tests provide `discord.voice.Calls.Fake` |
 | a server the bot was added to | `GuildCreate(discord.GuildCreate)` with `is_new` |
 
+## Ready-made parts
+
+The library itself has no cooldowns, confirmations, pages, role checks, `/help` or texts for errors, so don't look for them there and don't write your own. They are in the package `discord.kit`:
+
+| Need | Part |
+|---|---|
+| refuse something with a reason, from any function | `fail .Refused("I don't have that song.")` |
+| answer when something fails | the `catch` below, with `discord.kit.tell` |
+| a cooldown | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, or `seconds: 5, per: .Channel` or `.Guild` |
+| ask before doing something | `discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?`, and `discord.kit.once(ctx)?` as the first line for the click |
+| before a ban, kick, timeout or role change | `discord.kit.check_rank(ctx, who)?`, where `who` is a `discord.UserId`. Answer first, with `once` or `ctx.defer_reply()?` |
+| a list that is too long for a message | `discord.kit.Page.of(list, number)`, which has ten items a page, or `Page.of(list, number, 5)`. A message holds 2000 characters. Then `page.buttons() { n => Click.Help { page: n } }`, and `discord.kit.show(ctx, ..)?` for both the command and the click |
+| a `/help` | `discord.kit.help(discord.commands<Bot>())`, which is a list of lines for `Page.of` |
+
+Add it to `deps`:
+
+```rust
+Dep {
+    name: "discord.kit"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "kit" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+A part fails when something isn't allowed. Functions that use one have `fails { discord.Error, discord.kit.Error }`, also the one with your `match`, here `handle`. `main` calls `on_event`, which says why:
+
+```rust
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    handle(ctx, event) catch {
+        discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+        discord.kit.Error.Cooldown { until } => {
+            discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
+        },
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.ClickedAlready => return,
+        e => {
+            discord.kit.tell(ctx, "That didn't work.") ?? ()
+            fail e
+        },
+    }
+}
+```
+
+A whole bot with all of them is `examples/moderation`. [The guide](https://discord.bloodpkgs.org/guides/kit.html) shows each part.
+
 ## Tests
 
 ```rust
@@ -159,13 +205,22 @@ test "/since answers with a date" {
 - The user has no permissions by default. Call `fake.allow([.BanMembers])` before a command that needs them.
 - Always check the result, such as `is .Handled`. A command that fails doesn't fail the test.
 - If the bot reads from Discord, give the answer: `fake.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"mybot"}"#))`.
+- `discord.kit.check_rank` reads the server, the member and the bot. In the fake, the person has the id 500 and the bot 1, so this lets them act on user 9:
+
+```rust
+fake.api().reply("GET /guilds/200", .Json(r#"{"id":"200","owner_id":"500","roles":[{"id":"21","position":2}]}"#))
+fake.api().reply("GET /guilds/200/members/9", .Json(r#"{"user":{"id":"9"},"roles":[]}"#))
+fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["21"]}"#))
+```
+
+- For `discord.kit.once`, a second click on the same button in one test is a double click, and does nothing.
 
 ## Common mistakes
 
 - Every command and option needs a `///` comment, except commands in menus.
 - Discord waits 3 seconds for the first answer. Call `ctx.defer_reply()?` before slow work or several requests. For an ephemeral answer, it's `ctx.defer_reply(ephemeral: true)?`.
-- If the function fails, the reason goes to standard error, and the user gets no response. To send one, wrap `on_event` and `catch` the error.
-- `permission` doesn't compare roles. Before a bot bans or edits a member, check that the invoking member has a higher role.
+- If the function fails, the reason goes to standard error, and the user gets no response. To send one, use the `catch` under [Ready-made parts](#ready-made-parts).
+- `permission` doesn't compare roles. Before a bot bans or edits a member, call `discord.kit.check_rank`.
 - The bot needs permissions of its own, and a role above those it manages. Say which to choose under **Installation** in the Developer Portal.
 - The bot also gets its own messages: leave out those with `message.author.bot`.
 - Several events are handled at once, so a service of the bot must be a `shareable service`.

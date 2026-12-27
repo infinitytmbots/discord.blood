@@ -180,3 +180,63 @@ test "commands are registered at the start if asked" {
         ]
     }
 }
+
+@derive(discord.Events)
+enum Group { MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum GroupFirst { Command(Slash), Group(Group), MessageCreate(discord.Message), MessageDelete(discord.MessageDelete) }
+
+@derive(discord.Events)
+enum GroupLast { MessageCreate(discord.Message), Group(Group) }
+
+/// A group can have the name of an event.
+@derive(discord.Events)
+enum GroupCalledReady { Ready(Group), MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum In1 { Next(Group) }
+@derive(discord.Events)
+enum In2 { Next(In1) }
+@derive(discord.Events)
+enum In3 { Next(In2) }
+@derive(discord.Events)
+enum In4 { Next(In3) }
+@derive(discord.Events)
+enum In5 { Next(In4) }
+@derive(discord.Events)
+enum In6 { Next(In5) }
+@derive(discord.Events)
+enum In7 { Next(In6) }
+@derive(discord.Events)
+enum In8 { Next(In7) }
+@derive(discord.Events)
+enum In9 { Next(In8) }
+
+@derive(discord.Events)
+enum DeepGroup { Deep(In9), MessageCreate(discord.Message) }
+
+test "of two that take the same event, the first one gets it" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let hits = std.sync.Atomic.new(0u64)
+        let _ = f.client().handle(f.message("x")) { _ctx, action: GroupFirst =>
+            if action is .Group(.MessageCreate(_)) { let _ = hits.fetch_add(1, .AcqRel) }
+            Result<(), discord.Error>.Ok(())
+        }
+        let _ = f.client().handle(f.message("x")) { _ctx, action: GroupLast =>
+            if action is .MessageCreate(_) { let _ = hits.fetch_add(1, .AcqRel) }
+            Result<(), discord.Error>.Ok(())
+        }
+        let _ = f.client().handle(f.message("x")) { _ctx, action: GroupCalledReady =>
+            if action is .Ready(.MessageCreate(_)) { let _ = hits.fetch_add(1, .AcqRel) }
+            Result<(), discord.Error>.Ok(())
+        }
+        let _ = f.client().handle(f.message("x")) { _ctx, action: DeepGroup =>
+            if action is .Deep(_) { let _ = hits.fetch_add(1, .AcqRel) }
+            Result<(), discord.Error>.Ok(())
+        }
+        assert hits.load(.Acquire) == 4
+    }
+}

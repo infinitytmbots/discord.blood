@@ -1,8 +1,9 @@
 /// A `null` in the wrong place must cost nothing but the value that it stands for.
 namespace discord.model_tests
 
-/// Copies a value. The member number `at`, counted through all objects inside, becomes `null` or is left out.
-priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, at: u64, leave_out: bool)
+/// Copies a value. The member number `at`, counted through all objects inside, gets the value `instead`, or is left out
+/// if that is empty.
+priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, at: u64, instead: str)
     fails { std.json.Bad } {
     let rest = value
     let first = true
@@ -12,11 +13,11 @@ priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, 
             while rest.next_field()? is .Some(f) {
                 let is_it = seen == at
                 seen += 1
-                if is_it && leave_out { continue }
+                if is_it && instead.is_empty() { continue }
                 if !first { out.push_byte(',') }
                 first = false
                 out.push_str("\"${f.key_str()?}\":")
-                if is_it { out.push_str("null") } else { change(mut out, f.value, mut seen, at, leave_out)? }
+                if is_it { out.push_str(instead) } else { change(mut out, f.value, mut seen, at, instead)? }
             }
             out.push_byte('}')
         },
@@ -25,7 +26,7 @@ priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, 
             while rest.next_elem()? is .Some(x) {
                 if !first { out.push_byte(',') }
                 first = false
-                change(mut out, x, mut seen, at, leave_out)?
+                change(mut out, x, mut seen, at, instead)?
             }
             out.push_byte(']')
         },
@@ -34,16 +35,20 @@ priv fn change(mut out: std.bytes.Bytes, value: std.json.Cursor, mut seen: u64, 
 }
 
 priv fn changed(json: str, at: u64, leave_out: bool) -> str fails { std.json.Bad, std.Malformed } {
+    replaced(json, at, if leave_out { "" } else { "null" })?
+}
+
+priv fn replaced(json: str, at: u64, instead: str) -> str fails { std.json.Bad, std.Malformed } {
     let out = std.bytes.Bytes.new()
     let seen: u64 = 0
-    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, at, leave_out)?
+    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, at, instead)?
     out.to_str()?
 }
 
 priv fn members(json: str) -> u64 fails { std.json.Bad } {
     let out = std.bytes.Bytes.new()
     let seen: u64 = 0
-    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, std.u64.MAX, false)?
+    change(mut out, std.json.Cursor.new(std.bytes.of_str(json)), mut seen, std.u64.MAX, "")?
     seen
 }
 
@@ -65,10 +70,48 @@ fn check_nulls<T: std.Json + std.Eq>(json: str) fails { std.json.Bad, std.Malfor
     }
 }
 
+/// What a value is replaced with, one after the other. The empty one leaves its key out, too. The last lines aren't JSON.
+const INSTEAD: [str; 28] = [
+    "", "null", "5", "\"5\"", "\"05\"", "\"\"", "\"x\"", "-1", "1.5", "true", "{}", "[]", "18446744073709551616",
+    "\"18446744073709551616\"", "\"5 \"", "\"-5\"", "1e2", "-0",
+    "05", "5.", "5-", "5+", "truex", "\"5", "[\"id\":\"1\"}", "{\"id\":\"1\"]", "{\"id\" \"1\"}", "{\"id\":\"1\",}",
+]
+
+/// The quick way reads what is as described, and never says anything else than the usual way: not with a `null` in any
+/// place, a key that is missing, one that nobody knows, another kind of value, or spaces.
+fn check_quick<T: std.Json + std.Eq + std.Show + discord.internal.Quick>(json: str) fails { std.json.Bad, std.Malformed } {
+    assert discord.internal.quick_read<T>(std.bytes.of_str(json)) == .Some(read<T>(json)?)
+    let others: Vec<str> = [std.json.format_pretty(json)?, "{\"zz\":[{\"a\":\"]\\\"}\"},null,-1.5e3,true],\"z\":\"\\n\"${if json == "{}" { "" } else { "," }}${json[1..]}"]
+    for one in others { assert discord.internal.quick_read<T>(std.bytes.of_str(one)) == .Some(read<T>(one)?) }
+    // Every value in every place would take a minute for a message, whose parts are also read as types of their own. So
+    // each place of a long one gets only some of the values.
+    let count = members(json)?
+    let step = count / 30 + 1
+    for i in 0..count {
+        for k in 0..INSTEAD.len() { if (i + k) % step == 0 { others.push(replaced(json, i, INSTEAD[k])?) } }
+    }
+    for one in others {
+        if discord.internal.quick_read<T>(std.bytes.of_str(one)) is .Some(got) {
+            let expected = try read<T>(one)
+            if !(expected is .Ok(x) && x == got) { let _ = dbg("$one\n$got") }
+            assert expected is .Ok(x) && x == got
+        }
+    }
+    // Text that ends too early, in about 60 places. All of them would take a minute for a message.
+    let step = json.len() / 60 + 1
+    for i in 0..json.len() / step {
+        let end = json.len() - 1 - i * step
+        if std.text.is_char_boundary(json, end) {
+            assert discord.internal.quick_read<T>(std.bytes.of_str(json[0..end])).is_none()
+        }
+    }
+}
+
 const SERVER: str = r#"{"id":"1","name":"Home","owner_id":"2","afk_timeout":300,"features":["COMMUNITY"],"verification_level":1,"premium_progress_bar_enabled":true,"roles":[{"id":"1","name":"@everyone","permissions":"0"},{"id":"7","name":"Booster","permissions":"8","hoist":true,"position":3,"tags":{"premium_subscriber":null}},{"id":"8","name":"Shop","permissions":"0","tags":{"bot_id":"5","available_for_purchase":null,"guild_connections":null}}],"emojis":[{"id":"3","name":"e","animated":true,"require_colons":true,"available":true}],"stickers":[{"id":"4","name":"s","tags":"t","type":2,"format_type":1,"available":true}]}"#
 
 test "a null in the wrong place doesn't change what else a server has" {
     check_nulls<discord.Guild>(SERVER)?
+    check_quick<discord.Guild>(SERVER)?
     // Discord says with a `null` in a role's tags that it is true.
     let g: discord.Guild = read(SERVER.replace("\"features\":[\"COMMUNITY\"]", "\"features\":null"))?
     assert g.features.is_empty() && g.roles[1].tags.premium_subscriber
@@ -76,7 +119,9 @@ test "a null in the wrong place doesn't change what else a server has" {
 }
 
 test "a null in the wrong place doesn't change what else a message has" {
-    check_nulls<discord.Message>(r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada","bot":true},"content":"hi \"there\"","type":19,"flags":4,"pinned":true,"tts":false,"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":null,"mentions":[{"id":"4","username":"bob"}],"mention_roles":["9"],"attachments":[{"id":"5","filename":"a.png","size":3,"url":"https://x/a.png","ephemeral":true,"clip_participants":[{"id":"6"}]}],"embeds":[{"title":"T","fields":[{"name":"n","value":"v","inline":true}]}],"reactions":[{"count":2,"me":true,"emoji":{"id":null,"name":"👍"},"count_details":{"burst":0,"normal":2}}],"message_reference":{"type":0,"message_id":"8"},"referenced_message":{"id":"8","channel_id":"2","author":{"id":"4"},"content":"old"},"poll":{"question":{"text":"?"},"answers":[{"answer_id":1,"poll_media":{"text":"a"}}],"allow_multiselect":true,"layout_type":1},"sticker_items":[{"id":"7","name":"s","format_type":1}],"hit":true}"#)?
+    let json = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada","bot":true},"content":"hi \"there\"","type":19,"flags":4,"pinned":true,"tts":false,"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":null,"mentions":[{"id":"4","username":"bob"}],"mention_roles":["9"],"attachments":[{"id":"5","filename":"a.png","size":3,"url":"https://x/a.png","ephemeral":true,"clip_participants":[{"id":"6"}]}],"embeds":[{"title":"T","fields":[{"name":"n","value":"v","inline":true}]}],"reactions":[{"count":2,"me":true,"emoji":{"id":null,"name":"👍"},"count_details":{"burst":0,"normal":2}}],"message_reference":{"type":0,"message_id":"8"},"referenced_message":{"id":"8","channel_id":"2","author":{"id":"4"},"content":"old"},"poll":{"question":{"text":"?"},"answers":[{"answer_id":1,"poll_media":{"text":"a"}}],"allow_multiselect":true,"layout_type":1},"sticker_items":[{"id":"7","name":"s","format_type":1}],"hit":true}"#
+    check_nulls<discord.Message>(json)?
+    check_quick<discord.Message>(json)?
 }
 
 test "a null in the wrong place doesn't cost any event that can do without the value" {
@@ -116,4 +161,59 @@ test "only the null that can't be read goes, and not one with the same name else
     assert again.payload == r#"{"status":null}"#
     let m: discord.Message = read(r#"{"id":"1","channel_id":"2","author":{"id":"3"},"mentions":[{"id":"4"},null,null],"content":null}"#)?
     assert m.mentions.len() == 1 && m.content == ""
+}
+
+test "what nobody asked for has to be JSON, too" {
+    let values: Vec<str> = [
+        "1e", "1.", "-", "01", "--1", "+1", ".5", "1e+", "1-2", "1.2.3", "1e5e5", "nul", "tru", "nullx", "[1,]", "[1e]", "{\"a\":-}",
+        "\"\\x\"", "\"\\u12g4\"", "\"\\u12\"", "\"\\ud800\"", "\"a\tb\"", "\"", "",
+        "0", "-0", "-1.5e-3", "1E5", "12345678901234567890123", "\"\\u00e9 \\/ \\n\"", "\"\\ud83d\\udc4d\"", "[[],{}]", "false",
+    ]
+    for deep in 60..70 { values.push("${"[".repeat(deep)}${"]".repeat(deep)}") }
+    for value in values {
+        for json in [
+            "{\"id\":\"1\",\"channel_id\":\"2\",\"zz\":$value}", "{\"zz\":$value,\"id\":\"1\",\"channel_id\":\"2\"}",
+        ] {
+            let usual = (try read<discord.MessageDelete>(json)).ok()
+            let quick = discord.internal.quick_read<discord.MessageDelete>(std.bytes.of_str(json))
+            if quick != usual { let _ = dbg(json.clone()) }
+            assert quick == usual
+        }
+        // Kept as text.
+        let json = "{\"key\":\"name\",\"new_value\":$value}"
+        let kept = discord.internal.quick_read<discord.AuditLogChange>(std.bytes.of_str(json))
+        if kept != (try read<discord.AuditLogChange>(json)).ok() { let _ = dbg(json.clone()) }
+        assert kept == (try read<discord.AuditLogChange>(json)).ok()
+    }
+}
+
+test "what is nested without end is refused, and doesn't use up the stack" {
+    let deep: u64 = 100_000
+    let end = "}".repeat(deep)
+    let reply = "{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"referenced_message\":".repeat(deep)
+    assert discord.internal.quick_read<discord.Message>(std.bytes.of_str("${reply}null$end")) is .None
+    let list = "{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"components\":[".repeat(deep)
+    assert discord.internal.quick_read<discord.Message>(std.bytes.of_str("$list${"]}".repeat(deep)}")) is .None
+    let event = discord.Event.from_json("MESSAGE_CREATE", std.bytes.of_str("${reply}null$end"))
+    assert event is .Malformed { .. }
+}
+
+test "a key that comes twice is left to the usual way, which refuses it" {
+    for json in [
+        r#"{"id":"1","id":"1","channel_id":"2"}"#, r#"{"id":null,"id":"1","channel_id":"2"}"#,
+        r#"{"id":"1","channel_id":"2","guild_id":"3","guild_id":"4"}"#,
+        r#"{"id":"1","channel_id":"2","guild_id":null,"guild_id":"3"}"#,
+        r#"{"id":"1","channel_id":"2","guild_id":"3","guild_id":null}"#,
+    ] {
+        assert (try std.json.decode<discord.MessageDelete>(json)).is_err()
+        assert discord.internal.quick_read<discord.MessageDelete>(std.bytes.of_str(json)) is .None
+    }
+    // Kept as text.
+    for json in [
+        r#"{"key":"a","new_value":1,"new_value":2}"#, r#"{"key":"a","new_value":null,"new_value":2}"#,
+        r#"{"key":"a","new_value":2,"new_value":null}"#,
+    ] {
+        assert (try std.json.decode<discord.AuditLogChange>(json)).is_err()
+        assert discord.internal.quick_read<discord.AuditLogChange>(std.bytes.of_str(json)) is .None
+    }
 }

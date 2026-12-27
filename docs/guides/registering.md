@@ -29,7 +29,7 @@ Only changes are sent.
 let done = client.register(discord.commands<Bot>(), .Global)?
 ```
 
-`discord.commands<Bot>()` is a list of all commands, which you can also use for a `/help`.
+`discord.commands<Bot>()` is a list of all commands, which you can also use for [a `/help`](kit.html#pages-and-help).
 
 ## Removing commands
 
@@ -60,4 +60,4 @@ A key that fits no command is an error when the bot starts.
 
 To localize replies, use `ctx.interaction()?.locale`, the user's language, such as `de` or `en-US`.
 
-Next: [A moderation bot](examples.html)
+Next: [Ready-made parts](kit.html)

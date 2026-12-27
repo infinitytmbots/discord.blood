@@ -33,13 +33,32 @@ pub fn Overwrite.id(o: Overwrite) -> Snowflake {
     match o.who { .Role(id) => Snowflake.new(id.get()), .Member(id) => Snowflake.new(id.get()), .Other(id, _) => id }
 }
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, discord.internal.Quick)
 priv struct WireOverwrite {
     id: Snowflake,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     kind: u64 = 0,
     allow: Permissions = Permissions {},
     deny: Permissions = Permissions {},
+}
+
+priv fn overwrite_of(w: WireOverwrite) -> Overwrite {
+    let who = match w.kind {
+        0 => OverwriteTarget.Role(RoleId.new(w.id.get())),
+        1 => OverwriteTarget.Member(UserId.new(w.id.get())),
+        kind => OverwriteTarget.Other(w.id, kind),
+    }
+    Overwrite { who, allow: w.allow, deny: w.deny }
+}
+
+impl discord.internal.Quick for Overwrite {
+    fn blank() -> Self { overwrite_of(discord.internal.Quick.blank()) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+        let w: WireOverwrite = discord.internal.Quick.blank()
+        w.fill(bytes, mut at, depth)?
+        x = overwrite_of(w)
+    }
 }
 
 impl std.Json for Overwrite {
@@ -49,13 +68,7 @@ impl std.Json for Overwrite {
     }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let w: WireOverwrite = std.Json.from_json_at(bytes, mut at, depth)?
-        let who = match w.kind {
-            0 => OverwriteTarget.Role(RoleId.new(w.id.get())),
-            1 => OverwriteTarget.Member(UserId.new(w.id.get())),
-            kind => OverwriteTarget.Other(w.id, kind),
-        }
-        Overwrite { who, allow: w.allow, deny: w.deny }
+        overwrite_of(std.Json.from_json_at(bytes, mut at, depth)?)
     }
     fn absent() -> Self fails { std.json.Bad } {
         fail std.json.Bad { at: 0, expected: "an overwrite", found: .Missing }

@@ -1,0 +1,10 @@
+/// Ready-made parts for bots: saying why something isn't done, cooldowns, questions, roles, pages and a `/help`.
+Package {
+    name: "discord.kit"
+    version: "0.5.1"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "discord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

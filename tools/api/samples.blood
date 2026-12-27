@@ -98,7 +98,7 @@ priv fn Rules.without_ours(rules: Rules, value: std.json.Value, name: str) -> st
 priv fn raw(value: std.json.Value) -> str { "r#\"${value.encode()}\"#" }
 
 /// A test for each type that Discord sends, with everything that it can have, and with no more than it must have.
-fn type_tests(given: Given, m: Model) -> Vec<str> fails { Problem } {
+fn type_tests(given: Given, m: Model, quick: Set<str>) -> Vec<str> fails { Problem } {
     let out: Vec<str> = []
     for name in sorted(m.structs.keys()) {
         let .Some(one) = m.structs.get_view(name) else { continue }
@@ -115,6 +115,17 @@ fn type_tests(given: Given, m: Model) -> Vec<str> fails { Problem } {
         for example in examples { lines.push("    check_nulls<discord.$name>($example)?") }
         lines.push("}")
         out.push(std.text.join(lines, "\n"))
+        if !quick.contains(name) { continue }
+        // The fullest and the emptiest one. In a test of its own, because this takes its time.
+        let (most, least) = (examples[0].clone(), examples[0].clone())
+        for example in examples {
+            if example.len() > most.len() { most = example.clone() }
+            if example.len() < least.len() { least = example.clone() }
+        }
+        let checks: Vec<str> = ["test \"${words(name)} read the quick way\" {", "    check_quick<discord.$name>($most)?"]
+        if least != most { checks.push("    check_quick<discord.$name>($least)?") }
+        checks.push("}")
+        out.push(std.text.join(checks, "\n"))
     }
     out
 }

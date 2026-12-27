@@ -706,7 +706,9 @@ The choices of `T` for a menu, in the order of its variants.
 <h2 id="collector">Collector</h2>
 
 ```rust
-pub struct Collector {}  // private fields
+pub struct Collector {
+    // private fields
+}
 ```
 
 Sees every event from the moment it was made, as the bot's own handling does.
@@ -854,6 +856,9 @@ pub trait Events {
     fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
     fn read(event: Event) -> Option<Self> fails { Invalid };
+    /// Puts an event that a variant takes as it is, such as `MessageCreate(discord.Message)`, into `out`. False if it
+    /// isn't one. Nearly all events come this way, because what Events.read returns is copied several times.
+    fn fill(_event: Event, mut _out: Option<Self>) -> bool { false }
     fn rules(x: Self) -> Rules;
     /// The variant that holds a Blocked, if there is one.
     fn blocked(_why: Blocked) -> Option<Self> { .None }

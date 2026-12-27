@@ -650,7 +650,7 @@ test "waiting for a limit doesn't keep asking the store" {
 }
 
 /// An empty store that counts what it is asked. `calls` is how often that was.
-layer Counted: discord.store.Store {
+pub layer Counted: discord.store.Store {
     let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     fn get(key: str) -> Option<str> {
         if key == "calls" { .Some("${calls.load(.Acquire)}") } else { let _ = calls.fetch_add(1, .AcqRel); .None }

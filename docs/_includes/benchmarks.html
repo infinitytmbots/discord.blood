@@ -1,0 +1,21 @@
+{%- comment -%} The charts of _data/benchmarks.json, which benchmarks/report.py writes. {%- endcomment -%}
+<div class="bench">
+  {%- for chart in site.data.benchmarks.charts %}
+  <input type="radio" name="bench" id="bench-{{ chart.id }}"{% if forloop.first %} checked{% endif %}>
+  <label for="bench-{{ chart.id }}">{{ chart.title }}</label>
+  {%- endfor %}
+  {%- for chart in site.data.benchmarks.charts %}
+  <figure>
+    <figcaption><b>{{ chart.better | capitalize }} is better.</b> {{ chart.note }}</figcaption>
+    <ul>
+      {%- for row in chart.rows %}
+      <li{% if row.ours %} class="ours"{% endif %} title="{{ row.name }}, {{ row.language }}: {{ row.text }}">
+        <span class="bench-name">{{ row.name }}</span>
+        <span class="bench-track"><span class="bench-bar" style="width: {{ row.share }}%"></span></span>
+        <span class="bench-value">{{ row.text }}</span>
+      </li>
+      {%- endfor %}
+    </ul>
+  </figure>
+  {%- endfor %}
+</div>

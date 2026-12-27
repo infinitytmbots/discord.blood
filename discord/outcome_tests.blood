@@ -464,3 +464,47 @@ test "an update after a deferred one has changed the message" {
         assert ctx.answer() is .Updated
     }
 }
+
+@derive(discord.Events)
+enum OnlyMessages { MessageCreate(discord.Message) }
+
+test "a bot that wants only messages gets only messages, and nobody is answered for it" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new(discord.Options { register: .No })?
+            defer f.close()
+            let calls = std.sync.Atomic.new(0u64)
+            f.gateway().emit("GUILD_DELETE", "{\"id\":\"200\"}")
+            f.gateway().emit("VOICE_SERVER_UPDATE", "{\"guild_id\":\"200\",\"token\":\"t\",\"endpoint\":\"voice.discord.media:443\"}")
+            f.gateway().emit("INTERACTION_CREATE", "{\"id\":\"9\",\"application_id\":\"1\",\"type\":2,\"token\":\"t\",\"version\":1,\"channel_id\":\"2\",\"user\":{\"id\":\"5\",\"username\":\"ada\"},\"data\":{\"id\":\"7\",\"name\":\"gone\",\"type\":1}}")
+            f.gateway().emit("TYPING_START", "{\"channel_id\":\"1\",\"user_id\":\"5\",\"timestamp\":1}")
+            f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"hi\"}")
+            f.client().run { ctx, _: OnlyMessages =>
+                let _ = calls.fetch_add(1, .AcqRel)
+                ctx.client.stop()
+                Result<(), discord.Error>.Ok(())
+            }?
+            assert calls.load(.Acquire) == 1
+            assert [r.route.clone() for r in f.sent()] == ["GET /gateway/bot", "GET /applications/@me"]
+            assert discord.heard.Heard.all() == [.Dispatched { event: "/gone", outcome: .Unknown }]
+        }
+    }
+}
+
+test "a bot that wants only messages can still join a voice channel" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options {
+            register: .No, intents: .Only([.Guilds, .GuildMessages, .DirectMessages, .GuildVoiceStates]),
+        })?
+        defer f.close()
+        let is_in = std.sync.Atomic.new(false)
+        f.gateway().emit("MESSAGE_CREATE", "{\"id\":\"1\",\"channel_id\":\"1\",\"author\":{\"id\":\"5\"},\"content\":\"hi\"}")
+        f.client().run { ctx, _: OnlyMessages =>
+            let place = try ctx.client.join_voice(discord.GuildId.new(200), discord.ChannelId.new(3), timeout_ms: 3_000)
+            is_in.store(place is .Ok(_), .Release)
+            ctx.client.stop()
+            Result<(), discord.Error>.Ok(())
+        }?
+        assert is_in.load(.Acquire)
+    }
+}

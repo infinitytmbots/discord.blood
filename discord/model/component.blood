@@ -270,9 +270,10 @@ pub fn Modal.with_component(move m: Modal, label: str, input: Component) -> Moda
 priv struct RawJson { @std.Json(raw: true) json: str }
 
 /// Every field that a known component may have.
-@derive(std.Json)
+@derive(std.Json, discord.internal.Quick)
 priv struct WireComponent {
     @std.Json(rename: "type", omit_empty)
+    @discord.internal.Quick(name: "type")
     kind: Option<u64> = .None,
     @std.Json(omit_empty)
     components: Vec<Component> = [],
@@ -335,6 +336,7 @@ priv struct WireComponent {
     @std.Json(omit_empty)
     file_types: Vec<str> = [],
     @std.Json(rename: "default", omit_empty)
+    @discord.internal.Quick(name: "default")
     selected: Option<RawJson> = .None,
     @std.Json(omit_empty)
     sku_id: Option<SkuId> = .None,
@@ -628,6 +630,21 @@ impl std.Json for Component {
         component_of(wire, raw.json)
     }
     fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a component", found: .Missing } }
+}
+
+/// The quick way reads it once, while the other one reads it three times. What it doesn't expect, it leaves to
+/// that one.
+impl discord.internal.Quick for Component {
+    fn blank() -> Self { .Other { kind: 0, json: "" } }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+        let wire: WireComponent = discord.internal.Quick.blank()
+        wire.fill(bytes, mut at, depth)?
+        let kind = wire.kind ?? fail discord.internal.Odd {}
+        if !is_known_component(kind) { fail discord.internal.Odd {} }
+        x = component_of(wire, "")
+        // One of the bot's own that turns out to be odd keeps its text, which isn't at hand here.
+        if x is .Other { .. } { fail discord.internal.Odd {} }
+    }
 }
 
 @derive(Copy, std.Json)

@@ -15,7 +15,7 @@ Build a Discord bot with https://github.com/infinitytmbots/discord.blood and rea
 [Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
 
 > [!WARNING]
-> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.23. Use a test bot.
+> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.25. Use a test bot.
 >
 > The library is tested on the real Discord, with commands, buttons, menus, forms, replies, voice and the REST API, and by more than 600 offline tests. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
 
@@ -50,7 +50,7 @@ pub fn main() -> u8 {
 
 ## Run it
 
-You need Blood 0.0.23. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
+You need Blood 0.0.25. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Then replace `mybot/package.blood` with this:
 
@@ -61,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -112,6 +112,8 @@ blood run
 | [A database](https://discord.bloodpkgs.org/guides/database.html), [tests](https://discord.bloodpkgs.org/guides/testing.html), [a server](https://discord.bloodpkgs.org/guides/hosting.html) | Remember things, and stay online |
 
 The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/guides/examples.html).
+
+The package `discord.kit` has [ready-made parts](https://discord.bloodpkgs.org/guides/kit.html): cooldowns, questions with a button, role checks, pages, a `/help`, and answers when something fails.
 
 For bigger bots, there are pages about [several files](https://discord.bloodpkgs.org/guides/modules.html), [several processes and Redis](https://discord.bloodpkgs.org/guides/scaling.html), [commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html), and [the HTTP API or the gateway alone](https://discord.bloodpkgs.org/guides/parts.html).
 

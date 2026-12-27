@@ -1,0 +1,68 @@
+/// Long lists, a page at a time.
+namespace discord.kit
+
+/// A part of a list. The number of the page goes into the buttons, so they still work after a restart, and the list
+/// is read again for each page:
+///
+/// ```blood
+/// fn show_songs(ctx: discord.Context, number: u64) needs { discord.Io, Songs } fails { discord.Error } {
+///     let page = discord.kit.Page.of(Songs.all(), number)
+///     discord.kit.show(ctx, discord.MessageOptions {
+///         content: "${std.text.join(page.items, "\n")}\nPage ${page.number} of ${page.total}"
+///         components: page.buttons() { n => Click.Songs { page: n } }
+///     })?
+/// }
+/// ```
+///
+/// Call that function with 1 for the command, and for `Click.Songs { page }` with `page`.
+@derive(Eq, Show)
+pub struct Page<T> {
+    /// What is on this page. Empty only if the whole list is.
+    pub items: Vec<T>,
+    /// Counts from 1.
+    pub number: u64,
+    /// How many pages there are, at least 1.
+    pub total: u64,
+}
+
+/// Page `number` of a list, with up to `size` items. If the list has become shorter and the page is gone, this is the
+/// last one. Mind Discord's limit of 2000 characters when you choose the size.
+pub fn Page.of<T: std.Clone>(all: [T], number: u64, size: u64 = 10) -> Page<T> {
+    let each = std.num.max(size, 1)
+    let total = std.num.max(all.len() / each + (if all.len() % each > 0 { 1 } else { 0 }), 1)
+    let at = std.num.clamp(number, 1, total)
+    let start = (at - 1) * each
+    let end = start + std.num.min(each, all.len() - start)
+    Page { items: all[start..end].to_vec(), number: at, total }
+}
+
+/// A row with ◀ and ▶, or nothing if there is only one page. `id` says which button leads to a page.
+///
+/// Everyone who sees them can click them. If the list is only for one person, send it with `ephemeral`.
+pub fn Page.buttons<T, I: discord.CustomId>(p: Page<T>, id: u64 -> I) -> Vec<discord.Component> {
+    if p.total == 1 { return [] }
+    let back = discord.Button.new(.Secondary, id(p.number.saturating_sub(1)), "◀")
+    back.disabled = p.number <= 1
+    let on = discord.Button.new(.Secondary, id(p.number.saturating_add(1)), "▶")
+    on.disabled = p.number >= p.total
+    [.buttons([back, on])]
+}
+
+/// Answers a command or form with a message. For a click or a pick in a menu, it changes the message with the button
+/// or menu instead, and replaces everything on it. So one function can show the first page and the ones after it.
+pub fn show(ctx: discord.Context, message: discord.MessageOptions) needs { discord.Io } fails { discord.Error } {
+    let is_click = ctx.event is .InteractionCreate(i) && i.data is .Component(_)
+    if is_click { ctx.update(as_edit(message)?)? } else { ctx.reply(message)? }
+}
+
+/// The same message as a change to another one, without the files that were there. Who sees that one stays as it is.
+priv fn as_edit(m: discord.MessageOptions) -> discord.MessageEdit fails { discord.Error } {
+    if m.poll.is_some() || !m.sticker_ids.is_empty() || m.forward.is_some() {
+        fail discord.Error.Interaction("a message can't change into one with a poll, stickers or a forwarded message")
+    }
+    discord.MessageEdit {
+        content: .Some(m.content.clone()), embeds: .Some(m.embeds.clone()), components: .Some(m.components.clone()),
+        files: m.files.clone(), attachments: .Some([]), allowed_mentions: m.allowed_mentions.clone(),
+        suppress_embeds: .Some(m.suppress_embeds),
+    }
+}

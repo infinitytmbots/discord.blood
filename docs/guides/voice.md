@@ -3,7 +3,7 @@ title: Voice
 seo_title: Play audio in Discord voice with Blood
 description: "Join a voice channel and play Opus audio from a Discord bot in Blood, with a queue, pauses, and end-to-end encryption."
 parent: When you need more
-nav_order: 4
+nav_order: 5
 ---
 
 # Voice
@@ -19,7 +19,7 @@ Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project)
 ```rust
 Dep {
     name: "discord.voice"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "voice" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "voice" }
     allow_ffi: true
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
@@ -28,7 +28,7 @@ Dep {
 `allow_ffi` lets it use C. It needs that for [libdave](https://github.com/discord/libdave), Discord's library for the end-to-end encryption of calls. A script puts it into the folder `lib` of your project:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.5.0/scripts/install-libdave.sh
+curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.5.1/scripts/install-libdave.sh
 sh install-libdave.sh
 ```
 

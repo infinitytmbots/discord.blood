@@ -1,0 +1,138 @@
+/// Cooldowns.
+namespace discord.kit_tests
+
+/// Uses something with a cooldown, and says how many seconds are left, or `.None` if it was allowed.
+priv fn use_it(ctx: discord.Context, name: str, options: discord.kit.Cooldown) -> Option<u64>
+    needs { discord.Io } fails { discord.Error } {
+    let until = try { discord.kit.cooldown(ctx, name, options)?; return .None } catch {
+        discord.kit.Error.Cooldown { until } => until,
+        discord.kit.Error.Refused(_) | discord.kit.Error.ClickedAlready => return .None,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return .None,
+        e => fail e,
+    }
+    // Rounded up.
+    .Some((std.num.max(until.ns - std.sys.Clock.wall().ns, 0).to_u64() + 999_999_999) / 1_000_000_000)
+}
+
+/// Someone in a channel of a server, or in direct messages if `guild` is 0.
+priv fn used_by(user: u64, channel: u64, guild: u64) -> discord.Event {
+    let who = "{\"id\":\"$user\",\"username\":\"u$user\"}"
+    let member = "\"guild_id\":\"$guild\",\"member\":{\"user\":$who,\"roles\":[]}"
+    let place = if guild == 0 { "\"user\":$who" } else { member }
+    discord.Event.from_json(
+        "INTERACTION_CREATE",
+        std.bytes.of_str("{\"id\":\"9$user$channel\",\"application_id\":\"1\",\"type\":2,\"token\":\"t\",\"channel_id\":\"$channel\",$place,\"data\":{\"id\":\"1\",\"name\":\"x\",\"type\":1}}"),
+    )
+}
+
+test "the second use has to wait, and hears until when" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert use_it(f.context(), "daily", .{ seconds: 60 })? is .None
+        assert use_it(f.context(), "daily", .{ seconds: 60 })? == .Some(60)
+        assert use_it(f.context(), "other", .{ seconds: 60 })? is .None
+        assert f.sent().is_empty()
+    }
+}
+
+test "a cooldown ends when it says" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        provide { std.sys.Clock.Test, discord.store.Memory } {
+            let day = discord.kit.Cooldown { seconds: 86_400 }
+            assert use_it(f.context(), "x", day)? is .None
+            std.sys.Clock.Test.advance(std.time.nanos(86_399_000_000_000))
+            assert use_it(f.context(), "x", day)? == .Some(1)
+            std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+            assert use_it(f.context(), "x", day)? is .None
+            assert use_it(f.context(), "x", day)? == .Some(86_400)
+        }
+    }
+}
+
+test "a cooldown is per user, channel or server" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let first = used_by(1, 10, 100)
+        let other_user = used_by(2, 10, 100)
+        let other_channel = used_by(1, 11, 100)
+        let elsewhere = used_by(2, 12, 101)
+        for (per, waits_user, waits_channel) in [
+            (discord.kit.Per.User, false, true), (discord.kit.Per.Channel, true, false),
+            (discord.kit.Per.Guild, true, true),
+        ] {
+            let c = discord.kit.Cooldown { seconds: 60, per }
+            assert use_it(f.client().context(first), "x", c)? is .None
+            assert use_it(f.client().context(first), "x", c)?.is_some()
+            assert use_it(f.client().context(other_user), "x", c)?.is_some() == waits_user
+            assert use_it(f.client().context(other_channel), "x", c)?.is_some() == waits_channel
+            assert use_it(f.client().context(elsewhere), "x", c)? is .None || per is .User
+        }
+    }
+}
+
+test "a cooldown per server doesn't work in direct messages" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let alone = used_by(1, 10, 0)
+        assert (try use_it(f.client().context(alone), "x", .{ seconds: 5, per: .Guild })) is .Err(.Missing(_))
+        assert use_it(f.client().context(alone), "x", .{ seconds: 5 })? is .None
+    }
+}
+
+test "of many at once, one gets through" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let passed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        scope {
+            let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for _ in 0..8 {
+                all.push_linear(move fork {
+                    let event = used_by(1, 10, 100)
+                    if (try use_it(f.client().context(event), "x", .{ seconds: 60 })) is .Ok(.None) {
+                        let _ = passed.fetch_add(1, .Relaxed)
+                    }
+                })
+            }
+            std.Vec.drain_with(move all) { move one => one.join_ok() }
+        }
+        assert passed.load(.Acquire) == 1
+    }
+}
+
+test "no time and more time than there is don't break it" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert use_it(f.context(), "none", .{ seconds: 0 })? is .None
+        assert use_it(f.context(), "none", .{ seconds: 0 })? is .None
+        assert use_it(f.context(), "all", .{ seconds: std.u64.MAX })? is .None
+        assert use_it(f.context(), "all", .{ seconds: std.u64.MAX })?.is_some()
+    }
+}
+
+priv fn gone<T>() -> T fails { discord.store.Error } { fail discord.store.Error { reason: "gone" } }
+
+/// A store that is gone.
+layer Broken: discord.store.Store {
+    fn get(_key: str) -> Option<str> fails { discord.store.Error } { gone()? }
+    fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
+    fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { gone()? }
+    fn increment(_key: str, _ttl_ms: u64, _used: u64) -> u64 fails { discord.store.Error } { gone()? }
+    fn delete(_key: str) fails { discord.store.Error } { gone()? }
+    fn delete_many(_keys: Vec<str>) fails { discord.store.Error } { gone()? }
+}
+
+test "without the store, a cooldown fails and lets nobody through" {
+    provide { discord.Host, Broken } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try use_it(f.context(), "x", .{ seconds: 5 })) is .Err(.Store("gone"))
+    }
+}

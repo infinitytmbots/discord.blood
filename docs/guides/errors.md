@@ -71,7 +71,7 @@ The bot needs permissions as well: for `/clear`, **Manage Messages**. You choose
 
 **The role hierarchy applies as well.** The bot can't kick, ban or edit members whose highest role is at or above its own, nor assign such roles. Move the bot's role up under **Server Settings → Roles**.
 
-Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. The [moderation bot](examples.html) shows how.
+Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. [`discord.kit.check_rank`](kit.html#ask-first-and-compare-roles) does it.
 
 ## Error handling
 
@@ -111,6 +111,8 @@ fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord
     }
 }
 ```
+
+If the bot may have answered already, or you want functions that refuse something with a reason, use [`discord.kit`](kit.html#say-why).
 
 ## Retries and rate limits
 

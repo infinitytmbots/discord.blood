@@ -62,12 +62,13 @@ The store couldn't be reached, or refused.
 ```rust
 pub struct Config {
     pub max_entries: u64 = 100_000,
-    /// Keys and values together, without overhead.
+    /// Keys and values together, compressed as they are kept, and without overhead.
     pub max_bytes: u64 = 67_108_864,
 }
 ```
 
-How much [`Bounded`](#bounded) holds before it drops what was used least recently.
+How much [`Bounded`](#bounded) holds before it drops what was used least recently. Locks and counts come on top, because they
+must stay until their time is up.
 
 <h2 id="memory">Memory</h2>
 

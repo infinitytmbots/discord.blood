@@ -14,6 +14,7 @@ Most bots work well without these pages. Read the one you need. Your commands st
 
 - [Several files](modules.html): split a long `main.blood`
 - [Registering and translating](registering.html): a test server, removing commands, other languages
+- [Ready-made parts](kit.html): cooldowns, questions, pages, `/help`, and answers when something fails
 - [A moderation bot](examples.html): a longer example
 - [Voice](voice.html): play audio in a voice channel
 - [Scaling](scaling.html): many servers, the cache, several processes, Redis

@@ -1,0 +1,292 @@
+/// `run` with many connections, slow functions and few places at once.
+namespace discord
+
+/// What the functions of a test have seen.
+priv struct Tally {
+    /// The numbers of the messages, in the order in which they were done.
+    done: std.sync.Mutex<Vec<u64>>,
+    inside: std.sync.Atomic<u64>,
+    most: std.sync.Mutex<u64>,
+    gate: std.sync.Atomic<bool>,
+}
+
+priv fn new_tally() -> Tally {
+    Tally {
+        done: std.sync.Mutex.new([]), inside: std.sync.Atomic.new(0u64), most: std.sync.Mutex.new(0u64),
+        gate: std.sync.Atomic.new(false),
+    }
+}
+
+priv fn close_tally(move t: Tally) -> Vec<u64> {
+    let Tally { done, most, .. } = move t
+    let _ = std.sync.Mutex.into_inner(move most)
+    std.sync.Mutex.into_inner(move done)
+}
+
+priv fn how_many(t: Tally) -> u64 { t.done.with { mut d => d.len() } }
+
+priv fn doze(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+/// Handles a message. Every `slow`th one takes longer than a shard waits for its reader.
+priv fn count(t: Tally, event: Event, slow: u64) needs { std.sys.Clock } {
+    let .MessageCreate(m) = event else { return }
+    let now = t.inside.fetch_add(1, .AcqRel) + 1
+    t.most.with { mut most => most = std.num.max(most, now) }
+    if m.id.get() % slow == 0 { doze(12) }
+    let _ = t.inside.fetch_sub(1, .AcqRel)
+    t.done.with { mut d => d.push(m.id.get()) }
+}
+
+priv fn send(f: Fake, id: u64, shard: u64 = 0) {
+    f.gateway().emit(
+        "MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\"},\"content\":\"x\"}", shard,
+    )
+}
+
+/// Sends `each` messages on every shard, and returns the order in which they were done and how many ran at once.
+priv fn rush(shards: u64, concurrency: u64, each: u64, slow: u64) -> (Vec<u64>, u64) needs { Io } fails { Error } {
+    let f = Fake.new(Options { shards: .Count(shards), concurrency })?
+    defer f.close()
+    f.api().reply(
+        "GET /gateway/bot",
+        .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":64}}"#),
+    )
+    let t = new_tally()
+    for i in 0..shards * each { send(f, i, i % shards) }
+    scope {
+        let bot = fork { f.client().run { _ctx, event: Event => Result<(), Error>.Ok(count(t, event, slow)) }? }
+        for _ in 0..3000 { if how_many(t) < shards * each { doze(10) } }
+        // Time for one that would be handled twice.
+        doze(50)
+        f.client().stop()
+        let _ = bot.join()
+    }
+    let most = t.most.with { mut most => most }
+    (close_tally(move t), most)
+}
+
+test "many shards share few places, and every event is handled once" {
+    provide { Live } {
+        let (done, most) = rush(16, 3, 60, 7)?
+        done.sort()
+        assert done == [i for i in 0..960] && most > 1 && most <= 3
+        let (all, _) = rush(8, 32, 200, 50)?
+        all.sort()
+        assert all == [i for i in 0..1600]
+    }
+}
+
+test "with one place, a shard's events keep their order even if some are slow" {
+    provide { Live } {
+        let (done, most) = rush(1, 1, 400, 23)?
+        assert done == [i for i in 0..400] && most == 1
+    }
+}
+
+test "a slow function doesn't hold up its own shard, even after a quiet time" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let t = new_tally()
+        let was_alone = std.sync.Atomic.new(true)
+        scope {
+            let bot = fork {
+                f.client().run { _ctx, event: Event =>
+                    if event is .MessageCreate(m) && m.id.get() == 0 {
+                        for _ in 0..500 { if how_many(t) < 20 { doze(10) } }
+                        was_alone.store(how_many(t) < 20, .Release)
+                        t.gate.store(true, .Release)
+                    } else {
+                        count(t, event, 1000)
+                    }
+                    Result<(), Error>.Ok(())
+                }?
+            }
+            // Longer than it takes until nobody looks after the shards any more.
+            doze(1500)
+            for id in 0..21 { send(f, id) }
+            for _ in 0..800 { if !t.gate.load(.Acquire) { doze(10) } }
+            f.client().stop()
+            let _ = bot.join()
+        }
+        assert t.gate.load(.Acquire) && !was_alone.load(.Acquire)
+        let _ = close_tally(move t)
+    }
+}
+
+test "what has come in before the end is still handled, even if the queue was full" {
+    provide { Live } {
+        let f = Fake.new(Options { concurrency: 1 })?
+        defer f.close()
+        let t = new_tally()
+        // The bot is busy with `READY`, the queue is full, and the shard holds the last one.
+        let all = QUEUE + 1
+        for id in 0..all { send(f, id) }
+        scope {
+            let bot = fork {
+                f.client().run { _ctx, event: Event =>
+                    for _ in 0..1000 { if !t.gate.load(.Acquire) { doze(5) } }
+                    Result<(), Error>.Ok(count(t, event, 1000))
+                }?
+            }
+            for _ in 0..800 { if std.sync.Channel.len(f.client().events) < QUEUE { doze(10) } }
+            doze(100)
+            f.client().stop()
+            t.gate.store(true, .Release)
+            let _ = bot.join()
+        }
+        assert close_tally(move t) == [i for i in 0..all]
+    }
+}
+
+test "connections that break lose and repeat nothing" {
+    provide { Live } {
+        let f = Fake.new(Options { shards: .Count(4), concurrency: 3 })?
+        defer f.close()
+        f.api().reply(
+            "GET /gateway/bot",
+            .Json(r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":0,"max_concurrency":64}}"#),
+        )
+        let t = new_tally()
+        for i in 0..240 {
+            let shard = i % 4
+            // The second pause after a break is a few seconds, so each shard has only two.
+            if i / 4 == 20 { f.gateway().fail_with(.Break, shard) }
+            if i / 4 == 40 { f.gateway().fail_with(if shard < 2 { .AskToReconnect } else { .Close(4000) }, shard) }
+            send(f, i, shard)
+        }
+        scope {
+            let bot = fork { f.client().run { _ctx, event: Event => Result<(), Error>.Ok(count(t, event, 9)) }? }
+            for _ in 0..3000 { if how_many(t) < 240 { doze(10) } }
+            doze(50)
+            f.client().stop()
+            let _ = bot.join()
+        }
+        let done = close_tally(move t)
+        done.sort()
+        assert done == [i for i in 0..240]
+    }
+}
+
+@derive(Events)
+priv enum OnlyPins { ChannelPinsUpdate(ChannelPins) }
+
+test "who takes the events themselves gets all of them, also after `prepare`" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        f.client().prepare<OnlyPins>()?
+        send(f, 7)
+        f.gateway().emit("CHANNEL_PINS_UPDATE", r#"{"channel_id":"2"}"#)
+        let got = std.sync.Atomic.new(false)
+        f.client().for_each_event { event =>
+            if event is .MessageCreate(_) { got.store(true, .Release) }
+            if event is .ChannelPinsUpdate(_) { f.client().stop() }
+        }?
+        assert got.load(.Acquire)
+    }
+}
+
+test "stopping ends what the bot's functions wait for" {
+    provide { Live } {
+        for concurrency in [1u64, 32] {
+            let f = Fake.new(Options { concurrency })?
+            defer f.close()
+            let waits = std.sync.Atomic.new(false)
+            let took = std.sync.Atomic.new(0u64)
+            send(f, 1)
+            scope {
+                let bot = fork {
+                    f.client().run { ctx, event: Event =>
+                        if event is .MessageCreate(_) {
+                            waits.store(true, .Release)
+                            let _ = ctx.client.wait_for(15_000) { _e => false }
+                        }
+                        Result<(), Error>.Ok(())
+                    }?
+                }
+                for _ in 0..800 { if !waits.load(.Acquire) { doze(10) } }
+                let begun = std.sys.Clock.now()
+                f.client().stop()
+                let _ = bot.join()
+                took.store((std.sys.Clock.now() - begun) / 1_000_000, .Release)
+            }
+            assert waits.load(.Acquire) && took.load(.Acquire) < 5_000
+        }
+    }
+}
+
+/// Runs a bot that only wants pins, and calls `then` once it is connected and has got one.
+priv fn with_pins(f: Fake, then: () -> ()) needs { Io } {
+    f.gateway().emit("CHANNEL_PINS_UPDATE", r#"{"channel_id":"2"}"#)
+    let is_ready = std.sync.Atomic.new(false)
+    scope {
+        let bot = fork {
+            f.client().run { _ctx, event: OnlyPins =>
+                if event is .ChannelPinsUpdate(_) { is_ready.store(true, .Release) }
+                Result<(), Error>.Ok(())
+            }?
+        }
+        for _ in 0..800 { if !is_ready.load(.Acquire) { doze(10) } }
+        then()
+        f.client().stop()
+        let _ = bot.join()
+    }
+}
+
+test "commands go out while events come in that the bot has no use for" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let went_out = std.sync.Atomic.new(false)
+        with_pins(f) {
+            for i in 0..300 {
+                if went_out.load(.Acquire) { break }
+                send(f, i)
+                if i == 20 { f.client().set_presence(Presence { status: .Idle }) ?? () }
+                doze(10)
+                for frame in f.gateway().sent() { if frame.contains("\"op\":3") { went_out.store(true, .Release) } }
+            }
+        }
+        assert went_out.load(.Acquire)
+    }
+}
+
+test "the latency is known without a single event that the bot wants" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        // A heartbeat every second instead of every 41.
+        std.sync.Shared.with_mutex(f.gateway().script.shared) { mut s => s.interval_ms = 1_000 }
+        let is_known = std.sync.Atomic.new(false)
+        with_pins(f) {
+            for i in 0..300 {
+                if is_known.load(.Acquire) { break }
+                send(f, i)
+                doze(10)
+                is_known.store(f.client().latency_ms() is .Some(_), .Release)
+            }
+        }
+        assert is_known.load(.Acquire)
+    }
+}
+
+test "somebody who waits for a server hears whether it is new, also if the bot doesn't want servers" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let seen = std.sync.Mutex.new(Vec<(u64, bool)>.new())
+        with_pins(f) {
+            let k = f.client().collector()
+            for id in [201u64, 201] { f.gateway().emit("GUILD_CREATE", "{\"id\":\"$id\",\"name\":\"Away\"}") }
+            for _ in 0..2 {
+                let found = k.next(3_000) { e => e is .GuildCreate(_) }
+                if found is .Some(.GuildCreate(g)) {
+                    seen.with { mut s => s.push((g.guild.id.get(), g.is_new)) }
+                }
+            }
+            k.close()
+        }
+        assert std.sync.Mutex.into_inner(move seen) == [(201, true), (201, false)]
+    }
+}

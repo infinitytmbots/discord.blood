@@ -1,0 +1,23 @@
+/// A list of the bot's commands.
+namespace discord.kit
+
+/// One line for each command and subcommand that people can type, such as `` `/note show` Shows a note ``. Use it with
+/// [[Page]] for a `/help`, because long lists don't fit into one message:
+///
+/// ```blood
+/// let page = discord.kit.Page.of(discord.kit.help(discord.commands<Bot>()), number)
+/// ```
+///
+/// It has all commands, also those that need a permission: a server's admins can change who may use them, so the bot
+/// doesn't know. Leave some out by filtering the list of commands first.
+pub fn help(commands: [discord.Command]) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in commands { if c.kind is .ChatInput { add_lines("/${c.name}", c.description, c.options, mut out) } }
+    out
+}
+
+priv fn add_lines(name: str, description: str, options: Vec<discord.CommandOption>, mut out: Vec<str>) {
+    let inside = [o.clone() for o in options if o.kind is .SubCommand | .SubCommandGroup]
+    if inside.is_empty() { out.push("`$name` $description") }
+    for o in inside { add_lines("$name ${o.name}", o.description, o.options, mut out) }
+}

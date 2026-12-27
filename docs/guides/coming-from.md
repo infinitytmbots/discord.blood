@@ -38,6 +38,7 @@ A command is a struct with its options, and a function that answers. One enum li
 | `guild.members.fetch()` | `ctx.client.fetch_members(guild)?`, which needs the `GuildMembers` [intent](events.html#intents) |
 | `client.on(Events.MessageUpdate, (old, now) => ..)` | `MessageUpdate(discord.Message)`, and [`ctx.before()`](events.html#the-state-before-a-change) for the old one |
 | `awaitMessages(..)`, `awaitMessageComponent(..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |
+| a `cooldowns` collection, a confirm button, pages | [`discord.kit`](kit.html) |
 | `new EmbedBuilder().setTitle(..)` | `discord.Embed.new().with_title(..)` |
 | `joinVoiceChannel(..)`, `createAudioPlayer()`, `player.play(resource)` | `discord.voice.join(ctx.client, guild, channel)?`, `discord.voice.play(guild, audio)?`: see [Voice](voice.html) |
 | `player.on(AudioPlayerStatus.Idle, ..)` | `discord.voice.wait(guild)` |
@@ -59,6 +60,8 @@ A command is a struct with its options, and a function that answers. One enum li
 | `discord.ui.Modal` | [an enum of forms](forms.html) |
 | `await tree.sync()` | `register: .Global` in the options |
 | `await bot.wait_for("message", ..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |
+| `@app_commands.checks.cooldown(1, 5)` | [`discord.kit.cooldown(ctx, "name", seconds: 5)?`](kit.html#cooldowns) |
+| `@tree.error` | [a function around yours](kit.html#say-why) |
 | a cog | [a file of its own](modules.html) |
 | `channel.connect()`, `voice_client.play(..)` | [`discord.voice`](voice.html) |
 
@@ -76,5 +79,7 @@ A command is a struct with its options, and a function that answers. One enum li
 | `Data` | [a service](database.html) |
 | `event_handler` | `MessageCreate(discord.Message)` and the like in [the enum](events.html) |
 | `on_error` | [a function around yours](errors.html#a-global-error-handler) |
+| `user_cooldown = 5` | [`discord.kit.cooldown(ctx, "name", seconds: 5)?`](kit.html#cooldowns) |
+| `poise::builtins::paginate`, `help` | [`discord.kit.Page` and `discord.kit.help`](kit.html#pages-and-help) |
 | `register_globally` | `register: .Global` in the options |
 | songbird: `manager.join(..)`, `handler.play_input(..)` | [`discord.voice`](voice.html) |

@@ -114,18 +114,112 @@ test "commands wait until the shard is ready, and leave room for heartbeats" {
     assert session_command(mut s, 61 * SECOND) == .Some("110")
 }
 
+priv fn event_of(step: Step) -> discord.Event {
+    if step is .Event(event) { event.get() } else { .Other { name: "no event", json: "" } }
+}
+
+test "an event is read the same, however its frame is written" {
+    let d = r#"{"id":"7","channel_id":"5","guild_id":"3"}"#
+    for frame in [
+        "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d}",
+        "{\"op\":0,\"s\":8,\"t\":\"MESSAGE_DELETE\",\"d\":$d}",
+        "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d,\"more\":{\"id\":\"1\"}}",
+        "{ \"t\": \"MESSAGE_DELETE\", \"s\": 8, \"op\": 0, \"d\": $d }\n",
+    ] {
+        let s = Session { shard: 0, shards: 1, saved: .Some(Saved { id: "a", seq: 1, url: "" }) }
+        hello(mut s, 0)
+        assert event_of(session_receive(mut s, frame, 0, 0)) is .MessageDelete(m) && m.id.get() == 7 && m.guild_id is .Some(_)
+        assert s.saved is .Some(saved) && saved.seq == 8
+    }
+    // Without a session, there is no number to remember.
+    let s = Session { shard: 0, shards: 1 }
+    assert event_of(session_receive(mut s, "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d}", 0, 0)) is .MessageDelete(_) && s.saved is .None
+    for bad in ["{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d}}", "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d"] {
+        assert event_of(session_receive(mut s, bad, 0, 0)) is .Malformed { .. }
+    }
+    // One that this version doesn't know keeps its JSON whole, and nothing else with it.
+    let new = "{\"t\":\"SOMETHING_NEW\",\"s\":9,\"op\":0,\"d\":{\"a\":1},\"more\":{}}"
+    assert event_of(session_receive(mut s, new, 0, 0)) is .Other { name: "SOMETHING_NEW", json } && json == "{\"a\":1}"
+}
+
+test "a frame's head is read in any order, as long as nothing is odd about it" {
+    for head in [
+        r#""t":"X_Y","s":8,"op":0"#, r#""op":0,"s":8,"t":"X_Y""#, r#""s":8,"t":"X_Y","op":0"#, r#" "t" : "X_Y" , "s" : 8, "op": 0 "#,
+    ] {
+        let frame = "{$head,\"d\":{\"id\":\"7\"}}"
+        assert head_of(frame) is .Some(h) && h.name == "X_Y" && h.seq == 8 && frame[h.start..] == "{\"id\":\"7\"}}"
+    }
+    for frame in [
+        // The number or the name is missing, or comes too late.
+        r#"{"t":"X","op":0,"d":{}}"#, r#"{"s":8,"op":0,"d":{}}"#, r#"{"t":"X","op":0,"d":{},"s":8}"#, r#"{"t":"X","s":8,"d":{}}"#,
+        // Not an event.
+        r#"{"t":null,"s":null,"op":11,"d":null}"#, r#"{"t":"X","s":8,"op":1,"d":{}}"#, r#"{"op":11}"#, "{}", "[]", "", "{",
+        // Twice, unknown, or not what it should be.
+        r#"{"t":"X","t":"Y","s":8,"op":0,"d":{}}"#, r#"{"s":7,"s":8,"t":"X","op":0,"d":{}}"#, r#"{"x":1,"t":"X","s":8,"op":0,"d":{}}"#,
+        r#"{"t":"X","s":"8","op":0,"d":{}}"#, r#"{"t":"X","s":-8,"op":0,"d":{}}"#, r#"{"t":"X","s":8.5,"op":0,"d":{}}"#,
+    ] {
+        assert head_of(frame) is .None
+    }
+}
+
+test "an event whose data comes twice or is broken is refused, and not counted" {
+    let s = Session { shard: 0, shards: 1, saved: .Some(Saved { id: "a", seq: 1, url: "" }) }
+    hello(mut s, 0)
+    let d = r#"{"id":"7","channel_id":"5"}"#
+    for needed in [Option<Vec<str>>.None, .Some([])] {
+        s.needed = needed.clone()
+        for bad in ["$d,\"d\":$d", r#"{"id":"7",}"#, r#"{"id":"7""#, r#"{"id":"7"}}"#, "nul", ""] {
+            let refused = session_receive(mut s, "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$bad}", 0, 0)
+            assert event_of(refused) is .Malformed { .. }
+            assert s.saved is .Some(saved) && saved.seq == 1
+        }
+    }
+}
+
+test "events as Discord writes them are read in one pass" {
+    let frame = event_frame(8, "MESSAGE_DELETE", r#"{"id":"7","channel_id":"5"}"#)
+    let s = Session { shard: 0, shards: 1 }
+    assert quick_dispatch(mut s, frame) is .Some(event) && event.get() is .MessageDelete(_)
+    s.needed = .Some([])
+    assert quick_dispatch(mut s, frame) is .Some(event) && event.get() is .Other { name: "MESSAGE_DELETE", .. }
+    // The session has more to do with these.
+    s.ignore_events = ["MESSAGE_DELETE"]
+    for name in ["READY", "RESUMED", "MESSAGE_DELETE"] {
+        assert quick_dispatch(mut s, frame.replace("MESSAGE_DELETE", name)) is .None
+    }
+}
+
+test "what isn't needed comes unread and whole, however its frame is written" {
+    let d = r#"{"id":"7","channel_id":"5","text":"}\"}"}"#
+    for frame in [
+        "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d}",
+        "{\"op\":0,\"s\":8,\"t\":\"MESSAGE_DELETE\",\"d\":$d}",
+        "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d,\"more\":1}",
+        "{\"t\":\"MESSAGE_DELETE\",\"s\":8,\"op\":0,\"d\":$d,\"more\":{\"id\":\"1\"}}",
+        "{ \"t\": \"MESSAGE_DELETE\", \"s\": 8, \"op\": 0, \"d\": $d }\n",
+    ] {
+        let s = Session { shard: 0, shards: 1, needed: .Some(["MESSAGE_CREATE"]) }
+        hello(mut s, 0)
+        ready(mut s, 0)
+        let event = event_of(session_receive(mut s, frame, 0, 0))
+        assert event is .Other { name: "MESSAGE_DELETE", json } && json == d
+        assert s.saved is .Some(saved) && saved.seq == 8
+        // The session needs these itself.
+        assert event_of(session_receive(mut s, r#"{"t":"RESUMED","s":9,"op":0,"d":{}}"#, 0, 0)) is .Resumed { .. }
+    }
+}
+
 test "frames that aren't as documented are survived" {
     let s = Session { shard: 0, shards: 1 }
     hello(mut s, 0)
     for bad in ["", "{", "[]", "null", "{}", r#"{"op":"x"}"#, r#"{"op":-1}"#, "[".repeat(100_000)] {
-        assert session_receive(mut s, bad, 0, 0) is .Event(.Malformed { .. })
+        assert event_of(session_receive(mut s, bad, 0, 0)) is .Malformed { .. }
     }
     assert session_receive(mut s, r#"{"op":77,"d":{}}"#, 0, 0) is .Nothing
-    assert session_receive(mut s, r#"{"op":0,"d":{}}"#, 0, 0) is .Event(.Other { .. })
+    assert event_of(session_receive(mut s, r#"{"op":0,"d":{}}"#, 0, 0)) is .Other { name: "", .. }
     assert session_receive(mut s, r#"{"op":0,"s":1,"t":"READY","d":{}}"#, 0, 0) is .Reconnect { .. }
-    assert session_receive(
-        mut s, r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":5}}"#, 0, 0,
-    ) is .Event(.Malformed { .. })
+    let unread = session_receive(mut s, r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":5}}"#, 0, 0)
+    assert event_of(unread) is .Malformed { .. }
 }
 
 test "logging in says who, what and which shard" {

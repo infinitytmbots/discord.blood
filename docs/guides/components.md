@@ -70,7 +70,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
 - `Click.Unban { who }` carries its state. Discord stores it with the button, so it survives a restart of the bot.
 - `ctx.update` changes the message that the button is on. `ctx.reply` would add a new one. If you want both, call `update` first.
 
-**Anyone who can see a button can click it.** That is why `Unban` in `Click` has the [`permission`](errors.html#checks), too: the bot checks it at each click. To restrict it to one user, keep their id in the variant and compare it with `ctx.user()?.id`, or make the message ephemeral.
+**Anyone who can see a button can click it.** That is why `Unban` in `Click` has the [`permission`](errors.html#checks), too: the bot checks it at each click. To restrict it to one user, keep their id in the variant and compare it with `ctx.user()?.id`, or make the message ephemeral. For questions like this one, and for pages with ◀ and ▶, there are [ready-made parts](kit.html).
 
 The state is encoded into the `custom_id`. Fields can be strings, integers, `bool`s, ids such as `discord.UserId`, and enums with `discord.Choices`, or an `Option` of these. The limit is 100 characters in total. Clients can read it, so don't put secrets there.
 

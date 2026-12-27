@@ -1,0 +1,71 @@
+/// Counts events, and answers /ping with the counts.
+namespace bench
+
+/// Shows what the bot has counted
+@derive(discord.SlashCommand, Copy)
+struct Ping {}
+
+@derive(discord.Events)
+enum Bot {
+    Ping(Ping),
+    MessageCreate(discord.Message),
+    MessageUpdate(discord.Message),
+    MessageDelete(discord.MessageDelete),
+    GuildMemberUpdate(discord.Member),
+    VoiceStateUpdate(discord.VoiceState),
+    MessageReactionAdd(discord.MessageReaction),
+    GuildAuditLogEntryCreate(discord.AuditLogEntry),
+}
+
+const NAMES: [str; 7] = [
+    "MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE", "GUILD_MEMBER_UPDATE", "VOICE_STATE_UPDATE",
+    "MESSAGE_REACTION_ADD", "GUILD_AUDIT_LOG_ENTRY_CREATE",
+]
+
+shareable service Seen {
+    fn add(which: u64)
+    fn read(characters: u64)
+    fn show() -> str
+}
+
+layer Seen.Memory: Seen {
+    let counts: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new([0u64, 0, 0, 0, 0, 0, 0])
+    let characters: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn add(which: u64) { counts.with { mut c => c[which] += 1 } }
+    fn read(characters_: u64) { let _ = characters.fetch_add(characters_, .Relaxed) }
+    fn show() -> str { counts.with { mut c => std.text.join(["${NAMES[i]}=${c[i]}" for i in 0..7], " ") } }
+}
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Seen } fails { discord.Error } {
+    match event {
+        .Ping(_) => ctx.reply(Seen.show())?,
+        .MessageCreate(m) => {
+            if !m.author.bot { Seen.read(m.content.len()) }
+            Seen.add(0)
+        },
+        .MessageUpdate(m) => {
+            if !m.author.bot { Seen.read(m.content.len()) }
+            Seen.add(1)
+        },
+        .MessageDelete(_) => Seen.add(2),
+        .GuildMemberUpdate(_) => Seen.add(3),
+        .VoiceStateUpdate(_) => Seen.add(4),
+        .MessageReactionAdd(_) => Seen.add(5),
+        .GuildAuditLogEntryCreate(_) => Seen.add(6),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    let same = (std.sys.Env.var("CACHE") ?? "default") == "same"
+    let options = discord.Options {
+        cache: if same { [.Guilds, .Channels] } else { [] }
+        compress: false
+    }
+    // The store's own limit would drop most of 90,000 servers.
+    let room = discord.store.Config { max_entries: 20_000_000, max_bytes: 64_000_000_000 }
+    provide {
+        discord.Host, discord.store.Bounded(room), Seen.Memory
+    } {
+        discord.cli.run(options) { ctx, event => try on_event(ctx, event) }
+    }
+}

@@ -1,0 +1,116 @@
+/// Questions with a button.
+namespace discord.kit_tests
+
+@derive(discord.Components, Copy)
+enum Click { Pay { points: u64 } }
+
+/// Pays once, and counts it as a message to channel 7.
+priv fn pay(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    let .Pay { points } = c
+    discord.kit.once(ctx)?
+    let _ = ctx.api().create_message(discord.ChannelId.new(7), "$points paid")?
+    ctx.update("Paid.")?
+}
+
+priv fn on_click(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord.Error } {
+    pay(ctx, c) catch {
+        discord.kit.Error.ClickedAlready => return,
+        discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } => return,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return,
+        e => fail e,
+    }
+}
+
+priv fn paid(f: discord.Fake) -> u64 {
+    [s.route.clone() for s in f.sent() if s.route == "POST /channels/7/messages"].len()
+}
+
+test "only the person who is asked sees the question" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        discord.kit.ask(f.context(), "Pay 5 points?", "Pay", Click.Pay { points: 5 })?
+        assert f.reply().content == "Pay 5 points?" && f.reply().ephemeral
+        assert f.reply().components == [.buttons([discord.Button.new(.Danger, Click.Pay { points: 5 }, "Pay")])]
+    }
+}
+
+test "a question that everyone would see isn't asked" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        ctx.defer_reply()?
+        assert (try discord.kit.ask(ctx, "Pay?", "Pay", Click.Pay { points: 5 })) is .Err(.Interaction(_))
+        let written = f.message("!pay")
+        let ctx = f.client().context(written)
+        assert (try discord.kit.ask(ctx, "Pay?", "Pay", Click.Pay { points: 5 })) is .Err(.Interaction(_))
+        assert f.sent().len() == 1
+    }
+}
+
+test "a click takes the button away and works once" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) } is .Handled
+        assert f.reply().content == "Paid." && f.reply().components.is_empty() && paid(f) == 1
+        // The second click is accepted, so that Discord doesn't show an error, and does nothing.
+        assert f.handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) } is .Handled
+        assert paid(f) == 1 && f.sent()[f.sent().len() - 1].is_accepted()
+        // Another button is another matter.
+        assert f.handle(f.click(Click.Pay { points: 6 })) { ctx, c => try on_click(ctx, c) } is .Handled
+        assert paid(f) == 2
+    }
+}
+
+test "of many clicks at once, one counts" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        scope {
+            let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for _ in 0..6 {
+                all.push_linear(move fork {
+                    let _ = f.client().handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) }
+                })
+            }
+            std.Vec.drain_with(move all) { move one => one.join_ok() }
+        }
+        assert paid(f) == 1
+    }
+}
+
+test "a button from before a restart still works" {
+    // Nothing is left in the memory of the first process.
+    for _ in 0..2 {
+        provide { discord.Live } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            assert f.handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) } is .Handled
+            assert paid(f) == 1
+        }
+    }
+}
+
+test "a click that Discord didn't accept can be made again" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options { rest: discord.rest.Config { max_retries: 0 }})?
+        defer f.close()
+        f.api().reply("POST /interactions/9000/token-9000/callback", .Unreachable)
+        assert f.handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) } is .Failed { .. }
+        assert paid(f) == 0
+        assert f.handle(f.click(Click.Pay { points: 5 })) { ctx, c => try on_click(ctx, c) } is .Handled
+        assert paid(f) == 1
+    }
+}
+
+test "only a click can be used up" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.command("pay")) { ctx, _e: discord.CommandData => try on_click(ctx, Click.Pay { points: 5 }) }
+            is .Failed { error: .Interaction(_), .. }
+        assert f.sent().is_empty()
+    }
+}

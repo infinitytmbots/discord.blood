@@ -50,5 +50,5 @@ pub fn Presence.to_body(p: Presence) -> str {
 }
 
 /// A user of whom Discord only sends the id for sure.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct OnlyUserId { pub id: UserId }

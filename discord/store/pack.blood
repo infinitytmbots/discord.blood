@@ -1,0 +1,45 @@
+/// Making what is kept in memory small.
+namespace discord.store
+
+/// Text, compressed if that saves room.
+///
+/// What the cache keeps is JSON with all the fields that Discord has, and most of them are empty. Compressed with
+/// [[SAMPLE]] at hand, a channel takes about 100 bytes instead of 1,000.
+priv struct Packed { bytes: Vec<u8>, is_compressed: bool }
+
+/// Shorter text isn't worth it.
+priv const WORTH: u64 = 128
+
+/// Longer text stays as it is, so that unpacking has a limit. No frame from Discord is that long.
+priv const LARGEST: u64 = 64 * 1024 * 1024
+
+/// What most entries have in common. What is most frequent comes last.
+priv const SAMPLE: str = sample()
+
+priv fn sample() -> str {
+    let user = std.json.encode(discord.User { id: discord.UserId.new(0) })
+    let member = std.json.encode(discord.Member {})
+    let role = std.json.encode(discord.Role { id: discord.RoleId.new(0) })
+    let guild = std.json.encode(discord.Guild { id: discord.GuildId.new(0) })
+    let channel = std.json.encode(discord.Channel { id: discord.ChannelId.new(0) })
+    "$user$member$role$guild$channel"
+}
+
+priv fn pack(text: str) -> Packed {
+    let plain = std.bytes.of_str(text)
+    if text.len() >= WORTH && text.len() <= LARGEST {
+        let dict = std.compress.zstd.Dict.raw_content(std.bytes.of_str(SAMPLE))
+        let packed = std.compress.zstd.compress_with_dict(plain, dict)
+        // The compressor leaves room for the worst case, which would stay for as long as the entry.
+        if packed.len() < text.len() { return Packed { bytes: packed[0..packed.len()].to_vec(), is_compressed: true } }
+    }
+    Packed { bytes: plain, is_compressed: false }
+}
+
+/// The text again. `.None` only if memory was damaged.
+priv fn text_of(p: Packed) -> Option<str> {
+    if !p.is_compressed { return (try std.text.from_utf8(p.bytes)).ok() }
+    let dict = std.compress.zstd.Dict.raw_content(std.bytes.of_str(SAMPLE))
+    let plain = (try std.compress.zstd.decompress_with_dict(p.bytes, dict, LARGEST)).ok() ?? return .None
+    (try std.text.from_utf8(plain)).ok()
+}

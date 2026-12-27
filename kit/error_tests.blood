@@ -1,0 +1,79 @@
+/// Telling people why.
+namespace discord.kit_tests
+
+/// Answers as `how` says, and then fails with an error of the kit.
+priv fn refuse_after(ctx: discord.Context, how: str) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    match how {
+        "defer" => ctx.defer_reply()?,
+        "defer privately" => ctx.defer_reply(ephemeral: true)?,
+        "reply" => ctx.reply("first")?,
+        "update" => ctx.update("changed")?,
+        "form" => ctx.show_modal(discord.Modal {
+            custom_id: "form", title: "Form",
+            components: [.Label { label: "Name", component: .TextInput(discord.TextInput { custom_id: "name" }) }],
+        })?,
+        _ => (),
+    }
+    fail .Refused("No.")
+}
+
+priv fn refused(ctx: discord.Context, how: str) needs { discord.Io } fails { discord.Error } {
+    refuse_after(ctx, how) catch {
+        discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+        discord.kit.Error.Cooldown { .. } | discord.kit.Error.ClickedAlready => return,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return,
+        e => fail e,
+    }
+}
+
+test "after nothing, an answer or a private deferral, only the person is told why" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for how in ["nothing", "defer privately", "reply"] {
+            assert f.handle(f.command("x")) { ctx, _e: discord.CommandData => try refused(ctx, how) } is .Handled
+            assert f.reply().content == "No." && f.reply().ephemeral
+        }
+    }
+}
+
+test "after a public deferral everyone is told, because Discord allows nothing else" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.command("x")) { ctx, _e: discord.CommandData => try refused(ctx, "defer") } is .Handled
+        assert f.reply().content == "No." && !f.reply().ephemeral
+    }
+}
+
+test "after a click changed its message, the reason is a message of its own" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.click("x")) { ctx, _e: discord.Event => try refused(ctx, "update") } is .Handled
+        assert f.reply().content == "No." && f.reply().ephemeral
+    }
+}
+
+test "after a form and while someone types, nothing can be told, and that isn't a failure" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.command("x")) { ctx, _e: discord.CommandData => try refused(ctx, "form") } is .Handled
+        assert f.form().is_some() && f.sent().len() == 1
+        assert f.handle(f.typing("/x y:z")) { ctx, _e: discord.Event => try refused(ctx, "nothing") } is .Handled
+        assert f.sent().len() == 1
+    }
+}
+
+test "a message gets a reply, and an event without a person gets nothing" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.handle(f.message("!x")) { ctx, _e: discord.Event => try refused(ctx, "nothing") } is .Handled
+        assert f.reply().content == "No." && f.sent().len() == 1
+        let gone = discord.Event.from_json("CHANNEL_DELETE", std.bytes.of_str(r#"{"id":"5","type":0,"guild_id":"200"}"#))
+        assert f.handle(gone) { ctx, _e: discord.Event => try refused(ctx, "nothing") } is .Handled
+        assert f.sent().len() == 1
+    }
+}

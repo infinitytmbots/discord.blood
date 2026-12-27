@@ -150,6 +150,12 @@ pub fn Token.is_plain(t: Token) -> bool {
 
 impl std.Show for Token { fn show(_t: Self, mut out: str) { out.push("<redacted>") } }
 impl std.Eq for Token { fn eq(a: Self, b: Self) -> bool { a.text.eq_str(b.text.expose()) } }
+impl discord.internal.Quick for Token {
+    fn blank() -> Self { Token { text: std.Redacted.new("") } }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+        discord.internal.fill_json(mut x, bytes, mut at, depth)?
+    }
+}
 impl std.Json for Token {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text.expose().to_owned().to_json(mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }

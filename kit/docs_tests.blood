@@ -1,0 +1,124 @@
+/// The bot in docs/guides/kit.md, which the skill uses, too.
+namespace discord.kit_docs
+
+/// Gives you 100 points, once a day
+@derive(discord.SlashCommand, Copy)
+struct Daily {}
+
+fn Daily.run(_: Daily, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.cooldown(ctx, "daily", seconds: 86_400)?
+    ctx.reply("Here are your 100 points.")?
+}
+
+/// Bans someone, after asking you
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Ban {
+    /// Who to ban
+    who: discord.User,
+}
+
+fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    if c.who.bot { fail .Refused("I don't ban other bots.") }
+    discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
+}
+
+/// Lists what this bot can do
+@derive(discord.SlashCommand, Copy)
+struct Help {}
+
+fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { discord.Error } {
+    let page = discord.kit.Page.of(discord.kit.help(discord.commands<Bot>()), number)
+    discord.kit.show(ctx, discord.MessageOptions {
+        content: std.text.join(page.items, "\n")
+        components: page.buttons() { n => Click.Help { page: n } }
+        ephemeral: true
+    })?
+}
+
+@derive(discord.Components, Copy)
+enum Click {
+    @discord.Components(permission: .BanMembers)
+    Ban { who: discord.UserId },
+    Help { page: u64 },
+}
+
+/// Someone clicked on "Ban".
+fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.once(ctx)?
+    discord.kit.check_rank(ctx, who)?
+    ctx.api().ban_member(ctx.guild_id()?, who)?
+    ctx.update("${discord.user_mention(who)} is banned.")?
+}
+
+@derive(discord.Events)
+enum Bot { Daily(Daily), Ban(Ban), Help(Help), Click(Click) }
+
+fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    match event {
+        .Daily(c) => c.run(ctx)?,
+        .Ban(c) => c.run(ctx)?,
+        .Help(_) => show_help(ctx, 1)?,
+        .Click(.Ban { who }) => ban(ctx, who)?,
+        .Click(.Help { page }) => show_help(ctx, page)?,
+    }
+}
+
+/// Everything that the bot says when something isn't done.
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    handle(ctx, event) catch {
+        discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+        discord.kit.Error.Cooldown { until } => {
+            discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
+        },
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.ClickedAlready => return,
+        e => {
+            discord.kit.tell(ctx, "That didn't work.") ?? ()
+            fail e
+        },
+    }
+}
+
+test "/daily works once a day" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        assert fake.run("/daily") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Here are your 100 points."
+        assert fake.run("/daily") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content.starts_with("Try again <t:") && fake.reply().ephemeral
+    }
+}
+
+test "/ban asks, and a click bans" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.allow([.BanMembers])
+        assert fake.run("/ban who:9") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content == "Ban <@9>?"
+
+        // The person in the fake has the id 500, and the bot 1. The owner is above everyone.
+        fake.api().reply("GET /guilds/200", .Json(r#"{"id":"200","owner_id":"500","roles":[{"id":"21","position":2}]}"#))
+        fake.api().reply("GET /guilds/200/members/9", .Json(r#"{"user":{"id":"9"},"roles":[]}"#))
+        fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["21"]}"#))
+        let click = fake.click(Click.Ban { who: discord.UserId.new(9) })
+        assert fake.handle(click) { ctx, event => try on_event(ctx, event) } is .Handled
+        assert fake.reply().content == "<@9> is banned."
+    }
+}
+
+test "/help lists the commands, and an unexpected error is told and logged" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        assert fake.run("/help") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content.starts_with("`/daily` Gives you 100 points, once a day\n`/ban`")
+        fake.allow([.BanMembers])
+        let click = fake.click(Click.Ban { who: discord.UserId.new(9) })
+        assert fake.handle(click) { ctx, event => try on_event(ctx, event) } is .Failed { .. }
+        assert fake.reply().content == "That didn't work." && fake.reply().ephemeral
+    }
+}

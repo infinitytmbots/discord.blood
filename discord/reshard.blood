@@ -113,6 +113,13 @@ priv fn put_in_charge(mut s: ClientState, set: u64, first: u64, count: u64, tota
     requeue_all(mut s, waiting)
 }
 
+/// Puts all shards of `plan` in charge, and tells the shards: see [[put_in_charge]].
+priv fn hand_charge(c: Client, mut s: ClientState, set: u64, plan: Plan) -> Vec<str> {
+    let lost = put_in_charge(mut s, set, 0, plan.count, plan.total)
+    c.charge.store(set, .Release)
+    lost
+}
+
 /// Gives commands that a retired shard hasn't sent to those that have their servers now. What no shard of
 /// this process can send is given up, and the [[Observer]] hears about it.
 priv fn pass_on(c: Client, commands: Vec<str>) needs { Observer } {
@@ -170,54 +177,70 @@ priv fn rest(c: Client, ms: u64) -> bool { !c.quit.wait_timeout(ms.saturating_mu
 priv const SOON_MS: u64 = 20
 priv const RARELY_MS: u64 = 1_000
 
-/// Watches the number of shards for as long as the client runs, and starts the new ones.
-priv fn watch_growth(c: Client) needs { Io } {
-    let every = c.options.reshard.check_every_ms
-    let next_check = std.sys.Clock.now().saturating_add(every.saturating_mul(1_000_000))
-    let last_report: Option<Unresharded> = .None
-    scope {
-        let later: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        while !c.stopping.load(.Acquire) {
-            let refused = c.state.with { mut s => std.mem.replace(mut s.outgrown, false) }
-            let now = std.sys.Clock.now()
-            if refused || (every > 0 && now >= next_check) {
-                next_check = now.saturating_add(every.saturating_mul(1_000_000))
-                match (try c.api.get_gateway_bot()) {
-                    .Err(e) => if refused { give_up(c, e) },
-                    .Ok(bot) => match growth(c.options, c.shard_count(), bot, refused) {
-                        .Stay => (),
-                        .Report(why) => {
-                            if last_report != .Some(why.clone()) {
-                                Observer.observe(.NotResharded { shards: bot.shards, why: why.clone() })
-                            }
-                            last_report = .Some(why)
-                        },
-                        .GiveUp(e) => give_up(c, e),
-                        .InsteadOfTheOld(count) => {
-                            let plan = plan_for(bot, count)
-                            if retire_all(c, plan) is .Some(set) {
-                                for id in 0..count { later.push_linear(move fork { run_shard(c, id, set) }) }
-                            }
-                        },
-                        .BesideTheOld(count) => {
-                            let plan = plan_for(bot, count)
-                            let set = c.state.with { mut s =>
-                                s.last_set += 1
-                                s.next = .Some(NextSet { number: s.last_set, count })
-                                s.plans.insert(s.last_set, plan.clone())
-                                s.last_set
-                            }
-                            for id in 0..count { later.push_linear(move fork { run_shard(c, id, set) }) }
-                            take_over(c, plan, set)
-                        },
+/// What [[next_shards]] remembers.
+priv struct Growing {
+    next_check: u64,
+    last_report: Option<Unresharded> = .None,
+    /// Shards that run beside the old ones, and are about to [[take_over]].
+    early: Option<NewShards> = .None,
+}
+
+priv fn new_growing(c: Client) -> Growing needs { std.sys.Clock } {
+    Growing { next_check: std.sys.Clock.now().saturating_add(checks_every(c.options).saturating_mul(1_000_000)) }
+}
+
+/// Shards to start, from 0 to `plan.count`.
+priv struct NewShards { plan: Plan, set: u64 }
+
+/// How often to ask Discord whether the bot needs more shards, in milliseconds. 0 for a number that is fixed: that bot
+/// can't grow, and has nothing to report either.
+priv fn checks_every(options: Options) -> u64 {
+    if options.shards is .Count(_) { 0 } else { options.reshard.check_every_ms }
+}
+
+/// Watches the number of shards until the bot needs new ones. Whoever calls this starts those, and then calls it again.
+/// `.None` once the client stops.
+priv fn next_shards(c: Client, mut g: Growing) -> Option<NewShards> needs { Io } {
+    if std.mem.replace(mut g.early, .None) is .Some(new) { take_over(c, new.plan, new.set) }
+    let every = checks_every(c.options)
+    while !c.stopping.load(.Acquire) {
+        let refused = c.options.shards is .Auto && c.state.with { mut s => std.mem.replace(mut s.outgrown, false) }
+        let now = std.sys.Clock.now()
+        if refused || (every > 0 && now >= g.next_check) {
+            g.next_check = now.saturating_add(every.saturating_mul(1_000_000))
+            match (try c.api.get_gateway_bot()) {
+                .Err(e) => if refused { give_up(c, e) },
+                .Ok(bot) => match growth(c.options, c.shard_count(), bot, refused) {
+                    .Stay => (),
+                    .Report(why) => {
+                        if g.last_report != .Some(why.clone()) {
+                            Observer.observe(.NotResharded { shards: bot.shards, why: why.clone() })
+                        }
+                        g.last_report = .Some(why)
                     },
-                }
+                    .GiveUp(e) => give_up(c, e),
+                    .InsteadOfTheOld(count) => {
+                        let plan = plan_for(bot, count)
+                        if retire_all(c, plan) is .Some(set) { return .Some(NewShards { plan, set }) }
+                    },
+                    .BesideTheOld(count) => {
+                        let plan = plan_for(bot, count)
+                        let set = c.state.with { mut s =>
+                            s.last_set += 1
+                            s.next = .Some(NextSet { number: s.last_set, count })
+                            s.plans.insert(s.last_set, plan.clone())
+                            s.last_set
+                        }
+                        g.early = .Some(NewShards { plan: plan.clone(), set })
+                        return .Some(NewShards { plan, set })
+                    },
+                },
             }
-            let left = next_check.saturating_sub(std.sys.Clock.now()) / 1_000_000
-            if !rest(c, if every == 0 { RARELY_MS } else { std.num.clamp(left, 1, RARELY_MS) }) { break }
         }
-        std.Vec.drain_with(move later) { move shard => shard.join_ok() }
+        let left = g.next_check.saturating_sub(std.sys.Clock.now()) / 1_000_000
+        if !rest(c, if every == 0 { RARELY_MS } else { std.num.clamp(left, 1, RARELY_MS) }) { break }
     }
+    .None
 }
 
 priv fn plan_for(bot: GatewayBot, count: u64) -> Plan {
@@ -235,8 +258,7 @@ priv fn retire_all(c: Client, plan: Plan) -> Option<u64> needs { Io } {
     let (set, lost) = c.state.with { mut s =>
         s.last_set += 1
         s.plans.insert(s.last_set, plan.clone())
-        let lost = put_in_charge(mut s, s.last_set, 0, plan.count, plan.total)
-        (s.last_set, lost)
+        (s.last_set, hand_charge(c, mut s, s.last_set, plan))
     }
     dropped(lost)
     lose_seats(c, .None)
@@ -265,7 +287,7 @@ priv fn take_over(c: Client, plan: Plan, set: u64) needs { Io } {
             let lost: Vec<str> = []
             if !fetching {
                 s.next = .None
-                lost = put_in_charge(mut s, set, 0, plan.count, plan.total)
+                lost = hand_charge(c, mut s, set, plan)
             }
             (true, Option<Error>.None, lost)
         }

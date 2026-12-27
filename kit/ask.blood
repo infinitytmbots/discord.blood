@@ -1,0 +1,51 @@
+/// Asking before something is done.
+namespace discord.kit
+
+/// Asks the person with a red button, which only they see. `then` is what a click means:
+///
+/// ```blood
+/// discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
+/// ```
+///
+/// Discord puts "Dismiss message" below it, so it needs no button to cancel. Call [[once]] first in the function for
+/// the click. Give the variant the same `permission` as the command, because roles can change before the click.
+///
+/// Only commands, clicks and forms can be answered like this. After a public [[discord.Context.defer_reply]] and for
+/// messages it fails, because everyone would see the question.
+pub fn ask<I: discord.CustomId>(ctx: discord.Context, question: str, button: str, then: I)
+    needs { discord.Io } fails { discord.Error } {
+    let row = discord.Component.buttons([discord.Button.new(.Danger, then, button)])
+    ctx.reply(discord.MessageOptions { content: question.clone(), components: [row], ephemeral: true })?
+}
+
+/// Lets a click do its work only once. It takes the buttons off the message, and fails with
+/// [[Error.ClickedAlready]] if somebody was faster, also in another process:
+///
+/// ```blood
+/// fn pay(ctx: discord.Context, points: u64) needs { discord.Io, Points } fails { discord.Error, discord.kit.Error } {
+///     discord.kit.once(ctx)?
+///     Points.take(ctx.user()?.id, points)
+///     ctx.update("Paid.")?
+/// }
+/// ```
+///
+/// This is the first answer to the click, so you have 15 minutes for the rest. End it with
+/// [[discord.Context.update]], which changes the question to its result.
+pub fn once(ctx: discord.Context) needs { discord.Io } fails { discord.Error, Error } {
+    let i = ctx.interaction()?
+    let .Component(data) = i.data else { fail discord.Error.Interaction("`once` is for a click on a button") }
+    let message = if i.message is .Some(m) { "${m.id}" } else { "" }
+    let key = "click/$message/${data.custom_id}"
+    let is_first = claim(key, "1", CLICK_MS)?
+    ctx.update(discord.MessageEdit { components: .Some([]) }) catch {
+        e => {
+            // Nothing has been done yet, and the button may still be there.
+            if is_first { discord.store.Store.delete("$PREFIX/$key") ?? () }
+            fail e
+        },
+    }
+    if !is_first { fail Error.ClickedAlready }
+}
+
+/// The button is gone long before that.
+priv const CLICK_MS: u64 = 900_000

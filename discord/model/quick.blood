@@ -1,0 +1,385 @@
+/// Reading events in one pass, which is most of what a bot does all day.
+///
+/// This only makes it fast. What is right is up to [[std.Json]]: whenever something looks odd here, the event is read
+/// again with that. So nothing here says what is wrong, or tries to repair it.
+namespace discord
+
+/// Something that the quick way doesn't read.
+@derive(Copy)
+pub struct discord.internal.Odd {}
+
+/// What `@discord.internal.Quick(..)` says about a field.
+pub struct discord.internal.QuickAttrs {
+    /// What Discord calls it, if that is something else.
+    pub name: str = "",
+    /// Keeps the value as text.
+    pub raw: bool = false,
+}
+
+/// A type that can be read into its place, field by field, while walking over the text once.
+@deriver(
+    discord.internal.derive_quick,
+    attrs: discord.internal.QuickAttrs,
+    uses: [
+        std.Vec, std.Option, discord.internal.Odd, discord.internal.Key, discord.internal.open_object,
+        discord.internal.next_key, discord.internal.skip_null, discord.internal.skip_value, discord.internal.key_is,
+        discord.internal.fill_json, discord.internal.fill_raw,
+    ],
+)
+pub trait discord.internal.Quick {
+    /// A value to start with. It has the declared defaults, and something empty where there is none.
+    fn blank() -> Self;
+    /// Reads the value that starts at `at` into `x`, which is blank. `at` is behind the value then.
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd };
+}
+
+/// How many values inside each other [[std.json]] reads.
+priv const DEEPEST: u64 = 64
+
+/// A key of an object: where it is, and its first 8 bytes as a number, as [[first_of]] makes them.
+@derive(Copy)
+pub struct discord.internal.Key {
+    pub first: u64 = 0,
+    /// 0 before the first key.
+    pub start: u64 = 0,
+    pub len: u64 = 0,
+}
+
+/// The first 8 bytes of a name as a number, because one number is quicker to compare than 8 letters.
+priv fn first_of(name: str) -> u64 {
+    let first: u64 = 0
+    for i in 0..std.num.min(name.len(), 8) { first |= name.byte(i).to_u64() << (i * 8) }
+    first
+}
+
+/// The same with 4 bytes, of what is as long.
+priv const NULL: u32 = first_of("null").to_u32()
+priv const TRUE: u32 = first_of("true").to_u32()
+priv const FALS: u32 = first_of("fals").to_u32()
+
+/// The byte at `at` that isn't a space, or 0 at the end.
+@inline(always)
+priv fn solid(bytes: [u8], mut at: u64) -> u8 {
+    if at < bytes.len && bytes[at] > ' ' { return bytes[at] }
+    at = std.json.skip_ws(bytes, at)
+    if at < bytes.len { bytes[at] } else { 0 }
+}
+
+@inline(always)
+pub fn discord.internal.open_object(bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+    if solid(bytes, mut at) != '{' || depth >= DEEPEST { fail discord.internal.Odd {} }
+    at += 1
+}
+
+/// Goes on to the next key of an object, with `at` on its value. False if there is none, and `at` is behind the object.
+@inline @overflow(wrap)
+pub fn discord.internal.next_key(bytes: [u8], mut at: u64, mut key: discord.internal.Key) -> bool
+    fails { discord.internal.Odd } {
+    let c = solid(bytes, mut at)
+    if c == '}' {
+        at += 1
+        return false
+    }
+    if key.start != 0 {
+        if c != ',' { fail discord.internal.Odd {} }
+        at += 1
+        c = solid(bytes, mut at)
+    }
+    if c != '"' { fail discord.internal.Odd {} }
+    let start = at + 1
+    let stop = std.json.stop_at(bytes, start)
+    if stop + 1 >= bytes.len || bytes[stop] != '"' { fail discord.internal.Odd {} }
+    let len = stop - start
+    let first: u64 = 0
+    if start + 8 <= bytes.len {
+        first = std.bytes.load_u64_le(bytes, start)
+        if len < 8 { first &= (1u64 << (len * 8)) - 1 }
+    } else { for i in 0..std.num.min(len, 8) { first |= bytes[start + i].to_u64() << (i * 8) } }
+    at = stop + 1
+    if solid(bytes, mut at) != ':' { fail discord.internal.Odd {} }
+    at += 1
+    let _ = solid(bytes, mut at)
+    key = discord.internal.Key { first, start, len }
+    true
+}
+
+/// Whether the key is this one, whose first 8 bytes are known to be.
+@inline(always)
+pub fn discord.internal.key_is(bytes: [u8], key: discord.internal.Key, name: [u8]) -> bool {
+    key.len == name.len && (name.len <= 8 || std.bytes.eq(bytes[key.start + 8..key.start + key.len], name[8..name.len]))
+}
+
+/// Skips `null`, and says whether there was one.
+@inline(always)
+pub fn discord.internal.skip_null(bytes: [u8], mut at: u64) -> bool {
+    if at < bytes.len && bytes[at] == 'n' && at + 4 <= bytes.len && std.bytes.load_u32_le(bytes, at) == NULL {
+        at += 4
+        return true
+    }
+    false
+}
+
+/// Skips a value that nobody needs, which must be JSON all the same.
+pub fn discord.internal.skip_value(bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+    std.json.skip_value_at(bytes, mut at, depth) catch { std.json.Bad { .. } => fail discord.internal.Odd {} }
+}
+
+@inline
+priv fn read_flag(bytes: [u8], mut at: u64) -> bool fails { discord.internal.Odd } {
+    if at + 5 > bytes.len { fail discord.internal.Odd {} }
+    let word = std.bytes.load_u32_le(bytes, at)
+    if word == TRUE {
+        at += 4
+        return true
+    }
+    if word != FALS || bytes[at + 4] != 'e' { fail discord.internal.Odd {} }
+    at += 5
+    false
+}
+
+/// Reads a type that has no quick way.
+@inline
+pub fn discord.internal.fill_json<T: std.Json>(mut x: T, bytes: [u8], mut at: u64, depth: u64)
+    fails { discord.internal.Odd } {
+    x = std.Json.from_json_at(bytes, mut at, depth) catch { std.json.Bad { .. } => fail discord.internal.Odd {} }
+}
+
+/// Keeps a value as text, which starts at `at`.
+pub fn discord.internal.fill_raw(mut x: str, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+    let start = at
+    discord.internal.skip_value(bytes, mut at, depth)?
+    x = std.text.from_utf8(bytes[start..at].to_vec()) catch { _ => fail discord.internal.Odd {} }
+}
+
+/// A whole number that isn't negative.
+@inline @overflow(wrap)
+priv fn read_whole(bytes: [u8], mut at: u64) -> u64 fails { discord.internal.Odd } {
+    let n: u64 = 0
+    let start = at
+    while at < bytes.len {
+        let d = bytes[at] - '0'
+        if d > 9 { break }
+        n = n * 10 + d.to_u64()
+        at += 1
+    }
+    let count = at - start
+    // Up to 19 digits always fit.
+    if count == 0 || count > 19 || count > 1 && bytes[start] == '0' { fail discord.internal.Odd {} }
+    // If the number goes on, as in `1.5`, there is no comma or end where one has to be, and that is Odd as well.
+    n
+}
+
+/// An id or a set of flags, which Discord writes as text or as a number.
+@inline
+priv fn read_text_or_whole(bytes: [u8], mut at: u64) -> u64 fails { discord.internal.Odd } {
+    if solid(bytes, mut at) == '"' { read_quoted_whole(bytes, mut at)? } else { read_whole(bytes, mut at)? }
+}
+
+/// A whole number that Discord writes as text.
+@inline
+priv fn read_quoted_whole(bytes: [u8], mut at: u64) -> u64 fails { discord.internal.Odd } {
+    if solid(bytes, mut at) != '"' { fail discord.internal.Odd {} }
+    at += 1
+    let n = read_whole(bytes, mut at)?
+    if at >= bytes.len || bytes[at] != '"' { fail discord.internal.Odd {} }
+    at += 1
+    n
+}
+
+/// All of `json` as a `T`, if the quick way can read it.
+pub fn discord.internal.quick_read<T: discord.internal.Quick>(json: [u8]) -> Option<T> {
+    let x = T.blank()
+    quick(mut x, json) catch { discord.internal.Odd {} => return .None }
+    .Some(x)
+}
+
+/// Reads all of `json` into `x`, which is blank.
+@inline(always)
+priv fn quick<T: discord.internal.Quick>(mut x: T, json: [u8]) fails { discord.internal.Odd } {
+    let at: u64 = 0
+    T.fill(mut x, json, mut at, 0)?
+    if std.json.skip_ws(json, at) < json.len { fail discord.internal.Odd {} }
+}
+
+impl discord.internal.Quick for str {
+    fn blank() -> Self { "" }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } {
+        x = std.json.get_str(bytes, mut at) catch { std.json.Bad { .. } => fail discord.internal.Odd {} }
+    }
+}
+
+impl discord.internal.Quick for u64 {
+    fn blank() -> Self { 0 }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } {
+        x = read_whole(bytes, mut at)?
+    }
+}
+
+impl discord.internal.Quick for bool {
+    fn blank() -> Self { false }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } {
+        x = read_flag(bytes, mut at)?
+    }
+}
+
+impl discord.internal.Quick for Snowflake {
+    fn blank() -> Self { Snowflake { raw: 0 } }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } {
+        x = Snowflake { raw: read_text_or_whole(bytes, mut at)? }
+    }
+}
+
+impl<T: discord.internal.Quick> discord.internal.Quick for Option<T> {
+    fn blank() -> Self { .None }
+    @inline
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+        if discord.internal.skip_null(bytes, mut at) { return }
+        let value = T.blank()
+        T.fill(mut value, bytes, mut at, depth)?
+        x = .Some(value)
+    }
+}
+
+impl<T: discord.internal.Quick> discord.internal.Quick for Vec<T> {
+    fn blank() -> Self { [] }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
+        if solid(bytes, mut at) != '[' || depth >= DEEPEST { fail discord.internal.Odd {} }
+        at += 1
+        // A default can have items, such as `[0, 1]`.
+        x.clear()
+        if solid(bytes, mut at) == ']' {
+            at += 1
+            return
+        }
+        loop {
+            let _ = solid(bytes, mut at)
+            // A `null` in a list counts as missing, too.
+            if !discord.internal.skip_null(bytes, mut at) {
+                let value = T.blank()
+                T.fill(mut value, bytes, mut at, depth + 1)?
+                x.push(value)
+            }
+            match solid(bytes, mut at) {
+                ',' => at += 1,
+                ']' => {
+                    at += 1
+                    return
+                },
+                _ => fail discord.internal.Odd {},
+            }
+        }
+    }
+}
+
+// Writing the code.
+
+@budget(max_steps: 400000000)
+pub fn discord.internal.derive_quick(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { quick_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+/// Whether `ty` can be read the quick way.
+priv fn is_quick(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) { return is_quick(s, inner) }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(inner) { return is_quick(s, inner) }
+    for one in s.implemented { if one.id == ty.id { return true } }
+    false
+}
+
+priv fn quick_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else {
+        fail refuse("", "only a struct has fields to read")
+    }
+    if fields.len() > 64 { fail refuse("", "there is room for 64 fields") }
+    let b = std.meta.builder(s)
+    let this = s.trait_def
+    let odd = std.meta.declared_use(s, "discord.internal.Odd")?
+    let key_is = std.meta.declared_use(s, "discord.internal.key_is")?
+    let skip_value = std.meta.declared_use(s, "discord.internal.skip_value")?
+    let skip_null = std.meta.declared_use(s, "discord.internal.skip_null")?
+    let fill_json = std.meta.declared_use(s, "discord.internal.fill_json")?
+    let fill_raw = std.meta.declared_use(s, "discord.internal.fill_raw")?
+    let inits: Vec<std.meta.FieldInit> = []
+    let needed: u64 = 0
+    // Names that start with the same 8 bytes share an arm.
+    let firsts: Vec<u64> = []
+    let bodies: Vec<std.meta.Expr> = []
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let name = std.meta.attr_str(f.attrs, "name", f.name)?
+        let ty = f.ty
+        let quick = is_quick(s, ty)
+        if f.r#default is std.meta.Default.Required {
+            if !quick { fail refuse(f.name, "a field that must be there needs a type with a quick way") }
+            inits.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $this.blank::<$ty>() } })
+            needed |= 1u64 << i
+        }
+        let x = std.meta.param(mut b, 0)
+        let place = std.meta.field_expr(mut b, x, f.name)
+        let bytes = std.meta.param(mut b, 1)
+        let at = std.meta.param(mut b, 2)
+        let depth = std.meta.param(mut b, 3)
+        let raw = std.meta.attr_bool(f.attrs, "raw")?
+        let bit = 1u64 << i
+        let seen = std.meta.local(mut b, "j_seen")
+        let key = std.meta.local(mut b, "j_key")
+        // Where something must be, a `null` is for the usual way. Elsewhere it leaves the default.
+        let read: std.meta.Expr = if raw {
+            quote { $fill_raw(mut $place, $bytes, mut $at, $depth + 1)? }
+        } else if f.r#default is std.meta.Default.Required {
+            quote { $this.fill::<$ty>(mut $place, $bytes, mut $at, $depth + 1)? }
+        } else if quick {
+            quote { if !$skip_null($bytes, mut $at) { $this.fill::<$ty>(mut $place, $bytes, mut $at, $depth + 1)? } }
+        } else {
+            quote { if !$skip_null($bytes, mut $at) { $fill_json::<$ty>(mut $place, $bytes, mut $at, $depth + 1)? } }
+        }
+        let first = first_of(name)
+        let which = firsts.len()
+        for k in 0..firsts.len() { if firsts[k] == first { which = k } }
+        if which == firsts.len() {
+            firsts.push(first)
+            bodies.push(quote { $skip_value($bytes, mut $at, $depth + 1)? })
+        }
+        let otherwise = bodies[which]
+        bodies[which] = quote {
+            if $key_is($bytes, $key, $name) {
+                if ($seen & $bit) != 0u64 { fail $odd {} }
+                $seen = $seen | $bit
+                $read
+            } else { $otherwise }
+        }
+    }
+    let arms: Vec<std.meta.MatchArm> = []
+    for k in 0..firsts.len() {
+        let pat = std.meta.push_pat(mut b, std.meta.PatNode.U64 { value: firsts[k] })
+        arms.push(std.meta.arm(mut b, pat, bodies[k]))
+    }
+    let bytes = std.meta.param(mut b, 1)
+    let at = std.meta.param(mut b, 2)
+    let depth = std.meta.param(mut b, 3)
+    let other = std.meta.wild_pat(mut b)
+    arms.push(std.meta.arm(mut b, other, quote { $skip_value($bytes, mut $at, $depth + 1)? }))
+    let open = std.meta.declared_use(s, "discord.internal.open_object")?
+    let next = std.meta.declared_use(s, "discord.internal.next_key")?
+    let key_def = std.meta.declared_use(s, "discord.internal.Key")?
+    let seen = std.meta.local(mut b, "j_seen")
+    let key = std.meta.local(mut b, "j_key")
+    let pick = std.meta.match_expr(mut b, quote { $key.first }, arms)
+    let walk: std.meta.Expr = quote {
+        $open($bytes, mut $at, $depth)?
+        loop {
+            if !$next($bytes, mut $at, mut $key)? { break }
+            $pick
+        }
+        if ($seen & $needed) != $needed { fail $odd {} }
+    }
+    let key_ty = std.meta.named_ty(mut b, key_def)
+    let no_key = std.meta.push_expr(mut b, .StructInit { ty: key_def, type_args: [], fields: [] })
+    let with_key = std.meta.let_expr(mut b, "j_key", key_ty, no_key, walk)
+    let body = std.meta.let_expr(mut b, "j_seen", std.meta.u64_ty(mut b), quote { 0u64 }, with_key)
+    let blank = std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields: inits })
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "blank", overflow: .Default, body: blank },
+        std.meta.ImplFn { name: "fill", overflow: .Default, body },
+    ])
+}

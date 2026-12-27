@@ -1,8 +1,9 @@
-/// A moderation bot with subcommands, buttons, a form and a service of its own.
+/// A moderation bot with subcommands, buttons, a form and a service of its own, with the parts of `discord.kit`.
 Package {
     name: "moderation"
     entry: "moderation.main"
     deps: [
         Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "discord.kit", source: .Path { path: "../../kit" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
     ]
 }

@@ -1,0 +1,127 @@
+/// Pages and `/help`.
+namespace discord.kit_tests
+
+@derive(discord.Components, Copy)
+enum Turn { To { page: u64 } }
+
+/// The ids of the buttons, with `!` after those that can't be clicked.
+priv fn ids(row: Vec<discord.Component>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in row {
+        let .ActionRow(list) = c else { continue }
+        for one in list { if one is .Button(b) { out.push("${b.custom_id}${if b.disabled { "!" } else { "" }}") } }
+    }
+    out
+}
+
+test "a page has its part of the list, and buttons to the ones beside it" {
+    let all = ["a", "b", "c", "d", "e"]
+    for (number, items, buttons) in [
+        (1u64, "a b", ["to:0!", "to:2"]), (2, "c d", ["to:1", "to:3"]), (3, "e", ["to:2", "to:4!"]),
+    ] {
+        let page = discord.kit.Page.of(all, number, 2)
+        assert std.text.join(page.items, " ") == items && page.number == number && page.total == 3
+        assert ids(page.buttons() { n => Turn.To { page: n } }) == buttons
+    }
+}
+
+test "a page that isn't there any more is the nearest one" {
+    let all: Vec<u64> = [1, 2, 3]
+    assert discord.kit.Page.of(all, 9, 2).number == 2 && discord.kit.Page.of(all, 0, 2).number == 1
+    assert discord.kit.Page.of(all, std.u64.MAX, std.u64.MAX).items == all
+}
+
+test "one page needs no buttons, and neither does an empty list" {
+    let none: Vec<u64> = []
+    for page in [discord.kit.Page.of(none, 1), discord.kit.Page.of([1u64], 1), discord.kit.Page.of([1u64], 1, 0)] {
+        assert page.total == 1 && page.number == 1 && page.buttons() { n => Turn.To { page: n } }.is_empty()
+    }
+    assert discord.kit.Page.of([1u64, 2], 1, 0).total == 2
+}
+
+test "a page with an impossible number has buttons that can't be clicked" {
+    for (number, buttons) in [
+        (0u64, ["to:0!", "to:1"]), (9, ["to:8", "to:10!"]),
+        (std.u64.MAX, ["to:18446744073709551614", "to:18446744073709551615!"]),
+    ] {
+        let page = discord.kit.Page<u64> { items: [1], number, total: 2 }
+        assert ids(page.buttons() { n => Turn.To { page: n } }) == buttons
+    }
+}
+
+priv fn turn(ctx: discord.Context, number: u64) needs { discord.Io } fails { discord.Error } {
+    let page = discord.kit.Page.of(["a", "b", "c"], number, 1)
+    discord.kit.show(ctx, discord.MessageOptions {
+        content: page.items[0].clone(), components: page.buttons() { n => Turn.To { page: n } },
+        files: [discord.File.new("$number.txt", [1])], ephemeral: true,
+    })?
+}
+
+test "a command gets an answer, and a click changes its message" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        turn(f.context(), 1)?
+        assert f.reply().content == "a" && f.reply().ephemeral && f.sent()[0].body.contains("\"type\":4")
+        assert f.handle(f.click(Turn.To { page: 2 })) { ctx, _t: Turn => try turn(ctx, 2) } is .Handled
+        assert f.reply().content == "b" && ids(f.reply().components) == ["to:1", "to:3"]
+        let sent = f.sent()[1]
+        assert sent.body.contains("\"type\":7") && sent.files == ["2.txt"] && !sent.body.contains("1.txt")
+        assert f.handle(f.click(Turn.To { page: 2 })) { ctx, _t: Turn =>
+            try discord.kit.show(ctx, discord.MessageOptions { content: "no file" })
+        } is .Handled
+        assert f.sent()[2].body.contains("\"attachments\":[]") && f.reply().components.is_empty()
+        // A page without previews can come before one with them.
+        for (hidden, flags) in [(true, "\"flags\":4"), (false, "\"flags\":0")] {
+            assert f.handle(f.click(Turn.To { page: 2 })) { ctx, _t: Turn =>
+                try discord.kit.show(ctx, discord.MessageOptions { content: "x", suppress_embeds: hidden })
+            } is .Handled
+            assert f.sent()[f.sent().len() - 1].body.contains(flags)
+        }
+    }
+}
+
+test "what a message can't change into is refused before anything is sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let out = f.handle(f.click(Turn.To { page: 1 })) { ctx, _t: Turn =>
+            try discord.kit.show(ctx, discord.MessageOptions { sticker_ids: [discord.StickerId.new(5)] })
+        }
+        assert out is .Failed { error: .Interaction(_), .. }
+        assert f.sent().is_empty()
+    }
+}
+
+/// Bans someone
+@derive(discord.SlashCommand, Copy)
+struct Ban {}
+
+/// Notes of this server
+@derive(discord.SlashCommand, Copy)
+enum Note { Show(ShowNote), Admin(Admin) }
+
+/// Shows a note
+@derive(discord.SlashCommand, Copy)
+struct ShowNote {}
+
+/// For admins
+@derive(discord.SlashCommand, Copy)
+enum Admin { Clear(ClearNotes) }
+
+/// Deletes all notes
+@derive(discord.SlashCommand, Copy)
+struct ClearNotes {}
+
+@derive(discord.SlashCommand)
+@discord.SlashCommand(menu: .Message, name: "Report")
+struct Report { message: discord.Message }
+
+@derive(discord.Events)
+enum Bot { Ban(Ban), Note(Note), Report(Report) }
+
+test "help has a line for each command and subcommand that people can type" {
+    assert discord.kit.help(discord.commands<Bot>()) == [
+        "`/ban` Bans someone", "`/note show` Shows a note", "`/note admin clear` Deletes all notes",
+    ]
+}

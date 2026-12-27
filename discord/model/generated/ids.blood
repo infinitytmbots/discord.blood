@@ -21,6 +21,10 @@ pub fn ApplicationId.get(x: ApplicationId) -> u64 { x.id.raw }
 pub fn ApplicationId.created_at(x: ApplicationId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ApplicationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for ApplicationId {
+    fn blank() -> Self { ApplicationId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a file in a message.
 @derive(Copy, Eq, Hash, std.Json)
@@ -40,6 +44,10 @@ pub fn AttachmentId.get(x: AttachmentId) -> u64 { x.id.raw }
 pub fn AttachmentId.created_at(x: AttachmentId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AttachmentId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for AttachmentId {
+    fn blank() -> Self { AttachmentId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of an entry in an audit log.
 @derive(Copy, Eq, Hash, std.Json)
@@ -59,6 +67,10 @@ pub fn AuditLogEntryId.get(x: AuditLogEntryId) -> u64 { x.id.raw }
 pub fn AuditLogEntryId.created_at(x: AuditLogEntryId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AuditLogEntryId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for AuditLogEntryId {
+    fn blank() -> Self { AuditLogEntryId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of an auto moderation rule.
 @derive(Copy, Eq, Hash, std.Json)
@@ -78,6 +90,10 @@ pub fn AutoModerationRuleId.get(x: AutoModerationRuleId) -> u64 { x.id.raw }
 pub fn AutoModerationRuleId.created_at(x: AutoModerationRuleId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for AutoModerationRuleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for AutoModerationRuleId {
+    fn blank() -> Self { AutoModerationRuleId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a channel, thread or direct message.
 @derive(Copy, Eq, Hash, std.Json)
@@ -97,6 +113,10 @@ pub fn ChannelId.get(x: ChannelId) -> u64 { x.id.raw }
 pub fn ChannelId.created_at(x: ChannelId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ChannelId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for ChannelId {
+    fn blank() -> Self { ChannelId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a registered command.
 @derive(Copy, Eq, Hash, std.Json)
@@ -116,6 +136,10 @@ pub fn CommandId.get(x: CommandId) -> u64 { x.id.raw }
 pub fn CommandId.created_at(x: CommandId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for CommandId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for CommandId {
+    fn blank() -> Self { CommandId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a server's own emoji.
 @derive(Copy, Eq, Hash, std.Json)
@@ -135,6 +159,10 @@ pub fn EmojiId.get(x: EmojiId) -> u64 { x.id.raw }
 pub fn EmojiId.created_at(x: EmojiId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for EmojiId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for EmojiId {
+    fn blank() -> Self { EmojiId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of an entitlement.
 @derive(Copy, Eq, Hash, std.Json)
@@ -154,6 +182,10 @@ pub fn EntitlementId.get(x: EntitlementId) -> u64 { x.id.raw }
 pub fn EntitlementId.created_at(x: EntitlementId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for EntitlementId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for EntitlementId {
+    fn blank() -> Self { EntitlementId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a tag of a forum.
 @derive(Copy, Eq, Hash, std.Json)
@@ -173,6 +205,10 @@ pub fn ForumTagId.get(x: ForumTagId) -> u64 { x.id.raw }
 pub fn ForumTagId.created_at(x: ForumTagId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ForumTagId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for ForumTagId {
+    fn blank() -> Self { ForumTagId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a server.
 @derive(Copy, Eq, Hash, std.Json)
@@ -192,6 +228,10 @@ pub fn GuildId.get(x: GuildId) -> u64 { x.id.raw }
 pub fn GuildId.created_at(x: GuildId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for GuildId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for GuildId {
+    fn blank() -> Self { GuildId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of an integration.
 @derive(Copy, Eq, Hash, std.Json)
@@ -211,6 +251,10 @@ pub fn IntegrationId.get(x: IntegrationId) -> u64 { x.id.raw }
 pub fn IntegrationId.created_at(x: IntegrationId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for IntegrationId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for IntegrationId {
+    fn blank() -> Self { IntegrationId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of an interaction.
 @derive(Copy, Eq, Hash, std.Json)
@@ -230,6 +274,10 @@ pub fn InteractionId.get(x: InteractionId) -> u64 { x.id.raw }
 pub fn InteractionId.created_at(x: InteractionId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for InteractionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for InteractionId {
+    fn blank() -> Self { InteractionId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a message.
 @derive(Copy, Eq, Hash, std.Json)
@@ -249,6 +297,10 @@ pub fn MessageId.get(x: MessageId) -> u64 { x.id.raw }
 pub fn MessageId.created_at(x: MessageId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for MessageId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for MessageId {
+    fn blank() -> Self { MessageId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a role.
 @derive(Copy, Eq, Hash, std.Json)
@@ -268,6 +320,10 @@ pub fn RoleId.get(x: RoleId) -> u64 { x.id.raw }
 pub fn RoleId.created_at(x: RoleId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for RoleId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for RoleId {
+    fn blank() -> Self { RoleId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a scheduled event.
 @derive(Copy, Eq, Hash, std.Json)
@@ -287,6 +343,10 @@ pub fn ScheduledEventId.get(x: ScheduledEventId) -> u64 { x.id.raw }
 pub fn ScheduledEventId.created_at(x: ScheduledEventId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for ScheduledEventId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for ScheduledEventId {
+    fn blank() -> Self { ScheduledEventId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of something an app sells.
 @derive(Copy, Eq, Hash, std.Json)
@@ -306,6 +366,10 @@ pub fn SkuId.get(x: SkuId) -> u64 { x.id.raw }
 pub fn SkuId.created_at(x: SkuId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SkuId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for SkuId {
+    fn blank() -> Self { SkuId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a soundboard sound.
 @derive(Copy, Eq, Hash, std.Json)
@@ -325,6 +389,10 @@ pub fn SoundId.get(x: SoundId) -> u64 { x.id.raw }
 pub fn SoundId.created_at(x: SoundId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SoundId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for SoundId {
+    fn blank() -> Self { SoundId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a live stage.
 @derive(Copy, Eq, Hash, std.Json)
@@ -344,6 +412,10 @@ pub fn StageInstanceId.get(x: StageInstanceId) -> u64 { x.id.raw }
 pub fn StageInstanceId.created_at(x: StageInstanceId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StageInstanceId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for StageInstanceId {
+    fn blank() -> Self { StageInstanceId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a sticker.
 @derive(Copy, Eq, Hash, std.Json)
@@ -363,6 +435,10 @@ pub fn StickerId.get(x: StickerId) -> u64 { x.id.raw }
 pub fn StickerId.created_at(x: StickerId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StickerId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for StickerId {
+    fn blank() -> Self { StickerId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a pack of stickers.
 @derive(Copy, Eq, Hash, std.Json)
@@ -382,6 +458,10 @@ pub fn StickerPackId.get(x: StickerPackId) -> u64 { x.id.raw }
 pub fn StickerPackId.created_at(x: StickerPackId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for StickerPackId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for StickerPackId {
+    fn blank() -> Self { StickerPackId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a subscription.
 @derive(Copy, Eq, Hash, std.Json)
@@ -401,6 +481,10 @@ pub fn SubscriptionId.get(x: SubscriptionId) -> u64 { x.id.raw }
 pub fn SubscriptionId.created_at(x: SubscriptionId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for SubscriptionId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for SubscriptionId {
+    fn blank() -> Self { SubscriptionId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a user, bots included.
 @derive(Copy, Eq, Hash, std.Json)
@@ -420,6 +504,10 @@ pub fn UserId.get(x: UserId) -> u64 { x.id.raw }
 pub fn UserId.created_at(x: UserId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for UserId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for UserId {
+    fn blank() -> Self { UserId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}
 
 /// The id of a webhook.
 @derive(Copy, Eq, Hash, std.Json)
@@ -439,3 +527,7 @@ pub fn WebhookId.get(x: WebhookId) -> u64 { x.id.raw }
 pub fn WebhookId.created_at(x: WebhookId) -> std.time.Timestamp { x.id.created_at() }
 
 impl std.Show for WebhookId { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+impl discord.internal.Quick for WebhookId {
+    fn blank() -> Self { WebhookId.new(0) }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+}

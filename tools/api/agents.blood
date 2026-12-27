@@ -70,11 +70,13 @@ priv fn guide_of(page: regex.PcreMatcher, site: str, name: str, text: str) -> Gu
 
 /// Code in a guide, the skill or the README that no single test or example has, apart from its indentation. A block
 /// may leave out what is between its parts, which blank lines divide, but one file must have them all, in order. A
-/// manifest must be in an example, or be one that install.sh builds: those of `setup.md`, `scaling.md` and
-/// `voice.md`.
+/// manifest must be in an example, or be one that install.sh builds: those of `setup.md`, `scaling.md`,
+/// `voice.md` and `kit.md`.
 fn untested(root: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
     let sources: Vec<str> = []
-    for path in files_in(root, "discord", "_tests.blood")? { sources.push(plain(read(root, path)?)) }
+    for folder in ["discord", "kit"] {
+        for path in files_in(root, folder, "_tests.blood")? { sources.push(plain(read(root, path)?)) }
+    }
     for path in blood_files(root, "examples")? {
         if path.split("/").len() == 3 { sources.push(plain(read(root, path)?)) }
     }
@@ -85,7 +87,7 @@ fn untested(root: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
     }
     let code = pattern(r"```rust\n(.*?)```")?
     let built: Vec<str> = []
-    for page in ["docs/guides/setup.md", "docs/guides/scaling.md", "docs/guides/voice.md"] {
+    for page in ["docs/guides/setup.md", "docs/guides/scaling.md", "docs/guides/voice.md", "docs/guides/kit.md"] {
         for block in all_matches(code, read(root, page)?) { if is_manifest(block[1]) { built.push(block[1].clone()) } }
     }
     let out: Vec<str> = []

@@ -1,0 +1,12 @@
+[package]
+name = "bench"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros"] }
+twilight-cache-inmemory = "0.18"
+twilight-gateway = { version = "0.18", default-features = false, features = ["rustls-platform-verifier", "twilight-http"] }
+twilight-http = "0.18"
+twilight-model = "0.18"

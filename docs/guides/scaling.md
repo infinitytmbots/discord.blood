@@ -3,7 +3,7 @@ title: Scaling
 seo_title: Sharding, caching and Redis in Blood
 description: "What a Discord bot in Blood keeps in memory, how many events it handles at once, and how to run it in several processes or with Redis."
 parent: When you need more
-nav_order: 5
+nav_order: 6
 redirect_from: /scaling.html
 ---
 
@@ -41,7 +41,7 @@ The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/e
 
 ### How much it takes
 
-The cache in memory holds up to 64 MB or 100,000 entries, and drops what was used least recently. For another limit, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` and `discord.Host` in place of `discord.Live`.
+The cache in memory is compressed. It holds up to 64 MB or 100,000 entries, and drops what was used least recently. For another limit, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` and `discord.Host` in place of `discord.Live`.
 
 ### What to keep of each kind
 
@@ -155,7 +155,7 @@ Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project)
 ```rust
 Dep {
     name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.0", path: "redis" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "redis" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```

@@ -76,6 +76,14 @@ priv fn Choices.code_lines(one: Choices) -> Vec<str> {
         "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { $name.from_code(std.Json.from_json_at(bytes, mut at, depth)?) }",
         "    fn absent() -> Self fails { std.json.Bad } { $name.from_code(std.Json.absent()?) }",
         "}",
+        "impl discord.internal.Quick for $name {",
+        "    fn blank() -> Self { $name.from_code(${if one.is_text { "\"\"" } else { "0" }}) }",
+        "    fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {",
+        "        let code: $code = ${if one.is_text { "\"\"" } else { "0" }}",
+        "        discord.internal.Quick.fill(mut code, bytes, mut at, depth)?",
+        "        x = $name.from_code(code)",
+        "    }",
+        "}",
     ])
     out
 }
@@ -113,14 +121,19 @@ priv fn Choices.set_lines(one: Choices) -> Vec<str> {
         "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { $name { bits: read_bits(bytes, mut at, depth)? } }",
         "    fn absent() -> Self fails { std.json.Bad } { $name {} }",
         "}",
+        "impl discord.internal.Quick for $name {",
+        "    fn blank() -> Self { $name {} }",
+        "    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }",
+        "}",
     ]
 }
 
-fn Struct.write(one: Struct, copied: Vec<str>) -> str {
+/// `quick` is for the types that events hold: see `discord/model/quick.blood`.
+fn Struct.write(one: Struct, copied: Vec<str>, quick: bool = false) -> str {
     let out = wrapped(one.text)
     // A change is only written, and leaves out what stays.
     let json = if one.name.ends_with("Edit") { "" } else { ", std.Json" }
-    out.push("@derive(${if copied.contains(one.name) { "Copy, " } else { "" }}Eq, Show$json)")
+    out.push("@derive(${if copied.contains(one.name) { "Copy, " } else { "" }}Eq, Show$json${if quick { ", discord.internal.Quick" } else { "" }})")
     if one.fields.is_empty() {
         out.push("pub struct ${one.name} {}")
         return std.text.join(out, "\n")
@@ -134,6 +147,10 @@ fn Struct.write(one: Struct, copied: Vec<str>) -> str {
         if field.raw { attributes.push("raw: true") }
         if field.omit { attributes.push("omit_empty") }
         if !attributes.is_empty() && !json.is_empty() { out.push("    @std.Json(${std.text.join(attributes, ", ")})") }
+        let quickly: Vec<str> = []
+        if field.name != field.key { quickly.push("name: \"${field.key}\"") }
+        if field.raw { quickly.push("raw: true") }
+        if quick && !quickly.is_empty() { out.push("    @discord.internal.Quick(${std.text.join(quickly, ", ")})") }
         out.push("    pub ${field.name}: ${field.decl},")
     }
     out.push("}")
@@ -220,6 +237,10 @@ fn identifier(name: str, text: str) -> str {
     pub fn $name.created_at(x: $name) -> std.time.Timestamp { x.id.created_at() }
 
     impl std.Show for $name { fn show(x: Self, mut out: str) { out.push_u64(x.id.raw) } }
+    impl discord.internal.Quick for $name {
+        fn blank() -> Self { $name.new(0) }
+        fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.id.raw = read_text_or_whole(bytes, mut at)? }
+    }
     """
 }
 
@@ -228,7 +249,7 @@ fn identifier(name: str, text: str) -> str {
 struct EventRow { name: str, variant: str, payload: str }
 
 /// The enum of all events, their names and how they are read.
-fn write_events(given: Given, listed: Vec<EventRow>) -> str {
+fn write_events(given: Given, listed: Vec<EventRow>, quick: Set<str>) -> str {
     let out: Vec<str> = [
         "/// Something that happened.",
         "///",
@@ -269,6 +290,17 @@ fn write_events(given: Given, listed: Vec<EventRow>) -> str {
         out.push("        \"${one.name}\" => .${one.variant}($read),")
     }
     out.append_move(["        _ => .Other { name: name.clone(), json: std.text.from_utf8_lossy(json) },", "    }", "}"])
+    out.append_move([
+        "", "/// The event, if the quick way can read it.",
+        "priv fn quick_event(name: str, json: [u8]) -> Option<std.Box<Event>> {", "    try {", "        match name {",
+    ])
+    for one in listed { if quick.contains(one.payload) {
+        out.append_move([
+            "            \"${one.name}\" => {", "                let x: ${one.payload} = discord.internal.Quick.blank()",
+            "                quick(mut x, json)?", "                .Some(std.Box.new(Event.${one.variant}(x)))", "            },",
+        ])
+    } }
+    out.append_move(["            _ => .None,", "        }", "    } catch { discord.internal.Odd {} => .None }", "}"])
     std.text.join(out, "\n")
 }
 

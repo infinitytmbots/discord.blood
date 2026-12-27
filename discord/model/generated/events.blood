@@ -281,6 +281,395 @@ priv fn read_event(name: str, json: [u8]) -> Event fails { std.json.Bad } {
     }
 }
 
+/// The event, if the quick way can read it.
+priv fn quick_event(name: str, json: [u8]) -> Option<std.Box<Event>> {
+    try {
+        match name {
+            "READY" => {
+                let x: Ready = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.Ready(x)))
+            },
+            "RATE_LIMITED" => {
+                let x: GatewayRateLimit = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.RateLimited(x)))
+            },
+            "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
+                let x: CommandPermissions = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ApplicationCommandPermissionsUpdate(x)))
+            },
+            "AUTO_MODERATION_RULE_CREATE" => {
+                let x: AutoModerationRule = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.AutoModerationRuleCreate(x)))
+            },
+            "AUTO_MODERATION_RULE_UPDATE" => {
+                let x: AutoModerationRule = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.AutoModerationRuleUpdate(x)))
+            },
+            "AUTO_MODERATION_RULE_DELETE" => {
+                let x: AutoModerationRule = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.AutoModerationRuleDelete(x)))
+            },
+            "AUTO_MODERATION_ACTION_EXECUTION" => {
+                let x: AutoModerationExecution = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.AutoModerationActionExecution(x)))
+            },
+            "CHANNEL_CREATE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ChannelCreate(x)))
+            },
+            "CHANNEL_UPDATE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ChannelUpdate(x)))
+            },
+            "CHANNEL_DELETE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ChannelDelete(x)))
+            },
+            "CHANNEL_INFO" => {
+                let x: ChannelInfo = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ChannelInfo(x)))
+            },
+            "CHANNEL_PINS_UPDATE" => {
+                let x: ChannelPins = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ChannelPinsUpdate(x)))
+            },
+            "THREAD_CREATE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadCreate(x)))
+            },
+            "THREAD_UPDATE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadUpdate(x)))
+            },
+            "THREAD_DELETE" => {
+                let x: Channel = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadDelete(x)))
+            },
+            "THREAD_LIST_SYNC" => {
+                let x: ThreadListSync = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadListSync(x)))
+            },
+            "THREAD_MEMBER_UPDATE" => {
+                let x: ThreadMember = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadMemberUpdate(x)))
+            },
+            "THREAD_MEMBERS_UPDATE" => {
+                let x: ThreadMembersUpdate = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.ThreadMembersUpdate(x)))
+            },
+            "ENTITLEMENT_CREATE" => {
+                let x: Entitlement = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.EntitlementCreate(x)))
+            },
+            "ENTITLEMENT_UPDATE" => {
+                let x: Entitlement = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.EntitlementUpdate(x)))
+            },
+            "ENTITLEMENT_DELETE" => {
+                let x: Entitlement = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.EntitlementDelete(x)))
+            },
+            "GUILD_UPDATE" => {
+                let x: Guild = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildUpdate(x)))
+            },
+            "GUILD_DELETE" => {
+                let x: Guild = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildDelete(x)))
+            },
+            "GUILD_AUDIT_LOG_ENTRY_CREATE" => {
+                let x: AuditLogEntry = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildAuditLogEntryCreate(x)))
+            },
+            "GUILD_BAN_ADD" => {
+                let x: GuildUser = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildBanAdd(x)))
+            },
+            "GUILD_BAN_REMOVE" => {
+                let x: GuildUser = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildBanRemove(x)))
+            },
+            "GUILD_EMOJIS_UPDATE" => {
+                let x: GuildEmojis = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildEmojisUpdate(x)))
+            },
+            "GUILD_STICKERS_UPDATE" => {
+                let x: GuildStickers = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildStickersUpdate(x)))
+            },
+            "GUILD_INTEGRATIONS_UPDATE" => {
+                let x: OnlyGuild = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildIntegrationsUpdate(x)))
+            },
+            "GUILD_MEMBER_ADD" => {
+                let x: Member = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildMemberAdd(x)))
+            },
+            "GUILD_MEMBER_REMOVE" => {
+                let x: GuildUser = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildMemberRemove(x)))
+            },
+            "GUILD_MEMBER_UPDATE" => {
+                let x: Member = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildMemberUpdate(x)))
+            },
+            "GUILD_MEMBERS_CHUNK" => {
+                let x: GuildMembersChunk = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildMembersChunk(x)))
+            },
+            "GUILD_ROLE_CREATE" => {
+                let x: GuildRole = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildRoleCreate(x)))
+            },
+            "GUILD_ROLE_UPDATE" => {
+                let x: GuildRole = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildRoleUpdate(x)))
+            },
+            "GUILD_ROLE_DELETE" => {
+                let x: GuildRoleDelete = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildRoleDelete(x)))
+            },
+            "GUILD_SCHEDULED_EVENT_CREATE" => {
+                let x: ScheduledEvent = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildScheduledEventCreate(x)))
+            },
+            "GUILD_SCHEDULED_EVENT_UPDATE" => {
+                let x: ScheduledEvent = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildScheduledEventUpdate(x)))
+            },
+            "GUILD_SCHEDULED_EVENT_DELETE" => {
+                let x: ScheduledEvent = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildScheduledEventDelete(x)))
+            },
+            "GUILD_SCHEDULED_EVENT_USER_ADD" => {
+                let x: ScheduledEventInterest = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildScheduledEventUserAdd(x)))
+            },
+            "GUILD_SCHEDULED_EVENT_USER_REMOVE" => {
+                let x: ScheduledEventInterest = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildScheduledEventUserRemove(x)))
+            },
+            "GUILD_SOUNDBOARD_SOUND_CREATE" => {
+                let x: Sound = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildSoundboardSoundCreate(x)))
+            },
+            "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
+                let x: Sound = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildSoundboardSoundUpdate(x)))
+            },
+            "GUILD_SOUNDBOARD_SOUND_DELETE" => {
+                let x: SoundDelete = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildSoundboardSoundDelete(x)))
+            },
+            "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+                let x: GuildSounds = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.GuildSoundboardSoundsUpdate(x)))
+            },
+            "SOUNDBOARD_SOUNDS" => {
+                let x: GuildSounds = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.SoundboardSounds(x)))
+            },
+            "INTEGRATION_CREATE" => {
+                let x: Integration = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.IntegrationCreate(x)))
+            },
+            "INTEGRATION_UPDATE" => {
+                let x: Integration = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.IntegrationUpdate(x)))
+            },
+            "INTEGRATION_DELETE" => {
+                let x: IntegrationDelete = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.IntegrationDelete(x)))
+            },
+            "INVITE_CREATE" => {
+                let x: InviteCreate = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.InviteCreate(x)))
+            },
+            "INVITE_DELETE" => {
+                let x: InviteDelete = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.InviteDelete(x)))
+            },
+            "MESSAGE_CREATE" => {
+                let x: Message = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageCreate(x)))
+            },
+            "MESSAGE_UPDATE" => {
+                let x: Message = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageUpdate(x)))
+            },
+            "MESSAGE_DELETE" => {
+                let x: MessageDelete = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageDelete(x)))
+            },
+            "MESSAGE_DELETE_BULK" => {
+                let x: MessageDeleteBulk = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageDeleteBulk(x)))
+            },
+            "MESSAGE_REACTION_ADD" => {
+                let x: MessageReaction = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageReactionAdd(x)))
+            },
+            "MESSAGE_REACTION_REMOVE" => {
+                let x: MessageReaction = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageReactionRemove(x)))
+            },
+            "MESSAGE_REACTION_REMOVE_ALL" => {
+                let x: MessageReactionRemoveAll = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageReactionRemoveAll(x)))
+            },
+            "MESSAGE_REACTION_REMOVE_EMOJI" => {
+                let x: MessageReactionRemoveEmoji = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessageReactionRemoveEmoji(x)))
+            },
+            "PRESENCE_UPDATE" => {
+                let x: PresenceUpdate = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.PresenceUpdate(x)))
+            },
+            "STAGE_INSTANCE_CREATE" => {
+                let x: StageInstance = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.StageInstanceCreate(x)))
+            },
+            "STAGE_INSTANCE_UPDATE" => {
+                let x: StageInstance = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.StageInstanceUpdate(x)))
+            },
+            "STAGE_INSTANCE_DELETE" => {
+                let x: StageInstance = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.StageInstanceDelete(x)))
+            },
+            "SUBSCRIPTION_CREATE" => {
+                let x: Subscription = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.SubscriptionCreate(x)))
+            },
+            "SUBSCRIPTION_UPDATE" => {
+                let x: Subscription = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.SubscriptionUpdate(x)))
+            },
+            "SUBSCRIPTION_DELETE" => {
+                let x: Subscription = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.SubscriptionDelete(x)))
+            },
+            "TYPING_START" => {
+                let x: TypingStart = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.TypingStart(x)))
+            },
+            "USER_UPDATE" => {
+                let x: User = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.UserUpdate(x)))
+            },
+            "VOICE_CHANNEL_EFFECT_SEND" => {
+                let x: VoiceChannelEffect = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.VoiceChannelEffectSend(x)))
+            },
+            "VOICE_CHANNEL_START_TIME_UPDATE" => {
+                let x: VoiceChannelInfo = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.VoiceChannelStartTimeUpdate(x)))
+            },
+            "VOICE_CHANNEL_STATUS_UPDATE" => {
+                let x: VoiceChannelInfo = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.VoiceChannelStatusUpdate(x)))
+            },
+            "VOICE_STATE_UPDATE" => {
+                let x: VoiceState = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.VoiceStateUpdate(x)))
+            },
+            "VOICE_SERVER_UPDATE" => {
+                let x: VoiceServerUpdate = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.VoiceServerUpdate(x)))
+            },
+            "WEBHOOKS_UPDATE" => {
+                let x: WebhooksUpdate = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.WebhooksUpdate(x)))
+            },
+            "MESSAGE_POLL_VOTE_ADD" => {
+                let x: PollVote = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessagePollVoteAdd(x)))
+            },
+            "MESSAGE_POLL_VOTE_REMOVE" => {
+                let x: PollVote = discord.internal.Quick.blank()
+                quick(mut x, json)?
+                .Some(std.Box.new(Event.MessagePollVoteRemove(x)))
+            },
+            _ => .None,
+        }
+    } catch { discord.internal.Odd {} => .None }
+}
+
 /// The event that a variant is named after, and the type it holds.
 priv fn event_called(variant: str) -> Option<(str, str)> {
     match variant {

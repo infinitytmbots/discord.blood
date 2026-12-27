@@ -26,9 +26,19 @@ test "application as described" {
     check_nulls<discord.Application>(r#"{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8"}"#)?
 }
 
+test "application read the quick way" {
+    check_quick<discord.Application>(r#"{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"slug":"x","guild_id":"1","rpc_origins":["x"],"bot_public":true,"bot_require_code_grant":true,"terms_of_service_url":"x","privacy_policy_url":"x","custom_install_url":"x","install_params":{"scopes":["applications.commands"],"permissions":"8"},"integration_types_config":{"a":{}},"verify_key":"x","max_participants":1,"tags":["x"],"redirect_uris":["x"],"interactions_endpoint_url":"x","role_connections_verification_url":"x","owner":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"approximate_guild_count":1,"approximate_user_install_count":1,"approximate_user_authorization_count":1,"event_webhooks_url":"x","event_webhooks_status":1,"event_webhooks_types":["APPLICATION_AUTHORIZED"],"explicit_content_filter":0,"team":{"id":"1","icon":"x","name":"x","owner_user_id":"1","members":[{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}]},"eligible_oauth2_scopes":["identify"]}"#)?
+    check_quick<discord.Application>(r#"{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8"}"#)?
+}
+
 test "attachment as described" {
     check_nulls<discord.Attachment>(r#"{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"slug":"x","guild_id":"1","rpc_origins":["x"],"bot_public":true,"bot_require_code_grant":true,"terms_of_service_url":"x","privacy_policy_url":"x","custom_install_url":"x","install_params":{"scopes":["applications.commands"],"permissions":"8"},"integration_types_config":{"a":{}},"verify_key":"x","max_participants":1,"tags":["x"]},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}"#)?
     check_nulls<discord.Attachment>(r#"{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}"#)?
+}
+
+test "attachment read the quick way" {
+    check_quick<discord.Attachment>(r#"{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"slug":"x","guild_id":"1","rpc_origins":["x"],"bot_public":true,"bot_require_code_grant":true,"terms_of_service_url":"x","privacy_policy_url":"x","custom_install_url":"x","install_params":{"scopes":["applications.commands"],"permissions":"8"},"integration_types_config":{"a":{}},"verify_key":"x","max_participants":1,"tags":["x"]},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}"#)?
+    check_quick<discord.Attachment>(r#"{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}"#)?
 }
 
 test "audit log as described" {
@@ -40,9 +50,18 @@ test "audit log change as described" {
     check_nulls<discord.AuditLogChange>(r#"{"key":"x"}"#)?
 }
 
+test "audit log change read the quick way" {
+    check_quick<discord.AuditLogChange>(r#"{"key":"x"}"#)?
+}
+
 test "audit log entry as described" {
     check_nulls<discord.AuditLogEntry>(r#"{"id":"1","action_type":1,"user_id":"1","target_id":"1","changes":[{"key":"x"}],"options":{"a":"x"},"reason":"x"}"#)?
     check_nulls<discord.AuditLogEntry>(r#"{"id":"1","action_type":1,"user_id":"1","target_id":"1"}"#)?
+}
+
+test "audit log entry read the quick way" {
+    check_quick<discord.AuditLogEntry>(r#"{"id":"1","action_type":1,"user_id":"1","target_id":"1","changes":[{"key":"x"}],"options":{"a":"x"},"reason":"x"}"#)?
+    check_quick<discord.AuditLogEntry>(r#"{"id":"1","action_type":1,"user_id":"1","target_id":"1"}"#)?
 }
 
 test "authorization as described" {
@@ -58,6 +77,11 @@ test "auto moderation action as described" {
     check_nulls<discord.AutoModerationAction>(r#"{"type":3,"metadata":{"duration_seconds":1}}"#)?
 }
 
+test "auto moderation action read the quick way" {
+    check_quick<discord.AutoModerationAction>(r#"{"type":1,"metadata":{"custom_message":"x"}}"#)?
+    check_quick<discord.AutoModerationAction>(r#"{"type":1,"metadata":{}}"#)?
+}
+
 test "auto moderation action options as described" {
     check_nulls<discord.AutoModerationActionOptions>(r#"{"custom_message":"x"}"#)?
     check_nulls<discord.AutoModerationActionOptions>(r#"{}"#)?
@@ -65,11 +89,21 @@ test "auto moderation action options as described" {
     check_nulls<discord.AutoModerationActionOptions>(r#"{"duration_seconds":1}"#)?
 }
 
+test "auto moderation action options read the quick way" {
+    check_quick<discord.AutoModerationActionOptions>(r#"{"custom_message":"x"}"#)?
+    check_quick<discord.AutoModerationActionOptions>(r#"{}"#)?
+}
+
 test "auto moderation filter as described" {
     check_nulls<discord.AutoModerationFilter>(r#"{"allow_list":["x"],"presets":[1]}"#)?
     check_nulls<discord.AutoModerationFilter>(r#"{"keyword_filter":["x"],"regex_patterns":["x"],"allow_list":["x"]}"#)?
     check_nulls<discord.AutoModerationFilter>(r#"{}"#)?
     check_nulls<discord.AutoModerationFilter>(r#"{"mention_total_limit":1,"mention_raid_protection_enabled":true}"#)?
+}
+
+test "auto moderation filter read the quick way" {
+    check_quick<discord.AutoModerationFilter>(r#"{"keyword_filter":["x"],"regex_patterns":["x"],"allow_list":["x"]}"#)?
+    check_quick<discord.AutoModerationFilter>(r#"{}"#)?
 }
 
 test "auto moderation rule as described" {
@@ -80,8 +114,17 @@ test "auto moderation rule as described" {
     check_nulls<discord.AutoModerationRule>(r#"{"id":"1","guild_id":"1","creator_id":"1","name":"x","event_type":1,"actions":[{"type":1,"metadata":{}}],"trigger_type":6,"enabled":true,"exempt_roles":["1"],"exempt_channels":["1"],"trigger_metadata":{"keyword_filter":["x"],"regex_patterns":["x"],"allow_list":["x"]}}"#)?
 }
 
+test "auto moderation rule read the quick way" {
+    check_quick<discord.AutoModerationRule>(r#"{"id":"1","guild_id":"1","creator_id":"1","name":"x","event_type":1,"actions":[{"type":1,"metadata":{}}],"trigger_type":1,"enabled":true,"exempt_roles":["1"],"exempt_channels":["1"],"trigger_metadata":{"keyword_filter":["x"],"regex_patterns":["x"],"allow_list":["x"]}}"#)?
+    check_quick<discord.AutoModerationRule>(r#"{"id":"1","guild_id":"1","creator_id":"1","name":"x","event_type":1,"actions":[{"type":1,"metadata":{}}],"trigger_type":3,"enabled":true,"exempt_roles":["1"],"exempt_channels":["1"],"trigger_metadata":{}}"#)?
+}
+
 test "avatar decoration as described" {
     check_nulls<discord.AvatarDecoration>(r#"{"asset":"x","sku_id":"1"}"#)?
+}
+
+test "avatar decoration read the quick way" {
+    check_quick<discord.AvatarDecoration>(r#"{"asset":"x","sku_id":"1"}"#)?
 }
 
 test "ban as described" {
@@ -106,8 +149,17 @@ test "channel as described" {
     check_nulls<discord.Channel>(r#"{"id":"1","type":1,"name":"x"}"#)?
 }
 
+test "channel read the quick way" {
+    check_quick<discord.Channel>(r#"{"id":"1","type":10,"last_message_id":"1","flags":1,"last_pin_timestamp":"2026-01-01T00:00:00+00:00","guild_id":"1","name":"x","parent_id":"1","rate_limit_per_user":1,"bitrate":1,"user_limit":1,"rtc_region":"x","video_quality_mode":1,"permissions":"8","owner_id":"1","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true,"create_timestamp":"2026-01-01T00:00:00+00:00","invitable":true},"message_count":1,"member_count":1,"total_message_sent":1,"applied_tags":["1"],"member":{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"member":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true}}}"#)?
+    check_quick<discord.Channel>(r#"{"id":"1","type":1,"name":"x"}"#)?
+}
+
 test "channel mention as described" {
     check_nulls<discord.ChannelMention>(r#"{"id":"1","name":"x","type":1,"guild_id":"1"}"#)?
+}
+
+test "channel mention read the quick way" {
+    check_quick<discord.ChannelMention>(r#"{"id":"1","name":"x","type":1,"guild_id":"1"}"#)?
 }
 
 test "choice as described" {
@@ -123,8 +175,16 @@ test "client theme as described" {
     check_nulls<discord.ClientTheme>(r#"{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0}"#)?
 }
 
+test "client theme read the quick way" {
+    check_quick<discord.ClientTheme>(r#"{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0}"#)?
+}
+
 test "collectibles as described" {
     check_nulls<discord.Collectibles>(r#"{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}}"#)?
+}
+
+test "collectibles read the quick way" {
+    check_quick<discord.Collectibles>(r#"{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}}"#)?
 }
 
 test "command as described" {
@@ -161,12 +221,24 @@ test "command permission as described" {
     check_nulls<discord.CommandPermission>(r#"{"id":"1","type":1,"permission":true}"#)?
 }
 
+test "command permission read the quick way" {
+    check_quick<discord.CommandPermission>(r#"{"id":"1","type":1,"permission":true}"#)?
+}
+
 test "command permissions as described" {
     check_nulls<discord.CommandPermissions>(r#"{"id":"1","application_id":"1","guild_id":"1","permissions":[{"id":"1","type":1,"permission":true}]}"#)?
 }
 
+test "command permissions read the quick way" {
+    check_quick<discord.CommandPermissions>(r#"{"id":"1","application_id":"1","guild_id":"1","permissions":[{"id":"1","type":1,"permission":true}]}"#)?
+}
+
 test "connected account guild as described" {
     check_nulls<discord.ConnectedAccountGuild>(r#"{"id":"1","name":"x","icon":"x"}"#)?
+}
+
+test "connected account guild read the quick way" {
+    check_quick<discord.ConnectedAccountGuild>(r#"{"id":"1","name":"x","icon":"x"}"#)?
 }
 
 test "connection as described" {
@@ -182,6 +254,10 @@ test "default reaction as described" {
     check_nulls<discord.DefaultReaction>(r#"{"emoji_id":"1","emoji_name":"x"}"#)?
 }
 
+test "default reaction read the quick way" {
+    check_quick<discord.DefaultReaction>(r#"{"emoji_id":"1","emoji_name":"x"}"#)?
+}
+
 test "default value as described" {
     check_nulls<discord.DefaultValue>(r#"{"type":"channel","id":"1"}"#)?
     check_nulls<discord.DefaultValue>(r#"{"type":"role","id":"1"}"#)?
@@ -193,9 +269,19 @@ test "embed as described" {
     check_nulls<discord.Embed>(r#"{"type":"x"}"#)?
 }
 
+test "embed read the quick way" {
+    check_quick<discord.Embed>(r#"{"type":"x","url":"x","title":"x","description":"x","color":1,"timestamp":"2026-01-01T00:00:00+00:00","fields":[{"name":"x","value":"x","inline":true}],"author":{"name":"x","url":"x","icon_url":"x","proxy_icon_url":"x"},"provider":{"name":"x","url":"x"},"image":{"url":"x","proxy_url":"x","width":1,"height":1,"content_type":"x","placeholder":"x","placeholder_version":1,"description":"x","flags":1},"thumbnail":{"url":"x","proxy_url":"x","width":1,"height":1,"content_type":"x","placeholder":"x","placeholder_version":1,"description":"x","flags":1},"video":{"url":"x","proxy_url":"x","width":1,"height":1,"content_type":"x","placeholder":"x","placeholder_version":1,"description":"x","flags":1},"audio":{"url":"x","proxy_url":"x","content_type":"x","description":"x"},"footer":{"text":"x","icon_url":"x","proxy_icon_url":"x"},"flags":1,"components":[{"type":17,"id":1,"accent_color":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"spoiler":true}]}"#)?
+    check_quick<discord.Embed>(r#"{"type":"x"}"#)?
+}
+
 test "embed audio as described" {
     check_nulls<discord.EmbedAudio>(r#"{"url":"x","proxy_url":"x","content_type":"x","description":"x"}"#)?
     check_nulls<discord.EmbedAudio>(r#"{}"#)?
+}
+
+test "embed audio read the quick way" {
+    check_quick<discord.EmbedAudio>(r#"{"url":"x","proxy_url":"x","content_type":"x","description":"x"}"#)?
+    check_quick<discord.EmbedAudio>(r#"{}"#)?
 }
 
 test "embed author as described" {
@@ -203,8 +289,17 @@ test "embed author as described" {
     check_nulls<discord.EmbedAuthor>(r#"{"name":"x"}"#)?
 }
 
+test "embed author read the quick way" {
+    check_quick<discord.EmbedAuthor>(r#"{"name":"x","url":"x","icon_url":"x","proxy_icon_url":"x"}"#)?
+    check_quick<discord.EmbedAuthor>(r#"{"name":"x"}"#)?
+}
+
 test "embed field as described" {
     check_nulls<discord.EmbedField>(r#"{"name":"x","value":"x","inline":true}"#)?
+}
+
+test "embed field read the quick way" {
+    check_quick<discord.EmbedField>(r#"{"name":"x","value":"x","inline":true}"#)?
 }
 
 test "embed footer as described" {
@@ -212,14 +307,29 @@ test "embed footer as described" {
     check_nulls<discord.EmbedFooter>(r#"{"text":"x"}"#)?
 }
 
+test "embed footer read the quick way" {
+    check_quick<discord.EmbedFooter>(r#"{"text":"x","icon_url":"x","proxy_icon_url":"x"}"#)?
+    check_quick<discord.EmbedFooter>(r#"{"text":"x"}"#)?
+}
+
 test "embed image as described" {
     check_nulls<discord.EmbedImage>(r#"{"url":"x","proxy_url":"x","width":1,"height":1,"content_type":"x","placeholder":"x","placeholder_version":1,"description":"x","flags":1}"#)?
     check_nulls<discord.EmbedImage>(r#"{}"#)?
 }
 
+test "embed image read the quick way" {
+    check_quick<discord.EmbedImage>(r#"{"url":"x","proxy_url":"x","width":1,"height":1,"content_type":"x","placeholder":"x","placeholder_version":1,"description":"x","flags":1}"#)?
+    check_quick<discord.EmbedImage>(r#"{}"#)?
+}
+
 test "embed provider as described" {
     check_nulls<discord.EmbedProvider>(r#"{"name":"x","url":"x"}"#)?
     check_nulls<discord.EmbedProvider>(r#"{"name":"x"}"#)?
+}
+
+test "embed provider read the quick way" {
+    check_quick<discord.EmbedProvider>(r#"{"name":"x","url":"x"}"#)?
+    check_quick<discord.EmbedProvider>(r#"{"name":"x"}"#)?
 }
 
 test "emoji as described" {
@@ -230,9 +340,19 @@ test "emoji as described" {
     check_nulls<discord.Emoji>(r#"{"name":"x"}"#)?
 }
 
+test "emoji read the quick way" {
+    check_quick<discord.Emoji>(r#"{"id":"1","name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"roles":["1"],"require_colons":true,"managed":true,"animated":true,"available":true}"#)?
+    check_quick<discord.Emoji>(r#"{"name":"x"}"#)?
+}
+
 test "entitlement as described" {
     check_nulls<discord.Entitlement>(r#"{"id":"1","sku_id":"1","application_id":"1","user_id":"1","guild_id":"1","deleted":true,"starts_at":"2026-01-01T00:00:00+00:00","ends_at":"2026-01-01T00:00:00+00:00","type":8,"fulfilled_at":"2026-01-01T00:00:00+00:00","fulfillment_status":0,"consumed":true,"gifter_user_id":"1","parent_id":"1"}"#)?
     check_nulls<discord.Entitlement>(r#"{"id":"1","sku_id":"1","application_id":"1","user_id":"1","deleted":true,"starts_at":"2026-01-01T00:00:00+00:00","ends_at":"2026-01-01T00:00:00+00:00","type":8}"#)?
+}
+
+test "entitlement read the quick way" {
+    check_quick<discord.Entitlement>(r#"{"id":"1","sku_id":"1","application_id":"1","user_id":"1","guild_id":"1","deleted":true,"starts_at":"2026-01-01T00:00:00+00:00","ends_at":"2026-01-01T00:00:00+00:00","type":8,"fulfilled_at":"2026-01-01T00:00:00+00:00","fulfillment_status":0,"consumed":true,"gifter_user_id":"1","parent_id":"1"}"#)?
+    check_quick<discord.Entitlement>(r#"{"id":"1","sku_id":"1","application_id":"1","user_id":"1","deleted":true,"starts_at":"2026-01-01T00:00:00+00:00","ends_at":"2026-01-01T00:00:00+00:00","type":8}"#)?
 }
 
 test "followed channel as described" {
@@ -254,9 +374,18 @@ test "forum tag as described" {
     check_nulls<discord.ForumTag>(r#"{"id":"1","name":"x","moderated":true,"emoji_id":"1","emoji_name":"x"}"#)?
 }
 
+test "forum tag read the quick way" {
+    check_quick<discord.ForumTag>(r#"{"id":"1","name":"x","moderated":true,"emoji_id":"1","emoji_name":"x"}"#)?
+}
+
 test "forwarded message as described" {
     check_nulls<discord.ForwardedMessage>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8","verify_key":"x"},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}],"embeds":[{"type":"x","url":"x","title":"x","description":"x","color":1,"timestamp":"2026-01-01T00:00:00+00:00","fields":[{"name":"x","value":"x","inline":true}],"author":{"name":"x"},"provider":{"name":"x"},"footer":{"text":"x"},"flags":1,"components":[{"type":17,"id":1,"accent_color":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"spoiler":true}]}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"sticker_items":[{"id":"1","name":"x","format_type":1}]}"#)?
     check_nulls<discord.ForwardedMessage>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}"#)?
+}
+
+test "forwarded message read the quick way" {
+    check_quick<discord.ForwardedMessage>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8","verify_key":"x"},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}],"embeds":[{"type":"x","url":"x","title":"x","description":"x","color":1,"timestamp":"2026-01-01T00:00:00+00:00","fields":[{"name":"x","value":"x","inline":true}],"author":{"name":"x"},"provider":{"name":"x"},"footer":{"text":"x"},"flags":1,"components":[{"type":17,"id":1,"accent_color":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"spoiler":true}]}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"sticker_items":[{"id":"1","name":"x","format_type":1}]}"#)?
+    check_quick<discord.ForwardedMessage>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}"#)?
 }
 
 test "gateway bot as described" {
@@ -268,6 +397,11 @@ test "guild as described" {
     check_nulls<discord.Guild>(r#"{"id":"1","name":"x","icon":"x","description":"x","home_header":"x","splash":"x","discovery_splash":"x","features":["ANIMATED_BANNER"],"banner":"x","owner_id":"1","application_id":"1","region":"x","afk_channel_id":"1","afk_timeout":60,"system_channel_id":"1","system_channel_flags":1,"widget_enabled":true,"widget_channel_id":"1","verification_level":0,"roles":[{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}],"default_message_notifications":0,"mfa_level":0,"explicit_content_filter":0,"max_presences":1,"max_members":1,"max_stage_video_channel_users":1,"max_video_channel_users":1,"vanity_url_code":"x","premium_tier":0,"premium_subscription_count":1,"preferred_locale":"ar","rules_channel_id":"1","safety_alerts_channel_id":"1","public_updates_channel_id":"1","premium_progress_bar_enabled":true,"nsfw":true,"nsfw_level":0,"emojis":[{"id":"1","name":"x","roles":["1"],"require_colons":true,"managed":true,"animated":true,"available":true}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}],"incidents_data":{"invites_disabled_until":"2026-01-01T00:00:00+00:00","dms_disabled_until":"2026-01-01T00:00:00+00:00"}}"#)?
     check_nulls<discord.Guild>(r#"{"id":"1","name":"x","icon":"x","description":"x","home_header":"x","splash":"x","discovery_splash":"x","features":["ANIMATED_BANNER"],"banner":"x","owner_id":"1","application_id":"1","region":"x","afk_channel_id":"1","afk_timeout":60,"system_channel_id":"1","system_channel_flags":1,"widget_enabled":true,"widget_channel_id":"1","verification_level":0,"roles":[{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}],"default_message_notifications":0,"mfa_level":0,"explicit_content_filter":0,"max_presences":1,"max_members":1,"max_stage_video_channel_users":1,"max_video_channel_users":1,"vanity_url_code":"x","premium_tier":0,"premium_subscription_count":1,"preferred_locale":"ar","rules_channel_id":"1","safety_alerts_channel_id":"1","public_updates_channel_id":"1","premium_progress_bar_enabled":true,"premium_progress_bar_enabled_user_updated_at":"2026-01-01T00:00:00+00:00","nsfw":true,"nsfw_level":0,"emojis":[{"id":"1","name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"roles":["1"],"require_colons":true,"managed":true,"animated":true,"available":true}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"incidents_data":{"invites_disabled_until":"2026-01-01T00:00:00+00:00","dms_disabled_until":"2026-01-01T00:00:00+00:00"},"approximate_member_count":1,"approximate_presence_count":1}"#)?
     check_nulls<discord.Guild>(r#"{"id":"1","name":"x","splash":"x","banner":"x","description":"x","icon":"x","features":["ANIMATED_BANNER"],"verification_level":0,"vanity_url_code":"x","nsfw_level":0,"nsfw":true,"premium_subscription_count":1}"#)?
+}
+
+test "guild read the quick way" {
+    check_quick<discord.Guild>(r#"{"id":"1","name":"x","icon":"x","description":"x","home_header":"x","splash":"x","discovery_splash":"x","features":["ANIMATED_BANNER"],"banner":"x","owner_id":"1","application_id":"1","region":"x","afk_channel_id":"1","afk_timeout":60,"system_channel_id":"1","system_channel_flags":1,"widget_enabled":true,"widget_channel_id":"1","verification_level":0,"roles":[{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}],"default_message_notifications":0,"mfa_level":0,"explicit_content_filter":0,"max_presences":1,"max_members":1,"max_stage_video_channel_users":1,"max_video_channel_users":1,"vanity_url_code":"x","premium_tier":0,"premium_subscription_count":1,"preferred_locale":"ar","rules_channel_id":"1","safety_alerts_channel_id":"1","public_updates_channel_id":"1","premium_progress_bar_enabled":true,"premium_progress_bar_enabled_user_updated_at":"2026-01-01T00:00:00+00:00","nsfw":true,"nsfw_level":0,"emojis":[{"id":"1","name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"roles":["1"],"require_colons":true,"managed":true,"animated":true,"available":true}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"incidents_data":{"invites_disabled_until":"2026-01-01T00:00:00+00:00","dms_disabled_until":"2026-01-01T00:00:00+00:00"},"approximate_member_count":1,"approximate_presence_count":1}"#)?
+    check_quick<discord.Guild>(r#"{"id":"1","name":"x","splash":"x","banner":"x","description":"x","icon":"x","features":["ANIMATED_BANNER"],"verification_level":0,"vanity_url_code":"x","nsfw_level":0,"nsfw":true,"premium_subscription_count":1}"#)?
 }
 
 test "guild join request as described" {
@@ -289,6 +423,10 @@ test "guild product purchase as described" {
     check_nulls<discord.GuildProductPurchase>(r#"{"listing_id":"1","product_name":"x"}"#)?
 }
 
+test "guild product purchase read the quick way" {
+    check_quick<discord.GuildProductPurchase>(r#"{"listing_id":"1","product_name":"x"}"#)?
+}
+
 test "guild template as described" {
     check_nulls<discord.GuildTemplate>(r#"{"code":"x","name":"x","description":"x","usage_count":1,"creator_id":"1","creator":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"created_at":"2026-01-01T00:00:00+00:00","updated_at":"2026-01-01T00:00:00+00:00","source_guild_id":"1","serialized_source_guild":{"name":"x","description":"x","region":"x","verification_level":0,"default_message_notifications":0,"explicit_content_filter":0,"preferred_locale":"ar","afk_channel_id":"1","afk_timeout":60,"system_channel_id":"1","system_channel_flags":1,"roles":[{"id":1,"name":"x","permissions":"8","color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"mentionable":true,"icon":"x","unicode_emoji":"x"}],"channels":[{"id":1,"type":0,"name":"x","position":1,"topic":"x","bitrate":1,"user_limit":1,"nsfw":true,"rate_limit_per_user":1,"parent_id":"1","default_auto_archive_duration":60,"permission_overwrites":[{"id":"1","type":0,"allow":"8","deny":"8"}],"available_tags":[{"id":1,"name":"x","emoji_id":"1","emoji_name":"x","moderated":true}],"template":"x","default_reaction_emoji":{"emoji_id":"1","emoji_name":"x"},"default_thread_rate_limit_per_user":1,"default_sort_order":0,"default_forum_layout":0,"default_tag_setting":"match_all","theme_color":1}]},"is_dirty":true}"#)?
     check_nulls<discord.GuildTemplate>(r#"{"code":"x","name":"x","description":"x","usage_count":1,"creator_id":"1","creator":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"created_at":"2026-01-01T00:00:00+00:00","updated_at":"2026-01-01T00:00:00+00:00","source_guild_id":"1","serialized_source_guild":{"name":"x","description":"x","region":"x","verification_level":0,"default_message_notifications":0,"explicit_content_filter":0,"preferred_locale":"ar","afk_channel_id":"1","afk_timeout":60,"system_channel_id":"1","system_channel_flags":1,"roles":[{"id":1,"name":"x","permissions":"8","color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"mentionable":true,"icon":"x","unicode_emoji":"x"}],"channels":[{"id":1,"type":0,"name":"x","position":1,"topic":"x","bitrate":1,"user_limit":1,"nsfw":true,"rate_limit_per_user":1,"parent_id":"1","default_auto_archive_duration":60,"permission_overwrites":[{"id":"1","type":0,"allow":"8","deny":"8"}],"available_tags":[{"id":1,"name":"x","emoji_id":"1","emoji_name":"x","moderated":true}],"template":"x","default_reaction_emoji":{"emoji_id":"1","emoji_name":"x"},"default_thread_rate_limit_per_user":1,"default_sort_order":0,"default_forum_layout":0,"default_tag_setting":"match_all","theme_color":1}]},"is_dirty":true}"#)?
@@ -298,8 +436,16 @@ test "incident actions as described" {
     check_nulls<discord.IncidentActions>(r#"{"invites_disabled_until":"2026-01-01T00:00:00+00:00","dms_disabled_until":"2026-01-01T00:00:00+00:00"}"#)?
 }
 
+test "incident actions read the quick way" {
+    check_quick<discord.IncidentActions>(r#"{"invites_disabled_until":"2026-01-01T00:00:00+00:00","dms_disabled_until":"2026-01-01T00:00:00+00:00"}"#)?
+}
+
 test "install params as described" {
     check_nulls<discord.InstallParams>(r#"{"scopes":["applications.commands"],"permissions":"8"}"#)?
+}
+
+test "install params read the quick way" {
+    check_quick<discord.InstallParams>(r#"{"scopes":["applications.commands"],"permissions":"8"}"#)?
 }
 
 test "integration as described" {
@@ -314,13 +460,27 @@ test "integration as described" {
     check_nulls<discord.Integration>(r#"{"id":"1","type":"discord","account":{"id":"1","name":"x"},"guild":{"id":"1","name":"x","icon":"x"}}"#)?
 }
 
+test "integration read the quick way" {
+    check_quick<discord.Integration>(r#"{"type":"discord","name":"x","account":{"id":"1","name":"x"},"enabled":true,"id":"1","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"scopes":["applications.commands"],"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}"#)?
+    check_quick<discord.Integration>(r#"{"id":"1","type":"twitch","name":"x","account":{"id":"1","name":"x"}}"#)?
+}
+
 test "integration account as described" {
     check_nulls<discord.IntegrationAccount>(r#"{"id":"1","name":"x"}"#)?
+}
+
+test "integration account read the quick way" {
+    check_quick<discord.IntegrationAccount>(r#"{"id":"1","name":"x"}"#)?
 }
 
 test "integration type config as described" {
     check_nulls<discord.IntegrationTypeConfig>(r#"{"oauth2_install_params":{"scopes":["applications.commands"],"permissions":"8"}}"#)?
     check_nulls<discord.IntegrationTypeConfig>(r#"{}"#)?
+}
+
+test "integration type config read the quick way" {
+    check_quick<discord.IntegrationTypeConfig>(r#"{"oauth2_install_params":{"scopes":["applications.commands"],"permissions":"8"}}"#)?
+    check_quick<discord.IntegrationTypeConfig>(r#"{}"#)?
 }
 
 test "interaction metadata as described" {
@@ -330,6 +490,11 @@ test "interaction metadata as described" {
     check_nulls<discord.InteractionMetadata>(r#"{"id":"1","type":3,"authorizing_integration_owners":{"a":"1"},"interacted_message_id":"1"}"#)?
     check_nulls<discord.InteractionMetadata>(r#"{"id":"1","type":5,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","triggering_interaction_metadata":{"id":"1","type":2,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","target_user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"target_message_id":"1"}}"#)?
     check_nulls<discord.InteractionMetadata>(r#"{"id":"1","type":5,"authorizing_integration_owners":{"a":"1"},"triggering_interaction_metadata":{"id":"1","type":2,"authorizing_integration_owners":{"a":"1"}}}"#)?
+}
+
+test "interaction metadata read the quick way" {
+    check_quick<discord.InteractionMetadata>(r#"{"id":"1","type":5,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","triggering_interaction_metadata":{"id":"1","type":2,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","target_user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"target_message_id":"1"}}"#)?
+    check_quick<discord.InteractionMetadata>(r#"{"id":"1","type":2,"authorizing_integration_owners":{"a":"1"}}"#)?
 }
 
 test "invite as described" {
@@ -353,6 +518,11 @@ test "member as described" {
     check_nulls<discord.Member>(r#"{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}"#)?
 }
 
+test "member read the quick way" {
+    check_quick<discord.Member>(r#"{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true,"permissions":"8"}"#)?
+    check_quick<discord.Member>(r#"{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}"#)?
+}
+
 test "message as described" {
     check_nulls<discord.Message>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8","verify_key":"x"},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}],"embeds":[{"type":"x","url":"x","title":"x","description":"x","color":1,"timestamp":"2026-01-01T00:00:00+00:00","fields":[{"name":"x","value":"x","inline":true}],"author":{"name":"x"},"provider":{"name":"x"},"footer":{"text":"x"},"flags":1,"components":[{"type":17,"id":1,"accent_color":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"spoiler":true}]}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"sticker_items":[{"id":"1","name":"x","format_type":1}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true,"call":{"ended_timestamp":"2026-01-01T00:00:00+00:00","participants":["1"]},"activity":{"type":1,"party_id":"1"},"application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"application_id":"1","interaction":{"id":"1","type":1,"name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"name_localized":"x"},"nonce":1,"webhook_id":"1","message_reference":{"type":0,"channel_id":"1","message_id":"1","guild_id":"1"},"thread":{"id":"1","type":10,"last_message_id":"1","flags":1,"last_pin_timestamp":"2026-01-01T00:00:00+00:00","guild_id":"1","name":"x","parent_id":"1","rate_limit_per_user":1,"bitrate":1,"user_limit":1,"rtc_region":"x","video_quality_mode":1,"permissions":"8","owner_id":"1","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true},"message_count":1,"member_count":1,"total_message_sent":1,"applied_tags":["1"],"member":{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1}},"mention_channels":[{"id":"1","name":"x","type":1,"guild_id":"1"}],"role_subscription_data":{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true},"purchase_notification":{"type":0,"guild_product_purchase":{"listing_id":"1","product_name":"x"}},"position":1,"resolved":{"users":{"a":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"members":{"a":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}},"channels":{"a":{"id":"1","type":0,"flags":1,"guild_id":"1","name":"x","position":1}},"roles":{"a":{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}}},"poll":{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}},"shared_client_theme":{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0},"interaction_metadata":{"id":"1","type":2,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","target_user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"target_message_id":"1"},"message_snapshots":[{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}],"lobby_member":{"additional_name":"x"},"actor":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"reactions":[{"emoji":{"id":"1","name":"x"},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}],"referenced_message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}],"sticker_items":[{"id":"1","name":"x","format_type":1}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true,"call":{"participants":["1"]},"activity":{"type":1},"application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8"},"application_id":"1","interaction":{"id":"1","type":1,"name":"x"},"nonce":1,"webhook_id":"1","message_reference":{"type":0,"channel_id":"1"},"thread":{"id":"1","type":10,"flags":1,"guild_id":"1","name":"x","owner_id":"1","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true},"message_count":1,"member_count":1,"total_message_sent":1},"mention_channels":[{"id":"1","name":"x","type":1,"guild_id":"1"}],"role_subscription_data":{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true},"purchase_notification":{"type":0},"position":1,"poll":{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}},"shared_client_theme":{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0},"interaction_metadata":{"id":"1","type":2,"authorizing_integration_owners":{"a":"1"}},"message_snapshots":[{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}],"lobby_member":{"additional_name":"x"},"actor":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}}"#)?
     check_nulls<discord.Message>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true}"#)?
@@ -361,9 +531,19 @@ test "message as described" {
     check_nulls<discord.Message>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true,"hit":true}"#)?
 }
 
+test "message read the quick way" {
+    check_quick<discord.Message>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x","width":1,"height":1,"duration_secs":1.5,"waveform":"x","description":"x","content_type":"x","ephemeral":true,"flags":1,"placeholder":"x","placeholder_version":1,"title":"x","application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8","verify_key":"x"},"clip_created_at":"2026-01-01T00:00:00+00:00","clip_participants":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}]}],"embeds":[{"type":"x","url":"x","title":"x","description":"x","color":1,"timestamp":"2026-01-01T00:00:00+00:00","fields":[{"name":"x","value":"x","inline":true}],"author":{"name":"x"},"provider":{"name":"x"},"footer":{"text":"x"},"flags":1,"components":[{"type":17,"id":1,"accent_color":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"spoiler":true}]}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}],"sticker_items":[{"id":"1","name":"x","format_type":1}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true,"call":{"ended_timestamp":"2026-01-01T00:00:00+00:00","participants":["1"]},"activity":{"type":1,"party_id":"1"},"application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"cover_image":"x","primary_sku_id":"1","flags":1,"flags_new":"8","conjure_project_id":"1","bot":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"application_id":"1","interaction":{"id":"1","type":1,"name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"name_localized":"x"},"nonce":1,"webhook_id":"1","message_reference":{"type":0,"channel_id":"1","message_id":"1","guild_id":"1"},"thread":{"id":"1","type":10,"last_message_id":"1","flags":1,"last_pin_timestamp":"2026-01-01T00:00:00+00:00","guild_id":"1","name":"x","parent_id":"1","rate_limit_per_user":1,"bitrate":1,"user_limit":1,"rtc_region":"x","video_quality_mode":1,"permissions":"8","owner_id":"1","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true},"message_count":1,"member_count":1,"total_message_sent":1,"applied_tags":["1"],"member":{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1}},"mention_channels":[{"id":"1","name":"x","type":1,"guild_id":"1"}],"role_subscription_data":{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true},"purchase_notification":{"type":0,"guild_product_purchase":{"listing_id":"1","product_name":"x"}},"position":1,"resolved":{"users":{"a":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"members":{"a":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}},"channels":{"a":{"id":"1","type":0,"flags":1,"guild_id":"1","name":"x","position":1}},"roles":{"a":{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}}},"poll":{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}},"shared_client_theme":{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0},"interaction_metadata":{"id":"1","type":2,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"authorizing_integration_owners":{"a":"1"},"original_response_message_id":"1","target_user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"target_message_id":"1"},"message_snapshots":[{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}],"lobby_member":{"additional_name":"x"},"actor":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"reactions":[{"emoji":{"id":"1","name":"x"},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}],"referenced_message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}],"sticker_items":[{"id":"1","name":"x","format_type":1}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true,"call":{"participants":["1"]},"activity":{"type":1},"application":{"id":"1","name":"x","icon":"x","description":"x","type":4,"flags":1,"flags_new":"8"},"application_id":"1","interaction":{"id":"1","type":1,"name":"x"},"nonce":1,"webhook_id":"1","message_reference":{"type":0,"channel_id":"1"},"thread":{"id":"1","type":10,"flags":1,"guild_id":"1","name":"x","owner_id":"1","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true},"message_count":1,"member_count":1,"total_message_sent":1},"mention_channels":[{"id":"1","name":"x","type":1,"guild_id":"1"}],"role_subscription_data":{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true},"purchase_notification":{"type":0},"position":1,"poll":{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}},"shared_client_theme":{"colors":["x"],"gradient_angle":1,"base_mix":1,"base_theme":0},"interaction_metadata":{"id":"1","type":2,"authorizing_integration_owners":{"a":"1"}},"message_snapshots":[{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}],"lobby_member":{"additional_name":"x"},"actor":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"hit":true,"restriction_count":1,"author_restriction_count":1,"source_author_restriction_count":1,"forward_source_author_id":"1"}"#)?
+    check_quick<discord.Message>(r#"{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"id":"1","channel_id":"1","author":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"pinned":true,"mention_everyone":true,"tts":true}"#)?
+}
+
 test "message activity as described" {
     check_nulls<discord.MessageActivity>(r#"{"type":1,"party_id":"1"}"#)?
     check_nulls<discord.MessageActivity>(r#"{"type":1}"#)?
+}
+
+test "message activity read the quick way" {
+    check_quick<discord.MessageActivity>(r#"{"type":1,"party_id":"1"}"#)?
+    check_quick<discord.MessageActivity>(r#"{"type":1}"#)?
 }
 
 test "message call as described" {
@@ -371,13 +551,27 @@ test "message call as described" {
     check_nulls<discord.MessageCall>(r#"{"participants":["1"]}"#)?
 }
 
+test "message call read the quick way" {
+    check_quick<discord.MessageCall>(r#"{"ended_timestamp":"2026-01-01T00:00:00+00:00","participants":["1"]}"#)?
+    check_quick<discord.MessageCall>(r#"{"participants":["1"]}"#)?
+}
+
 test "message interaction as described" {
     check_nulls<discord.MessageInteraction>(r#"{"id":"1","type":1,"name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"name_localized":"x"}"#)?
     check_nulls<discord.MessageInteraction>(r#"{"id":"1","type":1,"name":"x"}"#)?
 }
 
+test "message interaction read the quick way" {
+    check_quick<discord.MessageInteraction>(r#"{"id":"1","type":1,"name":"x","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"name_localized":"x"}"#)?
+    check_quick<discord.MessageInteraction>(r#"{"id":"1","type":1,"name":"x"}"#)?
+}
+
 test "message lobby member as described" {
     check_nulls<discord.MessageLobbyMember>(r#"{"additional_name":"x"}"#)?
+}
+
+test "message lobby member read the quick way" {
+    check_quick<discord.MessageLobbyMember>(r#"{"additional_name":"x"}"#)?
 }
 
 test "message reference as described" {
@@ -385,13 +579,27 @@ test "message reference as described" {
     check_nulls<discord.MessageReference>(r#"{"type":0,"channel_id":"1"}"#)?
 }
 
+test "message reference read the quick way" {
+    check_quick<discord.MessageReference>(r#"{"type":0,"channel_id":"1","message_id":"1","guild_id":"1"}"#)?
+    check_quick<discord.MessageReference>(r#"{"type":0,"channel_id":"1"}"#)?
+}
+
 test "message snapshot as described" {
     check_nulls<discord.MessageSnapshot>(r#"{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}],"sticker_items":[{"id":"1","name":"x","format_type":1}]}}"#)?
     check_nulls<discord.MessageSnapshot>(r#"{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}"#)?
 }
 
+test "message snapshot read the quick way" {
+    check_quick<discord.MessageSnapshot>(r#"{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}],"stickers":[{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}],"sticker_items":[{"id":"1","name":"x","format_type":1}]}}"#)?
+    check_quick<discord.MessageSnapshot>(r#"{"message":{"type":0,"content":"x","mentions":[{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}],"mention_roles":["1"],"attachments":[{"id":"1","filename":"x","size":1,"url":"x","proxy_url":"x"}],"embeds":[{"type":"x"}],"timestamp":"2026-01-01T00:00:00+00:00","edited_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"components":[{"type":1,"id":1,"components":[{"type":2,"id":1,"style":1}]}]}}"#)?
+}
+
 test "nameplate as described" {
     check_nulls<discord.Nameplate>(r#"{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}"#)?
+}
+
+test "nameplate read the quick way" {
+    check_quick<discord.Nameplate>(r#"{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}"#)?
 }
 
 test "new member action as described" {
@@ -401,6 +609,10 @@ test "new member action as described" {
 
 test "nth weekday as described" {
     check_nulls<discord.NthWeekday>(r#"{"n":1,"day":0}"#)?
+}
+
+test "nth weekday read the quick way" {
+    check_quick<discord.NthWeekday>(r#"{"n":1,"day":0}"#)?
 }
 
 test "oauth2 key as described" {
@@ -442,13 +654,27 @@ test "poll as described" {
     check_nulls<discord.Poll>(r#"{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}}"#)?
 }
 
+test "poll read the quick way" {
+    check_quick<discord.Poll>(r#"{"question":{"text":"x","emoji":{"id":"1","name":"x"}},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}}"#)?
+    check_quick<discord.Poll>(r#"{"question":{},"answers":[{"answer_id":1,"poll_media":{}}],"expiry":"2026-01-01T00:00:00+00:00","allow_multiselect":true,"layout_type":1,"results":{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}}"#)?
+}
+
 test "poll answer as described" {
     check_nulls<discord.PollAnswer>(r#"{"answer_id":1,"poll_media":{"text":"x","emoji":{"id":"1","name":"x"}}}"#)?
     check_nulls<discord.PollAnswer>(r#"{"answer_id":1,"poll_media":{}}"#)?
 }
 
+test "poll answer read the quick way" {
+    check_quick<discord.PollAnswer>(r#"{"answer_id":1,"poll_media":{"text":"x","emoji":{"id":"1","name":"x"}}}"#)?
+    check_quick<discord.PollAnswer>(r#"{"answer_id":1,"poll_media":{}}"#)?
+}
+
 test "poll answer count as described" {
     check_nulls<discord.PollAnswerCount>(r#"{"id":1,"count":1,"me_voted":true}"#)?
+}
+
+test "poll answer count read the quick way" {
+    check_quick<discord.PollAnswerCount>(r#"{"id":1,"count":1,"me_voted":true}"#)?
 }
 
 test "poll media as described" {
@@ -456,12 +682,25 @@ test "poll media as described" {
     check_nulls<discord.PollMedia>(r#"{}"#)?
 }
 
+test "poll media read the quick way" {
+    check_quick<discord.PollMedia>(r#"{"text":"x","emoji":{"id":"1","name":"x","animated":true}}"#)?
+    check_quick<discord.PollMedia>(r#"{}"#)?
+}
+
 test "poll results as described" {
     check_nulls<discord.PollResults>(r#"{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}"#)?
 }
 
+test "poll results read the quick way" {
+    check_quick<discord.PollResults>(r#"{"answer_counts":[{"id":1,"count":1,"me_voted":true}],"is_finalized":true}"#)?
+}
+
 test "primary guild as described" {
     check_nulls<discord.PrimaryGuild>(r#"{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}"#)?
+}
+
+test "primary guild read the quick way" {
+    check_quick<discord.PrimaryGuild>(r#"{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}"#)?
 }
 
 test "purchase notification as described" {
@@ -469,13 +708,27 @@ test "purchase notification as described" {
     check_nulls<discord.PurchaseNotification>(r#"{"type":0}"#)?
 }
 
+test "purchase notification read the quick way" {
+    check_quick<discord.PurchaseNotification>(r#"{"type":0,"guild_product_purchase":{"listing_id":"1","product_name":"x"}}"#)?
+    check_quick<discord.PurchaseNotification>(r#"{"type":0}"#)?
+}
+
 test "reaction as described" {
     check_nulls<discord.Reaction>(r#"{"emoji":{"id":"1","name":"x","animated":true},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}"#)?
     check_nulls<discord.Reaction>(r#"{"emoji":{"id":"1","name":"x"},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}"#)?
 }
 
+test "reaction read the quick way" {
+    check_quick<discord.Reaction>(r#"{"emoji":{"id":"1","name":"x","animated":true},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}"#)?
+    check_quick<discord.Reaction>(r#"{"emoji":{"id":"1","name":"x"},"count":1,"count_details":{"burst":1,"normal":1},"burst_colors":["x"],"me_burst":true,"me":true}"#)?
+}
+
 test "reaction counts as described" {
     check_nulls<discord.ReactionCounts>(r#"{"burst":1,"normal":1}"#)?
+}
+
+test "reaction counts read the quick way" {
+    check_quick<discord.ReactionCounts>(r#"{"burst":1,"normal":1}"#)?
 }
 
 test "recurrence rule as described" {
@@ -483,9 +736,19 @@ test "recurrence rule as described" {
     check_nulls<discord.RecurrenceRule>(r#"{"start":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1]}"#)?
 }
 
+test "recurrence rule read the quick way" {
+    check_quick<discord.RecurrenceRule>(r#"{"start":"2026-01-01T00:00:00+00:00","end":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1],"by_year_day":[1],"count":1}"#)?
+    check_quick<discord.RecurrenceRule>(r#"{"start":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1]}"#)?
+}
+
 test "resolved as described" {
     check_nulls<discord.Resolved>(r#"{"users":{"a":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"members":{"a":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}},"channels":{"a":{"id":"1","type":0,"flags":1,"guild_id":"1","name":"x","position":1}},"roles":{"a":{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}}}"#)?
     check_nulls<discord.Resolved>(r#"{}"#)?
+}
+
+test "resolved read the quick way" {
+    check_quick<discord.Resolved>(r#"{"users":{"a":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}},"members":{"a":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"]}},"channels":{"a":{"id":"1","type":0,"flags":1,"guild_id":"1","name":"x","position":1}},"roles":{"a":{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","flags":1}}}"#)?
+    check_quick<discord.Resolved>(r#"{}"#)?
 }
 
 test "resource channel as described" {
@@ -500,8 +763,17 @@ test "role as described" {
     check_nulls<discord.Role>(r#"{"id":"1","name":"x","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"icon":"x","unicode_emoji":"x"}"#)?
 }
 
+test "role read the quick way" {
+    check_quick<discord.Role>(r#"{"id":"1","name":"x","permissions":"8","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"hoist":true,"managed":true,"mentionable":true,"icon":"x","unicode_emoji":"x","tags":{"bot_id":"1","integration_id":"1","subscription_listing_id":"1"},"flags":1}"#)?
+    check_quick<discord.Role>(r#"{"id":"1","name":"x","position":1,"color":1,"colors":{"primary_color":1,"secondary_color":1,"tertiary_color":1},"icon":"x","unicode_emoji":"x"}"#)?
+}
+
 test "role colors as described" {
     check_nulls<discord.RoleColors>(r#"{"primary_color":1,"secondary_color":1,"tertiary_color":1}"#)?
+}
+
+test "role colors read the quick way" {
+    check_quick<discord.RoleColors>(r#"{"primary_color":1,"secondary_color":1,"tertiary_color":1}"#)?
 }
 
 test "role connection as described" {
@@ -518,6 +790,10 @@ test "role subscription data as described" {
     check_nulls<discord.RoleSubscriptionData>(r#"{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true}"#)?
 }
 
+test "role subscription data read the quick way" {
+    check_quick<discord.RoleSubscriptionData>(r#"{"role_subscription_listing_id":"1","tier_name":"x","total_months_subscribed":1,"is_renewal":true}"#)?
+}
+
 test "scheduled event as described" {
     check_nulls<discord.ScheduledEvent>(r#"{"id":"1","guild_id":"1","name":"x","description":"x","channel_id":"1","creator_id":"1","creator":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"image":"x","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","status":1,"entity_type":3,"entity_id":"1","recurrence_rule":{"start":"2026-01-01T00:00:00+00:00","end":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1],"by_year_day":[1],"count":1},"user_count":1,"privacy_level":2,"user_rsvp":{"guild_scheduled_event_id":"1","guild_scheduled_event_exception_id":"1","user_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"member":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"response":0},"guild_scheduled_event_exceptions":[{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}],"entity_metadata":{"location":"x"}}"#)?
     check_nulls<discord.ScheduledEvent>(r#"{"id":"1","guild_id":"1","name":"x","description":"x","channel_id":"1","creator_id":"1","image":"x","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","status":1,"entity_type":3,"entity_id":"1","recurrence_rule":{"start":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1]},"privacy_level":2,"guild_scheduled_event_exceptions":[{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}],"entity_metadata":{"location":"x"}}"#)?
@@ -529,8 +805,17 @@ test "scheduled event as described" {
     check_nulls<discord.ScheduledEvent>(r#"{"id":"1","guild_id":"1","name":"x","description":"x","channel_id":"1","creator_id":"1","image":"x","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","status":1,"entity_type":0,"entity_id":"1","recurrence_rule":{"start":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1]},"privacy_level":2,"guild_scheduled_event_exceptions":[{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}]}"#)?
 }
 
+test "scheduled event read the quick way" {
+    check_quick<discord.ScheduledEvent>(r#"{"id":"1","guild_id":"1","name":"x","description":"x","channel_id":"1","creator_id":"1","creator":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"image":"x","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","status":1,"entity_type":3,"entity_id":"1","recurrence_rule":{"start":"2026-01-01T00:00:00+00:00","end":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1],"by_year_day":[1],"count":1},"user_count":1,"privacy_level":2,"user_rsvp":{"guild_scheduled_event_id":"1","guild_scheduled_event_exception_id":"1","user_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"member":{"avatar":"x","banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"response":0},"guild_scheduled_event_exceptions":[{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}],"entity_metadata":{"location":"x"}}"#)?
+    check_quick<discord.ScheduledEvent>(r#"{"id":"1","guild_id":"1","name":"x","description":"x","channel_id":"1","creator_id":"1","image":"x","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","status":1,"entity_type":0,"entity_id":"1","recurrence_rule":{"start":"2026-01-01T00:00:00+00:00","frequency":3,"interval":1,"by_weekday":[0],"by_n_weekday":[{"n":1,"day":0}],"by_month":[1],"by_month_day":[1]},"privacy_level":2,"guild_scheduled_event_exceptions":[{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}]}"#)?
+}
+
 test "scheduled event exception as described" {
     check_nulls<discord.ScheduledEventException>(r#"{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}"#)?
+}
+
+test "scheduled event exception read the quick way" {
+    check_quick<discord.ScheduledEventException>(r#"{"event_id":"1","event_exception_id":"1","scheduled_start_time":"2026-01-01T00:00:00+00:00","scheduled_end_time":"2026-01-01T00:00:00+00:00","is_canceled":true}"#)?
 }
 
 test "scheduled event place as described" {
@@ -538,9 +823,19 @@ test "scheduled event place as described" {
     check_nulls<discord.ScheduledEventPlace>(r#"{}"#)?
 }
 
+test "scheduled event place read the quick way" {
+    check_quick<discord.ScheduledEventPlace>(r#"{"location":"x"}"#)?
+    check_quick<discord.ScheduledEventPlace>(r#"{}"#)?
+}
+
 test "scheduled event user as described" {
     check_nulls<discord.ScheduledEventUser>(r#"{"guild_scheduled_event_id":"1","guild_scheduled_event_exception_id":"1","user_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"member":{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"response":0}"#)?
     check_nulls<discord.ScheduledEventUser>(r#"{"guild_scheduled_event_id":"1","user_id":"1","response":0}"#)?
+}
+
+test "scheduled event user read the quick way" {
+    check_quick<discord.ScheduledEventUser>(r#"{"guild_scheduled_event_id":"1","guild_scheduled_event_exception_id":"1","user_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"member":{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"response":0}"#)?
+    check_quick<discord.ScheduledEventUser>(r#"{"guild_scheduled_event_id":"1","user_id":"1","response":0}"#)?
 }
 
 test "scheduled event user count as described" {
@@ -561,6 +856,11 @@ test "sound as described" {
     check_nulls<discord.Sound>(r#"{"name":"x","sound_id":"1","volume":1.5,"emoji_id":"1","emoji_name":"x","available":true}"#)?
 }
 
+test "sound read the quick way" {
+    check_quick<discord.Sound>(r#"{"name":"x","sound_id":"1","volume":1.5,"emoji_id":"1","emoji_name":"x","guild_id":"1","available":true,"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}"#)?
+    check_quick<discord.Sound>(r#"{"name":"x","sound_id":"1","volume":1.5,"emoji_id":"1","emoji_name":"x","available":true}"#)?
+}
+
 test "source channel as described" {
     check_nulls<discord.SourceChannel>(r#"{"id":"1","name":"x"}"#)?
 }
@@ -573,14 +873,27 @@ test "stage instance as described" {
     check_nulls<discord.StageInstance>(r#"{"guild_id":"1","channel_id":"1","topic":"x","privacy_level":1,"id":"1","discoverable_disabled":true,"guild_scheduled_event_id":"1"}"#)?
 }
 
+test "stage instance read the quick way" {
+    check_quick<discord.StageInstance>(r#"{"guild_id":"1","channel_id":"1","topic":"x","privacy_level":1,"id":"1","discoverable_disabled":true,"guild_scheduled_event_id":"1"}"#)?
+}
+
 test "sticker as described" {
     check_nulls<discord.Sticker>(r#"{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}"#)?
     check_nulls<discord.Sticker>(r#"{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1"}"#)?
     check_nulls<discord.Sticker>(r#"{"id":"1","name":"x","tags":"x","type":1,"format_type":1,"description":"x","pack_id":"1","sort_value":1}"#)?
 }
 
+test "sticker read the quick way" {
+    check_quick<discord.Sticker>(r#"{"id":"1","name":"x","tags":"x","type":2,"format_type":1,"description":"x","available":true,"guild_id":"1","user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}}}"#)?
+    check_quick<discord.Sticker>(r#"{"id":"1","name":"x","tags":"x","type":1,"format_type":1,"description":"x","pack_id":"1","sort_value":1}"#)?
+}
+
 test "sticker item as described" {
     check_nulls<discord.StickerItem>(r#"{"id":"1","name":"x","format_type":1}"#)?
+}
+
+test "sticker item read the quick way" {
+    check_quick<discord.StickerItem>(r#"{"id":"1","name":"x","format_type":1}"#)?
 }
 
 test "sticker pack as described" {
@@ -593,13 +906,27 @@ test "subscription as described" {
     check_nulls<discord.Subscription>(r#"{"id":"1","user_id":"1","sku_ids":["1"],"renewal_sku_ids":["1"],"entitlement_ids":["1"],"current_period_start":"2026-01-01T00:00:00+00:00","current_period_end":"2026-01-01T00:00:00+00:00","status":0,"canceled_at":"2026-01-01T00:00:00+00:00"}"#)?
 }
 
+test "subscription read the quick way" {
+    check_quick<discord.Subscription>(r#"{"id":"1","user_id":"1","sku_ids":["1"],"renewal_sku_ids":["1"],"entitlement_ids":["1"],"current_period_start":"2026-01-01T00:00:00+00:00","current_period_end":"2026-01-01T00:00:00+00:00","status":0,"canceled_at":"2026-01-01T00:00:00+00:00","country":"x"}"#)?
+    check_quick<discord.Subscription>(r#"{"id":"1","user_id":"1","sku_ids":["1"],"renewal_sku_ids":["1"],"entitlement_ids":["1"],"current_period_start":"2026-01-01T00:00:00+00:00","current_period_end":"2026-01-01T00:00:00+00:00","status":0,"canceled_at":"2026-01-01T00:00:00+00:00"}"#)?
+}
+
 test "team as described" {
     check_nulls<discord.Team>(r#"{"id":"1","icon":"x","name":"x","owner_user_id":"1","members":[{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}]}"#)?
+}
+
+test "team read the quick way" {
+    check_quick<discord.Team>(r#"{"id":"1","icon":"x","name":"x","owner_user_id":"1","members":[{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}]}"#)?
 }
 
 test "team member as described" {
     check_nulls<discord.TeamMember>(r#"{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}"#)?
     check_nulls<discord.TeamMember>(r#"{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}"#)?
+}
+
+test "team member read the quick way" {
+    check_quick<discord.TeamMember>(r#"{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}"#)?
+    check_quick<discord.TeamMember>(r#"{"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"team_id":"1","membership_state":1,"role":"admin","permissions":["8"]}"#)?
 }
 
 test "thread list as described" {
@@ -612,9 +939,19 @@ test "thread member as described" {
     check_nulls<discord.ThreadMember>(r#"{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1}"#)?
 }
 
+test "thread member read the quick way" {
+    check_quick<discord.ThreadMember>(r#"{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1,"member":{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true}}"#)?
+    check_quick<discord.ThreadMember>(r#"{"id":"1","user_id":"1","join_timestamp":"2026-01-01T00:00:00+00:00","flags":1}"#)?
+}
+
 test "thread metadata as described" {
     check_nulls<discord.ThreadMetadata>(r#"{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true,"create_timestamp":"2026-01-01T00:00:00+00:00","invitable":true}"#)?
     check_nulls<discord.ThreadMetadata>(r#"{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true}"#)?
+}
+
+test "thread metadata read the quick way" {
+    check_quick<discord.ThreadMetadata>(r#"{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true,"create_timestamp":"2026-01-01T00:00:00+00:00","invitable":true}"#)?
+    check_quick<discord.ThreadMetadata>(r#"{"archived":true,"archive_timestamp":"2026-01-01T00:00:00+00:00","auto_archive_duration":60,"locked":true}"#)?
 }
 
 test "thread search result as described" {
@@ -630,6 +967,11 @@ test "user as described" {
     check_nulls<discord.User>(r#"{"id":"1","username":"x","avatar":"x"}"#)?
 }
 
+test "user read the quick way" {
+    check_quick<discord.User>(r#"{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"bot":true,"system":true,"banner":"x","accent_color":1,"global_name":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"},"mfa_enabled":true,"locale":"ar","premium_type":0,"email":"x","verified":true}"#)?
+    check_quick<discord.User>(r#"{"id":"1","username":"x","avatar":"x"}"#)?
+}
+
 test "voice region as described" {
     check_nulls<discord.VoiceRegion>(r#"{"id":"1","name":"x","custom":true,"deprecated":true,"optimal":true}"#)?
 }
@@ -637,6 +979,11 @@ test "voice region as described" {
 test "voice state as described" {
     check_nulls<discord.VoiceState>(r#"{"channel_id":"1","deaf":true,"guild_id":"1","member":{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"mute":true,"request_to_speak_timestamp":"2026-01-01T00:00:00+00:00","suppress":true,"self_stream":true,"self_deaf":true,"self_mute":true,"self_video":true,"session_id":"1","user_id":"1"}"#)?
     check_nulls<discord.VoiceState>(r#"{"channel_id":"1","deaf":true,"guild_id":"1","mute":true,"request_to_speak_timestamp":"2026-01-01T00:00:00+00:00","suppress":true,"self_stream":true,"self_deaf":true,"self_mute":true,"self_video":true,"session_id":"1","user_id":"1"}"#)?
+}
+
+test "voice state read the quick way" {
+    check_quick<discord.VoiceState>(r#"{"channel_id":"1","deaf":true,"guild_id":"1","member":{"avatar":"x","avatar_decoration_data":{"asset":"x","sku_id":"1"},"banner":"x","communication_disabled_until":"2026-01-01T00:00:00+00:00","flags":1,"joined_at":"2026-01-01T00:00:00+00:00","nick":"x","pending":true,"premium_since":"2026-01-01T00:00:00+00:00","roles":["1"],"collectibles":{"nameplate":{"sku_id":"1","asset":"x","label":"x","palette":"crimson"}},"user":{"id":"1","username":"x","avatar":"x","discriminator":"x","public_flags":1,"flags":1,"global_name":"x","primary_guild":{"identity_guild_id":"1","identity_enabled":true,"tag":"x","badge":"x"}},"mute":true,"deaf":true},"mute":true,"request_to_speak_timestamp":"2026-01-01T00:00:00+00:00","suppress":true,"self_stream":true,"self_deaf":true,"self_mute":true,"self_video":true,"session_id":"1","user_id":"1"}"#)?
+    check_quick<discord.VoiceState>(r#"{"channel_id":"1","deaf":true,"guild_id":"1","mute":true,"request_to_speak_timestamp":"2026-01-01T00:00:00+00:00","suppress":true,"self_stream":true,"self_deaf":true,"self_mute":true,"self_video":true,"session_id":"1","user_id":"1"}"#)?
 }
 
 test "webhook as described" {
@@ -652,12 +999,20 @@ test "welcome channel as described" {
     check_nulls<discord.WelcomeChannel>(r#"{"channel_id":"1","description":"x","emoji_id":"1","emoji_name":"x"}"#)?
 }
 
+test "welcome channel read the quick way" {
+    check_quick<discord.WelcomeChannel>(r#"{"channel_id":"1","description":"x","emoji_id":"1","emoji_name":"x"}"#)?
+}
+
 test "welcome message as described" {
     check_nulls<discord.WelcomeMessage>(r#"{"author_ids":["1"],"message":"x"}"#)?
 }
 
 test "welcome screen as described" {
     check_nulls<discord.WelcomeScreen>(r#"{"description":"x","welcome_channels":[{"channel_id":"1","description":"x","emoji_id":"1","emoji_name":"x"}]}"#)?
+}
+
+test "welcome screen read the quick way" {
+    check_quick<discord.WelcomeScreen>(r#"{"description":"x","welcome_channels":[{"channel_id":"1","description":"x","emoji_id":"1","emoji_name":"x"}]}"#)?
 }
 
 test "widget as described" {
