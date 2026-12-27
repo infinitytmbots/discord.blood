@@ -129,30 +129,37 @@ pub enum Shards {
 pub struct Client {
     priv token: std.Redacted<str>,
     priv options: Options,
+    /// See [[learned_events]].
+    priv learned: Vec<str>,
     priv prefix: str,
     priv api: discord.rest.Client,
     priv events: std.sync.Channel<Queued>,
     priv queued_bytes: std.sync.Atomic<u64>,
     priv state: std.sync.Mutex<ClientState>,
+    /// [[ClientState.set]], for the shards, which look at it with every event.
+    priv charge: std.sync.Atomic<u64>,
     priv stopping: std.sync.Atomic<bool>,
     /// Set with `stopping`, for those who wait.
     priv quit: std.sync.WaitFlag,
     /// Shards that have a connection or are about to get one.
     priv open_shards: std.sync.Atomic<u64>,
     priv log: std.sync.Shared<std.sync.Mutex<Log>>,
+    /// Whether anybody reads the log: see [[tell_readers]].
+    priv collecting: std.sync.Shared<std.sync.Atomic<bool>>,
     priv voice: std.sync.Shared<std.sync.Mutex<VoiceDesk>>,
     /// Set in tests.
     priv gateway: Option<discord.gateway.FakeGateway>,
 }
 
-/// An event that waits for a handler.
+/// An event that waits for a handler. It has a place of its own in memory, because one can take 8 KB, and what is here is
+/// copied each time it changes hands: from the shard to the queue, and to a handler.
 priv struct Queued {
-    event: discord.Event,
+    event: std.Box<discord.Event>,
     bytes: u64,
     /// When it was queued.
     at: u64,
     /// See [[Context.before]].
-    before: Option<CacheItem> = .None,
+    before: Option<std.Box<CacheItem>> = .None,
     /// Its number in the [[Log]], counted from 1, or 0 if nobody was collecting.
     number: u64 = 0,
 }
@@ -212,22 +219,26 @@ priv fn assemble(
     move gateway: Option<discord.gateway.FakeGateway>,
 ) -> Client {
     Client {
-        token: std.Redacted.new(token.expose().to_owned()), options: options.clone(), prefix: "discord:$id", api,
+        token: std.Redacted.new(token.expose().to_owned()), options: options.clone(),
+        learned: learned_events(options), prefix: "discord:$id", api,
         events: std.sync.Channel.new(QUEUE), queued_bytes: std.sync.Atomic.new(0u64),
-        state: std.sync.Mutex.new(ClientState {}), stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(),
+        state: std.sync.Mutex.new(ClientState {}), charge: std.sync.Atomic.new(0u64),
+        stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(),
         open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}),
+        collecting: std.sync.Shared.new_atomic(false),
         voice: std.sync.Shared.new_mutex(VoiceDesk {}), gateway,
     }
 }
 
 /// Frees the client. Write `defer client.close()` right after making it.
 pub fn Client.close(move c: Client) {
-    let Client { api, events, state, gateway, log, voice, quit, .. } = move c
+    let Client { api, events, state, gateway, log, collecting, voice, quit, .. } = move c
     api.close()
     quit.close()
     std.sync.Channel.release(move events)
     let _ = std.sync.Mutex.into_inner(move state)
     std.sync.Shared.release_mutex(move log)
+    std.sync.Shared.release_atomic(move collecting)
     std.sync.Shared.release_mutex(move voice)
     match move gateway {
         .Some(g) => g.close(),
@@ -260,8 +271,24 @@ pub fn Client.for_each_event(c: Client, on: Event -> ()) needs { Io } fails { Er
 ///
 /// [[Client.run]] does both. A client connects once. Make a new one to connect again.
 pub fn Client.connect(c: Client) needs { Io } fails { discord.Error } {
-    defer std.sync.Channel.close(c.events)
-    defer end_collecting(c)
+    defer hang_up(c)
+    let plan = get_ready(c)?
+    // Not `for_n_unordered`, which never runs more than 64 at once.
+    scope {
+        let shards: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        for i in 0..plan.count { shards.push_linear(move fork { run_shard(c, plan.first + i, 0) }) }
+        let growing = new_growing(c)
+        while next_shards(c, mut growing) is .Some(more) {
+            let set = more.set
+            for id in 0..more.plan.count { shards.push_linear(move fork { run_shard(c, id, set) }) }
+        }
+        std.Vec.drain_with(move shards) { move shard => shard.join_ok() }
+    }
+    settle_up(c)?
+}
+
+/// Everything before the shards can start.
+priv fn get_ready(c: Client) -> Plan needs { Io } fails { discord.Error } {
     let plan = c.plan()?
     settle_intents(c)?
     c.state.with { mut s =>
@@ -269,22 +296,25 @@ pub fn Client.connect(c: Client) needs { Io } fails { discord.Error } {
         s.running = [plan.first + i for i in 0..plan.count]
         s.plans.insert(0, plan.clone())
     }
-    // Not `for_n_unordered`, which never runs more than 64 at once.
-    scope {
-        let shards: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-        for i in 0..plan.count { shards.push_linear(move fork { run_shard(c, plan.first + i, 0) }) }
-        // Shards that are added later belong to this task.
-        if c.options.shards is .Auto || (c.options.shards is .Range { .. } && c.options.reshard.check_every_ms > 0) {
-            shards.push_linear(move fork { watch_growth(c) })
-        }
-        std.Vec.drain_with(move shards) { move shard => shard.join_ok() }
-    }
+    plan
+}
+
+/// Once all shards have ended. Fails with what ended them.
+priv fn settle_up(c: Client) fails { discord.Error } {
     c.state.with { mut s => s.running.clear(); s.commands = Map.new() }
     if c.state.with({ mut s => s.error.clone() }) is .Some(e) { fail e.clone() }
 }
 
+/// There will be no more events.
+priv fn hang_up(c: Client) {
+    end_collecting(c)
+    std.sync.Channel.close(c.events)
+}
+
 /// Waits for the next event. `.None` once the client has stopped.
-pub fn Client.next_event(c: Client) -> Option<discord.Event> { if next_queued(c) is .Some(item) { .Some(item.event) } else { .None } }
+pub fn Client.next_event(c: Client) -> Option<discord.Event> {
+    if next_queued(c) is .Some(item) { .Some(item.event.take()) } else { .None }
+}
 
 /// The next event, with when it was queued.
 priv fn next_queued(c: Client) -> Option<Queued> {
@@ -370,18 +400,27 @@ priv fn check_shards(first: u64, count: u64, total: u64, concurrency: u64) fails
 /// How often a shard looks for commands and for [[Client.stop]].
 priv const LOOK_MS: u64 = 250
 
-/// Runs one shard of a set until the client stops, or until another set has taken over.
+/// Runs one shard of a set until the client stops, or until another set has taken over. Its events go into the queue.
 priv fn run_shard(c: Client, id: u64, set: u64) needs { Io } {
+    let served: Vec<Served> = Vec.new_linear()
+    // Whoever takes the events themselves may want any of them.
+    open_shard(c, id, set, true, mut served)
+    if !served.is_empty() { loop { if go_on(c, mut served[0], .None) is .End { break } } }
+    std.Vec.drain_with(move served) { move v => finish(c, move v) }
+}
+
+/// Puts a new shard into `place`, unless it can't work.
+priv fn open_shard(c: Client, id: u64, set: u64, reads_all: bool, mut place: Vec<Served>) needs { Io } {
     let plan = c.state.with({ mut s => s.plans.lookup(set) }) ?? return
-    let _ = c.open_shards.fetch_add(1, .AcqRel)
-    defer { let _ = c.open_shards.fetch_sub(1, .AcqRel) }
+    let needed = if reads_all { Option<Vec<str>>.None } else { needed_events(c) }
     let config = discord.gateway.Config {
         shard: id, shards: plan.total, intents: c.intents(), presence: c.options.presence.clone(),
         url: plan.url.clone(),
         max_concurrency: plan.max_concurrency, daily_logins: plan.daily_logins, used_logins: plan.used_logins,
         reset_after_ms: plan.reset_after_ms,
         resume_after_restart: c.options.resume_after_restart, compress: c.options.compress, raw: c.options.raw,
-        ignore_events: c.options.ignore_events.clone(), large_threshold: c.options.large_threshold,
+        ignore_events: c.options.ignore_events.clone(), needed: needed.clone(),
+        large_threshold: c.options.large_threshold,
     }
     let made = if c.gateway is .Some(fake) {
         try fake.shard_at(config, set * 1000 + id)
@@ -390,12 +429,28 @@ priv fn run_shard(c: Client, id: u64, set: u64) needs { Io } {
     }
     match move made {
         .Ok(shard) => {
-            let failed = try serve_shard(c, mut shard, id, set)
-            shard.close()
-            if failed is .Err(e) { shard_failed(c, e, set) }
+            let _ = c.open_shards.fetch_add(1, .AcqRel)
+            if c.options.resume_after_restart && set == 0 { restore_identity(c, id) }
+            place.push_linear(Served { shard, id, set, reads_all: needed.is_none() })
         },
         .Err(e) => shard_failed(c, e, set),
     }
+}
+
+/// Closes a shard that has come to its [[Turn.End]].
+priv fn finish(c: Client, move served: Served) needs { Io } {
+    c.drain(mut served.held)
+    if c.options.resume_after_restart { save_identity(c, served.id) }
+    let Served { shard, set, failure, .. } = move served
+    shard.close()
+    let _ = c.open_shards.fetch_sub(1, .AcqRel)
+    if failure is .Some(e) { shard_failed(c, e, set) }
+}
+
+/// Closes a shard without a word. Only for one that nobody has ended.
+priv fn abandon(move served: Served) needs { Io } {
+    let Served { shard, .. } = move served
+    shard.close()
 }
 
 /// A shard in charge takes the others with it, unless Discord only wants more of them.
@@ -426,65 +481,136 @@ priv fn give_up(c: Client, e: discord.Error) {
 /// would never see it if the shard stopped reading because of that handler.
 priv const MAX_HELD: u64 = 4096
 
-priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u64)
-    needs { Io } fails { discord.Error } {
-    let held = std.VecDeque.new<Queued>()
-    defer c.drain(mut held)
-    if c.options.resume_after_restart && set == 0 { restore_identity(c, id) }
-    defer { if c.options.resume_after_restart { save_identity(c, id) } }
-    let last_news: Option<u64> = .None
-    let collecting = false
-    while !c.stopping.load(.Acquire) {
-        let room = shard.command_space()
-        let (standing, batch) = c.state.with { mut s =>
-            let standing = standing_of(s, set)
-            (
-                standing,
-                if standing is .InCharge && room > 0 {
-                    take_commands(mut s, id, room)
-                } else {
-                    std.VecDeque.new<str>()
-                },
-            )
+/// How long a shard with a lot to do goes without looking for commands and the like. All shards look at the same
+/// place, and would keep each other waiting if they did so with every event.
+priv const BUSY_LOOK_NS: u64 = 10_000_000
+
+/// How soon a shard tries again to hand over events, if the bot was too busy for them.
+priv const RETRY_MS: u64 = 10
+
+/// A shard, and what the client knows while it runs one.
+priv struct Served {
+    shard: discord.gateway.Shard,
+    id: u64,
+    set: u64,
+    /// See [[needed_events]].
+    reads_all: bool,
+    /// What waits for the bot.
+    held: std.VecDeque<Queued> = std.VecDeque.new(),
+    last_news: Option<u64> = .None,
+    /// Whether somebody collects events.
+    collecting: bool = false,
+    standing: Standing = .Retired,
+    /// When the last event came, or 0 if there was none for a while. Saves looking at the clock for each one.
+    last_at: u64 = 0,
+    /// What `last_at` was at the last [[look_around]].
+    looked_at: u64 = 0,
+    latency: Option<u64> = .None,
+    /// Why it ended, if that wasn't on purpose.
+    failure: Option<discord.Error> = .None,
+}
+
+/// Does one thing for a shard: hands over what waits, or reads the next event. With a `crew`, the caller may have to
+/// handle an event itself.
+priv fn go_on(c: Client, mut v: Served, crew: Option<view Crew>) -> Turn needs { Io } {
+    if c.stopping.load(.Acquire) { return .End }
+    try { serve(c, mut v, crew)? } catch {
+        e => {
+            v.failure = .Some(e)
+            .End
+        },
+    }
+}
+
+priv fn serve(c: Client, mut v: Served, crew: Option<view Crew>) -> Turn needs { Io } fails { discord.Error } {
+    let is_settled = v.standing is .InCharge && c.charge.load(.Acquire) == v.set
+    if !is_settled || v.last_at == 0 || v.last_at.saturating_sub(v.looked_at) >= BUSY_LOOK_NS { look_around(c, mut v)? }
+    if crew is .Some(w) {
+        if admit(w, c, mut v.held, mut v.last_at) is .Some(item) { return .Handle(item) }
+    } else {
+        hand_over(c, mut v.held)
+    }
+    if v.standing is .Retired {
+        pass_on(c, v.shard.take_waiting())
+        // The bot still gets what this shard has taken in.
+        if v.held.is_empty() { return .End }
+        std.sys.Clock.sleep(std.time.millis(RETRY_MS.to_i64()))
+        return .GoOn
+    }
+    // The bot doesn't get the events of an early shard, so there is nothing to wait for.
+    let is_early = v.standing is .Early
+    let most: u64 = if v.collecting { MAX_HELD } else { 1 }
+    let is_full = v.held.len() >= most || c.queued_bytes.load(.Relaxed) >= QUEUE_BYTES
+    if !is_early && is_full {
+        // The bot is busy. Its connection must not suffer from that.
+        v.shard.keep_alive()
+        std.sys.Clock.sleep(std.time.millis(RETRY_MS.to_i64()))
+        v.last_at = 0
+        v.collecting = is_collecting(c)
+        return .GoOn
+    }
+    let wait_ms: u64 = if is_early { EARLY_LOOK_MS } else if v.held.is_empty() { LOOK_MS } else { RETRY_MS }
+    let event = discord.internal.next_event(mut v.shard, wait_ms)?
+    if v.shard.take_store_error() is .Some(e) { discord.internal.store_failed(c.api, e) }
+    if event is .Some(e) && e.view() is .Disconnected { code, reason, .. } {
+        Observer.observe(.Disconnected { shard: v.id, code, reason: reason.clone() })
+    }
+    if is_early { v.last_news = settle(c, v.id, v.set, event, v.last_news) }
+    let .Some(e) = event else {
+        v.last_at = 0
+        return .GoOn
+    }
+    // This and the latency come before events that nobody gets are left out. As long as those kept coming, commands
+    // would wait, and the latency would be an old one.
+    v.last_at = discord.internal.read_at(v.shard)
+    if v.last_at == 0 { v.last_at = std.sys.Clock.now() }
+    if c.charge.load(.Acquire) != v.set { return .GoOn }
+    let latency = v.shard.latency_ms()
+    if latency != v.latency {
+        v.latency = latency
+        if !in_charge(c, v.set, v.id, latency) { return .GoOn }
+    }
+    if !v.reads_all {
+        match take_unread(c, e.view(), v.id) {
+            .Nobody => return .GoOn,
+            .Read(event) => e = event,
+            .WasRead => (),
         }
-        while batch.pop_front() is .Some(command) { shard.send(command)? }
-        if standing is .InCharge {
-            for command in take_voice_commands(c, id, shard.command_space()) { shard.send(command)? }
+    }
+    // A new session starts with the status from the options.
+    if e.view().name() == "READY" {
+        c.state.with { mut s =>
+            if s.presence.clone() is .Some(command) { let _ = requeue_command(mut s, v.id, command) }
         }
-        if standing is .Retired {
-            pass_on(c, shard.take_waiting())
-            // The bot still gets what this shard has taken in.
-            while !held.is_empty() && !c.stopping.load(.Acquire) {
-                c.hand_over(mut held)
-                std.sys.Clock.sleep(std.time.nanos(10_000_000))
-            }
-            return
-        }
-        c.hand_over(mut held)
-        // The bot doesn't get the events of an early shard, so there is nothing to wait for.
-        let is_early = standing is .Early
-        if !is_early && (held.len() >= (if collecting { MAX_HELD } else { 1 }) || c.queued_bytes.load(.Relaxed) >= QUEUE_BYTES) {
-            // The bot is busy. Its connection must not suffer from that.
-            shard.keep_alive()
-            std.sys.Clock.sleep(std.time.nanos(10_000_000))
-            collecting = is_collecting(c)
-            continue
-        }
-        let event = shard.next_event(if is_early { EARLY_LOOK_MS } else if held.is_empty() { LOOK_MS } else { 10 })?
-        if shard.take_store_error() is .Some(e) { discord.internal.store_failed(c.api, e) }
-        if event is .Some(.Disconnected { code, reason, .. }) {
-            Observer.observe(.Disconnected { shard: id, code, reason: reason.clone() })
-        }
-        if is_early { last_news = settle(c, id, set, event, last_news) }
-        let .Some(e) = event else { continue }
-        if !in_charge(c, set, id, shard.latency_ms()) { continue }
-        // A new session starts with the status from the options.
-        if e.name() == "READY" {
-            c.state.with { mut s =>
-                if s.presence.clone() is .Some(command) { let _ = requeue_command(mut s, id, command) }
-            }
-        }
-        collecting = take_in(c, Queued { event: e, bytes: shard.last_frame_bytes(), at: std.sys.Clock.now() }, id, mut held)
+    }
+    let item = Queued { event: e, bytes: v.shard.last_frame_bytes(), at: v.last_at }
+    if !take_in(c, mut item, v.id, mut v.collecting) { return .GoOn }
+    // Nearly every event is handled at once, and never waits anywhere.
+    if crew is .Some(w) && v.held.is_empty() && may_handle(w, c) { return .Handle(item) }
+    let _ = c.queued_bytes.fetch_add(item.bytes, .Relaxed)
+    v.held.push_back(item)
+    .GoOn
+}
+
+/// Finds out what the shard is there for now, and sends the commands that wait for it.
+priv fn look_around(c: Client, mut v: Served) needs { Io } fails { discord.Error } {
+    v.looked_at = v.last_at
+    let room = v.shard.command_space()
+    let (standing, batch) = c.state.with { mut s =>
+        let standing = standing_of(s, v.set)
+        (
+            standing,
+            if standing is .InCharge && room > 0 {
+                take_commands(mut s, v.id, room)
+            } else {
+                std.VecDeque.new<str>()
+            },
+        )
+    }
+    v.standing = standing
+    while batch.pop_front() is .Some(command) { v.shard.send(command)? }
+    if standing is .InCharge {
+        for command in take_voice_commands(c, v.id, v.shard.command_space()) { v.shard.send(command)? }
     }
 }
 
@@ -492,27 +618,32 @@ priv fn serve_shard(c: Client, mut shard: discord.gateway.Shard, id: u64, set: u
 priv const EARLY_LOOK_MS: u64 = 20
 
 /// Learns from an event, and holds it for the bot. Returns whether somebody collects events.
-priv fn take_in(c: Client, move item: Queued, id: u64, mut held: std.VecDeque<Queued>) -> bool needs { Io } {
+priv fn take_in(c: Client, mut item: Queued, id: u64, mut collecting: bool) -> bool needs { Io } {
     mark_new(c, mut item)
-    item.before = look_before(c, item.event)
-    remember(c, item.event, id)
-    learn_own_voice(c, item.event, id)
-    let (active, claimed) = collect(c, mut item)
-    if !claimed {
-        let _ = c.queued_bytes.fetch_add(item.bytes, .Relaxed)
-        held.push_back(item)
+    // Asked first, because even the answer that there was nothing takes 8 KB.
+    if !c.options.cache.is_empty() && look_before(c, item.event.view()) is .Some(old) {
+        item.before = .Some(std.Box.new(old))
     }
-    active
+    remember(c, item.event.view(), id)
+    learn_own_voice(c, item.event.view(), id)
+    let (active, claimed) = collect(c, mut item)
+    collecting = active
+    !claimed
 }
 
 /// Notes whether a new shard is ready to take over: it is logged in, and has got its servers, which come
 /// right after that. Returns when there was last news about this.
-priv fn settle(c: Client, id: u64, set: u64, event: Option<discord.Event>, last_news: Option<u64>) -> Option<u64>
-    needs { std.sys.Clock } {
+priv fn settle(
+    c: Client,
+    id: u64,
+    set: u64,
+    event: Option<std.Box<discord.Event>>,
+    last_news: Option<u64>,
+) -> Option<u64> needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     let news = last_news
     if event is .Some(e) {
-        match e.name() {
+        match e.view().name() {
             "READY" | "RESUMED" | "GUILD_CREATE" => news = .Some(now),
             "DISCONNECTED" => news = .None,
             _ => (),
@@ -536,12 +667,12 @@ priv fn settle(c: Client, id: u64, set: u64, event: Option<discord.Event>, last_
 
 /// Keep already received events available without waiting for a consumer to start.
 priv fn Client.drain(c: Client, mut held: std.VecDeque<Queued>) {
-    c.hand_over(mut held)
+    hand_over(c, mut held)
     while held.pop_front() is .Some(event) { c.state.with { mut s => s.tail.push_back(event.clone()) } }
 }
 
 /// Puts events in the queue, as many as fit.
-priv fn Client.hand_over(c: Client, mut held: std.VecDeque<Queued>) {
+priv fn hand_over(c: Client, mut held: std.VecDeque<Queued>) {
     while held.pop_front() is .Some(event) {
         if (try_give(c, event)) is .Some(back) {
             held.push_front(back)

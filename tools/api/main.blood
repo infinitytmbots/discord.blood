@@ -59,13 +59,14 @@ pub fn main() -> u8 {
     }
 }
 
-/// The folder of the repository that this runs in.
+/// The folder of the repository that this runs in, as steps up from here. The whole path would be written with `\` on
+/// Windows, which `std.path.parent` doesn't take apart.
 priv fn find_root() -> str needs { std.sys.Fs } fails { Trouble } {
-    let folder = std.path.resolve(".") catch { e => fail Trouble { text: "$e" } }
-    loop {
+    let folder = "."
+    // Above the topmost folder is only itself, so a few steps too many do no harm.
+    for _ in 0..32 {
         if std.sys.Fs.exists(std.path.join(folder, PINS)) ?? false { return folder }
-        let above = std.path.parent(folder) ?? folder
-        if above == folder { fail Trouble { text: "run this inside the repository of discord.blood" } }
-        folder = above
+        folder = std.path.join(folder, "..")
     }
+    fail Trouble { text: "run this inside the repository of discord.blood" }
 }

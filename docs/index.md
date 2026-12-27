@@ -45,6 +45,18 @@ pub fn main() -> u8 {
 </div>
 </section>
 
+{% assign claim = site.data.benchmarks.claim %}
+<section>
+<div class="bench-top">
+<h2>Small and fast</h2>
+<div>
+{% if claim.holds %}<p>With 90,000 servers in memory, the next library needs <mark>{{ claim.factor }}×</mark> as much.</p>{% endif %}
+<p><a href="{{ '/guides/benchmarks.html' | relative_url }}">All results, and how we measure</a></p>
+</div>
+</div>
+{% include benchmarks.html %}
+</section>
+
 <section class="split" markdown="1">
 <div markdown="1">
 ## Mistakes show up before Discord sees them

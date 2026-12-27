@@ -3,7 +3,7 @@ title: Security and limits
 seo_title: Security and limits of discord.blood
 description: "What the Discord client checks, which requests can notify users, and what has been tested against Discord."
 parent: When you need more
-nav_order: 8
+nav_order: 9
 redirect_from: /security-and-limits.html
 ---
 

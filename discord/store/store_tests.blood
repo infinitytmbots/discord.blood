@@ -41,7 +41,8 @@ test "a full store drops old entries, but never locks or counts" {
         assert discord.store.Store.increment("count", 60_000, 0)? == 1
         for i in 0..1000 { discord.store.Store.set("key$i", "value", 60_000)? }
         assert discord.store.Store.get("key0")? is .None && discord.store.Store.get("key999")? == .Some("value")
-        discord.store.Store.set("huge", "x".repeat(1000), 60_000)?
+        // Digits of a square root don't get much smaller when they are compressed.
+        discord.store.Store.set("huge", "4142135623730950488016887242096980785696718753769480731766797379907324784621070388503875343276415727350138462309122970249248360", 60_000)?
         assert discord.store.Store.get("huge")? is .None
         assert !discord.store.Store.set_if_absent("lock", "y", 60_000)?
         assert discord.store.Store.increment("count", 60_000, 0)? == 2
@@ -81,5 +82,85 @@ test "a key has one value, whether it was set or counted" {
         assert discord.store.Store.get("b")? == .Some("10")
         std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
         assert discord.store.Store.get("b")? is .None
+    }
+}
+
+test "what the memory holds comes back as it was, also compressed" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        let channel = std.json.encode(discord.Channel { id: discord.ChannelId.new(5), name: .Some("größe 👍") })
+        for text in ["", "5", "short", "\u{0}\n\"", channel, "x".repeat(100_000), "é".repeat(63), "é".repeat(64), "日本 ".repeat(500)] {
+            discord.store.Store.set("discord:1:channel:5", text, 60_000)?
+            assert discord.store.Store.get("discord:1:channel:5")? == .Some(text.clone())
+        }
+    }
+}
+
+test "the memory never takes one key for another" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        // The start of a key is kept once, so all of these must stay apart.
+        let keys: Vec<str> = [
+            "discord:1:channel:5", "discord:1:guild:5", "discord:2:channel:5", "discord:1:member:5:7", "discord:1:member:57",
+            "discord:1:channel:", "discord:1:channel", "0:5", "0:0:5", "1:5", "-0:5", "-discord:1:channel:5", "5", ":", "", "::::5",
+        ]
+        for i in 0..100 { keys.push("mine$i:5") }
+        for i in 0..keys.len() { discord.store.Store.set(keys[i], "value $i", 60_000)? }
+        for i in 0..keys.len() { assert discord.store.Store.get(keys[i])? == .Some("value $i") }
+        discord.store.Store.delete("discord:1:channel:5")?
+        assert discord.store.Store.get("discord:1:channel:5")? is .None && discord.store.Store.get("discord:2:channel:5")?.is_some()
+        assert !discord.store.Store.set_if_absent("discord:1:guild:5", "x", 60_000)?
+        discord.store.Store.set("discord:1:count:1", "41", 60_000)?
+        assert discord.store.Store.increment("discord:1:count:1", 60_000, 0)? == 42
+        assert discord.store.Store.get("discord:1:count:1")? == .Some("42")
+    }
+}
+
+test "locks and counts stay until their time is up, however many there are" {
+    provide { std.sys.Clock.Test, discord.store.Memory } {
+        assert discord.store.Store.increment("count", 86_400_000, 0)? == 1
+        for i in 0..150_000 { assert discord.store.Store.set_if_absent("mine/$i", "x", 86_400_000)? }
+        assert !discord.store.Store.set_if_absent("mine/0", "y", 86_400_000)?
+        for i in 0..150_000 { assert discord.store.Store.increment("used/$i", 86_400_000, 0)? == 1 }
+        assert discord.store.Store.increment("used/0", 86_400_000, 0)? == 2
+        assert discord.store.Store.get("mine/1")? == .Some("x") && discord.store.Store.increment("count", 1000, 0)? == 2
+    }
+}
+
+test "a value that is larger than any frame comes back, too" {
+    provide { std.sys.Clock.Test, discord.store.Bounded(discord.store.Config { max_bytes: 100_000_000 }) } {
+        let large = "x".repeat(64 * 1024 * 1024 + 1)
+        discord.store.Store.set("large", large, 60_000)?
+        assert discord.store.Store.get("large")? is .Some(text) && text.len() == large.len()
+    }
+}
+
+/// How many entries with keys that start like this fit, once the bot has used the store for these keys of its own.
+fn fitting(own: Vec<str>, start: str) -> u64 needs { std.sys.Clock } fails { discord.store.Error } {
+    provide { discord.store.Bounded(discord.store.Config { max_bytes: 3_000 }) } {
+        for key in own {
+            let _ = discord.store.Store.get(key)?
+            discord.store.Store.set(key, "x", 60_000)?
+            discord.store.Store.delete(key)?
+        }
+        for i in 0..1000 { discord.store.Store.set("$start$i", "x", 60_000)? }
+        let count: u64 = 0
+        for i in 0..1000 { if discord.store.Store.get("$start$i")? is .Some(_) { count += 1 } }
+        count
+    }
+}
+
+test "a bot's own keys don't take the room of the cache" {
+    provide { std.sys.Clock.Test } {
+        let usual = fitting([], "discord:1:channel:")?
+        assert usual > 0 && usual < 1000
+        assert fitting(["points:$i:7:x" for i in 0..100], "discord:1:channel:")? == usual
+    }
+}
+
+test "the start that the client's keys share is kept only once" {
+    provide { std.sys.Clock.Test } {
+        // Both keys have the same length, so only what is kept of them can make the difference.
+        let ours = fitting([], "discord:1234567890123456789:channel:")?
+        let own = fitting([], "discord-1234567890123456789:channel:")?
+        assert ours < 1000 && ours > own * 3
     }
 }

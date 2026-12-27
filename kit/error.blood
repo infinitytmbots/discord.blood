@@ -1,0 +1,65 @@
+/// Saying why something isn't done.
+namespace discord.kit
+
+/// Why the bot doesn't do something. Your functions fail with `.Refused`, and the other parts of the kit with the
+/// rest. The kit has no words for them: the bot catches them in one place, and says what it wants.
+///
+/// ```blood
+/// fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+///     handle(ctx, event) catch {
+///         discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+///         discord.kit.Error.Cooldown { until } => {
+///             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
+///         },
+///         discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
+///         discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+///         discord.kit.Error.ClickedAlready => (),
+///         e => {
+///             discord.kit.tell(ctx, "That didn't work.") ?? ()
+///             fail e
+///         },
+///     }
+/// }
+/// ```
+///
+/// The compiler refuses a `catch` that leaves one out. `fail e` keeps other errors in the log.
+@derive(Eq, Show)
+pub enum Error {
+    /// A reason in the bot's own words: `fail .Refused("I don't have that song.")`.
+    Refused(str),
+    /// See [[cooldown]]. `until` is when it ends.
+    Cooldown { until: std.time.Timestamp },
+    /// See [[check_rank]]. The person needs a higher role than the other one has.
+    UserTooLow,
+    /// See [[check_rank]]. The bot needs a higher role than the other one has.
+    BotTooLow,
+    /// See [[once]]. Usually there is nothing to say, because the first click does the work.
+    ClickedAlready,
+}
+
+/// Tells the person something, whatever the bot has answered so far.
+///
+/// Only they see it, except after a public [[discord.Context.defer_reply]] and as the reply to a message, where
+/// Discord has no private answer. After a form, while someone is typing an option, and for events that nobody
+/// waits for, nobody can be told, so this does nothing.
+pub fn tell(ctx: discord.Context, text: str) needs { discord.Io } fails { discord.Error } {
+    match ctx.event {
+        .MessageCreate(_) => ctx.reply(text)?,
+        .InteractionCreate(i) if !(i.data is .Autocomplete(_)) => match ctx.answer() {
+            .Modal | .Suggestions => (),
+            .Deferred { ephemeral } => ctx.reply(text, ephemeral: ephemeral)?,
+            .Waiting | .Replied | .DeferredUpdate | .Updated => ctx.reply(text, ephemeral: true)?,
+        },
+        _ => (),
+    }
+}
+
+/// What the parts of the kit keep in the store starts with this.
+priv const PREFIX: str = "discord.kit"
+
+/// The first of those who call this with the same key within `ttl_ms` gets `true`.
+priv fn claim(key: str, value: str, ttl_ms: u64) -> bool needs { discord.store.Store } fails { discord.Error } {
+    discord.store.Store.set_if_absent("$PREFIX/$key", value, ttl_ms) catch {
+        discord.store.Error { reason } => fail discord.Error.Store(reason.clone()),
+    }
+}

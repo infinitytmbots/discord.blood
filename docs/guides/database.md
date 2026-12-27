@@ -141,7 +141,7 @@ blood run -- try /thanks who:7
 
 `try` only fakes Discord. The points are written to the real file.
 
-Other state goes into a service as well. For a cooldown, store when each user last ran the command. An in-memory layer such as `Points.Memory` is enough.
+Other state goes into a service as well. For a cooldown, there is [a ready-made part](kit.html#cooldowns).
 
 For another database, write a layer that uses it. Blood has packages for [PostgreSQL and Redis](https://github.com/anomalyco/blood/tree/HEAD/pkg).
 

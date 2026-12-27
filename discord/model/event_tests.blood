@@ -4,7 +4,7 @@ namespace discord.model_tests
 priv const USER: str = r#"{"id":"5","username":"ada","discriminator":"0","avatar":null}"#
 
 /// The events with an object of their own, and what they contain.
-priv fn documented() -> Vec<(str, str)> {
+pub fn documented() -> Vec<(str, str)> {
     let sound = r#"{"name":"Yay","sound_id":"1","volume":0.5,"emoji_id":null,"emoji_name":"🎉","guild_id":"2","available":true}"#
     let rule = "{\"id\":\"1\",\"guild_id\":\"2\",\"name\":\"r\",\"creator_id\":\"3\",\"event_type\":1,\"trigger_type\":1,\"trigger_metadata\":{\"keyword_filter\":[\"cat*\"]},\"actions\":[{\"type\":1,\"metadata\":{\"custom_message\":\"no\"}},{\"type\":3,\"metadata\":{\"duration_seconds\":60}}],\"enabled\":true,\"exempt_roles\":[],\"exempt_channels\":[\"9\"]}"
     let planned = "{\"id\":\"1\",\"guild_id\":\"2\",\"channel_id\":null,\"creator_id\":\"3\",\"name\":\"Party\",\"scheduled_start_time\":\"2026-01-01T00:00:00+00:00\",\"scheduled_end_time\":null,\"privacy_level\":2,\"status\":1,\"entity_type\":3,\"entity_id\":null,\"entity_metadata\":{\"location\":\"Here\"},\"recurrence_rule\":null,\"creator\":$USER}"

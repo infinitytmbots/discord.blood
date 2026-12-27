@@ -74,9 +74,12 @@ priv fn declared_name(line: str) -> Option<str> {
 
 /// The files that the model becomes.
 fn Api.files(api: Api) -> Vec<File> fails { Problem } {
+    let quick = api.held_by_events()
     let structs: Vec<str> = []
     for name in sorted(api.model.structs.keys()) {
-        if api.model.structs.get_view(name) is .Some(one) { structs.push(one.write(api.given.rules.copy)) }
+        if api.model.structs.get_view(name) is .Some(one) {
+            structs.push(one.write(api.given.rules.copy, quick.contains(name)))
+        }
     }
     let requests: Vec<str> = []
     for one in api.model.requests { requests.push(one.write(api.given.rules)?) }
@@ -87,7 +90,7 @@ fn Api.files(api: Api) -> Vec<File> fails { Problem } {
         if api.model.structs.get_view(one) is .Some(made) { cached.push(made.write_parts(name)) }
     }
     let events: Vec<str> = [
-        write_events(api.given, api.events), write_payloads(api.events, api.given.rules.copy),
+        write_events(api.given, api.events, quick), write_payloads(api.events, api.given.rules.copy),
         write_intents(api.model.intents),
     ]
     [
@@ -106,7 +109,7 @@ fn Api.files(api: Api) -> Vec<File> fails { Problem } {
             path: "$TYPES/types_tests.blood",
             text: page(
                 "Reads what Discord's description allows, and each value of it as an unexpected `null`.",
-                "discord.model_tests", type_tests(api.given, api.model)?,
+                "discord.model_tests", type_tests(api.given, api.model, quick)?,
             ),
         },
         File {
@@ -114,6 +117,26 @@ fn Api.files(api: Api) -> Vec<File> fails { Problem } {
             text: page("Sends each generated request.", "discord.rest_tests", request_tests(api.given, api.model)?),
         },
     ]
+}
+
+/// The generated types that events hold, also inside others.
+priv fn Api.held_by_events(api: Api) -> Set<str> {
+    let found: Set<str> = Set.new()
+    let next = api.events.map { one => one.payload.clone() }
+    while (try next.pop()) is .Ok(name) {
+        let .Some(one) = api.model.structs.get_view(name) else { continue }
+        if !found.insert(name.clone()) { continue }
+        for field in one.fields {
+            // `Option<Vec<Embed>> = .None` names `Embed`.
+            let at: u64 = 0
+            while at < field.decl.len() {
+                let end = word_end(field.decl, at)
+                if end > at { next.push(field.decl[at..end].clone()) }
+                at = std.num.max(end, at + 1)
+            }
+        }
+    }
+    found
 }
 
 priv fn typed(name: str, about: str, parts: Vec<str>) -> File {

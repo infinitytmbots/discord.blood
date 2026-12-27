@@ -163,6 +163,12 @@ fn packages() -> Vec<Package> {
             about: "joining voice channels and playing Opus audio, with Discord's end-to-end encryption",
             guide: "[Voice](../guides/voice.html)",
         },
+        Package {
+            folders: ["kit"],
+            title: "discord.kit",
+            about: "ready-made parts: cooldowns, questions, role checks, pages, a /help, and answers to errors",
+            guide: "[Ready-made parts](../guides/kit.html)",
+        },
     ]
 }
 

@@ -13,13 +13,13 @@ fn typed(f: discord.Fake, line: str) -> discord.Said needs { discord.Io, Warning
     f.reply()
 }
 
-/// A server where the person (500) outranks user 9, but not user 8. User 7 has left.
-fn set_ranks(f: discord.Fake) {
+/// A server where the person (500) outranks user 9, but not user 8. User 7 has left. `bot` is the bot's role.
+fn set_ranks(f: discord.Fake, bot: str = "\"22\"") {
     f.api().reply(
         "GET /guilds/200",
         .Json(r#"{"id":"200","owner_id":"3","roles":[{"id":"200","name":"@everyone","permissions":"0"},{"id":"21","name":"mods","position":5,"permissions":"4"},{"id":"22","name":"admins","position":9,"permissions":"8"}]}"#),
     )
-    for (id, role) in [("9", ""), ("8", "\"22\""), ("500", "\"21\"")] {
+    for (id, role) in [("9", ""), ("8", "\"22\""), ("500", "\"21\""), ("1", bot.clone())] {
         f.api().reply("GET /guilds/200/members/$id", .Json("{\"user\":{\"id\":\"$id\"},\"roles\":[$role]}"))
     }
     f.api().reply(
@@ -41,6 +41,20 @@ test "a ban is asked about, and done after a click" {
         ).content == "<@9> is banned."
         let bans = [s.clone() for s in f.sent() if s.route == "PUT /guilds/200/bans/9"]
         assert bans.len() == 1 && bans[0].body.contains("86400") && bans[0].reason == "Asked for by ada"
+        // A second click does nothing.
+        let _ = answer(f, f.click(Click.Ban { who: discord.UserId.new(9), delete: .Some(.LastDay) }))
+        assert [s.route.clone() for s in f.sent() if s.route.contains("/bans/")].len() == 1
+    }
+}
+
+test "a bot whose role is too low says so" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.allow([.BanMembers])
+        set_ranks(f, "")
+        let said = answer(f, f.click(Click.Ban { who: discord.UserId.new(9), delete: .None }))
+        assert said.content.starts_with("I need a higher role") && said.ephemeral
     }
 }
 
@@ -81,9 +95,14 @@ test "warnings add up" {
         assert typed(f, "/warn list who:9")?.content == "None."
         assert typed(f, "/warn add who:9 reason:spam")?.content == "<@9> has been warned: spam (1 in all)"
         let _ = typed(f, "/warn add who:9 reason:more spam")?
-        assert typed(f, "/warn list who:9")?.content == "spam\nmore spam"
+        assert typed(f, "/warn list who:9")?.content == "more spam\nspam"
         for _ in 0..12 { let _ = typed(f, "/warn add who:9 reason:${"x".repeat(200)}")? }
-        assert typed(f, "/warn list who:9")?.content.starts_with("xxx")
+        // The newest nine, and then the rest.
+        let first = typed(f, "/warn list who:9")?
+        assert first.content.starts_with("xxx") && !first.content.contains("spam") && first.components.len() == 1
+        assert answer(
+            f, f.click(Click.Warnings { who: discord.UserId.new(9), page: 2 }),
+        ).content.ends_with("more spam\nspam")
     }
 }
 
@@ -99,5 +118,36 @@ test "a report goes to the moderators" {
         )
         assert said.content.starts_with("Thank you") && said.ephemeral
         assert f.sent()[0].route == "POST /channels/77/messages" && f.sent()[0].body.contains("It is rude") && f.sent()[0].body.contains("https://discord.com/channels/200/4/5")
+    }
+}
+
+test "people report someone else's message, and not one after the other" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert answer(f, report_on(1, 500)).content == "You can't report yourself."
+        assert f.form().is_none()
+        let _ = answer(f, report_on(2, 9))
+        assert f.form().is_some()
+        let said = answer(f, report_on(3, 9))
+        assert said.content.starts_with("Try again <t:") && said.ephemeral
+    }
+}
+
+/// The person (500) picks Report in the menu of a message by `author`.
+fn report_on(id: u64, author: u64) -> discord.Event {
+    discord.Event.from_json(
+        "INTERACTION_CREATE",
+        std.bytes.of_str("{\"id\":\"$id\",\"application_id\":\"1\",\"type\":2,\"token\":\"t$id\",\"guild_id\":\"200\",\"channel_id\":\"100\",\"member\":{\"user\":{\"id\":\"500\",\"username\":\"ada\"},\"roles\":[]},\"data\":{\"id\":\"1\",\"name\":\"Report\",\"type\":3,\"target_id\":\"5\",\"resolved\":{\"messages\":{\"5\":{\"id\":\"5\",\"channel_id\":\"100\",\"author\":{\"id\":\"$author\"}}}}}}"),
+    )
+}
+
+test "/help lists the commands" {
+    provide { discord.Live, Warnings.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let said = typed(f, "/help")?
+        assert said.ephemeral && said.content.contains("`/warn add` Warns a member")
+        assert answer(f, f.click(Click.Help { page: 1 })).content == said.content
     }
 }

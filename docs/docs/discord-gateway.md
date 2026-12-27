@@ -200,6 +200,8 @@ pub struct Config {
     pub raw: bool = false,
     /// Dispatch names to skip before decoding. Session and guild lifecycle events always pass.
     pub ignore_events: Vec<str> = [],
+    /// If set, only these are read, and `READY` and `RESUMED`. The others arrive as `Event.Other`, with their JSON.
+    pub needed: Option<Vec<str>> = .None,
     /// Above how many members, from 50 to 250, Discord only sends those of a server who are online.
     pub large_threshold: Option<u64> = .None,
 }

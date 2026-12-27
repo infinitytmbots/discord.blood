@@ -59,6 +59,10 @@ impl std.Json for ActivityFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ActivityFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { ActivityFlags {} }
 }
+impl discord.internal.Quick for ActivityFlags {
+    fn blank() -> Self { ActivityFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[ApplicationFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -118,6 +122,10 @@ impl std.Json for ApplicationFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ApplicationFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { ApplicationFlags {} }
 }
+impl discord.internal.Quick for ApplicationFlags {
+    fn blank() -> Self { ApplicationFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[AttachmentFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -173,6 +181,10 @@ impl std.Json for AttachmentFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AttachmentFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { AttachmentFlags {} }
 }
+impl discord.internal.Quick for AttachmentFlags {
+    fn blank() -> Self { AttachmentFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[ChannelFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -222,6 +234,10 @@ impl std.Json for ChannelFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ChannelFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { ChannelFlags {} }
 }
+impl discord.internal.Quick for ChannelFlags {
+    fn blank() -> Self { ChannelFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[ContentScanFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -266,6 +282,10 @@ impl std.Json for ContentScanFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ContentScanFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { ContentScanFlags {} }
+}
+impl discord.internal.Quick for ContentScanFlags {
+    fn blank() -> Self { ContentScanFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One of the [[EmbedFlags]].
@@ -314,6 +334,10 @@ impl std.Json for EmbedFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { EmbedFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { EmbedFlags {} }
 }
+impl discord.internal.Quick for EmbedFlags {
+    fn blank() -> Self { EmbedFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[EmbedMediaFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -354,6 +378,10 @@ impl std.Json for EmbedMediaFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { EmbedMediaFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { EmbedMediaFlags {} }
+}
+impl discord.internal.Quick for EmbedMediaFlags {
+    fn blank() -> Self { EmbedMediaFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// A group of events. Ask only for the ones you use.
@@ -456,6 +484,10 @@ impl std.Json for InviteFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InviteFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { InviteFlags {} }
 }
+impl discord.internal.Quick for InviteFlags {
+    fn blank() -> Self { InviteFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[MediaFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -496,6 +528,10 @@ impl std.Json for MediaFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MediaFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { MediaFlags {} }
+}
+impl discord.internal.Quick for MediaFlags {
+    fn blank() -> Self { MediaFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One of the [[MemberFlags]].
@@ -555,6 +591,10 @@ impl std.Json for MemberFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MemberFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { MemberFlags {} }
+}
+impl discord.internal.Quick for MemberFlags {
+    fn blank() -> Self { MemberFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One of the [[MessageFlags]].
@@ -620,6 +660,10 @@ impl std.Json for MessageFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MessageFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { MessageFlags {} }
+}
+impl discord.internal.Quick for MessageFlags {
+    fn blank() -> Self { MessageFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One permission.
@@ -777,6 +821,10 @@ impl std.Json for RoleFlags {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { RoleFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { RoleFlags {} }
 }
+impl discord.internal.Quick for RoleFlags {
+    fn blank() -> Self { RoleFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
+}
 
 /// One of the [[SkuFlags]].
 @derive(Copy, Eq, Show, std.FromName, std.Variants)
@@ -821,6 +869,10 @@ impl std.Json for SkuFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SkuFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { SkuFlags {} }
+}
+impl discord.internal.Quick for SkuFlags {
+    fn blank() -> Self { SkuFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One of the [[SystemChannelFlags]].
@@ -872,6 +924,10 @@ impl std.Json for SystemChannelFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SystemChannelFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { SystemChannelFlags {} }
+}
+impl discord.internal.Quick for SystemChannelFlags {
+    fn blank() -> Self { SystemChannelFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }
 
 /// One of the [[UserFlags]].
@@ -939,4 +995,8 @@ impl std.Json for UserFlags {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UserFlags { bits: read_bits(bytes, mut at, depth)? } }
     fn absent() -> Self fails { std.json.Bad } { UserFlags {} }
+}
+impl discord.internal.Quick for UserFlags {
+    fn blank() -> Self { UserFlags {} }
+    fn fill(mut x: Self, bytes: [u8], mut at: u64, _depth: u64) fails { discord.internal.Odd } { x.bits = read_text_or_whole(bytes, mut at)? }
 }

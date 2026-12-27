@@ -170,3 +170,9 @@ test "a missing table is a question" {
     let none = try { "${doc_fields(PAGE, "Other")?.len()}" } catch { Problem { text } => text }
     assert none.contains("'Other' has no table")
 }
+
+test "the repository is found by steps that every system writes the same" {
+    // Not as a whole path, which has a `\` between its folders on Windows.
+    provide { std.sys.SystemFs } { assert find_root()? == "./../.." }
+    provide { std.sys.MemFs } { assert (try find_root()) is .Err(Trouble { .. }) }
+}

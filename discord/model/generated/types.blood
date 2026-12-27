@@ -10,10 +10,11 @@ pub struct ActivitiesAttachment {
 }
 
 /// Something a user is doing.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Activity {
     pub name: str = "",
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: ActivityType = .Playing,
     pub url: Option<str> = .None,
     pub details: Option<str> = .None,
@@ -38,7 +39,7 @@ pub struct Activity {
 }
 
 /// Pictures, and the text over them.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ActivityAssets {
     pub large_image: Option<str> = .None,
     pub large_text: Option<str> = .None,
@@ -70,7 +71,7 @@ pub struct ActivityLocation {
 }
 
 /// How many are in someone's group.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ActivityParty {
     pub id: Option<str> = .None,
     /// How many there are, and how many there can be.
@@ -78,16 +79,17 @@ pub struct ActivityParty {
 }
 
 /// What others need to join or watch.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ActivitySecrets {
     pub join: Option<str> = .None,
     pub spectate: Option<str> = .None,
     @std.Json(rename: "match")
+    @discord.internal.Quick(name: "match")
     pub instance: Option<str> = .None,
 }
 
 /// Milliseconds since 1970.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct ActivityTimestamps {
     pub start: Option<u64> = .None,
     pub end: Option<u64> = .None,
@@ -109,7 +111,7 @@ pub struct AllowedMentions {
 }
 
 /// An app.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Application {
     pub id: ApplicationId,
     pub name: str = "",
@@ -148,6 +150,7 @@ pub struct Application {
     pub integration_types_config: Map<str, IntegrationTypeConfig> = Map.new(),
     pub custom_install_url: Option<str> = .None,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: Option<ApplicationType> = .None,
     pub flags_new: ApplicationFlags = ApplicationFlags {},
     pub conjure_project_id: Option<Snowflake> = .None,
@@ -219,7 +222,7 @@ impl std.Json for ApplicationEdit {
 }
 
 /// A file in a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Attachment {
     pub id: AttachmentId,
     pub filename: str = "",
@@ -264,19 +267,21 @@ pub struct AuditLog {
 }
 
 /// One thing that was changed, before and after.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AuditLogChange {
     /// The field, such as `name`.
     pub key: str,
     /// As JSON. `null` if there was none.
     @std.Json(raw: true)
+    @discord.internal.Quick(raw: true)
     pub old_value: str = "null",
     @std.Json(raw: true)
+    @discord.internal.Quick(raw: true)
     pub new_value: str = "null",
 }
 
 /// One change.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AuditLogEntry {
     pub id: AuditLogEntryId,
     /// Only in [[Event.GuildAuditLogEntryCreate]].
@@ -289,6 +294,7 @@ pub struct AuditLogEntry {
     pub changes: Vec<AuditLogChange> = [],
     /// More about some actions, as JSON.
     @std.Json(raw: true)
+    @discord.internal.Quick(raw: true)
     pub options: str = "null",
     pub reason: Option<str> = .None,
 }
@@ -304,15 +310,16 @@ pub struct Authorization {
 }
 
 /// What happens when a rule finds something.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AutoModerationAction {
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: AutoModerationActionType,
     pub metadata: AutoModerationActionOptions = AutoModerationActionOptions {},
 }
 
 /// The details of an [[AutoModerationAction]].
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AutoModerationActionOptions {
     /// Where to send alerts.
     @std.Json(omit_empty)
@@ -326,7 +333,7 @@ pub struct AutoModerationActionOptions {
 }
 
 /// A rule did something.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AutoModerationExecution {
     pub guild_id: GuildId,
     pub action: AutoModerationAction,
@@ -344,7 +351,7 @@ pub struct AutoModerationExecution {
 }
 
 /// What a rule looks for. Which fields count depends on the trigger.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AutoModerationFilter {
     /// Words, with `*` for any other letters: `cat*`, `*cat`, `*cat*`.
     @std.Json(omit_empty)
@@ -366,7 +373,7 @@ pub struct AutoModerationFilter {
 }
 
 /// A rule.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AutoModerationRule {
     pub id: AutoModerationRuleId,
     pub guild_id: GuildId,
@@ -416,7 +423,7 @@ impl std.Json for AutoModerationRuleEdit {
 }
 
 /// The frame around an avatar.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct AvatarDecoration {
     pub asset: str = "",
     pub sku_id: Option<SkuId> = .None,
@@ -437,10 +444,11 @@ pub struct BulkBan {
 }
 
 /// A channel in a server, a thread, or a direct message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Channel {
     pub id: ChannelId,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: ChannelType = .GuildText,
     /// Missing in direct messages.
     pub guild_id: Option<GuildId> = .None,
@@ -582,24 +590,25 @@ impl std.Json for ChannelEdit {
 }
 
 /// The answer to `request_channel_info`.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ChannelInfo {
     pub guild_id: GuildId,
     pub channels: Vec<VoiceChannelInfo> = [],
 }
 
 /// A channel of another server that a message names.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ChannelMention {
     pub id: ChannelId,
     pub guild_id: GuildId,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: ChannelType = .GuildText,
     pub name: str = "",
 }
 
 /// When something was last pinned in a channel.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ChannelPins {
     pub channel_id: ChannelId,
     pub guild_id: Option<GuildId> = .None,
@@ -631,7 +640,7 @@ pub struct Choice {
 }
 
 /// The status in each kind of app. `.None` where the user isn't online.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ClientStatus {
     pub desktop: Option<str> = .None,
     pub mobile: Option<str> = .None,
@@ -640,7 +649,7 @@ pub struct ClientStatus {
 }
 
 /// Colors for Discord's app that a message shares.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ClientTheme {
     /// Up to five, such as `5865F2`.
     pub colors: Vec<str> = [],
@@ -653,7 +662,7 @@ pub struct ClientTheme {
 }
 
 /// What someone has bought to decorate their name.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Collectibles {
     pub nameplate: Option<Nameplate> = .None,
 }
@@ -797,17 +806,18 @@ pub struct CommandOption {
 }
 
 /// Whether a role, user or channel may use a command.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct CommandPermission {
     /// The role, user or channel.
     pub id: Snowflake,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: CommandPermissionType,
     pub permission: bool,
 }
 
 /// Who may use a command in a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct CommandPermissions {
     /// The command's id, or the application's for all commands without settings of their own.
     pub id: Snowflake,
@@ -817,7 +827,7 @@ pub struct CommandPermissions {
 }
 
 /// The server of an integration.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ConnectedAccountGuild {
     pub id: Snowflake,
     pub name: str = "",
@@ -928,7 +938,7 @@ impl std.Json for CurrentVoiceStateEdit {
 }
 
 /// The emoji that a forum suggests for posts.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct DefaultReaction {
     pub emoji_id: Option<EmojiId> = .None,
     pub emoji_name: Option<str> = .None,
@@ -954,7 +964,7 @@ pub struct DefaultValue {
 /// ```
 ///
 /// Discord allows 10 embeds in a message and 25 fields in an embed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Embed {
     @std.Json(omit_empty)
     pub title: Option<str> = .None,
@@ -981,6 +991,7 @@ pub struct Embed {
     pub fields: Vec<EmbedField> = [],
     /// The type of preview Discord created, such as `rich`, `video` or `components`.
     @std.Json(rename: "type", omit_empty)
+    @discord.internal.Quick(name: "type")
     pub kind: Option<str> = .None,
     @std.Json(omit_empty)
     pub video: Option<EmbedImage> = .None,
@@ -997,7 +1008,7 @@ pub struct Embed {
 }
 
 /// A received audio link preview.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedAudio {
     @std.Json(omit_empty)
     pub url: Option<str> = .None,
@@ -1010,7 +1021,7 @@ pub struct EmbedAudio {
 }
 
 /// The line above the title of an embed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedAuthor {
     pub name: str = "",
     @std.Json(omit_empty)
@@ -1022,7 +1033,7 @@ pub struct EmbedAuthor {
 }
 
 /// A name with a value in an embed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedField {
     pub name: str = "",
     pub value: str = "",
@@ -1030,7 +1041,7 @@ pub struct EmbedField {
 }
 
 /// The small text at the bottom of an embed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedFooter {
     pub text: str = "",
     @std.Json(omit_empty)
@@ -1040,7 +1051,7 @@ pub struct EmbedFooter {
 }
 
 /// A picture in an embed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedImage {
     /// `https://..`, or `attachment://name.png` for a file sent with the message.
     pub url: str = "",
@@ -1066,7 +1077,7 @@ pub struct EmbedImage {
 }
 
 /// The website that a link's preview is from.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct EmbedProvider {
     @std.Json(omit_empty)
     pub name: Option<str> = .None,
@@ -1075,7 +1086,7 @@ pub struct EmbedProvider {
 }
 
 /// An emoji: a Unicode one, or a server's own.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Emoji {
     /// Missing for Unicode emojis.
     pub id: Option<EmojiId> = .None,
@@ -1120,7 +1131,7 @@ impl std.Json for EmojiEdit {
 }
 
 /// Someone's right to something an app sells.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Entitlement {
     pub id: EntitlementId,
     pub sku_id: SkuId,
@@ -1128,6 +1139,7 @@ pub struct Entitlement {
     pub user_id: Option<UserId> = .None,
     pub guild_id: Option<GuildId> = .None,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: EntitlementType = .ApplicationSubscription,
     pub deleted: bool = false,
     /// ISO 8601.
@@ -1171,7 +1183,7 @@ pub struct FormField {
 }
 
 /// A label for the posts of a forum.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ForumTag {
     /// Leave it out for a new tag.
     @std.Json(omit_empty)
@@ -1184,7 +1196,7 @@ pub struct ForumTag {
 }
 
 /// Discord doesn't say who wrote it.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ForwardedMessage {
     pub content: str = "",
     /// ISO 8601.
@@ -1193,6 +1205,7 @@ pub struct ForwardedMessage {
     pub embeds: Vec<Embed> = [],
     pub sticker_items: Vec<StickerItem> = [],
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: MessageType = .Default,
     pub mentions: Vec<User> = [],
     pub mention_roles: Vec<RoleId> = [],
@@ -1212,7 +1225,7 @@ pub struct GatewayBot {
 }
 
 /// The bot asked for something too often.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GatewayRateLimit {
     /// 8 for member requests.
     pub opcode: u64 = 0,
@@ -1222,14 +1235,14 @@ pub struct GatewayRateLimit {
 }
 
 /// Which request was refused.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GatewayRateLimitMeta {
     pub guild_id: Option<GuildId> = .None,
     pub nonce: str = "",
 }
 
 /// A server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Guild {
     pub id: GuildId,
     /// Empty while the server is unavailable.
@@ -1292,6 +1305,7 @@ pub struct Guild {
     pub permissions: Option<Permissions> = .None,
     pub home_header: Option<str> = .None,
     @std.Json(rename: "region")
+    @discord.internal.Quick(name: "region")
     pub region_: Option<str> = .None,
     pub premium_progress_bar_enabled_user_updated_at: Option<str> = .None,
     pub nsfw: Option<bool> = .None,
@@ -1373,7 +1387,7 @@ impl std.Json for GuildEdit {
 }
 
 /// All emojis of a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildEmojis {
     pub guild_id: GuildId,
     pub emojis: Vec<Emoji> = [],
@@ -1402,7 +1416,7 @@ pub struct GuildJoinRequests {
 }
 
 /// Some of the members that were asked for with `request_guild_members`.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildMembersChunk {
     pub guild_id: GuildId,
     pub members: Vec<Member> = [],
@@ -1432,35 +1446,35 @@ pub struct GuildPreview {
 }
 
 /// Something bought in a server's shop.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildProductPurchase {
     pub listing_id: Snowflake,
     pub product_name: str = "",
 }
 
 /// A role and its server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildRole {
     pub guild_id: GuildId,
     pub role: Role,
 }
 
 /// Which role was deleted.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildRoleDelete {
     pub guild_id: GuildId,
     pub role_id: RoleId,
 }
 
 /// All sounds of a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildSounds {
     pub guild_id: GuildId,
     pub soundboard_sounds: Vec<Sound> = [],
 }
 
 /// All stickers of a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildStickers {
     pub guild_id: GuildId,
     pub stickers: Vec<Sticker> = [],
@@ -1509,14 +1523,14 @@ impl std.Json for GuildTemplateEdit {
 }
 
 /// A user and a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct GuildUser {
     pub guild_id: GuildId,
     pub user: User,
 }
 
 /// Stops invites or direct messages during a raid.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct IncidentActions {
     /// ISO 8601.
     pub invites_disabled_until: Option<str> = .None,
@@ -1552,14 +1566,14 @@ impl std.Json for IncidentActionsEdit {
 }
 
 /// What the link that adds the app asks for.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct InstallParams {
     pub scopes: Vec<OAuth2Scope> = [],
     pub permissions: Permissions = Permissions {},
 }
 
 /// An app, or a Twitch or YouTube account, that is connected to a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Integration {
     pub id: IntegrationId,
     /// Only in events.
@@ -1567,6 +1581,7 @@ pub struct Integration {
     pub name: str = "",
     /// `twitch`, `youtube`, `discord` or `guild_subscription`.
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: IntegrationType = .Other(""),
     pub enabled: bool = false,
     pub role_id: Option<RoleId> = .None,
@@ -1591,14 +1606,14 @@ pub struct Integration {
 }
 
 /// The account behind an integration.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct IntegrationAccount {
     pub id: str = "",
     pub name: str = "",
 }
 
 /// Which integration was removed.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct IntegrationDelete {
     pub id: IntegrationId,
     pub guild_id: GuildId,
@@ -1606,18 +1621,19 @@ pub struct IntegrationDelete {
 }
 
 /// What the app asks for in one kind of installation.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct IntegrationTypeConfig {
     @std.Json(omit_empty)
     pub oauth2_install_params: Option<InstallParams> = .None,
 }
 
 /// Who used which interaction to make the bot send a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct InteractionMetadata {
     pub id: InteractionId,
     pub user: Option<User> = .None,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: InteractionType = .Other(0),
     /// See [[Interaction]].
     pub authorizing_integration_owners: Map<str, str> = Map.new(),
@@ -1671,7 +1687,7 @@ pub struct Invite {
 }
 
 /// Someone made an invite.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct InviteCreate {
     pub code: str = "",
     pub channel_id: ChannelId,
@@ -1691,7 +1707,7 @@ pub struct InviteCreate {
 }
 
 /// Which invite was deleted.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct InviteDelete {
     pub code: str = "",
     pub channel_id: ChannelId,
@@ -1710,7 +1726,7 @@ pub struct InviteTargetJob {
 }
 
 /// A user in a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Member {
     /// Of members from events and the cache. Missing in what requests return.
     pub guild_id: Option<GuildId> = .None,
@@ -1776,7 +1792,7 @@ impl std.Json for MemberEdit {
 }
 
 /// A message in a channel.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Message {
     pub id: MessageId,
     pub channel_id: ChannelId,
@@ -1792,6 +1808,7 @@ pub struct Message {
     pub timestamp: str = "",
     pub edited_timestamp: Option<str> = .None,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: MessageType = .Default,
     pub mentions: Vec<User> = [],
     pub mention_roles: Vec<RoleId> = [],
@@ -1838,6 +1855,7 @@ pub struct Message {
     pub stickers: Vec<Sticker> = [],
     pub interaction: Option<MessageInteraction> = .None,
     @std.Json(raw: true)
+    @discord.internal.Quick(raw: true)
     pub nonce: str = "null",
     pub purchase_notification: Option<PurchaseNotification> = .None,
     pub lobby_member: Option<MessageLobbyMember> = .None,
@@ -1849,15 +1867,16 @@ pub struct Message {
 }
 
 /// An invitation to join a game or a call.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageActivity {
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: MessageActivityType = .Other(0),
     pub party_id: Option<str> = .None,
 }
 
 /// A call in a direct message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageCall {
     pub participants: Vec<UserId> = [],
     /// ISO 8601. `.None` while it goes on.
@@ -1865,7 +1884,7 @@ pub struct MessageCall {
 }
 
 /// Which message was deleted.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageDelete {
     pub id: MessageId,
     pub channel_id: ChannelId,
@@ -1873,7 +1892,7 @@ pub struct MessageDelete {
 }
 
 /// Which messages were deleted at once.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageDeleteBulk {
     pub ids: Vec<MessageId> = [],
     pub channel_id: ChannelId,
@@ -1881,10 +1900,11 @@ pub struct MessageDeleteBulk {
 }
 
 /// The interaction that a message answers, in the old form. Use [[InteractionMetadata]].
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageInteraction {
     pub id: Snowflake,
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: InteractionType = .Other(0),
     pub name: str = "",
     pub user: Option<User> = .None,
@@ -1892,13 +1912,13 @@ pub struct MessageInteraction {
 }
 
 /// The author's membership of the lobby.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageLobbyMember {
     pub additional_name: str = "",
 }
 
 /// Someone's reaction to a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageReaction {
     pub user_id: UserId,
     pub channel_id: ChannelId,
@@ -1913,11 +1933,12 @@ pub struct MessageReaction {
     pub burst: bool = false,
     pub burst_colors: Vec<str> = [],
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: ReactionType = .Normal,
 }
 
 /// All reactions to a message were removed.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageReactionRemoveAll {
     pub message_id: MessageId,
     pub channel_id: ChannelId,
@@ -1925,7 +1946,7 @@ pub struct MessageReactionRemoveAll {
 }
 
 /// All reactions with one emoji were removed.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageReactionRemoveEmoji {
     pub message_id: MessageId,
     pub channel_id: ChannelId,
@@ -1934,9 +1955,10 @@ pub struct MessageReactionRemoveEmoji {
 }
 
 /// The message that another one replies to or forwards.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageReference {
     @std.Json(rename: "type", omit_empty)
+    @discord.internal.Quick(name: "type")
     pub kind: Option<MessageReferenceType> = .None,
     @std.Json(omit_empty)
     pub message_id: Option<MessageId> = .None,
@@ -1950,13 +1972,13 @@ pub struct MessageReference {
 }
 
 /// A message as it was when someone forwarded it.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct MessageSnapshot {
     pub message: ForwardedMessage = ForwardedMessage {},
 }
 
 /// The background of a user's name in the list of members.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Nameplate {
     pub sku_id: Option<SkuId> = .None,
     pub asset: str = "",
@@ -2249,7 +2271,7 @@ pub struct NewWebhook {
 }
 
 /// Such as the second Tuesday of a month: `n` 2, `day` 1.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct NthWeekday {
     pub n: u64,
     pub day: Weekday,
@@ -2310,7 +2332,7 @@ pub struct OnboardingPrompt {
 }
 
 /// A server's id.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct OnlyGuild {
     pub guild_id: GuildId,
 }
@@ -2343,7 +2365,7 @@ pub struct Pins {
 }
 
 /// A poll in a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Poll {
     pub question: PollMedia = PollMedia {},
     pub answers: Vec<PollAnswer> = [],
@@ -2357,14 +2379,14 @@ pub struct Poll {
 }
 
 /// One answer of a poll.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PollAnswer {
     pub answer_id: u64 = 0,
     pub poll_media: PollMedia = PollMedia {},
 }
 
 /// How many chose one answer.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct PollAnswerCount {
     pub id: u64 = 0,
     pub count: u64 = 0,
@@ -2372,7 +2394,7 @@ pub struct PollAnswerCount {
 }
 
 /// A question or an answer. Questions only have text.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PollMedia {
     @std.Json(omit_empty)
     pub text: Option<str> = .None,
@@ -2381,7 +2403,7 @@ pub struct PollMedia {
 }
 
 /// How people have voted.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PollResults {
     /// True once the votes are counted exactly.
     pub is_finalized: bool = false,
@@ -2389,7 +2411,7 @@ pub struct PollResults {
 }
 
 /// Someone's vote, given or taken back.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct PollVote {
     pub user_id: UserId,
     pub channel_id: ChannelId,
@@ -2399,7 +2421,7 @@ pub struct PollVote {
 }
 
 /// Someone's status changed, or what they are doing.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PresenceUpdate {
     pub user: OnlyUserId,
     pub guild_id: Option<GuildId> = .None,
@@ -2410,7 +2432,7 @@ pub struct PresenceUpdate {
 }
 
 /// The server whose tag a user shows next to their name.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PrimaryGuild {
     pub identity_guild_id: Option<GuildId> = .None,
     /// False if the user hides the tag. `.None` if Discord removed it.
@@ -2420,15 +2442,16 @@ pub struct PrimaryGuild {
 }
 
 /// Someone bought something.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct PurchaseNotification {
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: PurchaseType = .GuildProduct,
     pub guild_product_purchase: Option<GuildProductPurchase> = .None,
 }
 
 /// How often an emoji was used on a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Reaction {
     pub count: u64 = 0,
     /// True if the bot reacted like this too.
@@ -2441,14 +2464,14 @@ pub struct Reaction {
 }
 
 /// How many reactions are super reactions, and how many aren't.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct ReactionCounts {
     pub burst: u64 = 0,
     pub normal: u64 = 0,
 }
 
 /// The bot has logged in.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Ready {
     /// The bot itself.
     pub user: User,
@@ -2461,7 +2484,7 @@ pub struct Ready {
 
 /// How often an event repeats. Discord accepts only some combinations, which its documentation
 /// lists.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct RecurrenceRule {
     /// ISO 8601.
     pub start: str,
@@ -2486,7 +2509,7 @@ pub struct RecurrenceRule {
 }
 
 /// Discord's details on the things that an interaction names, by id.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Resolved {
     pub users: Map<str, User> = Map.new(),
     pub members: Map<str, Member> = Map.new(),
@@ -2507,7 +2530,7 @@ pub struct ResourceChannel {
 }
 
 /// A role in a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Role {
     pub id: RoleId,
     pub name: str = "",
@@ -2528,7 +2551,7 @@ pub struct Role {
 }
 
 /// One color, or two for a gradient.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct RoleColors {
     pub primary_color: u64 = 0,
     @std.Json(omit_empty)
@@ -2605,7 +2628,7 @@ pub struct RolePosition {
 }
 
 /// Someone subscribed to a role.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct RoleSubscriptionData {
     pub role_subscription_listing_id: SkuId,
     pub tier_name: str = "",
@@ -2614,7 +2637,7 @@ pub struct RoleSubscriptionData {
 }
 
 /// Something planned in a server.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ScheduledEvent {
     pub id: ScheduledEventId,
     pub guild_id: GuildId,
@@ -2688,7 +2711,7 @@ impl std.Json for ScheduledEventEdit {
 }
 
 /// One occurrence of a recurring event that differs from its schedule.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ScheduledEventException {
     pub event_id: ScheduledEventId,
     pub event_exception_id: Snowflake,
@@ -2723,7 +2746,7 @@ impl std.Json for ScheduledEventExceptionEdit {
 }
 
 /// Someone became interested in an event, or no longer is.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct ScheduledEventInterest {
     pub guild_scheduled_event_id: ScheduledEventId,
     pub user_id: UserId,
@@ -2731,14 +2754,14 @@ pub struct ScheduledEventInterest {
 }
 
 /// Where an event takes place, if that isn't on Discord.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ScheduledEventPlace {
     @std.Json(omit_empty)
     pub location: Option<str> = .None,
 }
 
 /// Someone who is interested in an event.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ScheduledEventUser {
     pub guild_scheduled_event_id: ScheduledEventId,
     pub user: Option<User> = .None,
@@ -2795,7 +2818,7 @@ pub struct Sku {
 }
 
 /// A sound that can be played in voice channels.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Sound {
     pub sound_id: SoundId,
     pub name: str = "",
@@ -2809,7 +2832,7 @@ pub struct Sound {
 }
 
 /// Which sound was deleted.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct SoundDelete {
     pub sound_id: SoundId,
     pub guild_id: GuildId,
@@ -2858,7 +2881,7 @@ pub struct SourceGuild {
 }
 
 /// A stage that is live.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct StageInstance {
     pub id: StageInstanceId,
     pub guild_id: GuildId,
@@ -2891,7 +2914,7 @@ impl std.Json for StageInstanceEdit {
 }
 
 /// A sticker: one of Discord's own, or a server's.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Sticker {
     pub id: StickerId,
     /// Only for Discord's own.
@@ -2901,6 +2924,7 @@ pub struct Sticker {
     /// Words that suggest the sticker.
     pub tags: str = "",
     @std.Json(rename: "type")
+    @discord.internal.Quick(name: "type")
     pub kind: StickerType = .Guild,
     pub format_type: StickerFormatType = .Png,
     /// False if the server has lost the boosts it needs.
@@ -2936,7 +2960,7 @@ impl std.Json for StickerEdit {
 }
 
 /// A sticker in a message.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct StickerItem {
     pub id: StickerId,
     pub name: str = "",
@@ -2956,7 +2980,7 @@ pub struct StickerPack {
 }
 
 /// What someone pays for regularly.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Subscription {
     pub id: SubscriptionId,
     pub user_id: UserId,
@@ -2972,7 +2996,7 @@ pub struct Subscription {
 }
 
 /// The team that owns an app.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct Team {
     pub id: Snowflake,
     pub name: str = "",
@@ -2982,7 +3006,7 @@ pub struct Team {
 }
 
 /// Someone in a [[Team]].
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct TeamMember {
     pub user: User,
     pub role: TeamRole = .Other(""),
@@ -3002,7 +3026,7 @@ pub struct ThreadList {
 }
 
 /// The bot can see a channel it couldn't before, and these are its threads.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ThreadListSync {
     pub guild_id: GuildId,
     /// Empty for the whole server.
@@ -3012,7 +3036,7 @@ pub struct ThreadListSync {
 }
 
 /// Someone who is in a thread.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ThreadMember {
     /// The thread.
     pub id: Option<ChannelId> = .None,
@@ -3027,7 +3051,7 @@ pub struct ThreadMember {
 }
 
 /// People were added to a thread or removed from it.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ThreadMembersUpdate {
     pub id: ChannelId,
     pub guild_id: GuildId,
@@ -3038,7 +3062,7 @@ pub struct ThreadMembersUpdate {
 }
 
 /// The state of a thread.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct ThreadMetadata {
     pub archived: bool = false,
     /// Minutes without a message until the thread is hidden.
@@ -3062,7 +3086,7 @@ pub struct ThreadSearchResult {
 }
 
 /// Someone started typing.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct TypingStart {
     pub channel_id: ChannelId,
     pub user_id: UserId,
@@ -3074,7 +3098,7 @@ pub struct TypingStart {
 }
 
 /// A person, a bot or a webhook.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct User {
     pub id: UserId,
     /// The unique name. Webhooks can use any text here.
@@ -3111,7 +3135,7 @@ pub struct User {
 }
 
 /// An emoji or a sound that someone sent into a voice channel the bot is in.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct VoiceChannelEffect {
     pub channel_id: ChannelId,
     pub guild_id: GuildId,
@@ -3125,7 +3149,7 @@ pub struct VoiceChannelEffect {
 }
 
 /// A voice channel's status or start time. Which of them changed is in the event's name.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct VoiceChannelInfo {
     pub id: ChannelId,
     pub guild_id: Option<GuildId> = .None,
@@ -3146,7 +3170,7 @@ pub struct VoiceRegion {
 }
 
 /// Where to connect for voice, after asking to join a channel.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct VoiceServerUpdate {
     pub token: Token,
     pub guild_id: GuildId,
@@ -3155,7 +3179,7 @@ pub struct VoiceServerUpdate {
 }
 
 /// Someone's connection to a voice channel.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct VoiceState {
     pub guild_id: Option<GuildId> = .None,
     /// `.None` when they have left.
@@ -3246,14 +3270,14 @@ impl std.Json for WebhookEdit {
 }
 
 /// The channel whose webhooks changed.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct WebhooksUpdate {
     pub guild_id: GuildId,
     pub channel_id: ChannelId,
 }
 
 /// A channel on the welcome screen.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct WelcomeChannel {
     pub channel_id: ChannelId,
     pub description: str = "",
@@ -3269,7 +3293,7 @@ pub struct WelcomeMessage {
 }
 
 /// What new members see first.
-@derive(Eq, Show, std.Json)
+@derive(Eq, Show, std.Json, discord.internal.Quick)
 pub struct WelcomeScreen {
     pub description: Option<str> = .None,
     /// Up to five.

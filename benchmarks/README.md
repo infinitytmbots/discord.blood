@@ -1,0 +1,39 @@
+# Benchmarks
+
+The simulated traffic of a busy bot in 90,000 servers, played to the same small bot in five libraries: discord.blood, discord.js, Discordeno, Twilight and Serenity.
+
+```sh
+python3 run.py --build   # needs Docker, and takes a few hours
+python3 report.py          # the medians
+```
+
+## The traffic
+
+`traffic.json` is a model, not a measurement:
+
+- **The mix of events** follows real traffic: about half are new messages, and a fifth are edits.
+- **The rates are our assumption** for a bot that is used in most of its 90,000 servers: 176 events per second on average, and twice that at the peak.
+- **The contents are made up.** Servers, people and messages follow the shapes in Discord's documentation. An event has 1.4 KB on average. A server has 29 channels, 20 roles and 9 emojis on average.
+
+## How it works
+
+`fake` is a Discord with a gateway and the few requests a small bot makes. In Docker's own network it has the names `discord.com` and `gateway.discord.gg` and a certificate for them, so the libraries run unchanged and with encryption. Each run:
+
+1. The bot logs in and gets all of its servers. Then nothing happens for 30 seconds: **memory, quiet**.
+2. It gets the average traffic, and then the peak, with five `/ping` per second on top: **CPU** and **time to answer**.
+3. It gets events as fast as it reads them: **events per second** and **CPU per event, flat out**.
+4. It answers `/ping` with how many events it has handled of the seven kinds that every bot counts, which are 92% of the traffic. If one is missing, the run doesn't count.
+
+The bot and the fake have four processor cores each, and don't share them. The numbers come from Linux's own counters for the bot's container.
+
+## What to know before you compare
+
+- **Use an idle computer that is plugged in.** On a nearly empty battery, the same laptop was three times slower.
+- **Libraries keep different things in memory.** discord.js and Serenity remember servers, members and more unless told otherwise. discord.blood, Discordeno and Twilight remember nothing unless asked. So there are two tables, and in the second one every library keeps servers with their channels and roles. Serenity and discord.js can't leave out a few other parts.
+- **JavaScript runs on one core here.** Large bots start several processes. So compare the CPU per event, not only the events per second.
+- **Even at its peak, such a bot gets about 350 events per second, not 100,000.** Any of these libraries keeps up. Memory is what decides the size of the server.
+- **Start-up isn't compared**, because Discord sets the pace: it lets a bot of this size open one connection every five seconds.
+- **discord.blood runs with `MALLOC_TRIM_THRESHOLD_=131072`**, as our hosting guide says. This setting of glibc gives memory back that is no longer needed. The others run as they are.
+- Compression is off everywhere it can be turned off.
+- discord.js doesn't report a change of a member it knows if nothing has changed. The made-up traffic has a few, so it handles up to 0.5% fewer of those, and these runs count all the same.
+- Serenity uses OpenSSL here instead of rustls, whose built-in list of certificates can't be extended.

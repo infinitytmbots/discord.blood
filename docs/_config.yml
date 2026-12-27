@@ -1,6 +1,6 @@
 title: discord.blood
 description: "discord.blood is a library for writing Discord bots in the Blood programming language. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work."
-version: 0.5.0
+version: 0.5.1
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 plugins: [jekyll-remote-theme, jekyll-sitemap, jekyll-redirect-from]
 url: https://discord.bloodpkgs.org

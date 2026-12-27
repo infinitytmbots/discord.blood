@@ -21,3 +21,4 @@ Every public item, from the comments in the code.
 | [`discord.store`](discord-store.html) | what a bot remembers, in memory |
 | [`discord.redis`](discord-redis.html) | what the processes of a bot share, and events for workers, in Redis |
 | [`discord.voice`](discord-voice.html) | joining voice channels and playing Opus audio, with Discord's end-to-end encryption |
+| [`discord.kit`](discord-kit.html) | ready-made parts: cooldowns, questions, role checks, pages, a /help, and answers to errors |

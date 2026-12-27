@@ -34,16 +34,31 @@ priv const COLLECT_NS: u64 = 20_000_000
 /// ```
 ///
 /// Look at [[Client.wait_for]] if one event is enough.
-pub struct Collector { priv log: std.sync.Shared<std.sync.Mutex<Log>>, priv id: u64 }
+pub struct Collector {
+    priv log: std.sync.Shared<std.sync.Mutex<Log>>,
+    priv collecting: std.sync.Shared<std.sync.Atomic<bool>>,
+    priv id: u64,
+}
+
+/// Whether anybody collects or fetches.
+priv fn has_readers(log: Log) -> bool { !log.places.is_empty() || !log.fetches.is_empty() }
+
+/// Says so next to the log, too: every event asks for this, and must not wait for the lock. Comes after each change to
+/// who collects or fetches, while the log is still locked.
+priv fn tell_readers(log: Log, collecting: std.sync.Shared<std.sync.Atomic<bool>>) {
+    let has_readers = has_readers(log)
+    collecting.with { flag => flag.store(has_readers, .Release) }
+}
 
 /// Starts to collect events. They still reach [[Client.run]] and [[Client.next_event]] too.
 pub fn Client.collector(c: Client) -> Collector {
     let id = std.sync.Shared.with_mutex(c.log) { mut log =>
         log.last_id += 1
         log.places.insert(log.last_id, log.first + log.events.len())
+        tell_readers(log, c.collecting)
         log.last_id
     }
-    Collector { log: c.log.share(), id }
+    Collector { log: c.log.share(), collecting: c.collecting.share(), id }
 }
 
 /// Waits up to `timeout_ms` for an event that `filter` accepts, and skips the others. `.None` if
@@ -58,7 +73,7 @@ pub fn Collector.next(k: Collector, timeout_ms: u64, filter: discord.Event -> bo
             if at >= end { return (Option<discord.Event>.None, at, log.ended) }
             let event = log.events.get(at - log.first)
             let copy = if event is .Some(e) {
-                Option<discord.Event>.Some(e.event.clone())
+                Option<discord.Event>.Some(e.event.get())
             } else {
                 Option<discord.Event>.None
             }
@@ -120,12 +135,14 @@ priv fn is_taken(c: Client, number: u64) -> bool needs { std.sys.Clock } {
 
 /// Stops collecting. Write `defer votes.close()` right after making it.
 pub fn Collector.close(move k: Collector) {
-    let Collector { log, id } = move k
+    let Collector { log, collecting, id } = move k
     std.sync.Shared.with_mutex(log) { mut l =>
         let _ = l.places.remove(id)
+        tell_readers(l, collecting)
         trim(mut l)
     }
     std.sync.Shared.release_mutex(move log)
+    std.sync.Shared.release_atomic(move collecting)
 }
 
 /// Waits up to `timeout_ms` for an event that `filter` accepts, such as the answer to a question or
@@ -184,19 +201,18 @@ priv fn publish(c: Client, mut item: Queued) -> bool {
 
 /// Returns whether a collector is active and whether the event belongs to a fetch.
 priv fn collect(c: Client, mut item: Queued) -> (bool, bool) {
+    if !is_collecting(c) { return (false, false) }
     std.sync.Shared.with_mutex(c.log) { mut log =>
-        let claimed = !log.fetches.is_empty() && accept_chunk(mut log, item.event)
+        let claimed = !log.fetches.is_empty() && accept_chunk(mut log, item.event.view())
         if !log.places.is_empty() {
             item.number = next_number(log)
             enter(mut log, item)
         }
-        (!log.places.is_empty() || !log.fetches.is_empty(), claimed)
+        (has_readers(log), claimed)
     }
 }
 
-priv fn is_collecting(c: Client) -> bool {
-    std.sync.Shared.with_mutex(c.log) { mut log => !log.places.is_empty() || !log.fetches.is_empty() }
-}
+priv fn is_collecting(c: Client) -> bool { c.collecting.with { flag => flag.load(.Acquire) } }
 
 priv fn is_fetching(c: Client) -> bool { std.sync.Shared.with_mutex(c.log) { mut log => !log.fetches.is_empty() } }
 
@@ -241,7 +257,10 @@ priv fn accept_chunk(mut log: Log, event: discord.Event) -> bool {
 }
 
 priv fn forget_fetch(c: Client, nonce: str) {
-    let _ = std.sync.Shared.with_mutex(c.log) { mut log => log.fetches.remove(nonce) }
+    std.sync.Shared.with_mutex(c.log) { mut log =>
+        let _ = log.fetches.remove(nonce)
+        tell_readers(log, c.collecting)
+    }
 }
 
 /// Asks for members of a server and waits for them. Without a `request` it is everyone, which needs
@@ -266,7 +285,10 @@ pub fn Client.fetch_members(
         ("m${s.last_nonce}", s.running.contains(shard))
     }
     if !here { fail .NotSent(.NoShard) }
-    std.sync.Shared.with_mutex(c.log) { mut log => log.fetches.insert(nonce.clone(), MemberFetch { guild }) }
+    std.sync.Shared.with_mutex(c.log) { mut log =>
+        log.fetches.insert(nonce.clone(), MemberFetch { guild })
+        tell_readers(log, c.collecting)
+    }
     defer forget_fetch(c, nonce)
     c.request_guild_members(guild, discord.gateway.MemberRequest { nonce: nonce.clone(), ..request.clone() })?
     let wait = timeout_ms.saturating_mul(1_000_000)

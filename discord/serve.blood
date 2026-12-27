@@ -103,7 +103,7 @@ pub fn Client.receive(c: Client, key: Verifier, req: http.Request) -> http.Respo
         },
     }
     let bytes = req.body_bytes().len()
-    let item = Queued { event, bytes, at: arrived }
+    let item = Queued { event: std.Box.new(event), bytes, at: arrived }
     // Counted first: a handler can take the event before `publish` returns.
     let _ = c.queued_bytes.fetch_add(bytes, .Relaxed)
     if !publish(c, mut item) {

@@ -189,6 +189,21 @@ test "a restarted bot continues its session, if told to" {
     }
 }
 
+test "a session is only kept for a restart if the bot asks for it" {
+    provide { std.sys.Clock.Test, Quiet } {
+        for wanted in [false, true] {
+            let gateway = discord.gateway.FakeGateway.new()
+            defer gateway.close()
+            let shard = gateway.shard(discord.gateway.Config { resume_after_restart: wanted })?
+            let first = try next(mut shard)
+            let while_open = try discord.store.Store.get("discord:1:session:0/1")
+            shard.close()
+            assert first is .Ok(.Ready(_)) && while_open is .Ok(kept) && kept.is_some() == wanted
+            assert discord.store.Store.get("discord:1:session:0/1")?.is_some() == wanted
+        }
+    }
+}
+
 test "commands are queued, sent and checked" {
     provide { std.sys.Clock.Test, Quiet } {
         let gateway = discord.gateway.FakeGateway.new()

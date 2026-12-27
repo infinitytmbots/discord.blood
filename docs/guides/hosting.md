@@ -57,6 +57,7 @@ Wants=network-online.target
 User=mybot
 WorkingDirectory=/home/mybot
 EnvironmentFile=/etc/mybot.env
+Environment=MALLOC_TRIM_THRESHOLD_=131072
 ExecStart=/usr/local/bin/mybot
 Restart=on-failure
 RestartSec=60
@@ -73,6 +74,7 @@ journalctl -u mybot -f
 The last command shows what the bot prints.
 
 - `WorkingDirectory` is where files such as `points.db` go.
+- `MALLOC_TRIM_THRESHOLD_` makes the bot give memory back once it no longer needs it. It works on systems with glibc, such as Debian and Ubuntu. The more shards a bot has, the more it saves: with 66, ours took 42 MB instead of 147 MB. In a Dockerfile, write `ENV MALLOC_TRIM_THRESHOLD_=131072`.
 - `Restart=on-failure` starts the bot again if it stops with an error, after the minute in `RestartSec`. Don't make that shorter: Discord allows a bot about 1,000 logins a day.
 
 ## A new version

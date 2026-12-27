@@ -10,15 +10,48 @@ pub fn Client.run<A: Events, E: std.Show>(c: Client, on: (Context, A) -> Result<
     if c.options.intents is .Only(list) && !unreachable(A.wants(), list).is_empty() {
         Observer.observe(.Unreachable { events: unreachable(A.wants(), list) })
     }
-    let ended: Result<(), Error> = scope {
-        let shards = fork { c.connect()? }
-        c.work(on)
-        shards.join()
-    }
+    let crew = new_crew(c.options.concurrency)
+    let ended = try run_crew(c, crew, on)
+    close_crew(move crew)
+    // What the shards took in at the very end.
+    c.work(on)
     match move ended {
         .Ok(_) => (),
         .Err(e) => fail e,
     }
+}
+
+/// Like [[Client.connect]], but whoever reads an event also handles it: see [[Crew]].
+priv fn run_crew<A: Events, E: std.Show>(c: Client, crew: Crew, on: (Context, A) -> Result<(), E>)
+    needs { Io } fails { Error } {
+    defer hang_up(c)
+    let plan = get_ready(c)?
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        let growing = new_growing(c)
+        let (first, shards, set) = (plan.first, plan.count, 0u64)
+        let helpers = std.num.max(c.options.concurrency, 1)
+        loop {
+            // Shards and helpers start in one loop, because Blood 0.0.25 doesn't let two of them share `on`.
+            for i in 0..shards + helpers {
+                let (is_helper, id) = (i >= shards, first + i)
+                tasks.push_linear(move fork {
+                    if is_helper { help_out(crew, c, on) } else { start_shard(crew, c, id, set, on) }
+                })
+            }
+            let more = next_shards(c, mut growing) ?? break
+            // The helpers are there already.
+            helpers = 0
+            first = 0
+            shards = more.plan.count
+            set = more.set
+        }
+        // Once the shards have ended, nothing more comes, and functions that wait for an event would hold up the end.
+        while c.open_shards.load(.Acquire) > 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+        end_collecting(c)
+        std.Vec.drain_with(move tasks) { move one => one.join_ok() }
+    }
+    settle_up(c)?
 }
 
 /// Handles waiting events until the client stops, as many at once as [[Options.concurrency]] says.
@@ -37,12 +70,23 @@ pub fn Client.work<A: Events, E: std.Show>(c: Client, on: (Context, A) -> Result
 priv fn work_alone<A: Events, E: std.Show>(c: Client, turn: std.sync.Mutex<()>, on: (Context, A) -> Result<(), E>)
     needs { Io } {
     while turn.with({ mut _t => next_queued(c) }) is .Some(item) {
-        let waited_ms = std.sys.Clock.now().saturating_sub(item.at) / 1_000_000
-        if waited_ms >= SLOW_QUEUE_MS {
-            Observer.observe(.Waited { event: discord.internal.subject(item.event), waited_ms })
-        }
-        let _ = c.handle_since(item.event, item.at, item.before, item.number, on)
+        let _ = note_wait(item)
+        handle_now(c, item, on)
     }
+}
+
+/// Tells the [[Observer]] if an event has waited for long. Returns the time.
+priv fn note_wait(item: Queued) -> u64 needs { Observer, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let waited_ms = now.saturating_sub(item.at) / 1_000_000
+    if waited_ms >= SLOW_QUEUE_MS {
+        Observer.observe(.Waited { event: discord.internal.subject(item.event.view()), waited_ms })
+    }
+    now
+}
+
+priv fn handle_now<A: Events, E: std.Show>(c: Client, item: Queued, on: (Context, A) -> Result<(), E>) needs { Io } {
+    let _ = c.handle_since(item.event.view(), item.at, item.before, item.number, on)
 }
 
 /// Checks that `A` and the options can work, and only then registers the commands if the options say so.
@@ -91,12 +135,12 @@ priv fn Client.handle_since<A: Events, E: std.Show>(
     c: Client,
     event: Event,
     at: u64,
-    before: Option<CacheItem>,
+    before: Option<std.Box<CacheItem>>,
     number: u64,
     on: (Context, A) -> Result<(), E>,
 ) -> Outcome<E> needs { Io } {
     let ctx = context_since(c, event, at)
-    if before is .Some(old) { ctx.before = .Some(old) }
+    if before is .Some(old) { ctx.before = .Some(old.view()) }
     let outcome = dispatch(ctx, on)
     // A handler that called `wait_for` has it.
     if outcome is .Unknown && is_taken(c, number) { return .Handled }
@@ -112,16 +156,32 @@ priv fn Client.handle_since<A: Events, E: std.Show>(
 }
 
 priv fn dispatch<A: Events, E: std.Show>(ctx: Context, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io } {
-    let action = match (try Events.read<A>(ctx.event)) {
-        .Ok(.Some(action)) => action,
-        .Ok(.None) => return untaken(ctx.event, A.wants()),
-        .Err(why) => {
+    // An action can take 8 KB, and a program that copies those spends most of its time on that. That is why the two
+    // below are only looked at by functions that borrow them.
+    let known: Option<A> = .None
+    if A.fill(ctx.event, mut known) { return act_if(ctx, known, on) }
+    let action = Events.read<A>(ctx.event) catch {
+        why => {
             if A.invalid(why) is .Some(x) && on(ctx, x) is .Err(problem) {
                 return .Failed { error: problem, answer: ctx.answer() }
             }
             return .Invalid(why.clone())
         },
     }
+    act_if(ctx, action, on)
+}
+
+priv fn act_if<A: Events, E: std.Show>(ctx: Context, action: Option<A>, on: (Context, A) -> Result<(), E>)
+    -> Outcome<E> needs { Io } {
+    match action {
+        .Some(it) => act(ctx, it, on),
+        .None => untaken(ctx.event, A.wants()),
+    }
+}
+
+/// Checks the action's rules, and calls `on`.
+priv fn act<A: Events, E: std.Show>(ctx: Context, action: A, on: (Context, A) -> Result<(), E>) -> Outcome<E>
+    needs { Io } {
     let rules = if ctx.event is .InteractionCreate(i) && i.data is .Autocomplete(data) {
         A.autocomplete_rules(data, 0) ?? Events.rules(action)
     } else {

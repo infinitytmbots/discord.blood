@@ -1,0 +1,31 @@
+{
+  "about": "A model of a busy Discord bot in 90,000 servers, in events per second by kind. The mix follows real traffic. The rates are an assumption, not a measurement.",
+  "servers": 90000,
+  "shards": 66,
+  "peak_factor": 2,
+  "events_per_second": {
+    "MESSAGE_CREATE": 81.265,
+    "MESSAGE_UPDATE": 31.905,
+    "GUILD_MEMBER_UPDATE": 20.505,
+    "GUILD_AUDIT_LOG_ENTRY_CREATE": 10.441,
+    "VOICE_STATE_UPDATE": 8.185,
+    "MESSAGE_REACTION_ADD": 7.013,
+    "CHANNEL_UPDATE": 5.506,
+    "GUILD_ROLE_UPDATE": 3.589,
+    "MESSAGE_DELETE": 3.093,
+    "VOICE_CHANNEL_START_TIME_UPDATE": 1.14,
+    "VOICE_CHANNEL_STATUS_UPDATE": 0.838,
+    "GUILD_INTEGRATIONS_UPDATE": 0.635,
+    "INTEGRATION_UPDATE": 0.629,
+    "GUILD_MEMBER_ADD": 0.528,
+    "MESSAGE_REACTION_REMOVE": 0.334,
+    "GUILD_MEMBER_REMOVE": 0.306,
+    "CHANNEL_CREATE": 0.228,
+    "CHANNEL_DELETE": 0.218,
+    "INTERACTION_CREATE": 0.486,
+    "GUILD_BAN_ADD": 0.028,
+    "WEBHOOKS_UPDATE": 0.028,
+    "CHANNEL_PINS_UPDATE": 0.023,
+    "GUILD_ROLE_CREATE": 0.013
+  }
+}

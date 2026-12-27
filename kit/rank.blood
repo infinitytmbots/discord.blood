@@ -1,0 +1,58 @@
+/// Who is above whom in a server.
+namespace discord.kit
+
+/// Fails with [[Error.UserTooLow]] or [[Error.BotTooLow]] unless both the person and the bot have a higher role than
+/// `target`. Call it before the bot bans, kicks, mutes or edits a member:
+///
+/// ```blood
+/// discord.kit.check_rank(ctx, who)?
+/// ctx.api().ban_member(ctx.guild_id()?, who)?
+/// ```
+///
+/// Discord compares roles only for the bot, so without this, moderators could use the bot against each other. It
+/// doesn't look at permissions: `permission` on the command or button does.
+///
+/// The owner is above everyone. Nobody is above themselves. Someone who isn't in the server is below everyone, so that
+/// they can be banned.
+///
+/// This asks Discord up to four times, so answer first, with [[discord.Context.defer_reply]] or [[once]].
+pub fn check_rank(ctx: discord.Context, target: discord.UserId)
+    needs { discord.Io } fails { discord.Error, Error } {
+    let me = ctx.user()?.id
+    if target == me { fail Error.UserTooLow }
+    // Not from the cache, which can leave roles out.
+    let guild = ctx.api().get_guild(ctx.guild_id()?)?
+    if target == guild.owner_id { fail Error.UserTooLow }
+    let other = ctx.api().get_member(guild.id, target) catch {
+        e => {
+            if e.code() == .Some(UNKNOWN_MEMBER) { return }
+            fail e
+        },
+    }
+    if me != guild.owner_id && !is_above(guild, ctx.api().get_member(guild.id, me)?, other) { fail Error.UserTooLow }
+    let bot = if ctx.client.user() is .Some(u) { u.id } else {
+        discord.UserId.new(ctx.client.application_id()?.get())
+    }
+    if bot != guild.owner_id && !is_above(guild, ctx.api().get_member(guild.id, bot)?, other) { fail Error.BotTooLow }
+}
+
+/// Discord's code for someone who isn't in the server.
+priv const UNKNOWN_MEMBER: u64 = 10007
+
+priv fn is_above(guild: discord.Guild, a: discord.Member, b: discord.Member) -> bool {
+    let .Some(x) = top_role(guild, a) else { return false }
+    let .Some(y) = top_role(guild, b) else { return true }
+    x.0 > y.0 || (x.0 == y.0 && x.1 < y.1)
+}
+
+/// The position and id of the member's highest role. Of two roles with one position, the older one is higher.
+priv fn top_role(guild: discord.Guild, member: discord.Member) -> Option<(i64, u64)> {
+    let best: Option<(i64, u64)> = .None
+    for role in guild.roles {
+        if !member.roles.contains(role.id) { continue }
+        let at = (role.position, role.id.get())
+        let is_higher = if best is .Some(b) { at.0 > b.0 || (at.0 == b.0 && at.1 < b.1) } else { true }
+        if is_higher { best = .Some(at) }
+    }
+    best
+}

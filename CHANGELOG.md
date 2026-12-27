@@ -2,6 +2,30 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.5.1
+
+For Blood 0.0.25. This release is about speed and memory. Code for 0.5.0 works as before.
+
+### Added
+
+- **`discord.kit`**, a new package of ready-made parts for bots: cooldowns, questions with a button, role checks, pages, a `/help`, and answers when something fails. See [the guide](docs/guides/kit.md).
+- [Benchmarks](docs/guides/benchmarks.md) against discord.js, Discordeno, Twilight and Serenity, with simulated traffic. Anyone can repeat them: see [benchmarks](benchmarks).
+- `needed` in `discord.gateway.Config`: the events that a shard has to read.
+
+### Changed
+
+- **An event takes about a seventh of the processor time**: 3.9 µs instead of 26 µs in our benchmark. One process handles 990,000 events per second instead of 129,000.
+- `client.run` calls your function on the thread that has read the event. If the function takes longer than a few milliseconds, another thread goes on reading. As before, up to `concurrency` events are handled at once, and with 1 they keep their order.
+- With `client.run`, events that neither the bot nor its cache needs aren't read any more. Who reads events with `next_event` or `for_each_event` still gets all of them.
+- **The cache in memory is compressed.** 90,000 servers with their channels and roles take 1.1 GB instead of 5.1 GB. `max_bytes` in `discord.store.Config` counts the compressed size, so more fits. Redis is as before.
+- On Debian and Ubuntu, `MALLOC_TRIM_THRESHOLD_=131072` makes a bot with many shards much smaller. See [Put it online](docs/guides/hosting.md).
+- The fake gateway for tests writes events in the same order as Discord does.
+
+### Fixed
+
+- Locks and counts in the memory store stay until their time is up, however many there are. Before, the oldest were dropped after 100,000.
+- For work on the library itself: `tools/api` finds the repository on Windows ([#6](https://github.com/infinitytmbots/discord.blood/issues/6)).
+
 ## 0.5.0
 
 For Blood 0.0.23. Bots can play audio in voice channels now. Code for 0.4.0 works as before, except for a `match` that lists every `discord.Notice` or `discord.gateway.Fault`, and defaults outside the limits of their option: see [the migration guide](docs/guides/migrating.md).

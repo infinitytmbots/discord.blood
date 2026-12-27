@@ -222,12 +222,21 @@ priv fn news_of(d: VoiceDesk, guild: GuildId) -> discord.internal.VoiceNews {
 /// channel changes within this time, the two belong together.
 priv const REVERSED_NS: u64 = 1_000_000_000
 
-/// Takes in what an event says about the bot's own voice channels.
+/// Takes in what an event says about the bot's own voice channels, if it is about voice at all.
 priv fn learn_own_voice(c: Client, event: Event, shard: u64) needs { std.sys.Clock } {
+    match event {
+        .VoiceStateUpdate(_) | .VoiceServerUpdate(_) | .GuildDelete(_) | .Ready(_) | .Other { .. } => {
+            learn_own_seat(c, event, shard)
+        },
+        _ => (),
+    }
+}
+
+priv fn learn_own_seat(c: Client, event: Event, shard: u64) needs { std.sys.Clock } {
     if event is .Other { name, json } && c.options.raw {
         let names: Vec<str> = ["READY", "GUILD_DELETE", "VOICE_SERVER_UPDATE", "VOICE_STATE_UPDATE"]
         if names.contains(name) {
-            learn_own_voice(c, Event.from_json(name, std.bytes.of_str(json)), shard)
+            learn_own_seat(c, Event.from_json(name, std.bytes.of_str(json)), shard)
         }
         return
     }

@@ -14,7 +14,7 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.5.0
+    git -C "$work/repo" tag v0.5.1
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
@@ -75,3 +75,21 @@ blood pkg lock
 blood check
 blood run -- try "/play song:x" >out.txt 2>&1
 grep -q "I don't have that song." out.txt
+
+# And with the kit.
+mkdir "$work/moderation"
+cd "$work/moderation"
+cp "$root"/examples/moderation/{main,warnings}.blood .
+python3 - "$root/docs/guides" "$source_url" <<'P'
+import re, sys
+from pathlib import Path
+blocks = lambda name: re.findall(r"```rust\n(.*?)```", (Path(sys.argv[1]) / name).read_text(), re.S)
+manifest = blocks("setup.md")[1].replace('"mybot', '"moderation')
+dep = next(b for b in blocks("kit.md") if b.startswith("Dep {"))
+manifest = manifest.replace("    ]\n    grants: [\n", dep + "    ]\n    grants: [\n")
+Path("package.blood").write_text(manifest.replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
+P
+blood pkg lock
+blood check
+REPORTS_CHANNEL_ID=1 blood run -- try /help >out.txt 2>&1
+grep -q "/warn add" out.txt

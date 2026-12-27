@@ -1370,3 +1370,18 @@ discord.voice.Stream discord-voice.html#stream Sound that comes piece by piece: 
 discord.voice.stream discord-voice.html#fn-stream Plays packets that the bot brings one after the other, instead of what plays now
 discord.voice.Stream.write discord-voice.html#stream-write Adds one Opus packet
 discord.voice.Stream.finish discord-voice.html#stream-finish Lets the stream end once everything in it has been played
+
+## discord.kit
+discord.kit.ask discord-kit.html#fn-ask Asks the person with a red button, which only they see
+discord.kit.once discord-kit.html#fn-once Lets a click do its work only once
+discord.kit.Per discord-kit.html#per Who shares a cooldown
+discord.kit.Cooldown discord-kit.html#cooldown How long a `cooldown` is, and for whom
+discord.kit.cooldown discord-kit.html#fn-cooldown Starts a cooldown, or fails with `Error.Cooldown` while it lasts:
+discord.kit.Error discord-kit.html#error Why the bot doesn't do something
+discord.kit.tell discord-kit.html#fn-tell Tells the person something, whatever the bot has answered so far
+discord.kit.help discord-kit.html#fn-help One line for each command and subcommand that people can type, such as `` `/note show` Shows a note ``
+discord.kit.Page discord-kit.html#page A part of a list
+discord.kit.Page.of discord-kit.html#page-of Page `number` of a list, with up to `size` items
+discord.kit.Page.buttons discord-kit.html#page-buttons A row with ◀ and ▶, or nothing if there is only one page
+discord.kit.show discord-kit.html#fn-show Answers a command or form with a message
+discord.kit.check_rank discord-kit.html#fn-check_rank Fails with `Error.UserTooLow` or `Error.BotTooLow` unless both the person and the bot have a higher role than `target`

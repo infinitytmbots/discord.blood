@@ -1,0 +1,129 @@
+/// Comparing roles.
+namespace discord.kit_tests
+
+/// The person (500), the target (9) and the bot (1) get these roles. 21 is above 22 and 23, which are level.
+priv fn set_roles(f: discord.Fake, owner: u64, person: str, target: str, bot: str) {
+    f.api().reply(
+        "GET /guilds/200",
+        .Json("{\"id\":\"200\",\"owner_id\":\"$owner\",\"roles\":[{\"id\":\"200\",\"name\":\"@everyone\",\"position\":0},{\"id\":\"21\",\"name\":\"a\",\"position\":5},{\"id\":\"22\",\"name\":\"b\",\"position\":3},{\"id\":\"23\",\"name\":\"c\",\"position\":3}]}"),
+    )
+    for (id, roles) in [("500", person.clone()), ("9", target.clone()), ("1", bot.clone())] {
+        f.api().reply("GET /guilds/200/members/$id", .Json("{\"user\":{\"id\":\"$id\"},\"roles\":[$roles]}"))
+    }
+}
+
+/// `ok`, or what isn't.
+priv fn rank_of(f: discord.Fake, target: u64) -> str needs { discord.Io } {
+    try { discord.kit.check_rank(f.context(), discord.UserId.new(target))?; "ok" } catch {
+        discord.kit.Error.UserTooLow => "user",
+        discord.kit.Error.BotTooLow => "bot",
+        discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } | discord.kit.Error.ClickedAlready => "?",
+        e => "$e",
+    }
+}
+
+test "the person and the bot both need a higher role" {
+    for (person, target, bot, expected) in [
+        ("\"21\"", "\"22\"", "\"21\"", "ok"),
+        ("\"21\"", "", "\"22\"", "ok"),
+        ("\"22\"", "\"21\"", "\"21\"", "user"),
+        ("\"21\"", "\"21\"", "\"21\"", "user"),
+        ("", "", "\"21\"", "user"),
+        ("\"21\"", "\"22\"", "", "bot"),
+        ("\"21\"", "\"22\"", "\"22\"", "bot"),
+        // The highest counts.
+        ("\"21\",\"22\"", "\"22\"", "\"21\"", "ok"),
+        ("\"22\",\"21\"", "\"23\",\"22\"", "\"21\"", "ok"),
+        // Of two that are level, the older one is higher.
+        ("\"22\"", "\"23\"", "\"21\"", "ok"),
+        ("\"23\"", "\"22\"", "\"21\"", "user"),
+    ] {
+        provide { discord.Live } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            set_roles(f, 3, person, target, bot)
+            assert rank_of(f, 9) == expected
+        }
+    }
+}
+
+test "the owner is above everyone, whatever roles they have" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 500, "", "\"22\"", "\"21\"")
+        assert rank_of(f, 9) == "ok"
+    }
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 9, "\"21\"", "", "\"21\"")
+        assert rank_of(f, 9) == "user"
+    }
+}
+
+test "nobody is above themselves, and the bot isn't above itself" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 500, "", "", "\"21\"")
+        assert rank_of(f, 500) == "user"
+    }
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 3, "\"21\"", "", "\"21\"")
+        f.api().reply("GET /guilds/200/members/500", .Json(r#"{"user":{"id":"500"},"roles":["21"]}"#))
+        assert rank_of(f, 500) == "user"
+    }
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 3, "\"21\"", "", "\"22\"")
+        f.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["22"]}"#))
+        assert rank_of(f, 1) == "bot"
+    }
+    // Someone who has just left.
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.api().reply(
+            "GET /guilds/200/members/500", .Status { status: 404, json: r#"{"code":10007,"message":"Unknown Member"}"# },
+        )
+        set_roles(f, 3, "\"21\"", "", "\"21\"")
+        assert rank_of(f, 500) == "user"
+    }
+}
+
+test "someone who isn't in the server is below everyone" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 3, "", "", "")
+        f.api().reply("GET /guilds/200/members/7", .Status { status: 404, json: r#"{"code":10007,"message":"Unknown Member"}"# })
+        assert rank_of(f, 7) == "ok"
+    }
+}
+
+test "roles that the cache leaves out are still compared" {
+    provide { discord.Live } {
+        let f = discord.Fake.new(discord.Options {
+            cache: [.Guilds, .Members], cache_rules: [.Members { without: [.Roles] }],
+        })?
+        defer f.close()
+        set_roles(f, 3, "\"22\"", "\"21\"", "\"21\"")
+        assert rank_of(f, 9) == "user"
+    }
+}
+
+test "if Discord doesn't say, it isn't allowed" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 3, "\"21\"", "", "\"21\"")
+        f.api().reply("GET /guilds/200/members/8", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# })
+        assert rank_of(f, 8).contains("Missing Access")
+        f.leave_server()
+        assert rank_of(f, 9).contains("server")
+    }
+}

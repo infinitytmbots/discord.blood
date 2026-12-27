@@ -23,12 +23,12 @@ jobs:
               (cd tools/api && blood run -- generate --check)
               (cd tools/api && blood run -- reference --check)
               blood check
-              blood lint discord/*.blood discord/*/*.blood discord/*/*/*.blood redis/*.blood voice/*.blood examples/*/*.blood
+              blood lint discord/*.blood discord/*/*.blood discord/*/*/*.blood redis/*.blood voice/*.blood kit/*.blood examples/*/*.blood
               python3 .github/scripts/refusals.py
               bash .github/scripts/install.sh
           - name: Linux
             run: |
-              blood test --guard # The same tests as without it, and memory errors stop them.
+              blood test --guard --timeout 300 # The same tests as without it, and memory errors stop them. It takes longer.
           - name: Linux, release
             run: |
               blood test --release
@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BLOOD_VERSION: 0.0.23 # Keep in step with `toolchain` in workspace.blood.
+      BLOOD_VERSION: 0.0.25 # Keep in step with `toolchain` in workspace.blood.
       BLOOD_NO_VERDICT_CACHE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

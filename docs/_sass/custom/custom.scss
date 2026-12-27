@@ -611,6 +611,137 @@ p.note::before {
   }
 }
 
+// The benchmarks. One chart shows at a time, for which the browser only needs the radio buttons.
+
+.main-content .bench {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 1.5rem 0;
+
+  input {
+    position: absolute;
+    opacity: 0;
+  }
+
+  label {
+    margin: 0 1.75rem 0.5rem 0;
+    padding: 0.35rem 0;
+    border-bottom: 2px solid $border-color;
+    color: $muted;
+    font: 400 0.9375rem / 1.5 $mono-font-family;
+    cursor: pointer;
+
+    &:hover {
+      color: #fff;
+    }
+  }
+
+  input:checked + label {
+    border-color: $red;
+    color: #fff;
+  }
+
+  input:focus-visible + label {
+    outline: 1px solid $red;
+    outline-offset: 0.25rem;
+  }
+
+  figure {
+    display: none;
+    order: 1;
+    width: 100%;
+    margin: 0;
+  }
+
+  @for $i from 1 through 4 {
+    input:nth-of-type(#{$i}):checked ~ figure:nth-of-type(#{$i}) {
+      display: block;
+    }
+  }
+
+  figcaption {
+    max-width: 44rem;
+    margin: 0.75rem 0 1.5rem;
+    color: $muted;
+    font-size: 0.9375rem;
+
+    b {
+      color: #fff;
+      font-weight: 400;
+    }
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    grid-gap: 0.35rem 1.5rem;
+    max-width: none;
+    margin: 0 0 1.1rem;
+    color: $body-text-color;
+    font: 400 0.9375rem / 1.4 $mono-font-family;
+
+    &::before {
+      content: none;
+    }
+
+    @include mq(md) {
+      grid-template-columns: 14rem 1fr 7rem;
+    }
+  }
+
+  .bench-track {
+    grid-row: 2;
+    grid-column: 1 / -1;
+
+    @include mq(md) {
+      grid-row: auto;
+      grid-column: auto;
+    }
+  }
+
+  .bench-bar {
+    display: block;
+    min-width: 3px;
+    height: 1.1rem;
+    border-radius: 0 3px 3px 0;
+    background: repeating-linear-gradient(135deg, #5c5c5c 0, #5c5c5c 2px, #2b2b2b 2px, #2b2b2b 5px);
+  }
+
+  .bench-value {
+    text-align: right;
+  }
+
+  .ours {
+    color: #fff;
+    font-weight: 700;
+
+    .bench-bar {
+      background: $red;
+    }
+  }
+}
+
+.landing .main-content .bench-top {
+  display: grid;
+  grid-gap: 0 4rem;
+
+  @include mq(lg) {
+    grid-template-columns: 5fr 8fr;
+  }
+
+  p {
+    max-width: 40rem;
+    margin-top: 0;
+    font-size: 1.0625rem;
+  }
+}
+
 .filters {
   position: absolute;
   width: 0;

@@ -4,7 +4,7 @@ namespace discord
 impl std.Show for Event { fn show(e: Self, mut out: str) { out.push(e.name()) } }
 
 /// The app that the bot belongs to.
-@derive(Copy, Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json, discord.internal.Quick)
 pub struct ReadyApplication { pub id: ApplicationId }
 
 /// A server with everything in it.
@@ -34,7 +34,15 @@ pub struct GuildCreate {
 /// Reads the event that Discord calls `name`. Never fails: see [[Event.Other]] and
 /// [[Event.Malformed]].
 pub fn Event.from_json(name: str, json: [u8]) -> Event {
+    let event = discord.internal.event_from_json(name, json)
+    event.take()
+}
+
+/// Like [[Event.from_json]], with the event in a place of its own from the start. One can take 8 KB, and it changes
+/// hands many times on its way to the bot. This way, only its address is copied then.
+pub fn discord.internal.event_from_json(name: str, json: [u8]) -> std.Box<Event> {
+    if quick_event(name, json) is .Some(event) { return event }
     try {
-        discord.internal.lenient(json) { j => try read_event(name, j) }?
-    } catch { bad => .Malformed { name: name.clone(), reason: bad.format() } }
+        discord.internal.lenient(json) { j => try { std.Box.new(read_event(name, j)?) } }?
+    } catch { bad => std.Box.new(Event.Malformed { name: name.clone(), reason: bad.format() }) }
 }

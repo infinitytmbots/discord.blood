@@ -1,0 +1,256 @@
+/// Handling events where they are read.
+namespace discord
+
+/// Everyone who reads and handles events for [[Client.run]].
+///
+/// Whoever reads an event also calls the bot's function for it, so most events never change threads, which would cost
+/// more than reading them. Before that, they let go of the shard. If the function takes longer than [[PATIENCE_NS]],
+/// somebody else goes on with the shard, and the first one helps out when they are back. So a slow function holds up
+/// nothing. There is one task for each shard, and one for each event that may be handled at the same time.
+priv struct Crew {
+    /// Apart from each other in memory, because the threads would slow each other down otherwise.
+    posts: Vec<std.sync.CachePadded<Post>>,
+    /// One for each event that may be handled at the same time: see [[Options.concurrency]].
+    permits: std.sync.Semaphore,
+    /// Whoever holds this keeps an eye on the posts. The other helpers wait for it.
+    watch: std.sync.Mutex<()>,
+    /// True while the one who watches is resting, until `bell` rings.
+    is_resting: std.sync.Atomic<bool>,
+    bell: std.sync.Semaphore,
+}
+
+/// A place for a shard.
+priv struct Post {
+    is_taken: std.sync.Atomic<bool>,
+    /// True while somebody reads the shard's events. Nobody else touches `served` then.
+    is_read: std.sync.Atomic<bool>,
+    /// Empty once the shard has ended.
+    served: std.sync.Mutex<Vec<Served>>,
+    /// When its reader let go of the shard to handle an event, or 0.
+    left_at: std.sync.Atomic<u64>,
+    /// The same, but it stays, to see whether there is anything to watch.
+    last_at: std.sync.Atomic<u64>,
+}
+
+/// How long a shard goes without anybody reading it before somebody else takes over.
+priv const PATIENCE_NS: u64 = 5_000_000
+
+/// How often somebody looks whether that is the case.
+priv const WATCH_NS: u64 = 10_000_000
+
+/// After so many looks without a single event, there is no need to look before the next one.
+priv const CALM: u64 = 50
+priv const REST_NS: u64 = 250_000_000
+
+priv fn new_crew(concurrency: u64) -> Crew {
+    let posts: Vec<std.sync.CachePadded<Post>> = Vec.new_linear()
+    for _ in 0..MAX_THREADS {
+        posts.push_linear(std.sync.CachePadded.new(Post {
+            is_taken: std.sync.Atomic.new(false),
+            is_read: std.sync.Atomic.new(false),
+            served: std.sync.Mutex.new(Vec.new_linear()),
+            left_at: std.sync.Atomic.new(0u64),
+            last_at: std.sync.Atomic.new(0u64),
+        }))
+    }
+    Crew {
+        posts, permits: std.sync.Semaphore.new(std.num.max(concurrency, 1)), watch: std.sync.Mutex.new(()),
+        is_resting: std.sync.Atomic.new(false), bell: std.sync.Semaphore.new(0),
+    }
+}
+
+priv fn close_crew(move w: Crew) needs { Io } {
+    let Crew { posts, watch, .. } = move w
+    std.sync.Mutex.into_inner(move watch)
+    std.Vec.drain_with(move posts) { move post =>
+        let Post { served, .. } = std.sync.CachePadded.into_inner(move post)
+        // Every shard has ended by now, and `finish` has taken it out.
+        std.Vec.drain_with(std.sync.Mutex.into_inner(move served)) { move v => abandon(move v) }
+    }
+}
+
+/// Runs a new shard, until it ends or somebody else has it. Then helps out.
+priv fn start_shard<A: Events, E: std.Show>(
+    w: Crew,
+    c: Client,
+    id: u64,
+    set: u64,
+    on: (Context, A) -> Result<(), E>,
+) needs { Io } {
+    for at in 0..w.posts.len() {
+        if !claim(w.posts[at].value) { continue }
+        if open_post(w.posts[at].value, c, id, set) && !read_shard(w, c, at, on) { help_out(w, c, on) }
+        return
+    }
+    // `growth` doesn't let it come to this.
+    shard_failed(c, .Config("there are too many shards for one process"), set)
+}
+
+/// Whether the place was free. It is taken now.
+priv fn claim(post: Post) -> bool { !post.is_taken.swap(true, .AcqRel) }
+
+/// Puts a new shard there. If it can't work, the place is free again.
+priv fn open_post(post: Post, c: Client, id: u64, set: u64) -> bool needs { Io } {
+    let is_open = post.served.with { mut o =>
+        open_shard(c, id, set, false, mut o)
+        !o.is_empty()
+    }
+    if !is_open { post.is_taken.store(false, .Release) }
+    is_open
+}
+
+/// What the reader of a shard is told.
+priv enum Turn {
+    GoOn,
+    /// Let go of the shard, and handle this.
+    Handle(Queued),
+    /// The shard is done.
+    End,
+}
+
+/// Reads a shard's events and handles them. Returns true if the shard has ended, and false if somebody else reads it
+/// now.
+priv fn read_shard<A: Events, E: std.Show>(w: Crew, c: Client, at: u64, on: (Context, A) -> Result<(), E>) -> bool
+    needs { Io } {
+    let has_ended = false
+    while next_turn(w, w.posts[at].value, c, mut has_ended) is .Some(item) { handle_all(w, c, item, on) }
+    has_ended
+}
+
+/// The next event to handle. `.None` if there will be no more, because the shard has ended or somebody else reads it.
+priv fn next_turn(w: Crew, post: Post, c: Client, mut has_ended: bool) -> Option<Queued> needs { Io } {
+    if post.is_read.swap(true, .AcqRel) { return .None }
+    post.left_at.store(0, .Release)
+    let turn = post.served.with { mut o =>
+        // Ended while this one was away.
+        if o.is_empty() { return Turn.GoOn }
+        let turn = Turn.GoOn
+        while turn is .GoOn { turn = go_on(c, mut o[0], .Some(w)) }
+        if turn is .Handle(_) {
+            post.last_at.store(o[0].last_at, .Relaxed)
+            post.left_at.store(o[0].last_at, .SeqCst)
+        }
+        if turn is .End && (try o.pop_linear()) is .Ok(v) { finish(c, move v) }
+        turn
+    }
+    match turn {
+        .Handle(item) => {
+            post.is_read.store(false, .Release)
+            .Some(item)
+        },
+        .End => {
+            has_ended = true
+            post.is_read.store(false, .Release)
+            post.is_taken.store(false, .Release)
+            .None
+        },
+        .GoOn => {
+            post.is_read.store(false, .Release)
+            .None
+        },
+    }
+}
+
+/// Handles an event, and then what has been waiting because there was no permit. The caller has one, which is given
+/// back.
+priv fn handle_all<A: Events, E: std.Show>(w: Crew, c: Client, first: Queued, on: (Context, A) -> Result<(), E>)
+    needs { Io } {
+    if w.is_resting.load(.SeqCst) && w.is_resting.swap(false, .SeqCst) { w.bell.release(1) }
+    handle_now(c, first, on)
+    while next_waiting(w, c) is .Some(item) { handle_now(c, item, on) }
+}
+
+/// The next event that waits for a permit, for somebody who has one. If there is none, the permit is given back.
+priv fn next_waiting(w: Crew, c: Client) -> Option<Queued> needs { Observer, std.sys.Clock } {
+    loop {
+        if std.sync.Channel.try_recv(c.events) is .Ok(item) {
+            let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
+            let _ = note_wait(item)
+            return .Some(item)
+        }
+        w.permits.release(1)
+        // One may have come just before that.
+        if std.sync.Channel.len(c.events) == 0 || !w.permits.try_acquire_one() { return .None }
+    }
+}
+
+/// Whether an event can be handled right now. If so, the caller has a permit for it. Those that wait come first.
+priv fn may_handle(w: Crew, c: Client) -> bool {
+    std.sync.Channel.len(c.events) == 0 && w.permits.try_acquire_one()
+}
+
+/// What a reader shall handle of the events that had to wait. `.None` if there is nothing, or if others are busy with
+/// as many as are allowed: then the events wait in the queue, and whoever is done first goes on with them.
+///
+/// `at` becomes the present if there is one.
+priv fn admit(w: Crew, c: Client, mut held: std.VecDeque<Queued>, mut at: u64) -> Option<Queued>
+    needs { Observer, std.sys.Clock } {
+    if held.is_empty() { return .None }
+    if may_handle(w, c) {
+        let item = held.pop_front() ?? return .None
+        let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
+        at = note_wait(item)
+        return .Some(item)
+    }
+    hand_over(c, mut held)
+    // Somebody may have given back the last permit just before that.
+    if !w.permits.try_acquire_one() { return .None }
+    at = std.sys.Clock.now()
+    next_waiting(w, c)
+}
+
+priv fn left_since(post: Post) -> u64 { post.left_at.load(.SeqCst) }
+
+priv fn is_anybody_away(w: Crew) -> bool {
+    for at in 0..w.posts.len() { if left_since(w.posts[at].value) != 0 { return true } }
+    false
+}
+
+priv fn last_since(post: Post) -> u64 { post.last_at.load(.Relaxed) }
+
+/// Something to do for a helper.
+priv enum Job { Shard(u64), Event(Queued) }
+
+/// Takes over shards whose readers are busy for long, until the bot stops.
+priv fn help_out<A: Events, E: std.Show>(w: Crew, c: Client, on: (Context, A) -> Result<(), E>) needs { Io } {
+    loop {
+        let job = w.watch.with({ mut _t => look_out(w, c) }) ?? return
+        match job {
+            .Shard(at) => if read_shard(w, c, at, on) { return },
+            .Event(item) => handle_all(w, c, item, on),
+        }
+    }
+}
+
+/// Waits for something to do. `.None` once all shards have ended.
+priv fn look_out(w: Crew, c: Client) -> Option<Job> needs { Observer, std.sys.Clock } {
+    let (latest, calm) = (0u64, 0u64)
+    loop {
+        if c.stopping.load(.Acquire) {
+            if c.open_shards.load(.Acquire) == 0 { return .None }
+            std.sys.Clock.sleep(std.time.millis(1))
+        } else if calm < CALM {
+            let _ = c.quit.wait_timeout(WATCH_NS)
+        } else {
+            // Nothing happens. The next event rings the bell, or somebody stops the bot meanwhile. Whoever left a shard
+            // just before this didn't know about the bell. So each side first says what it does, and then looks.
+            w.is_resting.store(true, .SeqCst)
+            if !is_anybody_away(w) { let _ = w.bell.acquire_timeout(1, std.time.nanos(REST_NS)) }
+            w.is_resting.store(false, .SeqCst)
+        }
+        let now = std.sys.Clock.now()
+        let (is_somebody_away, newest) = (false, 0u64)
+        for at in 0..w.posts.len() {
+            newest = std.num.max(newest, last_since(w.posts[at].value))
+            let left_at = left_since(w.posts[at].value)
+            if left_at == 0 { continue }
+            is_somebody_away = true
+            if now.saturating_sub(left_at) >= PATIENCE_NS { return .Some(.Shard(at)) }
+        }
+        if std.sync.Channel.len(c.events) > 0 && w.permits.try_acquire_one() && next_waiting(w, c) is .Some(item) {
+            return .Some(.Event(item))
+        }
+        calm = if newest == latest && !is_somebody_away { calm + 1 } else { 0 }
+        latest = newest
+    }
+}

@@ -64,6 +64,30 @@ test "a collector misses nothing between two events, and ends with the bot" {
     }
 }
 
+@derive(discord.Events)
+enum OnlyJoins { GuildMemberAdd(discord.Member) }
+
+test "a function can wait for an event that the bot itself has no use for" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let heard = std.sync.Mutex.new<Vec<str>>([])
+        // Nobody waits for this one, so it isn't even read. Damage in it goes unnoticed.
+        fake.gateway().emit("MESSAGE_CREATE", r#"{"id":5}"#)
+        fake.gateway().emit("GUILD_MEMBER_ADD", r#"{"guild_id":"200","user":{"id":"5"}}"#)
+        let ended = try fake.client().run { ctx, _joined: OnlyJoins =>
+            let answers = ctx.client.collector()
+            fake.gateway().emit("MESSAGE_CREATE", say(1, 5, "hello"))
+            heard.with { mut h => h.push(text_of(answers.next(60_000) { e => from(e, 5) })) }
+            answers.close()
+            ctx.client.stop()
+            Result<(), discord.Error>.Ok(())
+        }
+        assert ended is .Ok(_)
+        assert std.sync.Mutex.into_inner(move heard) == ["hello"]
+    }
+}
+
 priv fn chunk(nonce: str, index: u64, ids: Vec<u64>) -> str {
     let members = ["{\"user\":{\"id\":\"$id\"}}" for id in ids]
     "{\"guild_id\":\"200\",\"members\":[${std.text.join(members, ",")}],\"chunk_index\":$index,\"chunk_count\":2,\"nonce\":\"$nonce\"}"
