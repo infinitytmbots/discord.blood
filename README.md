@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/infinitytmbots/discord.blood.svg)](https://bloodpkg.org/pkg/infinitytmbots/discord.blood/)
+
 [![discord.blood: the agent-first library for modern Discord bots](docs/assets/banner.png)](https://discord.bloodpkgs.org/)
 
 [![Current version](https://img.shields.io/github/v/tag/infinitytmbots/discord.blood?label=current&color=dc1f3a&labelColor=131211)](https://github.com/infinitytmbots/discord.blood/releases)
