@@ -166,10 +166,13 @@ fn commit_of_main(refs: str) -> Option<str> {
 struct Checkout { repository: str, commit: str }
 
 /// A file as it was at the commit. A commit never changes, so it is downloaded once.
-priv fn Checkout.fetch(at: Checkout, root: str, path: str) -> str needs { std.sys.Fs, http.Client } fails { Trouble } {
+priv fn Checkout.fetch(at: Checkout, root: str, path: str) -> str
+    needs { std.sys.Fs, http.Client, std.sys.Clock } fails { Trouble } {
     let saved = "$CACHE/${at.commit}/$path"
     if !(std.sys.Fs.exists(std.path.join(root, saved)) ?? false) {
-        let answer = download("https://raw.githubusercontent.com/${at.repository}/${at.commit}/$path") catch { e => fail Trouble { text: e.describe() } }
+        let url = "https://raw.githubusercontent.com/${at.repository}/${at.commit}/$path"
+        let got: Result<str, http.ClientError> = patiently(1000) { try download(url) }
+        let answer = match move got { .Ok(it) => it, .Err(e) => fail Trouble { text: "$url: ${e.describe()}" } }
         write(root, saved, answer)?
     }
     read(root, saved)?
@@ -179,8 +182,20 @@ priv fn download(url: str) -> str needs { http.Client } fails { http.ClientError
     http.Client.get(url)?.filter_status_ok()?.text()?
 }
 
+/// Tries up to four times, because GitHub now and then drops a connection. It waits `pause_ms` after the first time,
+/// and twice as long after each one more.
+priv fn patiently<T, E>(pause_ms: u64, work: () -> Result<T, E>) -> Result<T, E> needs { std.sys.Clock } {
+    let pause = pause_ms
+    for _ in 0..3 {
+        match move work() { .Ok(it) => return .Ok(it), .Err(_) => () }
+        std.sys.Clock.sleep(std.time.nanos(pause * 1_000_000))
+        pause *= 2
+    }
+    work()
+}
+
 /// Discord's API as it was at these commits.
-fn Source.at(root: str, at: Pins) -> Source needs { std.sys.Fs, http.Client } fails { Problem, Trouble } {
+fn Source.at(root: str, at: Pins) -> Source needs { std.sys.Fs, http.Client, std.sys.Clock } fails { Problem, Trouble } {
     let spec = std.json.Value.parse(Checkout {
         repository: SPEC, commit: at.spec.clone(),
     }.fetch(root, "specs/openapi.json")?) catch { _ => fail Trouble { text: "openapi.json isn't JSON" } }

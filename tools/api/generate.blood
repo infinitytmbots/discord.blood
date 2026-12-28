@@ -14,7 +14,7 @@ struct File { path: str, text: str }
 struct Api { given: Given, model: Model, events: Vec<EventRow> = [] }
 
 /// Discord's API at these commits, with our rules.
-fn Api.at(root: str, at: Pins) -> Api needs { std.sys.Fs, http.Client } fails { Problem, Trouble } {
+fn Api.at(root: str, at: Pins) -> Api needs { std.sys.Fs, http.Client, std.sys.Clock } fails { Problem, Trouble } {
     let rules = Rules.parse(read(root, "tools/api/rules.toml")?)?
     let comments = comments_of(read(root, "tools/api/comments.json")?)?
     let source = Source.at(root, at)?
@@ -182,7 +182,7 @@ priv fn Given.events(given: Given) -> Vec<EventRow> fails { Problem } {
 
 /// Writes the files for the commits in `pins.json`. With `check` it changes nothing, and returns 1 if they are out of date.
 fn generate(root: str, check: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Clock } fails { Problem, Trouble, std.sys.IoError } {
     let files = Api.at(root, pins(root)?)?.files()?
     let stale = files.filter { file => !is_current(root, file) }
     if check {
