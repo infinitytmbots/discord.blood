@@ -256,8 +256,8 @@ A button. Make one with [`Button.new`](#button-new) or [`Button.link`](#button-l
 pub fn Button.new<I: CustomId>(style: ButtonStyle, custom_id: I, label: str) -> Button
 ```
 
-A button that sends your bot an interaction. Its id is a text of 1 to 100 characters, or an enum
-with `Components`.
+A button that sends your bot an interaction. Its id is a text of 1 to 100 characters, which
+comes back as `ComponentData.custom_id`, or a type of yours with `CustomId`.
 
 <h4 id="button-link">Button.link</h4>
 

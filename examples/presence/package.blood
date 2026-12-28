@@ -1,0 +1,9 @@
+/// Shows on the user's Discord profile what they are doing, until the program ends.
+Package {
+    name: "presence"
+    entry: "presence.main"
+    deps: [
+        Dep { name: "discord", source: .Path { path: "../../discord" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "discord.rpc", source: .Path { path: "../../rpc" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

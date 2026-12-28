@@ -118,12 +118,17 @@ discord.js is mature, and far more bots use it. discord.blood checks your comman
 <div markdown="1">
 ### Is it ready for production?
 
-Not yet. The library is tested on the real Discord, but nobody has audited Blood's TLS and cryptography. [What has been tested](guides/security-and-limits.html).
+Not yet. Each release is tried on the real Discord, but nobody has audited Blood's TLS and cryptography. [What has been tested](guides/security-and-limits.html).
 </div>
 <div markdown="1">
 ### Who makes it?
 
-Joshua Varghese, who also made [Discortics](https://discortics.com/), a Discord bot in more than 90,000 servers.
+Joshua Varghese, who also made [Discortics](https://discortics.com/), a Discord bot in more than 90,000 servers. discord.blood operates solely on a non-profit basis.
+</div>
+<div markdown="1">
+### May I use it in a commercial bot?
+
+Yes. It has the [MIT license](https://github.com/infinitytmbots/discord.blood/blob/main/LICENSE), which allows that. Only keep the license text with copies of the code.
 </div>
 <div markdown="1">
 ### Which discord.blood is this?

@@ -1,0 +1,11 @@
+/// Passes events, messages and questions between the processes of a bot. The broker for Redis is in the package
+/// `discord.redis`.
+Package {
+    name: "discord.brokers"
+    version: "0.6.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "discord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

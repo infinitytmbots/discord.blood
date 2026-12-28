@@ -1,0 +1,182 @@
+/// Messages and questions of your own.
+namespace discord.brokers
+
+/// Sends a message to a topic, where one process of each group handles it with [[subscribe]]. `message` is any type
+/// with `@derive(std.Json)`.
+///
+/// ```blood
+/// discord.brokers.publish("reminders", Reminder { user: ctx.user().id, text })?
+/// ```
+///
+/// It returns when the broker has the message. It waits there if no process is running, but not longer than the broker
+/// keeps it: see [[Options.max_length]]. If this fails, the message may have arrived all the same.
+pub fn publish<T: std.Json>(topic: str, message: T) needs { Broker } fails { discord.Error } {
+    check_topic(topic)?
+    Broker.publish(topic, [Message { json: std.json.encode(message) }])?
+}
+
+/// How [[subscribe]] and [[answer]] work.
+@derive(Copy, Eq, Show)
+pub struct HandleOptions {
+    /// How many messages or questions this process handles at the same time.
+    pub at_once: u64 = 1,
+}
+
+/// Handles the messages of a topic with your function, until `discord.Client.stop`.
+///
+/// ```blood
+/// discord.brokers.subscribe(client, "reminders") { r: Reminder => try remind(client, r) }?
+/// ```
+///
+/// They are handled one after the other, or several at the same time with `at_once: 8` after the topic. One after the
+/// other in a single process, they keep their order, except for those that come again.
+///
+/// If your function fails, if the message can't be read, or if the process crashes, the message comes again, up to
+/// [[Options.max_tries]] times in all. It can also come twice without that, so make sure that nothing bad happens then.
+pub fn subscribe<T: std.Json, E: std.Show>(
+    client: discord.Client,
+    topic: str,
+    options: HandleOptions = HandleOptions {},
+    on: T -> Result<(), E>,
+) needs { discord.Io, Broker } fails { discord.Error } {
+    check_topic(topic)?
+    defer Broker.leave(topic)
+    let at_once = std.num.max(options.at_once, 1)
+    let watch = new_watch()
+    scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        crew.push_linear(move fork { look_after(client) })
+        for _ in 0..at_once {
+            crew.push_linear(move fork {
+                while !client.is_stopping() { go_on(client, watch, try take_one(topic, at_once, on)) }
+            })
+        }
+        std.Vec.drain_with(move crew) { move one => one.join_ok() }
+    }
+    settle(move watch)?
+}
+
+priv fn take_one<T: std.Json, E: std.Show>(topic: str, at_once: u64, on: T -> Result<(), E>)
+    needs { discord.Io, Broker } fails { discord.Error } {
+    let d = Broker.next(topic, at_once, LOOK_MS)? ?? return
+    let outcome = try_one(d, on)
+    if outcome is .Handled {
+        Broker.ack(d)?
+    } else {
+        discord.Observer.observe(.Dispatched { event: topic.clone(), outcome })
+        Broker.retry(d)?
+    }
+}
+
+priv fn try_one<T: std.Json, E: std.Show>(d: Delivery, on: T -> Result<(), E>) -> discord.Outcome<str> {
+    let message = std.json.decode<T>(d.json) catch { e => return .Invalid(.Malformed("$e")) }
+    if on(message) is .Err(e) { .Failed { error: "$e", answer: .Waiting } } else { .Handled }
+}
+
+/// How [[ask]] and [[ask_all]] wait.
+@derive(Copy, Eq, Show)
+pub struct AskOptions {
+    /// How long to wait for the answers.
+    pub timeout_ms: u64 = 5000,
+}
+
+/// Puts a question to one of the processes that [[answer]] on this topic. `.None` if there is no answer in time: nobody
+/// is there, which is known at once, or the function that answers failed, or it took too long.
+///
+/// ```blood
+/// let servers: Option<u64> = discord.brokers.ask("servers", "")?
+/// ```
+///
+/// The question and the answer are any types with `@derive(std.Json)`, or text and numbers. Fails if the broker can't
+/// be reached, or if the answer has another type.
+pub fn ask<Q: std.Json, A: std.Json>(topic: str, question: Q, options: AskOptions = AskOptions {}) -> Option<A>
+    needs { Broker } fails { discord.Error } {
+    check_topic(topic)?
+    let replies = Broker.ask(topic, std.json.encode(question), false, options.timeout_ms)?
+    if replies.answers.is_empty() { .None } else { .Some(read_answer<A>(topic, replies.answers[0])?) }
+}
+
+/// What the processes answered.
+@derive(Eq, Show)
+pub struct Answers<A> {
+    /// In no particular order.
+    pub answers: Vec<A>,
+    /// How many processes were asked and didn't answer in time, or failed. A sum of the answers is too small then.
+    pub missing: u64,
+}
+
+/// Puts a question to every process that [[answer]]s on this topic, and waits until all have answered or the time is
+/// up.
+///
+/// ```blood
+/// let parts: discord.brokers.Answers<u64> = discord.brokers.ask_all("servers", "")?
+/// ```
+///
+/// This is also the way to tell every process something, such as to forget what it has cached.
+pub fn ask_all<Q: std.Json, A: std.Json>(topic: str, question: Q, options: AskOptions = AskOptions {}) -> Answers<A>
+    needs { Broker } fails { discord.Error } {
+    check_topic(topic)?
+    let replies = Broker.ask(topic, std.json.encode(question), true, options.timeout_ms)?
+    Answers { answers: [read_answer<A>(topic, a)? for a in replies.answers], missing: replies.missing }
+}
+
+priv fn read_answer<A: std.Json>(topic: str, json: str) -> A fails { discord.Error } {
+    std.json.decode<A>(json) catch { e => fail .Decode { route: "ask $topic", reason: "$e" } }
+}
+
+/// Answers the questions on a topic with your function, until `discord.Client.stop`. Run it next to the rest of the
+/// process:
+///
+/// ```blood
+/// scope {
+///     let answers = fork { discord.brokers.answer(client, "servers") { _: str => .Ok(client.guild_ids().len()) }? }
+///     discord.brokers.forward(client)?
+/// }
+/// ```
+///
+/// Questions are answered one after the other, or several at the same time with `at_once: 8` after the topic. A
+/// question is handled once at most: if the process crashes meanwhile, whoever asked gets no answer. If your function
+/// fails, they get none either, and the observer of this process hears why, as `discord.Notice.Dispatched`.
+pub fn answer<Q: std.Json, A: std.Json>(
+    client: discord.Client,
+    topic: str,
+    options: HandleOptions = HandleOptions {},
+    on: Q -> Result<A, discord.Error>,
+) needs { discord.Io, Broker } fails { discord.Error } {
+    check_topic(topic)?
+    defer Broker.leave(topic)
+    let at_once = std.num.max(options.at_once, 1)
+    let watch = new_watch()
+    scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        crew.push_linear(move fork { look_after(client) })
+        for _ in 0..at_once {
+            crew.push_linear(move fork {
+                while !client.is_stopping() { go_on(client, watch, try answer_one(topic, at_once, on)) }
+            })
+        }
+        std.Vec.drain_with(move crew) { move one => one.join_ok() }
+    }
+    settle(move watch)?
+}
+
+priv fn answer_one<Q: std.Json, A: std.Json>(topic: str, at_once: u64, on: Q -> Result<A, discord.Error>)
+    needs { discord.Io, Broker } fails { discord.Error } {
+    let q = Broker.next_question(topic, at_once, LOOK_MS)? ?? return
+    match find_answer(q, on) {
+        .Ok(json) => Broker.reply(q, .Some(json))?,
+        .Err(outcome) => {
+            discord.Observer.observe(.Dispatched { event: "question on $topic", outcome })
+            Broker.reply(q, .None)?
+        },
+    }
+}
+
+priv fn find_answer<Q: std.Json, A: std.Json>(q: Question, on: Q -> Result<A, discord.Error>)
+    -> Result<str, discord.Outcome<str>> {
+    let question = std.json.decode<Q>(q.json) catch { e => return .Err(.Invalid(.Malformed("$e"))) }
+    match on(question) {
+        .Ok(a) => .Ok(std.json.encode(a)),
+        .Err(e) => .Err(.Failed { error: "$e", answer: .Waiting }),
+    }
+}

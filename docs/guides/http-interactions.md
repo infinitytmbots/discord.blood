@@ -3,7 +3,7 @@ title: Commands over HTTP
 seo_title: Discord interactions over HTTP in Blood
 description: "Answer Discord slash commands from a web server in Blood, without a connection that stays open."
 parent: When you need more
-nav_order: 7
+nav_order: 8
 redirect_from: /http-interactions.html
 ---
 

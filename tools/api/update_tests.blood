@@ -176,3 +176,16 @@ test "files that disagree are a question" {
         assert asked.contains("different versions")
     }
 }
+
+test "the newest commit is the one that `main` is at" {
+    let (old, new) = (std.text.repeat("a", 40), std.text.repeat("b", 40))
+    let head = "001e# service=git-upload-pack\n0000"
+    let refs = "${head}0159$old HEAD\0multi_ack thin-pack\n003f$old refs/heads/mainly\n"
+    refs.push("003d$new refs/heads/main\n0040$old refs/heads/main/x\n0000")
+    assert commit_of_main(refs) == .Some(new.clone())
+    // The first one also names what the server can do.
+    assert commit_of_main("${head}0150$new refs/heads/main\0multi_ack thin-pack\n0000") == .Some(new)
+    assert commit_of_main("${head}0000") is .None
+    assert commit_of_main("<html>not refs/heads/main</html>") is .None
+    assert commit_of_main("not a commit refs/heads/main\n") is .None
+}

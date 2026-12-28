@@ -1,0 +1,87 @@
+/// The functions in docs/guides/brokers.md.
+namespace myshop
+
+@derive(std.Json)
+struct Order { number: u64, item: str }
+
+/// In the web shop, which is another program.
+fn sell(item: str) needs { discord.brokers.Broker } fails { discord.Error } {
+    discord.brokers.publish("orders", Order { number: 1, item: item.clone() })?
+}
+
+/// In the bot.
+fn announce(client: discord.Client, channel: discord.ChannelId, o: Order) needs { discord.Io } fails { discord.Error } {
+    let _ = client.api().create_message(channel, "Order ${o.number}: ${o.item}")?
+}
+
+/// Runs the bot, and handles the orders next to it.
+fn bot(client: discord.Client, channel: discord.ChannelId)
+    needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    let _ = all {
+        client.run { ctx, c: Servers => try c.run(ctx) }?,
+        discord.brokers.subscribe(client, "orders") { o: Order => try announce(client, channel, o) }?,
+    }
+}
+
+/// Passes events on, and tells how many servers this process has.
+fn gateway(client: discord.Client) needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    let _ = all {
+        discord.brokers.forward(client)?,
+        discord.brokers.answer(client, "servers") { _: str => .Ok(client.guild_ids().len()) }?,
+    }
+}
+
+/// Shows how many servers the bot is in
+@derive(discord.SlashCommand, Copy)
+struct Servers {}
+
+fn Servers.run(_: Servers, ctx: discord.Context) needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    // The others may take longer than the three seconds that Discord waits.
+    ctx.defer_reply()?
+    let parts: discord.brokers.Answers<u64> = discord.brokers.ask_all("servers", "")?
+    let count: u64 = 0
+    for part in parts.answers { count += part }
+    let rest = if parts.missing > 0 { ", and those of ${parts.missing} processes that didn't answer" } else { "" }
+    ctx.reply("I'm in $count servers$rest.")?
+}
+
+test "an order in the shop becomes a message on Discord" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        sell("a teapot")?
+        scope {
+            let running = fork { bot(fake.client(), discord.ChannelId.new(7))? }
+            for _ in 0..500 {
+                if fake.sent().any({ s => s.route.ends_with("/messages") }) { break }
+                nap()
+            }
+            fake.client().stop()
+            assert running.join() is .Ok(_)
+        }
+        assert fake.sent().any({ s => s.route == "POST /channels/7/messages" && s.body.contains("Order 1: a teapot") })
+    }
+}
+
+test "/servers adds up what the processes say" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let front = discord.Fake.new(discord.Options { raw: true, intents: .Only([.Guilds]) })?
+        defer front.close()
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        scope {
+            let process = fork { gateway(front.client())? }
+            for _ in 0..500 {
+                if (discord.brokers.ask<str, u64>("servers", "") ?? .None).is_some() { break }
+                nap()
+            }
+            let outcome = try fake.run("/servers") { ctx, c: Servers => try c.run(ctx) }
+            front.client().stop()
+            assert process.join() is .Ok(_)
+            assert outcome is .Ok(.Handled) && fake.reply().content == "I'm in 0 servers."
+        }
+    }
+}
+
+/// Another task needs real time.
+fn nap() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(5_000_000)) }

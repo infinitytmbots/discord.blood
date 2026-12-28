@@ -21,7 +21,8 @@ priv fn refused(ctx: discord.Context, how: str) needs { discord.Io } fails { dis
     refuse_after(ctx, how) catch {
         discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
         discord.kit.Error.Cooldown { .. } | discord.kit.Error.ClickedAlready => return,
-        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return,
+        discord.kit.Error.RoleNotGivable => return,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow | discord.kit.Error.MissingPermission(_) => return,
         e => fail e,
     }
 }

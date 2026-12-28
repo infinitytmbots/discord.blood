@@ -1,0 +1,18 @@
+namespace presence
+
+test "friends see what the timer says" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        run_timer(app, "Learning Blood", 1, 0)
+        let changes = fake.sent()
+        assert changes.len() == 2 && changes[0].args.contains("Working")
+        assert fake.activity() is .Some(a) && a.details == "Learning Blood" && a.state == "Having a break"
+        // Without Discord, it goes on.
+        fake.quit()
+        run_timer(app, "Learning Blood", 1, 0)
+        assert fake.activity() is .None
+    }
+}

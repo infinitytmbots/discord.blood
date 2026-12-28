@@ -11,8 +11,8 @@ pub struct SlashCommandAttrs {
     pub name: str = "",
 
     /// Who can use the command at first. Discord hides it from the others, and a server's admins can change
-    /// that for a role, a person or a channel. Discord knows no such rule for a subcommand, so over the struct
-    /// of one it is the bot that checks. Implies `guild_only`.
+    /// that for a role, a person or a channel. Discord has no such rule for a subcommand, so the compiler
+    /// refuses it there: check it in your function. Implies `guild_only`.
     pub permission: Permission = .Administrator,
     /// Like `permission`, for several: `"BanMembers | KickMembers"`.
     pub permissions: str = "",
@@ -82,12 +82,10 @@ pub enum Menu { User, Message }
     attrs: SlashCommandAttrs,
     outputs: ["default", "impl discord.Events for {T}"],
     uses: [
-        Command, CommandData, Rules, Events, ChannelType, std.Vec, std.Option, discord.internal.Limits,
+        Command, CommandData, Events, ChannelType, std.Vec, std.Option, discord.internal.Limits,
         discord.internal.new_command, discord.internal.add_option, discord.internal.add_subcommand,
         discord.internal.command_key, discord.internal.is_given, discord.internal.read_option,
-        discord.internal.read_optional, discord.internal.read_target,
-        discord.internal.command_rules, discord.internal.rules, discord.internal.rules_within,
-        discord.internal.read_command, discord.internal.typing_rules, discord.internal.no_ids,
+        discord.internal.read_optional, discord.internal.read_target, discord.internal.read_command,
     ],
 )
 pub trait SlashCommand {
@@ -96,22 +94,18 @@ pub trait SlashCommand {
     /// The options that someone has filled in, or `.None` if they used a subcommand that isn't in the enum.
     /// `level` is 0 for a command, and 1 or 2 for what is inside one.
     fn read(data: CommandData, level: u64) -> Option<Self> fails { Invalid };
-    /// What the bot checks, which leaves out the permissions of a whole command: see [[SlashCommandAttrs.permission]].
-    fn rules(x: Self, level: u64) -> Rules;
-    /// The rules while someone is typing, when not all options are there yet.
-    fn typing(data: CommandData, level: u64) -> Rules;
 }
 
 /// What a bot handles: an enum that lists its commands, which are types with [[SlashCommand]], its
-/// [[Components]] and [[Modals]], and the events it wants.
+/// buttons, menus and forms, and the events it wants.
 ///
 /// ```blood
 /// @derive(discord.Events)
 /// enum Bot {
 ///     Ban(Ban),
 ///     Note(Note),
-///     Click(Click),
-///     Form(Form),
+///     Click(discord.ComponentData),
+///     Form(discord.ModalData),
 ///     Autocomplete(discord.Autocomplete),
 ///     MessageCreate(discord.Message),
 ///     GuildMemberAdd(discord.Member),
@@ -127,30 +121,25 @@ pub trait SlashCommand {
     discord.internal.derive_events,
     outputs: ["default", "const EACH_COMMAND_OF_{T}_HAS_ITS_OWN_NAME"],
     uses: [
-        Rules, std.Option, discord.internal.rules, discord.internal.rules_within, discord.internal.all_commands,
-        discord.internal.all_ids, discord.internal.first_rules, discord.internal.Payload,
+        std.Option, discord.internal.all_commands, discord.internal.all_ids, discord.internal.Payload,
         discord.internal.own_names, discord.internal.no_clash, Event,
     ],
 )
 pub trait Events {
     /// What to register with Discord.
-    fn commands() -> Vec<Command>;
-    /// What the ids of its buttons, menus and forms start with, to find two that are the same.
-    fn ids() -> Vec<str>;
+    fn commands() -> Vec<Command> { [] }
+    /// What it takes besides commands and events, in words such as "clicks on `cancel`". The bot doesn't start if
+    /// two variants say the same, because the second would never get anything.
+    fn ids() -> Vec<str> { [] }
     /// Whether it takes [[Autocomplete]].
-    fn completes() -> bool;
+    fn completes() -> bool { false }
     /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
     fn wants() -> Vec<str> { [] }
-    /// Access checks while typing, before all required options are present.
-    fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
     fn read(event: Event) -> Option<Self> fails { Invalid };
     /// Puts an event that a variant takes as it is, such as `MessageCreate(discord.Message)`, into `out`. False if it
     /// isn't one. Nearly all events come this way, because what [[Events.read]] returns is copied several times.
     fn fill(_event: Event, mut _out: Option<Self>) -> bool { false }
-    fn rules(x: Self) -> Rules;
-    /// The variant that holds a [[Blocked]], if there is one.
-    fn blocked(_why: Blocked) -> Option<Self> { .None }
     /// The variant that holds an [[Invalid]], if there is one.
     fn invalid(_why: Invalid) -> Option<Self> { .None }
 }
@@ -158,39 +147,19 @@ pub trait Events {
 /// A command that no variant before it has taken, such as one that somebody made while the bot was running.
 /// Put it after your own commands.
 impl Events for CommandData {
-    fn commands() -> Vec<Command> { [] }
-    fn ids() -> Vec<str> { [] }
-    fn completes() -> bool { false }
     fn read(event: Event) -> Option<Self> fails { Invalid } {
         if event is .InteractionCreate(i) && i.data is .Command(data) { .Some(data.clone()) } else { .None }
     }
-    fn autocomplete_rules(_data: CommandData, _level: u64) -> Option<Rules> { .None }
-    fn rules(_x: Self) -> Rules { Rules {} }
 }
 
 /// Every event that no variant before it has taken.
 impl Events for Event {
-    fn commands() -> Vec<Command> { [] }
-    fn ids() -> Vec<str> { [] }
-    fn completes() -> bool { false }
     fn wants() -> Vec<str> { ["*"] }
     fn read(event: Event) -> Option<Self> fails { Invalid } { .Some(event.clone()) }
-    fn autocomplete_rules(_data: CommandData, _level: u64) -> Option<Rules> { .None }
-    fn rules(_x: Self) -> Rules { Rules {} }
 }
 
 /// The commands that an enum describes, to register them or to list them in a `/help`.
 pub fn commands<A: Events>() -> Vec<Command> { A.commands() }
-
-/// What must hold before an interaction is handled. It comes from the attributes, and has only what the bot
-/// checks: see [[Blocked]].
-@derive(Copy, Eq, Show)
-pub struct Rules {
-    pub guild_only: bool = false,
-    pub dm_only: bool = false,
-    /// What the person needs.
-    pub permissions: Permissions = Permissions {},
-}
 
 /// A user or a role, for an option that takes either.
 @derive(Eq, Show)
@@ -347,18 +316,6 @@ impl FromTarget for Member {
 
 // What the code written by `@derive(discord.SlashCommand)` calls.
 
-pub fn discord.internal.first_rules(list: Vec<Option<Rules>>) -> Option<Rules> {
-    for r in list { if r.is_some() { return r } }
-    .None
-}
-
-/// The rules of the command that someone is typing, if it is `T`.
-pub fn discord.internal.typing_rules<T: SlashCommand>(data: CommandData, key: str) -> Option<Rules> {
-    if discord.internal.command_key(data, 0) == key { .Some(T.typing(data, 0)) } else { .None }
-}
-
-pub fn discord.internal.no_ids() -> Vec<str> { [] }
-
 pub fn discord.internal.all_ids(lists: Vec<Vec<str>>) -> Vec<str> {
     let out: Vec<str> = []
     for list in lists { out.append_cloned(list) }
@@ -401,17 +358,15 @@ pub fn discord.internal.new_command(name: str, description: str, menu: u64, flag
     }
 }
 
-/// What the attributes of an option, or of an input in a form, say besides its name. The derives write it.
+/// What the attributes of an option say besides its name. The derive writes it.
 pub struct discord.internal.Limits {
     /// Whether it must be filled in.
     pub required: bool = false,
     /// Whether the bot suggests what to type.
     pub autocomplete: bool = false,
-    /// Whether a text input has more than one line.
-    pub paragraph: bool = false,
-    /// The smallest number, or in a form the fewest picks.
+    /// The smallest number.
     pub min: Option<i64> = .None,
-    /// The largest number, or in a form the most picks.
+    /// The largest number.
     pub max: Option<i64> = .None,
     /// The shortest text.
     pub min_length: Option<u64> = .None,
@@ -485,26 +440,5 @@ pub fn discord.internal.read_command<T: SlashCommand>(event: Event, key: str) ->
         T.read(data, 0)?
     } else {
         .None
-    }
-}
-
-pub fn discord.internal.rules(flags: u64, permissions: u64) -> Rules {
-    Rules {
-        guild_only: flags & GUILD_ONLY != 0, dm_only: flags & DM_ONLY != 0,
-        permissions: Permissions { bits: permissions },
-    }
-}
-
-/// What the bot checks of a command at `level`. At 0, Discord has checked the permissions itself, and an admin
-/// of the server may have changed them.
-pub fn discord.internal.command_rules(flags: u64, permissions: u64, level: u64) -> Rules {
-    discord.internal.rules(flags, if level == 0 { 0 } else { permissions })
-}
-
-/// The rules of a command together with those of what was used inside it.
-pub fn discord.internal.rules_within(inner: Rules, outer: Rules) -> Rules {
-    Rules {
-        guild_only: outer.guild_only || inner.guild_only, dm_only: outer.dm_only || inner.dm_only,
-        permissions: Permissions { bits: outer.permissions.bits | inner.permissions.bits },
     }
 }

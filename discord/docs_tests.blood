@@ -49,7 +49,6 @@ struct ShowNote {
 
 /// Writes a note
 @derive(discord.SlashCommand)
-@discord.SlashCommand(permission: .ManageMessages)
 struct WriteNote {
     /// Its name
     name: str,
@@ -70,8 +69,8 @@ enum Bot {
     Colors(Colors),
     Feedback(Feedback),
     Avatar(Avatar),
-    Click(Click),
-    Form(Form),
+    Click(discord.ComponentData),
+    Form(discord.ModalData),
     Autocomplete(discord.Autocomplete),
     Event(discord.Event),
 }
@@ -89,10 +88,10 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Notes } fails 
             ctx.reply("Written.")?
         },
         .Colors(_) => ctx.reply(color_menu())?,
-        .Feedback(_) => ctx.show_modal(Form.Feedback { text: "", stars: [] })?,
+        .Feedback(_) => ctx.show_modal(feedback_form())?,
         .Avatar(c) => ctx.reply(c.user.avatar_url())?,
         .Click(click) => on_click(ctx, click)?,
-        .Form(.Feedback { text, stars }) => ctx.reply("Thanks! ${stars.len()} of you wrote: $text")?,
+        .Form(data) => ctx.reply("Thanks! You wrote: ${data.get_text("text") ?? ""}")?,
         .Autocomplete(typing) => ctx.respond(suggest(typing.text))?,
         .Event(.MessageCreate(m)) if m.content == "!ping" => ctx.reply("Pong!")?,
         .Event(_) => (),
@@ -103,25 +102,14 @@ fn look_outside(city: str) -> str { "It is sunny in $city." }
 
 fn suggest(typed: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(typed)] }
 
-@derive(discord.Components)
-enum Click {
-    /// `picked` is what people chose. It isn't kept in the id.
-    Colors { picked: Vec<Color> },
-    Reset { who: discord.UserId },
-    Cancel,
-}
-
 @derive(discord.Choices, Copy, Eq)
 enum Color { Red, Green, Blue }
 
-fn on_click(ctx: discord.Context, click: Click) needs { discord.Io } fails { discord.Error } {
-    match click {
-        .Colors { picked } => ctx.update("You picked ${picked.len()} colors")?,
-        .Reset { who } => {
-            if who != ctx.user()?.id { return ctx.reply("This button isn't yours.")? }
-            ctx.update("No colors")?
-        },
-        .Cancel => ctx.update("Cancelled")?,
+fn on_click(ctx: discord.Context, click: discord.ComponentData) needs { discord.Io } fails { discord.Error } {
+    match click.custom_id {
+        "colors" => ctx.update("You picked ${std.text.join(click.values, " and ")}")?,
+        "cancel" => ctx.update("Cancelled")?,
+        _ => ctx.reply("This button is out of date.", ephemeral: true)?,
     }
 }
 
@@ -129,27 +117,17 @@ fn color_menu() -> discord.MessageOptions {
     discord.MessageOptions {
         content: "Your colors?"
         components: [.ActionRow([.StringSelect(discord.StringSelect {
-            custom_id: discord.custom_id(Click.Colors { picked: [] })
-            options: [
-                discord.SelectOption { label: "Red", value: "red" },
-                discord.SelectOption { label: "Blue", value: "blue" },
-            ]
+            custom_id: "colors"
+            options: discord.options<Color>()
             max_values: 2
         })])]
     }
 }
 
-@derive(discord.Modals)
-enum Form {
-    /// Feedback
-    Feedback {
-        /// What do you think?
-        @discord.Modals(paragraph, max_length: 1000)
-        text: str,
-        /// Who else thinks so?
-        @discord.Modals(max: 5)
-        stars: Vec<discord.User>,
-    },
+fn feedback_form() -> discord.Modal {
+    discord.Modal.new("feedback", "Your feedback").with_text_input(
+        "What do you think?", discord.TextInput { custom_id: "text", paragraph: true, max_length: .Some(1000) },
+    )
 }
 
 shareable service Notes {
@@ -189,7 +167,6 @@ test "a note can be read after it was written" {
     provide { discord.Live, Notes.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.allow([.ManageMessages])
         fake.run("/note write name:rules text:Be kind") { ctx, event => try on_event(ctx, event) }?
         fake.run("/note show name:rules") { ctx, event => try on_event(ctx, event) }?
         assert fake.reply().content == "Be kind"
@@ -205,13 +182,13 @@ test "every other example answers" {
             assert fake.reply().content == said
         }
         fake.run("/feedback") { ctx, event => try on_event(ctx, event) }?
-        assert fake.form() is .Some(form) && form.components.len() == 2
-        fake.handle(fake.submit(Form.Feedback { text: "Good", stars: [discord.User { id: discord.UserId.new(5) }] })) { ctx, event => try on_event(ctx, event) }
-        assert fake.reply().content == "Thanks! 1 of you wrote: Good"
-        fake.handle(fake.click(Click.Colors { picked: [] }, ["red", "blue"])) { ctx, event => try on_event(ctx, event) }
-        assert fake.reply().content == "You picked 2 colors"
-        fake.handle(fake.click(Click.Reset { who: discord.UserId.new(1) })) { ctx, event => try on_event(ctx, event) }
-        assert fake.reply().content == "This button isn't yours."
+        assert fake.form() is .Some(form) && form.components.len() == 1
+        fake.handle(fake.submit(feedback_form())) { ctx, event => try on_event(ctx, event) }
+        assert fake.reply().content == "Thanks! You wrote: "
+        fake.handle(fake.click("colors", ["red", "blue"])) { ctx, event => try on_event(ctx, event) }
+        assert fake.reply().content == "You picked red and blue"
+        fake.handle(fake.click("reset")) { ctx, event => try on_event(ctx, event) }
+        assert fake.reply().content == "This button is out of date."
         fake.handle(fake.typing("/weather city:Ber")) { ctx, event => try on_event(ctx, event) }
         assert fake.suggestions() == ["Berlin", "Bern"]
         fake.handle(fake.message("!ping")) { ctx, event => try on_event(ctx, event) }
@@ -491,7 +468,7 @@ test "the short pieces work" {
         assert fake.sent()[0].files == ["hello.txt"]
         assert register(fake.client())?.len() == discord.commands<Bot>().len()
         assert in_german(r#"{"weather":"wetter"}"#)?.translations[0].commands.len() == 1
-        fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }
+        fake.handle(fake.click("cancel")) { ctx, event => try on_event(ctx, event) }
         assert fake.reply().content == "Cancelled"
         let .MessageCreate(m) = fake.message("x") else { assert false; return }
         let f = discord.Fake.new()?

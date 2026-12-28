@@ -70,7 +70,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

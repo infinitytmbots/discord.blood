@@ -1,0 +1,404 @@
+/// Messages and questions between the processes of a bot, through Redis: see `discord.brokers`.
+namespace discord.redis
+
+/// Carries the messages of `discord.brokers` through the Redis server at `url`, which can be the one of [[Live]].
+///
+/// ```blood
+/// provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+/// ```
+///
+/// Each topic is a stream, called `discord:reminders` for the topic `reminders`. Questions go through lists, and need
+/// Redis 6 or newer. It connects when it is first used, and again after a broken connection. Each topic that a process
+/// reads takes two connections.
+///
+/// Redis answers before a message is on disk. If the server itself crashes, it can lose the last ones, depending on its
+/// `appendfsync` setting.
+pub layer Broker(options: discord.brokers.Options): discord.brokers.Broker
+    needs {
+        std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, discord.Observer,
+    } {
+    let hub: Hub = new_hub(options)
+    defer close_hub(move hub)
+    fn publish(topic: str, messages: Vec<discord.brokers.Message>) fails { discord.Error } {
+        hub.options.check()?
+        let _ = tell(hub, .AddMany {
+            stream: key(hub, topic), max_length: std.num.max(hub.options.max_length, 1), messages: messages.clone(),
+        })?
+    }
+    fn next(topic: str, at_once: u64, wait_ms: u64) -> Option<discord.brokers.Delivery> fails { discord.Error } {
+        hub.options.check()?
+        let desk = desk_for(hub, topic, at_once)
+        let got = desk.with { s => try take(s, topic, wait_ms) }
+        release_desk(move desk)
+        got?
+    }
+    fn ack(d: discord.brokers.Delivery) fails { discord.Error } {
+        let desk = desk_for(hub, d.topic, 1)
+        let done = desk.with { s => try s.ack(as_event(d)) }
+        release_desk(move desk)
+        if done is .Err(e) { fail trouble(e) }
+    }
+    fn retry(d: discord.brokers.Delivery) fails { discord.Error } {
+        let desk = desk_for(hub, d.topic, 1)
+        desk.with { s => s.retry(as_event(d)) }
+        release_desk(move desk)
+    }
+    fn ask(topic: str, json: str, everyone: bool, timeout_ms: u64) -> discord.brokers.Replies fails { discord.Error } {
+        hub.options.check()?
+        let line = lend_line(hub)
+        let replies = try put_and_wait(hub, line, topic, json, everyone, timeout_ms)
+        return_line(hub, move line)
+        replies?
+    }
+    fn next_question(topic: str, _at_once: u64, wait_ms: u64) -> Option<discord.brokers.Question>
+        fails { discord.Error } {
+        hub.options.check()?
+        // The time also runs while somebody else listens.
+        let deadline = now_ms().saturating_add(wait_ms)
+        let ear = ear_for(hub, topic)
+        let got = std.sync.Shared.with_mutex(ear) { mut e => try listen(hub, mut e, topic, deadline) }
+        release_ear(move ear)
+        got?
+    }
+    fn reply(q: discord.brokers.Question, json: Option<str>) fails { discord.Error } {
+        // It says who answers, because it can arrive twice after a broken connection.
+        let text = match json { .Some(answer) => "${hub.id} +$answer", .None => "${hub.id} -" }
+        let _ = tell(hub, .Command(["EVAL", REPLY, "1", reply_key(hub, q.id), text, "$REPLY_MS"]))?
+    }
+    fn leave(topic: str) { leave_topic(hub, topic) }
+    fn keep_alive(wait_ms: u64) {
+        stay_listed(hub)
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(wait_ms, NAP_MS) * 1_000_000))
+    }
+}
+
+/// How long somebody who has nothing to look after sleeps.
+priv const NAP_MS: u64 = 100
+
+/// Everything that a [[Broker]] keeps.
+priv struct Hub {
+    options: discord.brokers.Options,
+    /// Tells this process from the others.
+    id: str,
+    /// For what is sent.
+    out: std.sync.Mutex<Line>,
+    desks: std.sync.Mutex<Vec<(str, std.sync.Shared<Subscriber>)>>,
+    ears: std.sync.Mutex<Vec<(str, std.sync.Shared<std.sync.Mutex<Ear>>)>>,
+    /// Connections for those who ask. Each waits on one of its own.
+    spare: std.sync.Mutex<Vec<std.sync.Mutex<Line>>>,
+    /// When [[stay_listed]] has last done something.
+    listed_at: std.sync.Atomic<u64>,
+}
+
+/// Where a process hears the questions of a topic.
+priv struct Ear {
+    line: Line,
+    /// When this process has last said that it is there, by its own clock.
+    told_at: u64 = 0,
+    /// How far Redis's clock is ahead of this one, in milliseconds.
+    ahead_ms: i64 = 0,
+}
+
+priv fn new_hub(options: discord.brokers.Options) -> Hub needs { std.sys.Random, std.sys.Clock } {
+    Hub {
+        options: options.clone(), id: "${discord.internal.random_u64()}", out: new_line(options.url),
+        desks: std.sync.Mutex.new(Vec.new_linear()), ears: std.sync.Mutex.new(Vec.new_linear()),
+        spare: std.sync.Mutex.new(Vec.new_linear()), listed_at: std.sync.Atomic.new(0u64),
+    }
+}
+
+priv fn close_hub(move hub: Hub) needs { Io } {
+    let Hub { out, desks, ears, spare, .. } = move hub
+    hang_up(move out)
+    std.Vec.drain_with(std.sync.Mutex.into_inner(move desks)) { move entry =>
+        let (_, desk) = move entry
+        release_desk(move desk)
+    }
+    std.Vec.drain_with(std.sync.Mutex.into_inner(move ears)) { move entry =>
+        let (_, ear) = move entry
+        release_ear(move ear)
+    }
+    std.Vec.drain_with(std.sync.Mutex.into_inner(move spare)) { move line => hang_up(move line) }
+}
+
+priv fn release_desk(move desk: std.sync.Shared<Subscriber>) needs { std.sys.Net, std.sys.Poll } {
+    std.sync.Shared.release_with(move desk) { move s => s.close() }
+}
+
+priv fn release_ear(move ear: std.sync.Shared<std.sync.Mutex<Ear>>) needs { std.sys.Net, std.sys.Poll } {
+    std.sync.Shared.release_mutex_with(move ear) { move e =>
+        let Ear { line, .. } = move e
+        let Line { client, .. } = move line
+        close_client(move client)
+    }
+}
+
+/// The name of a topic on the server.
+priv fn key(hub: Hub, topic: str) -> str { "${hub.options.prefix}:$topic" }
+
+priv fn reply_key(hub: Hub, id: str) -> str { "${hub.options.prefix}:reply:$id" }
+
+priv fn trouble(e: discord.store.Error) -> discord.Error {
+    // Trying again doesn't make an address valid.
+    if e.reason == BAD_ADDRESS { .Config(e.reason.clone()) } else { .Network { reason: e.reason.clone(), sent: true } }
+}
+
+priv fn tell(hub: Hub, q: Question) -> Reply needs { Io } fails { discord.Error } {
+    ask(hub.out, q) catch { e => fail trouble(e) }
+}
+
+// ---- Messages ----
+
+/// Where this process takes the messages of a topic from. Only the first call says how many at once.
+priv fn desk_for(hub: Hub, topic: str, at_once: u64) -> std.sync.Shared<Subscriber> {
+    hub.desks.with { mut all =>
+        for entry in all { if entry.0 == topic { return entry.1.share() } }
+        let options = SubscriberOptions {
+            stream: key(hub, topic), group: hub.options.group.clone(), retry_after_ms: hub.options.retry_after_ms,
+            max_tries: std.num.clamp(hub.options.max_tries, 1, 20), max_open: at_once,
+        }
+        let desk = std.sync.Shared.new(Subscriber.new(hub.options.url, hub.id, options))
+        let mine = desk.share()
+        all.push_linear((topic.clone(), move desk))
+        mine
+    }
+}
+
+priv fn take(s: Subscriber, topic: str, wait_ms: u64) -> Option<discord.brokers.Delivery>
+    needs { Io, discord.Observer } fails { discord.Error } {
+    let found = s.next(wait_ms) catch { e => fail trouble(e) }
+    let d = found ?? return .None
+    // Only for an interaction, because asking for the time takes as long as fetching the message.
+    let age_ms: Option<u64> = if d.name == "INTERACTION_CREATE" { age_of(s, d) } else { .None }
+    let Delivery { id, name, json, tries } = d
+    .Some(.{ topic: topic.clone(), id, name, json, tries, age_ms })
+}
+
+/// As the functions of [[Subscriber]] want it. They only look at the id.
+priv fn as_event(d: discord.brokers.Delivery) -> Delivery { Delivery { id: d.id.clone(), name: "", json: "" } }
+
+priv fn leave_topic(hub: Hub, topic: str) needs { Io } {
+    let desk: Option<std.sync.Shared<Subscriber>> = hub.desks.with { mut all => take_entry(mut all, topic) }
+    match move desk {
+        .Some(s) => {
+            s.with { one => sign_off(one) }
+            release_desk(move s)
+        },
+        .None => (),
+    }
+    let ear: Option<std.sync.Shared<std.sync.Mutex<Ear>>> = hub.ears.with { mut all => take_entry(mut all, topic) }
+    match move ear {
+        .Some(e) => {
+            // Nobody asks this process any more. What was asked meanwhile gets no answer.
+            let words: Vec<str> = ["EVAL", BYE, "2", answering_key(hub, topic), own_key(hub, topic), hub.id.clone()]
+            let _ = ask(hub.out, .Command(words)) ?? .Nothing
+            release_ear(move e)
+        },
+        .None => (),
+    }
+}
+
+priv fn take_entry<T: ?Discard>(mut all: Vec<(str, T)>, topic: str) -> Option<T> {
+    let i = all.find_index({ entry => entry.0 == topic }) ?? return .None
+    match (try all.remove(i)) {
+        .Ok(entry) => {
+            let (_, it) = move entry
+            .Some(it)
+        },
+        .Err(_) => .None,
+    }
+}
+
+/// Takes this process off the list of the group, which would only grow otherwise. If it leaves something undone, it
+/// stays there, because the entries would go with it.
+priv fn sign_off(s: Subscriber) needs { Io } {
+    let (stream, group) = (s.options.stream.clone(), s.options.group.clone())
+    let words: Vec<str> = ["XPENDING", stream.clone(), group.clone(), "-", "+", "1", s.name.clone()]
+    if (try ask(s.acks, .Command(words))) is .Ok(.Value(v)) && items(v).is_empty() {
+        let _ = ask(s.acks, .Command(["XGROUP", "DELCONSUMER", stream, group, s.name.clone()])) ?? .Nothing
+    }
+}
+
+// ---- Questions ----
+
+/// A process that hasn't said for so long that it is there counts as gone.
+priv const PRESENCE_MS: u64 = 10_000
+
+/// How often it says so.
+priv const HELLO_MS: u64 = 1000
+
+/// How long a reply stays for whoever asked.
+priv const REPLY_MS: u64 = 60_000
+
+/// Puts a process on the list of those that answer, and returns the time. KEYS: the list. ARGV: the process, and for
+/// how long it counts.
+priv const HELLO: str = """
+local t = redis.call('TIME') local now = t[1] * 1000 + math.floor(t[2] / 1000)
+redis.call('ZADD', KEYS[1], now, ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - ARGV[2])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return now
+"""
+
+/// Takes it off the list, with the questions that only it was asked. KEYS: the list, and these questions.
+priv const BYE: str = "redis.call('ZREM', KEYS[1], ARGV[1]) redis.call('DEL', KEYS[2]) return 0"
+
+/// Puts a question where one process finds it, or each of them, and returns how many should answer. It starts with the
+/// time until which somebody waits for the answer. The same question doesn't go out twice if the connection breaks and
+/// this is sent again. KEYS: the list of processes, the questions for any of them, and a note that this one was asked.
+/// ARGV: for how long a process counts, how long somebody waits, whether all are asked, and the question.
+priv const ASK: str = """
+local asked = redis.call('GET', KEYS[3])
+if asked then return tonumber(asked) end
+local t = redis.call('TIME') local now = t[1] * 1000 + math.floor(t[2] / 1000)
+local there = redis.call('ZRANGEBYSCORE', KEYS[1], now - ARGV[1], '+inf')
+if #there == 0 then return 0 end
+redis.call('SET', KEYS[3], ARGV[3] == '0' and 1 or #there, 'PX', ARGV[2])
+local question = string.format('%.0f', now + ARGV[2]) .. ' ' .. ARGV[4]
+local function put(key)
+  redis.call('RPUSH', key, question)
+  if redis.call('PTTL', key) < tonumber(ARGV[2]) then redis.call('PEXPIRE', key, ARGV[2]) end
+end
+if ARGV[3] == '0' then put(KEYS[2]) return 1 end
+for _, id in ipairs(there) do put(KEYS[2] .. ':' .. id) end
+return #there
+"""
+
+priv const REPLY: str = "redis.call('RPUSH', KEYS[1], ARGV[1]) redis.call('PEXPIRE', KEYS[1], ARGV[2]) return 0"
+
+priv fn answering_key(hub: Hub, topic: str) -> str { "${hub.options.prefix}:answering:$topic" }
+
+/// The questions that any process may answer.
+priv fn ask_key(hub: Hub, topic: str) -> str { "${hub.options.prefix}:ask:$topic" }
+
+/// The questions for this process.
+priv fn own_key(hub: Hub, topic: str) -> str { "${ask_key(hub, topic)}:${hub.id}" }
+
+priv fn ear_for(hub: Hub, topic: str) -> std.sync.Shared<std.sync.Mutex<Ear>> {
+    hub.ears.with { mut all =>
+        for entry in all { if entry.0 == topic { return entry.1.share() } }
+        let ear = std.sync.Shared.new_mutex(Ear { line: Line { url: hub.options.url.clone(), client: .None } })
+        let mine = ear.share()
+        all.push_linear((topic.clone(), move ear))
+        mine
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Says for each topic that this process still answers. Nobody is in [[listen]] while all are busy with a question, and
+/// whoever asks everyone has to know that one answer is missing then.
+priv fn stay_listed(hub: Hub) needs { Io } {
+    let (now, before) = (now_ms(), hub.listed_at.load(.Acquire))
+    if now.saturating_sub(before) < PRESENCE_MS / 4 { return }
+    // One task does it for all.
+    let (_, is_mine) = hub.listed_at.compare_exchange(before, now, .AcqRel, .Acquire)
+    if !is_mine { return }
+    for topic in listening_to(hub) {
+        let list = answering_key(hub, topic)
+        let _ = tell(hub, .Command(["EVAL", HELLO, "1", list.clone(), hub.id.clone(), "$PRESENCE_MS"])) ?? .Nothing
+        // It may have left meanwhile.
+        if !listening_to(hub).contains(topic) { let _ = tell(hub, .Command(["ZREM", list, hub.id.clone()])) ?? .Nothing }
+    }
+}
+
+priv fn listening_to(hub: Hub) -> Vec<str> { hub.ears.with { mut all => [entry.0.clone() for entry in all] } }
+
+/// Says that this process is there, if it is time, and waits for a question.
+priv fn listen(hub: Hub, mut e: Ear, topic: str, deadline: u64) -> Option<discord.brokers.Question>
+    needs { Io } fails { discord.Error } {
+    let now = now_ms()
+    if e.told_at == 0 || now - e.told_at >= HELLO_MS {
+        let said = put(mut e.line, ["EVAL", HELLO, "1", answering_key(hub, topic), hub.id.clone(), "$PRESENCE_MS"])?
+        e.ahead_ms = count(said).to_i64() - now_ms().to_i64()
+        e.told_at = std.num.max(now, 1)
+    }
+    let words: Vec<str> = [
+        "BLPOP", own_key(hub, topic), ask_key(hub, topic), seconds(std.num.min(deadline.saturating_sub(now), HELLO_MS)),
+    ]
+    let found = items(put(mut e.line, words)?)
+    if found.len() != 2 { return .None }
+    let parts = std.text.splitn(text(found[1]), " ", 3)
+    if parts.len() != 3 { return .None }
+    // Whoever asked may have given up while everybody was busy.
+    let until = (std.num.parse_u64(parts[0]) ?? 0).to_i64()
+    if now_ms().to_i64() + e.ahead_ms >= until { return .None }
+    .Some(.{ topic: topic.clone(), id: parts[1].clone(), json: parts[2].clone() })
+}
+
+/// Sends a command.
+priv fn put(mut l: Line, words: Vec<str>) -> redis.Value needs { Io } fails { discord.Error } {
+    match send(mut l, words) { .Ok(v) => v, .Err(e) => fail trouble(discord.store.Error { reason: reason_of(e) }) }
+}
+
+/// Milliseconds as Redis takes them. 0 would wait forever.
+priv fn seconds(wait_ms: u64) -> str {
+    let ms = std.num.max(wait_ms, 1)
+    let rest = "${ms % 1000}"
+    "${ms / 1000}.${std.text.repeat("0", 3 - rest.len())}$rest"
+}
+
+/// A connection that nobody else uses.
+priv fn lend_line(hub: Hub) -> std.sync.Mutex<Line> {
+    match move hub.spare.with({ mut all => try all.pop_linear() }) {
+        .Ok(line) => line,
+        .Err(_) => new_line(hub.options.url),
+    }
+}
+
+/// How many connections stay open for the next question.
+priv const MAX_SPARE: u64 = 8
+
+priv fn return_line(hub: Hub, move used: std.sync.Mutex<Line>) needs { std.sys.Net, std.sys.Poll } {
+    let left: Option<std.sync.Mutex<Line>> = hub.spare.with { mut all =>
+        if all.len() < MAX_SPARE {
+            all.push_linear(move used)
+            .None
+        } else {
+            .Some(used)
+        }
+    }
+    match move left { .Some(line) => hang_up(move line), .None => () }
+}
+
+priv fn put_and_wait(
+    hub: Hub,
+    line: std.sync.Mutex<Line>,
+    topic: str,
+    json: str,
+    everyone: bool,
+    timeout_ms: u64,
+) -> discord.brokers.Replies needs { Io } fails { discord.Error } {
+    let deadline = now_ms().saturating_add(timeout_ms)
+    // Nobody can guess it, and so nobody else can take the answer.
+    let id = "${discord.internal.random_u64()}-${discord.internal.random_u64()}"
+    let asked = line.with { mut l =>
+        try put(mut l, [
+            "EVAL", ASK, "3", answering_key(hub, topic), ask_key(hub, topic), "${hub.options.prefix}:asked:$id",
+            "$PRESENCE_MS", "${std.num.max(timeout_ms, 1)}", if everyone { "1" } else { "0" }, "$id $json",
+        ])
+    }
+    let expected = count(asked?)
+    if expected == 0 { return .{ missing: if everyone { 0 } else { 1 } } }
+    let answers: Vec<str> = []
+    let heard: Set<str> = Set.new()
+    while heard.len() < expected {
+        let now = now_ms()
+        if now >= deadline { break }
+        let wait = seconds(std.num.min(deadline - now, BLOCK_MS))
+        let got = line.with { mut l => try put(mut l, ["BLPOP", reply_key(hub, id), wait]) }
+        let found = items(got?)
+        if found.len() != 2 { continue }
+        hear(mut heard, mut answers, text(found[1]))
+    }
+    let missing = expected - answers.len()
+    .{ answers, missing }
+}
+
+/// Takes a reply, unless the one of this process is there already.
+priv fn hear(mut heard: Set<str>, mut answers: Vec<str>, reply: str) {
+    let parts = std.text.splitn(reply, " ", 2)
+    if parts.len() == 2 && heard.insert(parts[0].clone()) && parts[1].starts_with("+") {
+        answers.push(parts[1][1..].clone())
+    }
+}

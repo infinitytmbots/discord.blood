@@ -1,0 +1,23 @@
+# Looks for new releases of Blood, and opens an issue when the newest no longer accepts the version used here.
+name: blood
+on:
+  schedule:
+    - cron: "41 */6 * * *" # Every six hours.
+  workflow_dispatch: # Adds a "Run workflow" button under Actions.
+concurrency:
+  group: blood
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    if: github.repository_owner == 'infinitytmbots'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/blood_pin.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

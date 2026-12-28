@@ -1,0 +1,11 @@
+/// Talks to the Discord app on the same computer: Rich Presence, and what the app allows after the user agrees. For
+/// desktop programs on macOS and Linux, not for bots.
+Package {
+    name: "discord.rpc"
+    version: "0.6.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "discord", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

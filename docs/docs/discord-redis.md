@@ -1,7 +1,7 @@
 ---
 title: discord.redis
-description: "Reference for discord.redis in Blood: what the processes of a bot share, and events for workers, in Redis."
-nav_order: 6
+description: "Reference for discord.redis in Blood: what the processes of a bot share, and the broker for Redis."
+nav_order: 7
 nav_exclude: true
 redirect_from: /reference/discord-redis.html
 ---
@@ -19,9 +19,30 @@ What a bot that runs in several processes needs in Redis.
 - [`Live`](#live) is the store that its processes share.
 - [`Publisher`](#publisher) and [`Subscriber`](#subscriber) hand events from the process with the gateway connection to
   others that handle them.
+- [`Broker`](#broker) does so too, through `discord.brokers`, which also carries the bot's own messages and
+  questions. Take this one for something new.
 
-**Contents:** [`STREAM`](#stream), [`Publisher`](#publisher), [`SubscriberOptions`](#subscriberoptions), [`Delivery`](#delivery), [`Subscriber`](#subscriber), [`Live`](#live), [`Io`](#io)
+**Contents:** [`Broker`](#broker), [`STREAM`](#stream), [`Publisher`](#publisher), [`SubscriberOptions`](#subscriberoptions), [`Delivery`](#delivery), [`Subscriber`](#subscriber), [`Live`](#live), [`Io`](#io)
 {: .contents }
+
+<h2 id="broker">Broker</h2>
+
+```rust
+pub layer Broker(options: discord.brokers.Options): discord.brokers.Broker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, discord.Observer, }
+```
+
+Carries the messages of `discord.brokers` through the Redis server at `url`, which can be the one of [`Live`](#live).
+
+```rust
+provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+```
+
+Each topic is a stream, called `discord:reminders` for the topic `reminders`. Questions go through lists, and need
+Redis 6 or newer. It connects when it is first used, and again after a broken connection. Each topic that a process
+reads takes two connections.
+
+Redis answers before a message is on disk. If the server itself crashes, it can lose the last ones, depending on its
+`appendfsync` setting.
 
 <h2 id="stream">STREAM</h2>
 
@@ -93,6 +114,7 @@ Closes the connection.
 
 ```rust
 pub struct SubscriberOptions {
+    /// The one that the Publisher fills.
     pub stream: str = STREAM,
     /// Each group gets every event, and each event goes to one worker of the group.
     pub group: str = "workers",
@@ -117,6 +139,7 @@ pub struct Delivery {
     pub id: str,
     /// Such as `MESSAGE_CREATE`.
     pub name: str,
+    /// The event as Discord sent it.
     pub json: str,
     /// How often a worker got it, this time included. More than 1 means that a worker had it before, and
     /// may have done some or all of it.

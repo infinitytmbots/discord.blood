@@ -160,8 +160,8 @@ pub struct Button {
     pub sku_id: Option<SkuId> = .None,
 }
 
-/// A button that sends your bot an interaction. Its id is a text of 1 to 100 characters, or an enum
-/// with [[Components]].
+/// A button that sends your bot an interaction. Its id is a text of 1 to 100 characters, which
+/// comes back as [[ComponentData.custom_id]], or a type of yours with [[CustomId]].
 pub fn Button.new<I: CustomId>(style: ButtonStyle, custom_id: I, label: str) -> Button {
     Button { style, custom_id: I.custom_id(custom_id), label: label.clone() }
 }

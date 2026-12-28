@@ -302,3 +302,82 @@ test "Redis: new events don't wait for a backlog that a crashed worker left" {
         assert names.len() == 11 && (names[0] == "NEW" || names[1] == "NEW")
     }
 }
+
+test "Redis: many hands take and acknowledge at once, and each event goes to one of them" {
+    provide { discord.Live } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        for i in 0..400 { out.publish("X", "$i")? }
+        let s = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer s.close()
+        let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+        std.tasks.for_n_unordered(20, 20) { _ =>
+            while (try s.next(300)) is .Ok(.Some(d)) {
+                seen.with { mut all => all.push(d.json.clone()) }
+                if (try s.ack(d)) is .Err(_) { seen.with { mut all => all.push("failed") } }
+            }
+        }
+        let all = std.sync.Mutex.into_inner(move seen)
+        assert all.len() == 400
+        all.sort()
+        all.dedup()
+        assert all.len() == 400
+        // All of them were acknowledged, so nothing comes again.
+        let other = discord.redis.Subscriber.new(
+            url, "b", discord.redis.SubscriberOptions { stream: name.clone(), retry_after_ms: 1 },
+        )
+        defer other.close()
+        assert other.next(300)? is .None
+    }
+}
+
+test "Redis: nobody takes more events than may be open" {
+    provide { discord.Live } {
+        let url = server() ?? return
+        let name = stream()
+        defer clean_up(url, name)
+        let out = discord.redis.Publisher.new(url, name)
+        defer out.close()
+        for i in 0..20 { out.publish("X", "$i")? }
+        let s = discord.redis.Subscriber.new(
+            url, "a", discord.redis.SubscriberOptions { stream: name.clone(), max_open: 3 },
+        )
+        defer s.close()
+        let taken = std.sync.Atomic.new(0u64)
+        std.tasks.for_n_unordered(10, 10) { _ =>
+            if (try s.next(300)) is .Ok(.Some(_)) { let _ = taken.fetch_add(1, .SeqCst) }
+        }
+        assert taken.load(.SeqCst) == 3
+        // The rest is there for others.
+        let other = discord.redis.Subscriber.new(url, "b", discord.redis.SubscriberOptions { stream: name.clone() })
+        defer other.close()
+        for _ in 0..17 { assert other.next(1000)? is .Some(_) }
+    }
+}
+
+test "Redis: the older functions and `discord.brokers` understand each other" {
+    provide { discord.Live } {
+        let url = server() ?? return
+        let prefix = "discord-test-${std.sys.Clock.now()}"
+        let name = "$prefix:events"
+        defer clean_up(url, name)
+        provide { discord.redis.Broker(.{ url: url.clone(), prefix }) } {
+            let out = discord.redis.Publisher.new(url, name)
+            defer out.close()
+            out.publish("RESUMED", "1")?
+            let .Some(d) = discord.brokers.Broker.next("events", 1, 2000)? else { assert false; return }
+            assert d.name == "RESUMED" && d.json == "1"
+            discord.brokers.Broker.ack(d)?
+            discord.brokers.Broker.publish("events", [.{ name: "READY", json: "2" }])?
+            // The same group, so it doesn't get the first one again.
+            let s = discord.redis.Subscriber.new(url, "a", discord.redis.SubscriberOptions { stream: name.clone() })
+            defer s.close()
+            let .Some(e) = s.next(2000)? else { assert false; return }
+            assert e.name == "READY" && e.json == "2"
+            s.ack(e)?
+        }
+    }
+}

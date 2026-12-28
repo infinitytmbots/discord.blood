@@ -3,6 +3,7 @@
 
     python3 run.py                           all of them, with 90,000 servers
     python3 run.py --servers 10000 --bots discord.blood,discord.js --caches same --rounds 1
+    python3 run.py --servers 1000            a small bot, with one connection
 
 Needs Docker. Writes one JSON file per run into results/raw.
 """
@@ -21,9 +22,16 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BOTS = ["discord.blood", "discord.js", "discordeno", "twilight", "serenity"]
+BOTS = ["discord.blood", "discord.js", "discordeno", "twilight", "serenity", "dpp", "discord.net", "concord"]
 # discord.js leaves out an update of a member it knows if nothing has changed. The made-up traffic has a few of those.
-FEWER = {("discord.js", "GUILD_MEMBER_UPDATE")}
+# Concord doesn't know new entries of the audit log. D++ only reports an update of a member that it remembers, if it remembers any.
+FEWER = {
+    ("discord.js", "default", "GUILD_MEMBER_UPDATE"), ("discord.js", "same", "GUILD_MEMBER_UPDATE"),
+    ("concord", "default", "GUILD_AUDIT_LOG_ENTRY_CREATE"), ("concord", "same", "GUILD_AUDIT_LOG_ENTRY_CREATE"),
+    ("dpp", "default", "GUILD_MEMBER_UPDATE"),
+}
+# These can't open several connections, which Discord asks for from 2,500 servers.
+ONE_CONNECTION = {"concord"}
 CONTROL = "http://127.0.0.1:18080/control/"
 # Nobody else's containers have these names, because leftovers of an earlier run are removed.
 NET = "discord-blood-bench"
@@ -126,9 +134,21 @@ def measure(bot, what):
     return out
 
 
+def shards_for(servers, traffic):
+    return max(1, math.ceil(servers / (traffic["servers"] / traffic["shards"])))
+
+
+def is_valid(r):
+    """Whether the bot has handled every event and answered every command. A run that only looked at the memory says so itself."""
+    if "check" not in r:
+        return r["valid"]
+    wrong = [w for w in r["check"]["wrong"] if (r["bot"], r["cache"], w.split(":")[0]) not in FEWER]
+    return not wrong and not r["measured"]["lost"] and not r["peak"]["lost"]
+
+
 def one(bot, cache, servers, args):
     traffic = json.loads((HERE / "traffic.json").read_text())
-    shards = max(1, math.ceil(servers / (traffic["servers"] / traffic["shards"])))
+    shards = shards_for(servers, traffic)
     name = BOT
     docker("rm", "-f", FAKE, name, check=False)
     # Not a private range, because discord.blood doesn't connect to those. Nothing on the internet uses this one.
@@ -167,8 +187,7 @@ def one(bot, cache, servers, args):
         out["flood"] = measure(name, f"flood?seed=2&events={size}")
         out["check"] = ask("verify")
         out["logs"] = docker("logs", "--tail", "5", name, check=False)[-600:]
-        wrong = [w for w in out["check"]["wrong"] if (bot, w.split(":")[0]) not in FEWER]
-        out["valid"] = not wrong and not out["measured"]["lost"] and not out["peak"]["lost"]
+        out["valid"] = is_valid(out)
     except Exception as e:
         out["valid"], out["error"] = False, str(e)[:900]
         state = json.loads(docker("inspect", name))[0]["State"]
@@ -210,12 +229,15 @@ def main():
             docker("build", "-q", "-t", "bench-" + Path(folder).name.replace(".", "-"), "-f", str(HERE / folder / "Dockerfile"), str(context))
     raw = HERE / "results" / "raw"
     raw.mkdir(parents=True, exist_ok=True)
+    is_large = shards_for(args.servers, json.loads((HERE / "traffic.json").read_text())) > 1
     good = True
     for n in range(args.rounds):
         # The other way round every second time, so that a slow drift hits all of them.
         bots = args.bots.split(",")[:: -1 if n % 2 else 1]
         for cache in args.caches.split(","):
             for bot in bots:
+                if is_large and bot in ONE_CONNECTION:
+                    continue
                 if on_battery():
                     sys.exit("This computer runs on battery. Plug it in, and start again.")
                 r = one(bot, cache, args.servers, args)

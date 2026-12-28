@@ -1,0 +1,265 @@
+/// Forms described by an enum.
+namespace discord.kit
+
+/// What `@discord.kit.Modals(..)` can say about a form, on its variant, or about an input, on its field.
+pub struct ModalsAttrs {
+    /// What the id starts with, if it isn't the variant's name in lower case.
+    pub name: str = "",
+    /// What is over the form, if it isn't the comment. At most 45 characters.
+    pub title: str = "",
+
+    /// Keeps the field in the form's `custom_id` instead of asking for it. The person can read it.
+    pub state: bool = false,
+    /// What is over the input, if it isn't the comment. At most 45 characters.
+    pub label: str = "",
+    /// Smaller text under the label.
+    pub description: str = "",
+    /// Shown until something is filled in.
+    pub placeholder: str = "",
+    /// Several lines of text instead of one.
+    pub paragraph: bool = false,
+    pub min_length: i64 = 0,
+    pub max_length: i64 = 0,
+    /// How many to pick or upload, for a `Vec`.
+    pub min: i64 = 0,
+    pub max: i64 = 0,
+    /// Something must be picked, though the field is an `Option` or a `Vec`.
+    pub required: bool = false,
+    /// Which kinds of channel to offer, such as `"GuildText | GuildVoice"`.
+    pub channels: str = "",
+    /// Which files to offer: `image`, `video`, `audio` or endings, as in `"image .pdf"`.
+    pub file_types: str = "",
+}
+
+/// Makes an enum the bot's forms. Each variant is one, and its fields are the inputs:
+///
+/// ```blood
+/// @derive(discord.kit.Modals)
+/// enum Form {
+///     /// Report someone
+///     Report {
+///         @discord.kit.Modals(state)
+///         who: discord.UserId,
+///         /// What happened?
+///         @discord.kit.Modals(paragraph, max_length: 500)
+///         what: str,
+///     },
+/// }
+///
+/// ctx.show_modal(Form.Report { who, what: "" })?
+/// ```
+///
+/// The form opens with the values you give it, and comes back as the same variant with what the person
+/// wrote. An input is a `str`, a `bool` for a checkbox, an enum with [[discord.Choices]] for a menu, or a
+/// [[discord.User]], [[discord.Member]], [[discord.Role]], [[discord.Channel]], [[discord.Mentionable]] or
+/// [[discord.Attachment]] in an `Option` or `Vec`. Discord allows five.
+@deriver(
+    discord.kit.internal.derive_modals,
+    attrs: ModalsAttrs,
+    outputs: ["default", "impl discord.IntoModal for {T}", "impl discord.Events for {T}"],
+    uses: [
+        InCustomId, FormInput, InputOptions, std.Vec, std.NotFound, std.Option, discord.Events,
+        discord.IntoModal, discord.Modal, discord.ChannelType,
+        discord.kit.internal.read_modal, discord.kit.internal.id_parts, discord.kit.internal.id_name,
+        discord.kit.internal.id_add, discord.kit.internal.id_add_choice, discord.kit.internal.id_add_choice_or_none,
+        discord.kit.internal.id_part, discord.kit.internal.id_choice, discord.kit.internal.id_choice_or_none,
+        discord.kit.internal.new_modal, discord.kit.internal.add_input, discord.kit.internal.add_choices,
+        discord.kit.internal.one, discord.kit.internal.optional, discord.kit.internal.sent,
+        discord.kit.internal.sent_choices, discord.kit.internal.only, discord.kit.internal.first,
+    ],
+)
+pub trait Modals {
+    /// The form that was sent. Fails with `std.NotFound` if its id isn't one of the enum's.
+    fn read(data: discord.ModalData) -> Self fails { std.NotFound, discord.Invalid };
+}
+
+/// What the attributes of an input say.
+@derive(Eq, Show)
+pub struct InputOptions {
+    pub custom_id: str,
+    pub required: bool = false,
+    pub placeholder: str = "",
+    pub paragraph: bool = false,
+    pub min_length: Option<u64> = .None,
+    pub max_length: Option<u64> = .None,
+    pub min_values: u64 = 0,
+    pub max_values: u64 = 1,
+    pub channel_types: Vec<discord.ChannelType> = [],
+    pub file_types: Vec<str> = [],
+}
+
+/// A type that a form can ask for. It always handles a list, which has one value at most unless the
+/// field is a `Vec`.
+pub trait FormInput {
+    fn input(now: Vec<Self>, options: InputOptions) -> discord.Component;
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid };
+}
+
+impl FormInput for str {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        .TextInput(discord.TextInput {
+            custom_id: o.custom_id.clone(), paragraph: o.paragraph, placeholder: o.placeholder.clone(),
+            value: now.get_cloned(0) ?? "",
+            min_length: o.min_length, max_length: o.max_length, required: o.required,
+        })
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        let text = data.get_text(custom_id) ?? return []
+        if text.is_empty() { [] } else { [text] }
+    }
+}
+
+impl FormInput for bool {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        .Checkbox { custom_id: o.custom_id.clone(), selected: now.contains(true) }
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        if data.get_text(custom_id) is .Some(text) { [text == "true"] } else { [] }
+    }
+}
+
+impl FormInput for discord.Attachment {
+    fn input(_now: Vec<Self>, o: InputOptions) -> discord.Component {
+        .FileUpload(discord.FileUpload {
+            custom_id: o.custom_id.clone(), min_values: o.min_values, max_values: o.max_values, required: o.required,
+            file_types: o.file_types.clone(),
+        })
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        data.get_files(custom_id)
+    }
+}
+
+priv fn entity_input(kind: discord.EntityKind, now: Vec<discord.DefaultValue>, o: InputOptions) -> discord.Component {
+    .EntitySelect(discord.EntitySelect {
+        kind, custom_id: o.custom_id.clone(), placeholder: o.placeholder.clone(), min_values: o.min_values,
+        max_values: o.max_values,
+        required: o.required, channel_types: o.channel_types.clone(), default_values: now.clone(),
+    })
+}
+
+priv fn default_value(id: u64, kind: discord.DefaultValueType) -> discord.DefaultValue {
+    discord.DefaultValue { id: discord.Snowflake.new(id), kind: kind.clone() }
+}
+
+impl FormInput for discord.User {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        entity_input(.User, [default_value(u.id.get(), .User) for u in now], o)
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        discord.User.picked(custom_id, data.get_values(custom_id), data.resolved)?
+    }
+}
+
+impl FormInput for discord.Member {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        entity_input(.User, [default_value(u.id.get(), .User) for m in now if m.user is .Some(u)], o)
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        discord.Member.picked(custom_id, data.get_values(custom_id), data.resolved)?
+    }
+}
+
+impl FormInput for discord.Role {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        entity_input(.Role, [default_value(r.id.get(), .Role) for r in now], o)
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        discord.Role.picked(custom_id, data.get_values(custom_id), data.resolved)?
+    }
+}
+
+impl FormInput for discord.Channel {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        entity_input(.Channel, [default_value(c.id.get(), .Channel) for c in now], o)
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        discord.Channel.picked(custom_id, data.get_values(custom_id), data.resolved)?
+    }
+}
+
+impl FormInput for discord.Mentionable {
+    fn input(now: Vec<Self>, o: InputOptions) -> discord.Component {
+        let chosen: Vec<discord.DefaultValue> = []
+        for m in now {
+            chosen.push(match m {
+                .User(u) => default_value(u.id.get(), .User),
+                .Role(r) => default_value(r.id.get(), .Role),
+            })
+        }
+        entity_input(.Mentionable, chosen, o)
+    }
+    fn sent(data: discord.ModalData, custom_id: str) -> Vec<Self> fails { discord.Invalid } {
+        discord.Mentionable.picked(custom_id, data.get_values(custom_id), data.resolved)?
+    }
+}
+
+// What the code written by the derive calls. The inputs of a field always go through a list: `one` and `optional`
+// make it, and `only` and `first` take the value out again.
+
+pub fn discord.kit.internal.read_modal<T: Modals>(event: discord.Event) -> Option<T> fails { discord.Invalid } {
+    let .InteractionCreate(i) = event else { return .None }
+    let .ModalSubmit(data) = i.data else { return .None }
+    .Some(T.read(data) catch { std.NotFound {} => return .None, _ => ? })
+}
+
+pub fn discord.kit.internal.new_modal(custom_id: str, title: str) -> discord.Modal {
+    discord.Modal.new(custom_id, title)
+}
+
+pub fn discord.kit.internal.one<T: std.Clone>(now: T) -> Vec<T> { [now.clone()] }
+
+pub fn discord.kit.internal.optional<T: std.Clone>(now: Option<T>) -> Vec<T> {
+    if now is .Some(x) { [x.clone()] } else { [] }
+}
+
+pub fn discord.kit.internal.only<T: std.Clone>(list: Vec<T>, custom_id: str) -> T fails { discord.Invalid } {
+    list.get_cloned(0) ?? fail outdated(custom_id)
+}
+
+pub fn discord.kit.internal.first<T: std.Clone>(list: Vec<T>) -> Option<T> { list.get_cloned(0) }
+
+pub fn discord.kit.internal.add_input<T: FormInput>(
+    mut m: discord.Modal,
+    label: str,
+    description: str,
+    options: InputOptions,
+    now: Vec<T>,
+) {
+    add_labelled(mut m, label, description, T.input(now, options))
+}
+
+/// A menu with the choices of `T`.
+pub fn discord.kit.internal.add_choices<T: discord.Choices>(
+    mut m: discord.Modal,
+    label: str,
+    description: str,
+    options: InputOptions,
+    now: Vec<T>,
+) {
+    let chosen: Vec<str> = [T.to_value(x) for x in now]
+    let list = discord.options<T>()
+    for i in 0..list.len() { list[i].selected = chosen.contains(list[i].value) }
+    let most = std.num.min(options.max_values, list.len())
+    add_labelled(mut m, label, description, .StringSelect(discord.StringSelect {
+        custom_id: options.custom_id.clone(), options: list, placeholder: options.placeholder.clone(),
+        min_values: options.min_values, max_values: most, required: options.required,
+    }))
+}
+
+priv fn add_labelled(mut m: discord.Modal, label: str, description: str, component: discord.Component) {
+    m.components.push(.Label {
+        label: label.clone(), description: if description.is_empty() { .None } else { .Some(description.clone()) },
+        component: component.clone(),
+    })
+}
+
+pub fn discord.kit.internal.sent<T: FormInput>(data: discord.ModalData, custom_id: str) -> Vec<T>
+    fails { discord.Invalid } {
+    T.sent(data, custom_id)?
+}
+
+pub fn discord.kit.internal.sent_choices<T: discord.Choices>(data: discord.ModalData, custom_id: str) -> Vec<T>
+    fails { discord.Invalid } {
+    choices_of(custom_id, data.get_values(custom_id))?
+}

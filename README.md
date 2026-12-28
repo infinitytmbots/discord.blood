@@ -12,12 +12,12 @@ Tell your agent:
 Build a Discord bot with https://github.com/infinitytmbots/discord.blood and read its skill.
 ```
 
-[Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
+[Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Benchmarks](#benchmarks) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
 
 > [!WARNING]
 > **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.25. Use a test bot.
 >
-> The library is tested on the real Discord, with commands, buttons, menus, forms, replies, voice and the REST API, and by more than 600 offline tests. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
+> Each release is tried on the real Discord before it comes out, with commands, buttons, menus, forms, replies, voice and the REST API. More than 850 tests run without it. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
 
 ![Code on the left, Discord on the right. A doc comment, a struct and its field become the command /hello with its description and its option, and the bot answers "Hello, ada!"](docs/assets/demo.gif)
 
@@ -61,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -98,6 +98,30 @@ blood run
 
 `check` tests the login and changes nothing. After `blood run`, type `/since` in your server. If you don't see it, restart the Discord app.
 
+## Benchmarks
+
+We sent simulated Discord traffic to the same bot written with each library.
+Events per second and CPU time are medians of three runs at full speed with 10,000 servers and default settings.
+RAM is the whole bot's memory after connecting to 90,000 servers and keeping them with their channels and roles (one run).
+
+<!-- benchmarks:start -->
+
+| Library | Language | Events/s (10k) | CPU/event (10k) | RAM, servers kept (90k) |
+|---|---|---:|---:|---:|
+| **discord.blood** | Blood | 1,008,000 | 3.9 µs | 1,142 MB |
+| Twilight 0.18 | Rust | 805,000 | 4.0 µs | 6,536 MB |
+| Discordeno 21.0.0 | JavaScript | 229,000 | 4.4 µs | 2,133 MB |
+| Serenity 0.12.5 | Rust | 131,000 | 20.8 µs | 3,644 MB |
+| Discord.Net 3.20.2 | C# | 58,000 | 36.4 µs | 6,966 MB |
+| discord.js 14.29.0 | JavaScript | 51,000 | 24.5 µs | 5,541 MB |
+| D++ 10.1.7 | C++ | 28,000 | 51.5 µs | 1,780 MB |
+
+<!-- benchmarks:end -->
+
+The JavaScript bots used one core. The others could use four. Libraries differ in what they cache and which events they deliver.
+
+[Interactive charts](https://discord.bloodpkgs.org/guides/benchmarks.html) · [Full results and caveats](benchmarks/results/results.md) · [Run the benchmarks](benchmarks/README.md)
+
 ## Next steps
 
 | | |
@@ -113,14 +137,16 @@ blood run
 
 The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/guides/examples.html).
 
-The package `discord.kit` has [ready-made parts](https://discord.bloodpkgs.org/guides/kit.html): cooldowns, questions with a button, role checks, pages, a `/help`, and answers when something fails.
+The package `discord.kit` has [ready-made parts](https://discord.bloodpkgs.org/guides/kit.html): buttons and forms that remember something, cooldowns, questions with a button, role checks, pages, a `/help`, and answers when something fails.
 
-For bigger bots, there are pages about [several files](https://discord.bloodpkgs.org/guides/modules.html), [several processes and Redis](https://discord.bloodpkgs.org/guides/scaling.html), [commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html), and [the HTTP API or the gateway alone](https://discord.bloodpkgs.org/guides/parts.html).
+For bigger bots, there are pages about [several files](https://discord.bloodpkgs.org/guides/modules.html), [several processes](https://discord.bloodpkgs.org/guides/scaling.html), [messages between them through Redis](https://discord.bloodpkgs.org/guides/brokers.html), [commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html), and [the HTTP API or the gateway alone](https://discord.bloodpkgs.org/guides/parts.html).
+
+For games and desktop programs, `discord.rpc` shows on the user's profile what they are doing: see [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html).
 
 ## About
 
-The library plays audio in voice channels, but can't record any. Discord requires end-to-end encryption for calls (DAVE), and `discord.voice` does it with [libdave](https://github.com/discord/libdave), Discord's official library. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html) says what it checks for you and what has been tested. [Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new).
+The library plays audio in voice channels, but can't record any. Discord requires end-to-end encryption for calls (DAVE), and `discord.voice` does it with [libdave](https://github.com/discord/libdave), Discord's official library. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html) says what it checks for you and what has been tested. Vulnerabilities are [reported privately](SECURITY.md).
 
-[Changelog](CHANGELOG.md) · [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 
-Independent of Discord and the Blood team.
+discord.blood operates solely on a non-profit basis. The license lets you use it for anything, also commercially. Independent of Discord and the Blood team.

@@ -1,11 +1,8 @@
 /// What becomes of an event that somebody waits for.
 namespace discord
 
-@derive(discord.Components, Copy)
-enum KnownClick { Ok }
-
 @derive(discord.Events)
-enum SmallBot { Click(KnownClick), MessageCreate(discord.Message) }
+enum SmallBot { MessageCreate(discord.Message) }
 
 priv fn clicked(id: u64, button: str) -> str {
     "{\"id\":\"$id\",\"application_id\":\"1\",\"type\":3,\"token\":\"t$id\",\"channel_id\":\"100\",\"user\":{\"id\":\"4\"},\"message\":{\"id\":\"3\",\"channel_id\":\"100\",\"author\":{\"id\":\"1\"}},\"data\":{\"custom_id\":\"$button\",\"component_type\":2}}"

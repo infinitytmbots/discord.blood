@@ -7,8 +7,8 @@ namespace discord.kit
 /// discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
 /// ```
 ///
-/// Discord puts "Dismiss message" below it, so it needs no button to cancel. Call [[once]] first in the function for
-/// the click. Give the variant the same `permission` as the command, because roles can change before the click.
+/// Discord puts "Dismiss message" below it, so it needs no button to cancel. In the function for the click,
+/// call [[check_permission]] first, because roles can change before the click, and then [[once]].
 ///
 /// Only commands, clicks and forms can be answered like this. After a public [[discord.Context.defer_reply]] and for
 /// messages it fails, because everyone would see the question.

@@ -47,19 +47,32 @@ test "buttons and menus" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.handle(f.click(guide.buttons.Click.Unban { who: discord.UserId.new(5) })) { ctx, event => try guide.buttons.on_event(ctx, event) }
-        assert f.sent().is_empty()
-        f.allow([.BanMembers])
-        f.run("/unban who:5") { ctx, event => try guide.buttons.on_event(ctx, event) }?
-        assert f.reply().content == "Let <@5> come back?"
-        f.handle(f.click(guide.buttons.Click.Unban { who: discord.UserId.new(5) })) { ctx, event => try guide.buttons.on_event(ctx, event) }
-        assert f.reply().content == "<@5> may come back." && [s.route.clone() for s in f.sent()].contains("DELETE /guilds/200/bans/5")
+        f.run("/lamp") { ctx, event => try guide.buttons.on_event(ctx, event) }?
+        assert f.reply().content == "The lamp is off." && f.reply().components.len() == 1
+        f.handle(f.click("on")) { ctx, event => try guide.buttons.on_event(ctx, event) }
+        assert f.reply().content == "The lamp is on."
         f.run("/party place:the garden") { ctx, event => try guide.menus.on_event(ctx, event) }?
         assert f.reply().components.len() == 2
-        f.handle(f.click(
-            guide.menus.Pick.Snacks { picked: [] }, ["nuts", "cake"],
-        )) { ctx, event => try guide.menus.on_event(ctx, event) }
-        assert f.reply().content == "2 kinds of snacks."
+        f.handle(f.click("snacks", ["nuts", "cake"])) { ctx, event => try guide.menus.on_event(ctx, event) }
+        assert f.reply().content == "We need nuts, cake."
+        f.handle(f.click("snack")) { ctx, event => try guide.menus.on_event(ctx, event) }
+        assert f.reply() == discord.Said { content: "This menu is out of date.", ephemeral: true }
+    }
+}
+
+test "a button that remembers whom it is about" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let yes = guide.confirm.Click.Unban { who: discord.UserId.new(5) }
+        f.handle(f.click(yes)) { ctx, event => try guide.confirm.on_event(ctx, event) }
+        assert f.reply() == discord.Said { content: "You need Ban Members for this.", ephemeral: true }
+        assert f.sent().len() == 1
+        f.allow([.BanMembers])
+        f.run("/unban who:5") { ctx, event => try guide.confirm.on_event(ctx, event) }?
+        assert f.reply().content == "Let <@5> come back?"
+        f.handle(f.click(yes)) { ctx, event => try guide.confirm.on_event(ctx, event) }
+        assert f.reply().content == "<@5> may come back." && [s.route.clone() for s in f.sent()].contains("DELETE /guilds/200/bans/5")
     }
 }
 
@@ -67,9 +80,26 @@ test "forms" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.run("/feedback topic:food") { ctx, event => try guide.forms.on_event(ctx, event) }?
+        f.run("/feedback") { ctx, event => try guide.forms.on_event(ctx, event) }?
+        assert f.form() is .Some(form) && form.title == "Your feedback" && form.components.len() == 2
+        for (name, said) in [("Ada", "Ada: Tasty"), ("", "Someone: Tasty")] {
+            let filled = discord.Modal.new("feedback", "Your feedback")
+                .with_text_input("What do you think?", discord.TextInput { custom_id: "text", value: "Tasty" })
+                .with_text_input("Your name", discord.TextInput { custom_id: "name", value: name.clone() })
+            f.handle(f.submit(filled)) { ctx, event => try guide.forms.on_event(ctx, event) }
+            assert f.reply().content == said
+        }
+    }
+}
+
+test "a form from an enum" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.run("/feedback topic:food") { ctx, event => try guide.form_enum.on_event(ctx, event) }?
         assert f.form() is .Some(form) && form.title == "Your feedback"
-        f.handle(f.submit(guide.forms.Form.Feedback { topic: "food", text: "Tasty", name: .Some("Ada") })) { ctx, event => try guide.forms.on_event(ctx, event) }
+        let filled = guide.form_enum.Form.Feedback { topic: "food", text: "Tasty", name: .Some("Ada") }
+        f.handle(f.submit(filled)) { ctx, event => try guide.form_enum.on_event(ctx, event) }
         assert f.reply().content == "Ada about food: Tasty"
     }
 }
@@ -78,15 +108,12 @@ test "checks and errors" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        let first = f.handle(f.click(guide.checks.Click.CloseReport)) { ctx, event =>
-            try guide.checks.on_event(ctx, event)
-        }
-        assert first == .Blocked(.MissingPermissions([.ManageMessages]))
+        f.handle(f.click("close")) { ctx, event => try guide.checks.on_event(ctx, event) }
         assert f.reply() == discord.Said { content: "You need Manage Messages for this.", ephemeral: true }
         // Discord hides the command from them.
         assert (try f.run("/clear count:5") { ctx, event => try guide.checks.on_event(ctx, event) }) is .Err(_)
         f.allow([.ManageMessages])
-        f.handle(f.click(guide.checks.Click.CloseReport)) { ctx, event => try guide.checks.on_event(ctx, event) }
+        f.handle(f.click("close")) { ctx, event => try guide.checks.on_event(ctx, event) }
         assert f.reply().content == "This report is closed."
         // Two of now, and one from 2015.
         let now = ((std.sys.Clock.wall().ns / 1_000_000 - 1_420_070_400_000) << 22).to_u64()

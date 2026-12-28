@@ -1,0 +1,192 @@
+/// The parts of [[Crew]], and what a shard does while the bot is busy, one step at a time.
+namespace discord
+
+priv fn handle_nothing(_ctx: Context, _event: Event) -> Result<(), Error> { .Ok(()) }
+
+/// A message that has come at `at`.
+priv fn waiting(f: Fake, at: u64, bytes: u64 = 10) -> Queued {
+    Queued { event: std.Box.new(f.message("x")), bytes, at }
+}
+
+priv fn set_read(post: Post, is_read: bool) { post.is_read.store(is_read, .Release) }
+
+priv fn is_read(post: Post) -> bool { post.is_read.load(.Acquire) }
+
+priv fn set_queued(c: Client, bytes: u64) { c.queued_bytes.store(bytes, .Relaxed) }
+
+/// Goes on with a shard until there is something to handle. True if that is an event called `name`.
+priv fn comes(c: Client, mut v: Served, w: Crew, name: str) -> bool needs { Io } {
+    for _ in 0..200 {
+        match go_on(c, mut v, .Some(w)) {
+            .Handle(item) => return item.event.view().name() == name,
+            .End => return false,
+            .GoOn => (),
+        }
+    }
+    false
+}
+
+test "the client knows how many shards there are" {
+    provide { Live } {
+        let f = Fake.new(Options { shards: .Range { first: 2, count: 2, total: 8 } })?
+        defer f.close()
+        let _ = get_ready(f.client())?
+        assert f.client().shard_count() == 8
+    }
+}
+
+test "a shard has one reader, and its place is free once it has ended" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        c.prepare<OnlyPins>()?
+        let _ = get_ready(c)?
+        let w = new_crew(1)
+        assert claim(w.posts[0].value) && !claim(w.posts[0].value)
+        assert open_post(w.posts[0].value, c, 0, 0)
+        // What the bot has no use for isn't read.
+        assert w.posts[0].value.served.with { mut o => !o[0].reads_all }
+        // Somebody else reads it: whoever comes now goes on helping.
+        set_read(w.posts[0].value, true)
+        assert !read_shard(w, c, 0, handle_nothing) && is_read(w.posts[0].value)
+        set_read(w.posts[0].value, false)
+        c.stop()
+        assert read_shard(w, c, 0, handle_nothing)
+        // A helper who comes too late doesn't keep the place from the next shard.
+        assert !read_shard(w, c, 0, handle_nothing) && !is_read(w.posts[0].value)
+        assert claim(w.posts[0].value)
+        close_crew(move w)
+    }
+}
+
+test "events that wait come first, and are counted until they are taken" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let w = new_crew(1)
+        assert !is_anybody_away(w)
+        assert may_handle(w, c)
+        w.permits.release(1)
+        let now = std.sys.Clock.now()
+        assert try_give(c, waiting(f, now)).is_none()
+        set_queued(c, 10)
+        assert !may_handle(w, c)
+        assert w.permits.try_acquire_one()
+        assert next_waiting(w, c) is .Some(_) && queued(c) == 0
+        // Nothing is left, so the permit is back.
+        assert next_waiting(w, c) is .None && may_handle(w, c)
+        close_crew(move w)
+    }
+}
+
+test "the observer hears of a long wait wherever the event has waited" {
+    provide { Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = Fake.new(Options { concurrency: 1 })?
+            defer f.close()
+            let c = f.client()
+            let w = new_crew(1)
+            let long_ago = std.sys.Clock.now().saturating_sub((SLOW_QUEUE_MS + 1_000) * 1_000_000)
+            // With a shard that couldn't hand it over.
+            let held: std.VecDeque<Queued> = std.VecDeque.new()
+            held.push_back(waiting(f, long_ago, 0))
+            let at = long_ago
+            assert admit(w, c, mut held, mut at) is .Some(_) && at > long_ago
+            assert discord.heard.Heard.all().len() == 1
+            close_crew(move w)
+            // In the queue of a worker of its own.
+            assert try_give(c, waiting(f, long_ago, 0)).is_none()
+            c.stop()
+            c.work(handle_nothing)
+            assert [1u64 for n in discord.heard.Heard.all() if n is .Waited { .. }].len() == 2
+        }
+    }
+}
+
+test "while the bot is busy, a shard reads nothing, but sends heartbeats" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        std.sync.Shared.with_mutex(f.gateway().script.shared) { mut s => s.interval_ms = 1_000 }
+        let c = f.client()
+        let _ = get_ready(c)?
+        let w = new_crew(4)
+        let place: Vec<Served> = Vec.new_linear()
+        open_shard(c, 0, 0, true, mut place)
+        assert comes(c, mut place[0], w, "READY")
+        set_queued(c, QUEUE_BYTES)
+        send(f, 7)
+        let before = f.gateway().sent().len()
+        let has_beaten = false
+        for _ in 0..300 {
+            if has_beaten { break }
+            assert go_on(c, mut place[0], .Some(w)) is .GoOn
+            let all = f.gateway().sent()
+            for i in before..all.len() { if all[i].contains("\"op\":1,") { has_beaten = true } }
+        }
+        assert has_beaten
+        set_queued(c, 0)
+        assert comes(c, mut place[0], w, "MESSAGE_CREATE")
+        std.Vec.drain_with(move place) { move v => finish(c, move v) }
+        close_crew(move w)
+    }
+}
+
+test "nobody collects any more after the last collector and the last fetch" {
+    provide { Live } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let item = waiting(f, 0)
+        assert collect(c, mut item) == (false, false)
+        let k = c.collector()
+        assert collect(c, mut item) == (true, false)
+        k.close()
+        assert !is_collecting(c)
+        std.sync.Shared.with_mutex(c.log) { mut log =>
+            log.fetches.insert("n", MemberFetch { guild: GuildId.new(1) })
+            tell_readers(log, c.collecting)
+        }
+        assert is_collecting(c) && is_fetching(c)
+        forget_fetch(c, "n")
+        assert !is_collecting(c) && !is_fetching(c)
+    }
+}
+
+test "the observer hears once why a bot doesn't get more shards" {
+    provide { Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let part: Shards = .Range { first: 0, count: 1, total: 1 }
+            let f = Fake.new(Options { shards: part, reshard: QUICK })?
+            defer f.close()
+            for _ in 0..200 { f.api().reply("GET /gateway/bot", shard_advice(16)) }
+            let c = f.client()
+            scope {
+                let later = fork {
+                    for _ in 0..800 { if f.sent().len() < 5 { doze(10) } }
+                    c.stop()
+                }
+                let ended = try c.run(handle_nothing)
+                later.join_ok()
+                assert ended is .Ok(_)
+            }
+            assert f.sent().len() >= 5
+            assert [1u64 for n in discord.heard.Heard.all() if n is .NotResharded { why: .NeedsRestart, .. }].len() == 1
+        }
+    }
+}
+
+test "the bot's own voice channels are known also if events come as raw JSON" {
+    provide { Live } {
+        let f = Fake.new(Options { raw: true })?
+        defer f.close()
+        let c = f.client()
+        let guild = GuildId.new(100)
+        std.sync.Shared.with_mutex(c.voice) { mut d => ask_for(mut d, guild, ChannelId.new(200), VoiceOptions {}) }
+        let json = r#"{"guild_id":"100","token":"t","endpoint":"voice.discord.media"}"#
+        learn_own_voice(c, Event.Other { name: "VOICE_SERVER_UPDATE", json }, 0)
+        assert std.sync.Shared.with_mutex(c.voice) { mut d => news_of(d, guild).changes } == 1
+    }
+}

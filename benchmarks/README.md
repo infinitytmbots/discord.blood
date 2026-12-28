@@ -1,10 +1,12 @@
 # Benchmarks
 
-The simulated traffic of a busy bot in 90,000 servers, played to the same small bot in five libraries: discord.blood, discord.js, Discordeno, Twilight and Serenity.
+The simulated traffic of a busy bot in 90,000 servers, played to the same small bot in eight libraries: discord.blood, discord.js, Discordeno, Twilight, Serenity, D++, Discord.Net and Concord.
 
 ```sh
 python3 run.py --build   # needs Docker, and takes a few hours
+python3 run.py --servers 1000   # a small bot, and the only size for Concord
 python3 report.py          # the medians
+python3 report.py --site   # refresh the website charts and README table from the full set of runs
 ```
 
 ## The traffic
@@ -29,11 +31,14 @@ The bot and the fake have four processor cores each, and don't share them. The n
 ## What to know before you compare
 
 - **Use an idle computer that is plugged in.** On a nearly empty battery, the same laptop was three times slower.
-- **Libraries keep different things in memory.** discord.js and Serenity remember servers, members and more unless told otherwise. discord.blood, Discordeno and Twilight remember nothing unless asked. So there are two tables, and in the second one every library keeps servers with their channels and roles. Serenity and discord.js can't leave out a few other parts.
-- **JavaScript runs on one core here.** Large bots start several processes. So compare the CPU per event, not only the events per second.
+- **Libraries keep different things in memory.** discord.js, Serenity, D++ and Discord.Net remember servers, members and more unless told otherwise. discord.blood, Discordeno and Twilight remember nothing unless asked. So there are two tables, and in the second one every library keeps servers with their channels and roles. Serenity and discord.js can't leave out a few other parts, and Discord.Net has no such choice, so it runs the same way in both. Concord can only keep the servers themselves, without channels and roles.
+- **Concord opens one connection only**, and Discord asks for several from 2,500 servers. So it is only measured with 1,000 servers.
+- **JavaScript runs on one core here,** and Concord handles all events on one thread. Large bots start several processes. So compare the CPU per event, not only the events per second.
 - **Even at its peak, such a bot gets about 350 events per second, not 100,000.** Any of these libraries keeps up. Memory is what decides the size of the server.
 - **Start-up isn't compared**, because Discord sets the pace: it lets a bot of this size open one connection every five seconds.
 - **discord.blood runs with `MALLOC_TRIM_THRESHOLD_=131072`**, as our hosting guide says. This setting of glibc gives memory back that is no longer needed. The others run as they are.
-- Compression is off everywhere it can be turned off.
-- discord.js doesn't report a change of a member it knows if nothing has changed. The made-up traffic has a few, so it handles up to 0.5% fewer of those, and these runs count all the same.
+- Compression is off. Discord.Net asks for it, and the fake doesn't compress.
+- discord.js doesn't report a change of a member it knows if nothing has changed. The made-up traffic has a few, so it handles up to 0.6% fewer of those, and these runs count all the same.
+- With its usual settings, D++ only reports an update of a member that it already remembers. It reported 4 to 13% of them, and so handled 11 to 12% fewer of the events that count. The runs count all the same.
+- Concord doesn't know new entries of the audit log, so its bot counts six kinds.
 - Serenity uses OpenSSL here instead of rustls, whose built-in list of certificates can't be extended.

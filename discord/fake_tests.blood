@@ -44,28 +44,27 @@ struct ShowTag {
 @derive(discord.SlashCommand)
 enum Tag { Show(ShowTag) }
 
-@derive(discord.Components, Copy)
-enum Click { Undo { who: discord.UserId } }
-
-@derive(discord.Modals)
-enum Form {
-    /// Report someone
-    Report {
-        @discord.Modals(state)
-        who: discord.UserId,
-        /// What happened?
-        what: str,
-        /// How bad
-        how: Unit,
-        /// Seen by
-        witness: Option<discord.User>,
-        /// Anonymous
-        hidden: bool,
-    },
+fn report_form(who: discord.UserId, what: str, witness: Option<discord.UserId>, hidden: bool) -> discord.Modal {
+    let seen = discord.EntitySelect { kind: .User, custom_id: "witness", required: false }
+    if witness is .Some(id) {
+        seen.default_values = [discord.DefaultValue { id: discord.Snowflake.new(id.get()), kind: .User }]
+    }
+    let units = discord.options<Unit>()
+    units[1].selected = true
+    discord.Modal.new("report $who", "Report someone")
+        .with_text_input("What happened?", discord.TextInput { custom_id: "what", value: what.clone() })
+        .with_component("How bad", .StringSelect(discord.StringSelect { custom_id: "how", options: units }))
+        .with_component("Seen by", .EntitySelect(seen))
+        .with_component("Anonymous", .Checkbox { custom_id: "hidden", selected: hidden })
 }
 
 @derive(discord.Events)
-enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete) }
+enum Action {
+    Command(Slash),
+    Click(discord.ComponentData),
+    Form(discord.ModalData),
+    Autocomplete(discord.Autocomplete),
+}
 
 fn Ping.run(_: Ping, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply("Pong!")? }
 
@@ -74,15 +73,17 @@ fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { 
         .Command(.Ping(c)) => c.run(ctx)?,
         .Command(.Mute(Mute { who, time, unit, reason })) => ctx.reply(discord.MessageOptions {
             content: "${who.display_name()} is quiet for $time ${if unit is .Some(.Hours) { "hours" } else { "minutes" }}: ${reason ?? "no reason"}"
-            components: [.buttons([discord.Button.new(.Secondary, Click.Undo { who: ctx.user()?.id }, "Undo")])]
+            components: [.buttons([discord.Button.new(.Secondary, "undo ${ctx.user()?.id}", "Undo")])]
             ephemeral: true
         })?,
         .Command(.Tag(.Show(ShowTag { name }))) => ctx.reply("$name says hi")?,
-        .Command(.Report(Report { who })) => ctx.show_modal(Form.Report {
-            who, what: "", how: .Minutes, witness: .None, hidden: false,
-        })?,
-        .Click(.Undo { who }) => ctx.update("$who may talk again")?,
-        .Form(.Report { who, what, how, witness, hidden }) => ctx.reply("$who: $what, ${how == .Hours}, ${if witness is .Some(w) { w.username.clone() } else { "nobody" }}, $hidden")?,
+        .Command(.Report(Report { who })) => ctx.show_modal(report_form(who, "", .None, false))?,
+        .Click(data) => ctx.update("${data.custom_id}, picked ${data.values}")?,
+        .Form(data) => {
+            let names = [u.username.clone() for u in data.resolved.users.values()]
+            let witness = names.get_cloned(0) ?? "nobody"
+            ctx.reply("${data.custom_id}: ${data.get_text("what") ?? ""}, ${data.get_values("how")}, $witness, ${data.get_text("hidden") ?? ""}")?
+        },
         .Autocomplete(a) => ctx.respond(["${a.command}/${a.option}/${a.text}"])?,
     }
 }
@@ -128,14 +129,14 @@ test "clicks, forms and suggestions" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
-        f.handle(f.click(Click.Undo { who: discord.UserId.new(9) })) { ctx, a => try on_action(ctx, a) }
-        assert f.reply().content == "9 may talk again"
+        f.handle(f.click("undo 9", ["a", "b"])) { ctx, a => try on_action(ctx, a) }
+        assert f.reply().content == "undo 9, picked [a, b]"
         f.run("/report who:9") { ctx, a => try on_action(ctx, a) }?
         let .Some(form) = f.form() else { fail discord.Error.Config("no form") }
         assert form.title == "Report someone" && form.components.len() == 4
-        let witness = discord.User { id: discord.UserId.new(8), username: "eve" }
-        f.handle(f.submit(Form.Report { who: discord.UserId.new(9), what: "He \"spams\"", how: .Hours, witness: .Some(witness), hidden: true })) { ctx, a => try on_action(ctx, a) }
-        assert f.reply().content == "9: He \"spams\", true, user8, true"
+        let filled = report_form(discord.UserId.new(9), "He \"spams\"", .Some(discord.UserId.new(8)), true)
+        f.handle(f.submit(filled)) { ctx, a => try on_action(ctx, a) }
+        assert f.reply().content == "report 9: He \"spams\", [hours], user8, true"
         f.handle(f.typing("/tag show name:ru")) { ctx, a => try on_action(ctx, a) }
         assert f.suggestions() == ["tag show/name/ru"]
     }
@@ -147,7 +148,8 @@ test "in direct messages" {
         defer f.close()
         f.leave_server()
         f.allow([.ModerateMembers])
-        f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }?
+        // Discord doesn't show it there.
+        assert (try f.run("/mute who:7 time:5") { ctx, a => try on_action(ctx, a) }) is .Err(.Invalid(_))
         assert f.sent().is_empty()
         f.run("/ping") { ctx, a => try on_action(ctx, a) }?
         assert f.reply().content == "Pong!"
@@ -353,9 +355,7 @@ test "an interaction has one first answer" {
         f.client().context(used).reply("one")?
         assert (try f.client().context(used).reply("two")) is .Err(e) && e.code() == .Some(40060)
         assert (try f.context().update("changed")) is .Err(.Interaction(_))
-        let form = f.submit(Form.Report {
-            who: discord.UserId.new(9), what: "x", how: .Hours, witness: .None, hidden: true,
-        })
+        let form = f.submit(report_form(discord.UserId.new(9), "x", .None, true))
         assert (try f.client().context(form).show_modal(discord.Modal.new("a", "b"))) is .Err(.Interaction(_))
     }
 }
@@ -537,19 +537,15 @@ test "a change to a layout that keeps its text is refused, as Discord would" {
     }
 }
 
-@derive(discord.Components)
-enum Note { Keep { text: str } }
-
-test "an id that its state makes longer than 100 characters is refused, also when the derive couldn't know" {
+test "an id with more than 100 characters is refused" {
     provide { discord.Live } {
         let f = discord.Fake.new()?
         defer f.close()
         let api = f.client().api()
         let channel = discord.ChannelId.new(1)
-        let fits = discord.Button.new(.Primary, Note.Keep { text: "x".repeat(95) }, "Keep")
-        assert fits.custom_id.len() == 100
+        let fits = discord.Button.new(.Primary, "x".repeat(100), "Keep")
         let _ = api.create_message(channel, discord.MessageOptions { components: [.buttons([fits])] })?
-        let long = discord.Button.new(.Primary, Note.Keep { text: "x".repeat(96) }, "Keep")
+        let long = discord.Button.new(.Primary, "x".repeat(101), "Keep")
         let refused = try api.create_message(channel, discord.MessageOptions { components: [.buttons([long])] })
         assert refused is .Err(_)
     }

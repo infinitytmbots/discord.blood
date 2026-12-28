@@ -3,7 +3,7 @@
 /// Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
 ///
 /// - [[cli.run]] starts a bot and hands events to your function.
-/// - [[SlashCommand]] makes a struct a command. [[Components]] and [[Modals]] describe buttons and forms.
+/// - [[SlashCommand]] makes a struct a command. [[Button]], [[StringSelect]] and [[Modal]] are buttons, menus and forms.
 /// - [[Events]] makes an enum the list of everything the bot handles.
 /// - [[Context]] answers, and [[Context.api]] does everything else on Discord.
 /// - [[Fake]] stands in for Discord, to test bots without a network.
@@ -151,8 +151,8 @@ pub struct Client {
     priv gateway: Option<discord.gateway.FakeGateway>,
 }
 
-/// An event that waits for a handler. It has a place of its own in memory, because one can take 8 KB, and what is here is
-/// copied each time it changes hands: from the shard to the queue, and to a handler.
+/// An event that waits for a handler. It has a place of its own in memory, because one can take 8 KB, and what is here
+/// is copied each time it changes hands: from the shard to the queue, and to a handler.
 priv struct Queued {
     event: std.Box<discord.Event>,
     bytes: u64,
@@ -264,6 +264,36 @@ pub fn Client.for_each_event(c: Client, on: Event -> ()) needs { Io } fails { Er
         .Ok(_) => (),
         .Err(e) => fail e,
     }
+}
+
+/// Like [[Client.for_each_event]], with up to `most` events at once if more than one waits. For `discord.brokers`.
+pub fn discord.internal.for_each_batch(c: Client, most: u64, on: Vec<Event> -> ()) needs { Io } fails { Error } {
+    let ended: Result<(), Error> = scope {
+        let shards = fork { c.connect()? }
+        while next_batch(c, most) is .Some(events) { on(events) }
+        shards.join()
+    }
+    match move ended {
+        .Ok(_) => (),
+        .Err(e) => fail e,
+    }
+}
+
+/// How much a batch holds. An event that is larger goes alone, or last.
+priv const BATCH_BYTES: u64 = 1_048_576
+
+/// Waits for the next event, and takes those that wait behind it too.
+priv fn next_batch(c: Client, most: u64) -> Option<Vec<discord.Event>> {
+    let first = next_queued(c) ?? return .None
+    let bytes = first.bytes
+    let out: Vec<discord.Event> = [first.event.take()]
+    while out.len() < most && bytes < BATCH_BYTES {
+        let .Ok(next) = c.events.try_recv() else { break }
+        let _ = c.queued_bytes.fetch_sub(next.bytes, .Relaxed)
+        bytes += next.bytes
+        out.push(next.event.take())
+    }
+    .Some(out)
 }
 
 /// Runs the shards until [[Client.stop]], or until one fails for good. Events are fetched with

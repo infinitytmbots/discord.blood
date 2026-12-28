@@ -63,8 +63,10 @@ test "nobody is banned by someone who may not" {
         let f = discord.Fake.new()?
         defer f.close()
         // Not even with a button that they found somewhere.
-        let _ = answer(f, f.click(Click.Ban { who: discord.UserId.new(9), delete: .None }))
-        assert f.sent().is_empty()
+        for click in [Click.Ban { who: discord.UserId.new(9), delete: .None }, .Warnings { who: discord.UserId.new(9), page: 1 }] {
+            assert answer(f, f.click(click)) == discord.Said { content: "You aren't allowed to do that.", ephemeral: true }
+        }
+        assert f.sent().len() == 2
         f.allow([.BanMembers])
         // Someone with a higher role, the owner, and oneself.
         for who in [8u64, 3, 500] {

@@ -29,9 +29,8 @@ struct Greet {
 @discord.SlashCommand(dm_only)
 struct Alone {}
 
-/// Empties the list
+/// Fails
 @derive(discord.SlashCommand, Copy)
-@discord.SlashCommand(permission: .ManageGuild)
 struct ClearList {}
 
 /// The list of this server
@@ -43,6 +42,7 @@ enum Bot { Ban(Ban), Quiet(Quiet), Broken(Broken), Greet(Greet), Alone(Alone), L
 
 fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
     match event {
+        .List(.Clear(_)) => fail .Config("not empty"),
         .Ban(_) | .Alone(_) | .List(_) => ctx.reply("Done.")?,
         .Quiet(_) => (),
         .Broken(b) => {
@@ -66,16 +66,13 @@ fn try_out(typed: str) -> u8 needs { discord.Io } { discord.cli.try_out(discord.
 /// `/list clear`, as Discord sends it.
 fn clear_list(f: discord.Fake) -> discord.Event { f.command("list", r#"[{"name":"clear","type":1}]"#) }
 
-test "a server's admins decide who uses a whole command, and the bot who uses a part of it" {
+test "a server's admins decide who uses a command, and the library doesn't check it again" {
     provide { discord.Live } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
             // An admin has given `/ban` to someone who may not ban, so Discord sends it.
             assert handle(f, f.command("ban")) is .Handled && f.reply().content == "Done."
-            assert handle(f, clear_list(f)) == .Blocked(.MissingPermissions([.ManageGuild]))
-            f.allow([.ManageGuild])
-            assert handle(f, clear_list(f)) is .Handled
         }
     }
 }
@@ -86,11 +83,14 @@ test "the fake doesn't let people type a command that Discord hides from them" {
             let f = discord.Fake.new()?
             defer f.close()
             assert (try run(f, "/ban")) is .Err(.Invalid(_)) && f.sent().is_empty()
-            assert run(f, "/list clear")? == .Blocked(.MissingPermissions([.ManageGuild]))
+            assert (try run(f, "/alone")) is .Err(.Invalid(_)) && f.sent().is_empty()
             f.allow([.BanMembers])
             assert run(f, "/ban")? is .Handled
             f.allow([.Administrator])
             assert run(f, "/ban")? is .Handled
+            f.leave_server()
+            assert (try run(f, "/ban")) is .Err(.Invalid(_))
+            assert run(f, "/alone")? is .Handled && run(f, "/list show")? is .Handled
         }
     }
 }
@@ -103,7 +103,7 @@ test "direct dispatch tells each outcome apart" {
             assert handle(f, f.command("quiet")) is .Handled && f.sent().is_empty()
             assert handle(f, f.message("hello")) is .Ignored
             assert handle(f, f.command("gone")) is .Unknown
-            assert handle(f, clear_list(f)) == .Blocked(.MissingPermissions([.ManageGuild])) && f.sent().is_empty()
+            assert handle(f, clear_list(f)) == .Failed { error: .Config("not empty"), answer: .Waiting }
             assert handle(f, f.command("greet")) == .Invalid(.Outdated("who")) && f.sent().is_empty()
             assert handle(f, f.command("broken")) == .Failed { error: .Config("on purpose"), answer: .Waiting }
             let later = f.command("broken", r#"[{"name":"after","type":3,"value":"defer"}]"#)
@@ -118,7 +118,6 @@ test "the fake tells the same outcomes" {
             let f = discord.Fake.new()?
             defer f.close()
             assert run(f, "/quiet")? is .Handled
-            assert run(f, "/list clear")? == .Blocked(.MissingPermissions([.ManageGuild]))
             assert run(f, "/broken")? == .Failed { error: .Config("on purpose"), answer: .Waiting }
             assert run(f, "/broken after:defer")? is .Failed { answer: .Deferred { .. }, .. }
             assert f.handle(f.command("gone")) { ctx, e: Bot => try on_event(ctx, e) } is .Unknown
@@ -137,39 +136,48 @@ test "try exits with 1 unless the command was handled" {
             assert try_out("/broken") == 1
             assert std.sys.Stdio.Capture.stderr_text()?.contains("/broken failed: on purpose")
             assert try_out("/alone") == 1
-            assert std.sys.Stdio.Capture.stderr_text()?.contains("/alone was blocked: it only works in direct messages")
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("it isn't shown in a server")
             // `try` gives the person every permission.
             assert try_out("/ban") == 0
         }
     }
 }
 
-@derive(discord.Components, Copy)
-enum Vote { Yes { count: u64 }, @discord.Components(permission: .KickMembers) Kick }
+/// A button with an id of the bot's own, such as `yes 2`.
+@derive(Copy)
+struct Vote { count: u64 }
+
+impl discord.CustomId for Vote {
+    fn custom_id(x: Self) -> str { "yes ${x.count}" }
+}
+
+impl discord.Events for Vote {
+    fn read(event: discord.Event) -> Option<Self> fails { discord.Invalid } {
+        let data = discord.Events.read<discord.ComponentData>(event)? ?? return .None
+        if !data.custom_id.starts_with("yes ") { return .None }
+        let count = std.num.parse_u64(data.custom_id[4..]) catch { _ => fail .Outdated("yes") }
+        .Some(Vote { count })
+    }
+}
 
 @derive(discord.Events)
-enum Polite { Vote(Vote), Blocked(discord.Blocked), Invalid(discord.Invalid) }
+enum Polite { Vote(Vote), Invalid(discord.Invalid) }
 
 fn on_polite(ctx: discord.Context, event: Polite) needs { discord.Io } fails { discord.Error } {
     match event {
-        .Vote(.Kick) => ctx.reply("Kicked.")?,
-        .Vote(.Yes { count }) => ctx.update("$count votes")?,
-        .Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permission.", ephemeral: true)?,
-        .Blocked(_) => (),
+        .Vote(Vote { count }) => ctx.update("$count votes")?,
         .Invalid(_) => ctx.reply("This button is too old.", ephemeral: true)?,
     }
 }
 
-test "a bot can answer what was blocked or can't be read, with the same context" {
+test "a bot can answer what can't be read, with the same context" {
     provide { discord.Live } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
-            assert f.handle(f.click(Vote.Kick)) { ctx, e: Polite => try on_polite(ctx, e) } == .Blocked(.MissingPermissions([.KickMembers]))
-            assert f.reply() == discord.Said { content: "You need 1 more permission.", ephemeral: true }
-            assert f.handle(f.click("yes:many")) { ctx, e: Polite => try on_polite(ctx, e) } == .Invalid(.Outdated("yes"))
-            assert f.reply().content == "This button is too old."
-            assert f.handle(f.click(Vote.Yes { count: 2 })) { ctx, e: Polite => try on_polite(ctx, e) } is .Handled
+            assert f.handle(f.click("yes many")) { ctx, e: Polite => try on_polite(ctx, e) } == .Invalid(.Outdated("yes"))
+            assert f.reply() == discord.Said { content: "This button is too old.", ephemeral: true }
+            assert f.handle(f.click(Vote { count: 2 })) { ctx, e: Polite => try on_polite(ctx, e) } is .Handled
         }
     }
 }
@@ -259,11 +267,27 @@ test "the observer hears what wasn't handled, and nobody else does" {
             let _ = handle(f, f.command("broken"))
             let _ = handle(f, f.command("gone"))
             assert discord.heard.Heard.all() == [
-                .Dispatched { event: "/list clear", outcome: .Blocked(.MissingPermissions([.ManageGuild])) },
+                .Dispatched { event: "/list clear", outcome: .Failed { error: "not empty", answer: .Waiting } },
                 .Dispatched { event: "/broken", outcome: .Failed { error: "on purpose", answer: .Waiting } },
                 .Dispatched { event: "/gone", outcome: .Unknown },
             ]
             assert f.sent().is_empty()
+        }
+    }
+}
+
+test "the log names a button and a form without what their ids remember" {
+    provide { discord.Live, discord.heard.Heard.Memory } {
+        provide { discord.heard.Listening } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            let form = discord.Modal { custom_id: "feedback:a secret", title: "Feedback", components: [] }
+            for event in [f.click("unban:81:a secret"), f.click("vote"), f.submit(form)] { let _ = handle(f, event) }
+            assert discord.heard.Heard.all() == [
+                .Dispatched { event: "click on unban", outcome: .Unknown },
+                .Dispatched { event: "click on vote", outcome: .Unknown },
+                .Dispatched { event: "form feedback", outcome: .Unknown },
+            ]
         }
     }
 }
@@ -277,7 +301,7 @@ test "the log tells the bot's developer, in a line each" {
             let _ = handle(f, clear_list(f))
             let _ = handle(f, f.command("broken"))
             let _ = handle(f, f.command("gone"))
-            assert std.sys.Stdio.Capture.stderr_text()? == "/list clear was blocked: the person lacks ManageGuild\n/broken failed: on purpose\n/gone: this bot doesn't have it\n"
+            assert std.sys.Stdio.Capture.stderr_text()? == "/list clear failed: not empty\n/broken failed: on purpose\n/gone: this bot doesn't have it\n"
         } }
     }
 }

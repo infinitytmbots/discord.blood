@@ -1,29 +1,28 @@
-/// `@derive(discord.Components)`, `@derive(discord.Modals)` and `@derive(discord.Events)`.
-namespace discord.components_tests
+/// `@derive(discord.kit.Components)` and `@derive(discord.kit.Modals)`.
+namespace discord.kit.components_tests
 
 @derive(discord.Choices, Copy, Eq, Show)
 enum Color { Red, DarkBlue }
 
-@derive(discord.Components, Eq, Show)
+@derive(discord.kit.Components, Eq, Show)
 enum Click {
     Cancel,
-    @discord.Components(permission: .BanMembers)
     ConfirmBan { who: discord.UserId, reason: Option<str>, silent: bool },
     /// Values are what was picked.
     Paint { shade: Color, count: i64, picked: Vec<Color> },
-    @discord.Components(name: "w")
+    @discord.kit.Components(name: "w")
     Whom { note: str, users: Vec<discord.User> },
     Words { picked: Vec<str> },
 }
 
-@derive(discord.Modals, Eq, Show)
+@derive(discord.kit.Modals, Eq, Show)
 enum Form {
     /// Report someone
     Report {
-        @discord.Modals(state)
+        @discord.kit.Modals(state)
         who: discord.UserId,
         /// What happened?
-        @discord.Modals(
+        @discord.kit.Modals(
             paragraph, min_length: 5, max_length: 500, placeholder: "In your own words",
             description: "Moderators read this",
         )
@@ -33,20 +32,20 @@ enum Form {
         /// Tell them who you are
         open: bool,
     },
-    @discord.Modals(title: "Everything else", guild_only)
+    @discord.kit.Modals(title: "Everything else")
     Other {
         /// Color
         color: Color,
         /// More colors
-        @discord.Modals(max: 2)
+        @discord.kit.Modals(max: 2)
         more: Vec<Color>,
         /// Witness
         witness: Option<discord.User>,
         /// Where
-        @discord.Modals(required, channels: "GuildText")
+        @discord.kit.Modals(required, channels: "GuildText")
         places: Vec<discord.Channel>,
         /// Pictures
-        @discord.Modals(max: 3, file_types: "image")
+        @discord.kit.Modals(max: 3, file_types: "image")
         files: Vec<discord.Attachment>,
     },
 }
@@ -75,13 +74,13 @@ fn click(id: str, more: str = "") -> discord.Event fails { std.json.Bad } {
 
 test "state goes into the id of a button and comes back" {
     let sent = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some("50% off: spam"), silent: true }
-    assert discord.custom_id(sent) == "confirm_ban:81:+50%25 off%3A spam:1"
-    assert discord.Events.read<Click>(click(discord.custom_id(sent))?)? == .Some(sent)
+    assert sent.custom_id() == "confirm_ban:81:+50%25 off%3A spam:1"
+    assert discord.Events.read<Click>(click(sent.custom_id())?)? == .Some(sent)
     let none = Click.ConfirmBan { who: discord.UserId.new(81), reason: .None, silent: false }
-    assert discord.custom_id(none) == "confirm_ban:81::0" && discord.Events.read<Click>(click(discord.custom_id(none))?)? == .Some(none)
+    assert none.custom_id() == "confirm_ban:81::0" && discord.Events.read<Click>(click(none.custom_id())?)? == .Some(none)
     let empty = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some(""), silent: false }
-    assert discord.Events.read<Click>(click(discord.custom_id(empty))?)? == .Some(empty)
-    assert discord.custom_id(Click.Cancel) == "cancel" && discord.Events.read<Click>(click("cancel")?)? == .Some(.Cancel)
+    assert discord.Events.read<Click>(click(empty.custom_id())?)? == .Some(empty)
+    assert Click.Cancel.custom_id() == "cancel" && discord.Events.read<Click>(click("cancel")?)? == .Some(.Cancel)
 }
 
 test "buttons take the enum or a text" {
@@ -100,7 +99,7 @@ test "an id of something else isn't read, and one of ours that can't be read is 
 }
 
 test "menus say what was picked" {
-    let id = discord.custom_id(Click.Paint { shade: .DarkBlue, count: -3, picked: [] })
+    let id = Click.Paint { shade: .DarkBlue, count: -3, picked: [] }.custom_id()
     assert id == "paint:dark_blue:-3"
     assert discord.Events.read<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint {
         shade: .DarkBlue, count: -3, picked: [.Red, .DarkBlue],
@@ -123,7 +122,7 @@ test "a pick that the bot doesn't have any more is invalid, and not left out" {
     assert (try discord.Events.read<Form>(interaction(5, empty)?)) is .Err(.Outdated("color"))
 }
 
-@derive(discord.Components)
+@derive(discord.kit.Components)
 enum Invite { People { picked: Vec<discord.Member> } }
 
 test "a member who was picked, and isn't in the server, is named" {
@@ -214,9 +213,151 @@ test "one enum holds commands, clicks, forms and suggestions" {
     assert discord.Events.read<Action>(discord.Event.Resumed { shard: 1 })? is .Some(.Event(.Resumed { shard })) && shard == 1
 }
 
-test "rules reach through" {
-    let ban = Click.ConfirmBan { who: discord.UserId.new(1), reason: .None, silent: false }
-    assert discord.Events.rules(Action.Click(ban)).permissions == discord.Permissions.of([.BanMembers])
-    assert discord.Events.rules(Action.Click(.Cancel)) == discord.Rules {}
-    assert discord.Events.rules(Form.Other { color: .Red, more: [], witness: .None, places: [], files: [] }).guild_only
+@derive(discord.Choices, Copy, Eq, Show)
+enum Time { @discord.Choices(value: "7:30") Early, @discord.Choices(value: "100%3A") Odd }
+
+@derive(discord.Choices, Copy, Eq, Show)
+enum Sale { @discord.Choices(value: "50%") Half, @discord.Choices(value: "50%25") Strange }
+
+@derive(discord.kit.Components, Copy, Eq, Show)
+enum Shop { Buy { sale: Sale, next: Option<Sale> } }
+
+test "a choice in a button of version 0.5.1 is still the same one" {
+    // Written as they were, without a word about `%`.
+    for (id, sale) in [("50%", Sale.Half), ("50%25", Sale.Strange)] {
+        let expected = Shop.Buy { sale, next: .Some(sale) }
+        assert discord.Events.read<Shop>(click("buy:$id:+$id")?)? == .Some(expected)
+        assert expected.custom_id() == "buy:$id:+$id"
+    }
+}
+
+@derive(discord.kit.Components, Copy, Eq, Show)
+enum Alarm { Set { at: Time, again: Option<Time> } }
+
+test "a choice can have any value, and can be left out" {
+    let sent = Alarm.Set { at: .Early, again: .Some(.Odd) }
+    assert sent.custom_id() == "set:7%3A30:+100%3A"
+    assert discord.Events.read<Alarm>(click(sent.custom_id())?)? == .Some(sent)
+    let once = Alarm.Set { at: .Odd, again: .None }
+    assert once.custom_id() == "set:100%3A:" && discord.Events.read<Alarm>(click(once.custom_id())?)? == .Some(once)
+    for id in ["set:8%3A00:", "set:7%3A30:+8", "set:7%3A30:7%3A30"] {
+        assert (try discord.Events.read<Alarm>(click(id)?)) is .Err(.Outdated("set"))
+    }
+}
+
+@derive(discord.kit.Components, Copy)
+enum Yes { Cancel, Go { id: u64 } }
+
+@derive(discord.kit.Components, Copy)
+enum No { Cancel, Go }
+
+@derive(discord.kit.Modals)
+enum Ask {
+    /// Go
+    Go {
+        /// Where
+        place: str,
+    },
+}
+
+/// `Go` isn't among those that clash: one of them has a value, and one is a form.
+@derive(discord.Events)
+enum Clash { Yes(Yes), No(No), Ask(Ask) }
+
+@derive(discord.Events)
+enum NoClash { Yes(Yes), Ask(Ask) }
+
+/// `go` here has no value, and the one of `Yes` has one.
+@derive(discord.kit.Components, Copy)
+enum Later { Go }
+
+@derive(discord.Events, Copy)
+enum OtherCount { Yes(Yes), Later(Later) }
+
+test "two buttons with one name are refused at the start, because a click would go to the wrong one" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try f.client().prepare<Clash>()) is .Err(.Config(why)) && why.contains("`cancel`")
+        assert (try f.client().prepare<NoClash>()) is .Ok(_) && (try f.client().prepare<OtherCount>()) is .Ok(_)
+        assert f.sent().is_empty()
+    }
+}
+
+test "an id that a text makes longer than 100 characters is refused when it is sent" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let channel = discord.ChannelId.new(1)
+        let lengths: Vec<(u64, bool)> = [(98, true), (99, false)]
+        for (length, is_sent) in lengths {
+            let whom = discord.Button.new(.Primary, Click.Whom { note: "x".repeat(length), users: [] }, "Whom")
+            let sent = try f.client().api().create_message(channel, discord.MessageOptions { components: [.buttons([whom])] })
+            assert sent is .Ok(_) == is_sent
+        }
+    }
+}
+
+@derive(discord.kit.Modals)
+enum Team {
+    /// Your team
+    Choose {
+        /// Who leads it
+        @discord.kit.Modals(required)
+        lead: Option<discord.Member>,
+        /// Who else is in it
+        others: Vec<discord.Mentionable>,
+        /// Its role
+        role: Option<discord.Role>,
+        /// Its colors
+        colors: Vec<Color>,
+        /// Its channels
+        @discord.kit.Modals(min: 2, max: 3)
+        places: Vec<discord.Channel>,
+    },
+}
+
+test "a form asks for members, roles and channels, and gets them back" {
+    let ada = discord.User { id: discord.UserId.new(8), username: "ada" }
+    let role = discord.Role { id: discord.RoleId.new(21), name: "red" }
+    let m = discord.IntoModal.into_modal(Team.Choose {
+        lead: .Some(discord.Member { user: .Some(ada.clone()) }), others: [.User(ada), .Role(role.clone())],
+        role: .Some(role), colors: [], places: [],
+    })
+    assert limits(m) == [(1, 1), (0, 25), (0, 1), (0, 2), (2, 3)]
+    assert chosen(m, 0) == [(8, .User)] && chosen(m, 1) == [(8, .User), (21, .Role)] && chosen(m, 2) == [(21, .Role)]
+    let parts: Vec<str> = [
+        field("lead", r#""type":5,"values":["8"]"#), field("others", r#""type":7,"values":["21","8"]"#),
+        field("role", r#""type":6,"values":[]"#), field("colors", r#""type":3,"values":["red"]"#),
+        field("places", r#""type":8,"values":[]"#),
+    ]
+    let resolved = r#"{"users":{"8":{"id":"8","username":"ada"}},"members":{"8":{"nick":"A","roles":[]}},"roles":{"21":{"id":"21","name":"red"}}}"#
+    let got = discord.Events.read<Team>(interaction(
+        5, "{\"custom_id\":\"choose\",\"components\":[${std.text.join(parts, ",")}],\"resolved\":$resolved}",
+    )?)?
+    assert got is .Some(.Choose {
+        lead: .Some(lead), others, role: .None, colors, places,
+    }) && lead.display_name() == "A" && others.len() == 2 && others[0] is .Role(r) && r.name == "red" && others[1] is .User(u) && u.username == "ada" && colors == [.Red] && places.is_empty()
+}
+
+/// How many can be picked in each input.
+fn limits(m: discord.Modal) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for c in m.components {
+        match c {
+            .Label { component: .EntitySelect(e), .. } => out.push((e.min_values, e.max_values)),
+            .Label { component: .StringSelect(s), .. } => out.push((s.min_values, s.max_values)),
+            _ => (),
+        }
+    }
+    out
+}
+
+/// What is picked already in input `n`.
+fn chosen(m: discord.Modal, n: u64) -> Vec<(u64, discord.DefaultValueType)> {
+    if m.components[n] is .Label { component: .EntitySelect(e), .. } {
+        [(d.id.get(), d.kind.clone()) for d in e.default_values]
+    } else {
+        []
+    }
 }

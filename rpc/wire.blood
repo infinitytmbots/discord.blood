@@ -1,0 +1,166 @@
+/// The local socket of the Discord app, and the frames on it.
+namespace discord.rpc
+
+/// What a frame is for.
+@derive(Copy, Eq, Show)
+priv enum Op { Handshake, Frame, Close, Ping, Pong }
+
+priv fn Op.code(op: Op) -> u32 {
+    match op { .Handshake => 0, .Frame => 1, .Close => 2, .Ping => 3, .Pong => 4 }
+}
+
+/// Discord's largest messages are lists of servers and channels, which stay far below this.
+priv const MAX_FRAME: u64 = 16 * 1024 * 1024
+
+/// A frame has its kind, its length and its JSON.
+priv fn write_frame(mut out: std.bytes.Bytes, op: Op, json: str) {
+    out.push_u32_le(op.code())
+    out.push_u32_le(json.len().to_u32())
+    out.push_str(json)
+}
+
+/// Takes the next whole frame out of `rx`. `.None` if there is only a part of one, or nothing.
+priv fn take_frame(mut rx: std.bytes.Bytes) -> Option<(Op, str)> fails { Error } {
+    if rx.len() < 8 { return .None }
+    let head = rx.view_range(0, 8)
+    let (code, length) = (read_u32(head, 0), read_u32(head, 4).to_u64())
+    let op: Op = match code {
+        0 => .Handshake,
+        1 => .Frame,
+        2 => .Close,
+        3 => .Ping,
+        4 => .Pong,
+        _ => fail .Lost { reason: "it sent something that isn't a frame" },
+    }
+    if length > MAX_FRAME { fail .Lost { reason: "it sent a frame of $length bytes" } }
+    if rx.len() < 8 + length { return .None }
+    let json = std.text.from_utf8_lossy(rx.view_range(8, 8 + length))
+    rx.consume(8 + length)
+    .Some((op, json))
+}
+
+priv fn read_u32(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() + (bytes[at + 1].to_u32() << 8) + (bytes[at + 2].to_u32() << 16) + (bytes[at + 3].to_u32() << 24)
+}
+
+/// The way to the app: a socket, or [[Fake]].
+priv enum Wire { Socket(std.os.Fd), Fake(std.sync.Shared<std.sync.Mutex<Desk>>) }
+
+/// How many Discord apps can run at the same time.
+priv const PIPES: u64 = 10
+
+/// Where the socket can be inside a folder for temporary files. Flatpak and Snap put it into a folder of its own.
+priv const PLACES: [str; 9] = [
+    "", "app/com.discordapp.Discord", "app/com.discordapp.DiscordCanary", "app/com.discordapp.DiscordPTB",
+    ".flatpak/com.discordapp.Discord/xdg-run", ".flatpak/com.discordapp.DiscordCanary/xdg-run",
+    ".flatpak/com.discordapp.DiscordPTB/xdg-run", "snap.discord", "snap.discord-canary",
+]
+
+/// Every address at which the app may listen, the likeliest first. `pipe` leaves only those with this number.
+priv fn addresses(pipe: Option<u64>) -> Vec<str> needs { std.sys.Env } {
+    let folders: Vec<str> = []
+    for name in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+        if std.sys.Env.var(name) is .Some(folder) && !folder.is_empty() && !folders.contains(folder) {
+            folders.push(folder.clone())
+        }
+    }
+    // As Discord does. Everybody can write there.
+    if folders.is_empty() { folders.push("/tmp") }
+    let out: Vec<str> = []
+    for number in 0..PIPES {
+        if pipe is .Some(only) && only != number { continue }
+        for folder in folders {
+            for place in PLACES {
+                let path = std.path.join(std.path.join(folder, place), "discord-ipc-$number")
+                // The system takes no longer ones.
+                if path.len() <= std.os.UNIX_PATH_MAX { out.push(path) }
+            }
+        }
+    }
+    out
+}
+
+/// Opens the first socket behind which this user's Discord is.
+priv fn find_app(addresses: Vec<str>) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { Error } {
+    if std.os.target() is .Windows { fail .Unsupported }
+    for path in addresses { if dial(path) is .Some(fd) { return fd } }
+    fail .NotRunning
+}
+
+/// Opens a socket that doesn't wait when it is read. `.None` if nobody is there, or somebody else.
+priv fn dial(path: str) -> Option<std.os.Fd> needs { std.sys.Unix, std.sys.Net } {
+    let fd = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => return .None }
+    let is_good = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        is_mine(fd)?
+    } catch { std.sys.IoError { .. } => false }
+    if is_good { return .Some(fd) }
+    std.sys.Net.close_quiet(move fd)
+    .None
+}
+
+/// Whether the program at the other end runs as the same user. Everybody on this computer can make a socket in `/tmp`,
+/// and wait there for access tokens.
+priv fn is_mine(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    // Blood doesn't tell a downloaded package who the program runs as. But both ends of a pair belong to the program.
+    let (here, there) = std.sys.Unix.pair()?
+    let me = try std.sys.Unix.peer(here)
+    std.sys.Net.close_quiet(move here)
+    std.sys.Net.close_quiet(move there)
+    std.sys.Unix.peer(fd)?.uid() == me?.uid()
+}
+
+/// How long the app may take to accept what is sent.
+priv const SEND_NS: u64 = 5_000 * MS
+
+/// Sends a frame in one piece.
+priv fn wire_send(wire: Wire, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    let out = std.bytes.Bytes.new()
+    write_frame(mut out, op, json)
+    match wire {
+        .Fake(desk) => std.sync.Shared.with_mutex(desk) { mut d => hear(mut d, op, json) },
+        .Socket(fd) => {
+            let deadline = std.sys.Clock.now() + SEND_NS
+            let at: u64 = 0
+            while at < out.len() {
+                match (try std.sys.Net.send_from(fd, out, at)) {
+                    .Ok(0) => fail .Lost { reason: "it was closed" },
+                    .Ok(n) => at += n,
+                    .Err(e) if e.kind is .WouldBlock => {
+                        if std.sys.Clock.now() >= deadline { fail .Lost { reason: "it takes nothing any more" } }
+                        std.sys.Clock.sleep(std.time.nanos(MS))
+                    },
+                    .Err(_) => fail .Lost { reason: "it was closed" },
+                }
+            }
+        },
+    }
+}
+
+/// Reads what has arrived. False if there was nothing.
+priv fn wire_receive(wire: Wire, mut rx: std.bytes.Bytes) -> bool needs { std.sys.Net } fails { Error } {
+    match wire {
+        .Fake(desk) => {
+            let got: Result<Vec<u8>, Error> = std.sync.Shared.with_mutex(desk) { mut d => try say_next(mut d) }
+            let bytes = got?
+            rx.push_bytes(bytes)
+            !bytes.is_empty()
+        },
+        .Socket(fd) => match (try std.sys.Net.recv_upto(fd, mut rx, 65_536)) {
+            .Ok(0) => fail .Lost { reason: "it was closed" },
+            .Ok(_) => true,
+            .Err(e) if e.kind is .WouldBlock => false,
+            .Err(_) => fail .Lost { reason: "it was closed" },
+        },
+    }
+}
+
+priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
+    match move wire {
+        .Socket(fd) => std.sys.Net.close_quiet(move fd),
+        .Fake(desk) => {
+            std.sync.Shared.with_mutex(desk) { mut d => d.is_open = false }
+            release_desk(move desk)
+        },
+    }
+}

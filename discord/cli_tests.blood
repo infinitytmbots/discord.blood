@@ -32,15 +32,6 @@ struct Report {}
 @derive(discord.Events)
 enum Slash { Roll(Roll), Ban(Ban), Ask(Ask), Status(Status), Report(Report) }
 
-@derive(discord.Modals)
-enum Form {
-    /// A question
-    Ask {
-        /// Your name
-        name: str,
-    },
-}
-
 fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails { discord.Error } {
     match command {
         .Roll(Roll { sides }) => ctx.reply("A die with ${sides ?? 6} sides")?,
@@ -50,7 +41,9 @@ fn on_command(ctx: discord.Context, command: Slash) needs { discord.Io } fails {
             components: [.buttons([discord.Button.new(.Danger, "yes", "Ban"), discord.Button.new(.Secondary, "no", "Cancel")])]
             ephemeral: true
         })?,
-        .Ask(_) => ctx.show_modal(Form.Ask { name: "" })?,
+        .Ask(_) => ctx.show_modal(
+            discord.Modal.new("ask", "A question").with_text_input("Your name", discord.TextInput { custom_id: "name" }),
+        )?,
         .Status(_) => ctx.reply(discord.MessageOptions { components: [.Container { components: [
             .TextDisplay("**All systems** are up"),
             .Separator {},

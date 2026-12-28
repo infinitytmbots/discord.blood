@@ -1,6 +1,6 @@
 ---
 name: discord-blood
-description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.cli.run`, `discord.SlashCommand`, `discord.Components`, `discord.Modals`, `discord.Context`, `discord.Fake` or `discord.kit`.
+description: Build, change, test or debug a Discord bot with discord.blood, the Discord library for the Blood language. Use when a task is about a Discord bot in Blood, or touches `discord.cli.run`, `discord.SlashCommand`, `discord.Button`, `discord.Modal`, `discord.Context`, `discord.Fake` or `discord.kit`.
 ---
 
 # discord.blood
@@ -44,7 +44,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -84,12 +84,11 @@ The bot tells Discord about its commands only with `register`: `.Global`, or `.G
 
 ## Buttons, forms and events
 
-Buttons and forms are enums. What one must remember goes into its fields, so it still works after a restart.
+With the package `discord.kit` ([add it](#ready-made-parts)), buttons and forms are enums. What one must remember goes into its fields, so it still works after a restart. The library itself only knows the id, a text of up to 100 characters: `discord.Button.new(.Primary, "next", "Next")`, and `Click(discord.ComponentData)` in `Bot` with `click.custom_id`. Use that only for buttons that remember nothing.
 
 ```rust
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Click {
-    @discord.Components(permission: .BanMembers)
     Unban { who: discord.UserId },
     Cancel,
 }
@@ -117,7 +116,7 @@ fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discor
 }
 ```
 
-In `Click.run`, `ctx.update(..)` changes the message with the button. `main` calls `discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }`.
+`Click.run` checks the permission first, as in the table below. There, `ctx.update(..)` changes the message with the button. `main` calls `discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }`.
 
 | For | Write |
 |---|---|
@@ -126,10 +125,9 @@ In `Click.run`, `ctx.update(..)` changes the message with the button. `main` cal
 | fixed choices | an enum with `@derive(discord.Choices, Copy)` as the type of the option |
 | suggestions while typing | `@discord.SlashCommand(autocomplete)` over the option, `Autocomplete(discord.Autocomplete)` in `Bot`, and `ctx.respond(list)?` |
 | subcommands | an enum with `@derive(discord.SlashCommand)` that holds structs: `enum Note { Show(ShowNote), List(ListNotes) }` |
-| a form | an enum with `@derive(discord.Modals)`, opened with `ctx.show_modal(Form.Feedback { .. })?` as the first answer |
+| a form | an enum with `@derive(discord.kit.Modals)`, opened with `ctx.show_modal(Form.Feedback { .. })?` as the first answer |
 | messages and joins | variants that are called like the event: `MessageCreate(discord.Message)`, `GuildMemberAdd(discord.Member)`. The user must enable privileged intents in the Developer Portal |
-| who may use it | `@discord.SlashCommand(permission: .BanMembers)` or `guild_only` over a command. Discord checks it there, and a server's admins can change it. **Everyone who sees a button can click it**, so give it the same with `@discord.Components(..)`, and a form with `@discord.Modals(..)` |
-| an answer when a check doesn't hold | `Blocked(discord.Blocked)` in `Bot` |
+| who may use it | `@discord.SlashCommand(permission: .BanMembers)` or `guild_only` over a command. Discord checks it there, and a server's admins can change it. **Discord checks nothing for a subcommand, button or form**, and everyone who sees a button can click it. So start the function for each with `discord.kit.check_permission(ctx, .BanMembers)?`, and also the answer to `Autocomplete` if its suggestions aren't for everyone |
 | an answer to what can't be read | `Invalid(discord.Invalid)` in `Bot`, such as `.NotAMember(user)`, or `.Outdated(name)` for an old button |
 | an ephemeral reply | `ctx.reply("..", ephemeral: true)?` |
 | anything on Discord that isn't an answer | `ctx.api()`, such as `ctx.api().create_message(channel, "Hi")?` |
@@ -139,19 +137,24 @@ In `Click.run`, `ctx.update(..)` changes the message with the button. `main` cal
 | waiting for the next message | `ctx.client.wait_for(30_000) { event => .. }`. It blocks one of 32 handlers, so use buttons or forms for anything many users do at once |
 | what the bot keeps | nothing, unless the options say so, such as `cache: [.Messages]`. `ctx.before()` is then the state before a change |
 | music and other audio | the package `discord.voice`: see [the guide](https://discord.bloodpkgs.org/guides/voice.html) before you write any of it, because it needs a dependency with `allow_ffi: true`, the library libdave, and `discord.voice.run() { .. }` in `main`. Then `discord.voice.join(ctx.client, guild, channel)?`, `play(guild, discord.voice.Audio.open("song.opus")?)?`, `wait(guild)`, `stop(guild)` and `leave(guild)`. It plays only Opus: convert with `ffmpeg -i song.mp3 -c:a libopus song.opus`. The queue is the bot's own: copy from `examples/jukebox`. Tests provide `discord.voice.Calls.Fake` |
+| events, messages or questions between processes, or messages from another program | the package `discord.brokers`: see [the guide](https://discord.bloodpkgs.org/guides/brokers.html) for its dependencies. In `main`, provide `discord.redis.Broker(.{ url })`. Then `forward(client)?` and `work(client) { ctx, event => .. }?` for events, `publish("topic", x)?` and `subscribe(client, "topic") { x: T => try handle(x) }?` for messages, and `answer(client, "topic") { q: Q => .Ok(a) }?` with `ask` or `ask_all` for questions. Types need `@derive(std.Json)`. A message can come twice, so make that harmless. A loop next to the bot goes into `all { client.run { .. }?, discord.brokers.subscribe(..) { .. }? }`. Tests provide `discord.brokers.Memory` |
+| Rich Presence, for a game or desktop program and **not for a bot** | the package `discord.rpc`: see [the guide](https://discord.bloodpkgs.org/guides/rpc.html). It needs `provide { std.sys.Host, std.tasks.PoolTasks }` in `main`. Tests use `discord.rpc.Fake`, and never `discord.rpc.Client.new`, which changes the user's real Discord status. A bot sets its status with `client.set_presence` |
 | a server the bot was added to | `GuildCreate(discord.GuildCreate)` with `is_new` |
 
 ## Ready-made parts
 
-The library itself has no cooldowns, confirmations, pages, role checks, `/help` or texts for errors, so don't look for them there and don't write your own. They are in the package `discord.kit`:
+The library itself has no enums for buttons and forms, and no cooldowns, confirmations, pages, role checks, `/help` or texts for errors, so don't look for them there and don't write your own. They are in the package `discord.kit`:
 
 | Need | Part |
 |---|---|
 | refuse something with a reason, from any function | `fail .Refused("I don't have that song.")` |
+| buttons and forms with state | `@derive(discord.kit.Components)` and `@derive(discord.kit.Modals)`: see [above](#buttons-forms-and-events) |
 | answer when something fails | the `catch` below, with `discord.kit.tell` |
-| a cooldown | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, or `seconds: 5, per: .Channel` or `.Guild` |
+| a cooldown | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, or `seconds: 5, per: .Channel` or `.Guild`. Three times in ten minutes is `seconds: 600, uses: 3`. For a limit that belongs to something else than who uses the command, such as the person who gets an award: `cooldown(ctx, "award ${who.id}", seconds: 86_400, uses: 3, per: .Everyone)?` |
 | ask before doing something | `discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?`, and `discord.kit.once(ctx)?` as the first line for the click |
-| before a ban, kick, timeout or role change | `discord.kit.check_rank(ctx, who)?`, where `who` is a `discord.UserId`. Answer first, with `once` or `ctx.defer_reply()?` |
+| before giving someone a role, or taking it away | `discord.kit.check_role(ctx, role_id)?`. Without it, moderators can use the bot to give out roles above their own. Answer first, with `ctx.defer_reply()?` |
+| who may use a subcommand, button or form | `discord.kit.check_permission(ctx, .BanMembers)?` as the first line of its function, before `once` |
+| before a ban, kick, timeout or another change to a member | `discord.kit.check_rank(ctx, who)?`, where `who` is a `discord.UserId`. Answer first, with `once` or `ctx.defer_reply()?` |
 | a list that is too long for a message | `discord.kit.Page.of(list, number)`, which has ten items a page, or `Page.of(list, number, 5)`. A message holds 2000 characters. Then `page.buttons() { n => Click.Help { page: n } }`, and `discord.kit.show(ctx, ..)?` for both the command and the click |
 | a `/help` | `discord.kit.help(discord.commands<Bot>())`, which is a list of lines for `Page.of` |
 
@@ -160,7 +163,7 @@ Add it to `deps`:
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -174,8 +177,10 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
         discord.kit.Error.Cooldown { until } => {
             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
         },
-        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
-        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+        discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
         discord.kit.Error.ClickedAlready => return,
         e => {
             discord.kit.tell(ctx, "That didn't work.") ?? ()
@@ -220,10 +225,10 @@ fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles
 - Every command and option needs a `///` comment, except commands in menus.
 - Discord waits 3 seconds for the first answer. Call `ctx.defer_reply()?` before slow work or several requests. For an ephemeral answer, it's `ctx.defer_reply(ephemeral: true)?`.
 - If the function fails, the reason goes to standard error, and the user gets no response. To send one, use the `catch` under [Ready-made parts](#ready-made-parts).
-- `permission` doesn't compare roles. Before a bot bans or edits a member, call `discord.kit.check_rank`.
+- `permission` doesn't compare roles. Before a bot bans or edits a member, call `discord.kit.check_rank`, and before it gives or takes a role, `discord.kit.check_role`.
 - The bot needs permissions of its own, and a role above those it manages. Say which to choose under **Installation** in the Developer Portal.
 - The bot also gets its own messages: leave out those with `message.author.bot`.
 - Several events are handled at once, so a service of the bot must be a `shareable service`.
 - A closure can't be inside the one for `discord.cli.run`. Move the work into a function.
-- When you rename a variant of a button enum, keep `@discord.Components(name: "old")`, or buttons in old messages stop working.
+- Buttons in old messages keep their ids. When you rename a variant of a button enum, keep `@discord.kit.Components(name: "old")`, and never reorder its fields: add a new variant.
 - A `match` without `_` over one of Discord's enums needs the arm `.Other(_)`.

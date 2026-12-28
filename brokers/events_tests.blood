@@ -1,0 +1,414 @@
+/// Events from the gateway to workers, with the broker in memory.
+namespace discord.brokers_tests
+
+const PING: str = r#"{"id":"1","channel_id":"2","author":{"id":"3"},"content":"!ping"}"#
+
+/// A command that this bot doesn't have.
+fn click() -> str {
+    let data = r#"{"id":"1","name":"x","type":1}"#
+    "{\"id\":\"9\",\"application_id\":\"1\",\"type\":2,\"token\":\"t\",\"user\":{\"id\":\"5\"},\"data\":$data}"
+}
+
+@derive(discord.Events)
+enum Bot { MessageCreate(discord.Message) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    let .MessageCreate(m) = event
+    if m.content == "!ping" { ctx.reply("Pong!")? }
+    if m.content == "!stop" { ctx.client.stop() }
+}
+
+fn raw() -> discord.Options { discord.Options { intents: .Only([.GuildMessages, .MessageContent]), raw: true } }
+
+test "events go through the broker to a worker, which answers" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let front = discord.Fake.new(raw())?
+        defer front.close()
+        let back = discord.Fake.new()?
+        defer back.close()
+        front.gateway().emit("MESSAGE_CREATE", PING)
+        for i in 0..250 { front.gateway().emit("MESSAGE_CREATE", PING.replace("!ping", "$i")) }
+        front.gateway().emit("MESSAGE_CREATE", PING.replace("!ping", "!stop"))
+        scope {
+            let gateway = fork { discord.brokers.forward(front.client())? }
+            let worker = fork { discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }? }
+            assert until() { back.client().is_stopping() }
+            front.client().stop()
+            assert worker.join() is .Ok(_)
+            assert gateway.join() is .Ok(_)
+        }
+        let sent = back.sent()
+        assert sent.len() == 1 && sent[0].route == "POST /channels/2/messages" && sent[0].body.contains("Pong!")
+        // Everything was acknowledged, and in its order until then.
+        assert discord.brokers.Broker.next("events", 1, 0)? is .None
+    }
+}
+
+test "a batch keeps the order" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let front = discord.Fake.new(raw())?
+        defer front.close()
+        for i in 0..350 { front.gateway().emit("MESSAGE_CREATE", "$i") }
+        scope {
+            let gateway = fork { discord.brokers.forward(front.client())? }
+            let next = std.sync.Atomic.new(0u64)
+            let in_order = until() {
+                while (discord.brokers.Broker.next("events", 1, 0) ?? .None) is .Some(d) {
+                    if d.name != "MESSAGE_CREATE" { continue }
+                    if d.json != "${next.load(.SeqCst)}" { return false }
+                    let _ = next.fetch_add(1, .SeqCst)
+                }
+                next.load(.SeqCst) == 350
+            }
+            front.client().stop()
+            assert gateway.join() is .Ok(_)
+            assert in_order
+        }
+    }
+}
+
+/// A broker that is away for its first `failures` calls, or can't work at all.
+priv layer Broken(failures: u64, is_final: bool): discord.brokers.Broker needs { std.sys.Clock } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let got: std.sync.Mutex<std.VecDeque<str>> = std.sync.Mutex.new(std.VecDeque.new())
+    fn publish(_topic: str, messages: Vec<discord.brokers.Message>) fails { discord.Error } {
+        if is_final { fail .Config("no such address") }
+        if calls.fetch_add(1, .SeqCst) < failures { fail .Network { reason: "it is away", sent: false } }
+        got.with { mut g => for m in messages { g.push_back(m.json.clone()) } }
+    }
+    fn next(topic: str, _at_once: u64, wait_ms: u64) -> Option<discord.brokers.Delivery> fails { discord.Error } {
+        if is_final { fail .Config("no such address") }
+        if calls.fetch_add(1, .SeqCst) < failures { fail .Network { reason: "it is away", sent: false } }
+        let first = got.with { mut g => g.pop_front() }
+        if first is .Some(json) {
+            return .Some(.{ topic: topic.clone(), id: "1", name: "MESSAGE_CREATE", json: json.clone() })
+        }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(wait_ms, 20) * 1_000_000))
+        .None
+    }
+    fn ack(_d: discord.brokers.Delivery) fails { discord.Error } {}
+    fn retry(_d: discord.brokers.Delivery) fails { discord.Error } {}
+    fn ask(_topic: str, _json: str, _all: bool, _timeout_ms: u64) -> discord.brokers.Replies fails { discord.Error } {
+        fail .Network { reason: "it is away", sent: false }
+    }
+    fn next_question(_topic: str, _at_once: u64, _wait_ms: u64) -> Option<discord.brokers.Question>
+        fails { discord.Error } {
+        fail .Config("no such address")
+    }
+    fn reply(_q: discord.brokers.Question, _json: Option<str>) fails { discord.Error } {}
+    fn leave(_topic: str) {}
+    fn keep_alive(wait_ms: u64) { std.sys.Clock.sleep(std.time.nanos(std.num.min(wait_ms, 20) * 1_000_000)) }
+}
+
+test "a broker that is away for a moment costs no event, and work goes on when it is back" {
+    provide { discord.Live, Broken(3, false) } {
+        let front = discord.Fake.new(raw())?
+        defer front.close()
+        let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+        defer back.close()
+        front.gateway().emit("MESSAGE_CREATE", PING)
+        front.gateway().emit("MESSAGE_CREATE", PING.replace("!ping", "!stop"))
+        scope {
+            let gateway = fork { discord.brokers.forward(front.client())? }
+            let worker = fork { discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }? }
+            assert until() { back.client().is_stopping() }
+            front.client().stop()
+            assert worker.join() is .Ok(_)
+            assert gateway.join() is .Ok(_)
+        }
+        assert back.sent().len() == 1
+    }
+}
+
+test "settings that can't work stop everything, with the reason" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { Broken(0, true) } {
+            let front = discord.Fake.new(raw())?
+            defer front.close()
+            front.gateway().emit("MESSAGE_CREATE", PING)
+            assert (try discord.brokers.forward(front.client())) is .Err(.Config("no such address"))
+            let lost = discord.Notice.NotPublished { event: "MESSAGE_CREATE", error: .{ reason: "no such address" } }
+            assert Heard.all().contains(lost)
+            let back = discord.Fake.new()?
+            defer back.close()
+            let worked = try discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }
+            assert worked is .Err(.Config(_))
+            let third = discord.Fake.new()?
+            defer third.close()
+            let read = try discord.brokers.subscribe(third.client(), "x") { _: u64 => fine() }
+            assert read is .Err(.Config(_))
+            let fourth = discord.Fake.new()?
+            defer fourth.close()
+            assert (try discord.brokers.answer(fourth.client(), "x") { n: u64 => .Ok(n) }) is .Err(.Config(_))
+        } }
+    }
+}
+
+test "after a stop, events that can't be sent get one try each" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { Broken(1000, false) } {
+            let front = discord.Fake.new(raw())?
+            defer front.close()
+            for _ in 0..3 { front.gateway().emit("MESSAGE_CREATE", PING) }
+            let start = std.sys.Clock.now()
+            scope {
+                let gateway = fork { discord.brokers.forward(front.client())? }
+                nap(500)
+                front.client().stop()
+                assert gateway.join() is .Ok(_)
+            }
+            assert std.sys.Clock.now() - start < 10_000_000_000
+            assert Heard.all().count({ n => n is .NotPublished { event: "MESSAGE_CREATE", .. } }) == 3
+        } }
+    }
+}
+
+test "only a raw client can pass its events on" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.brokers.forward(f.client())) is .Err(.Config(_))
+    }
+}
+
+test "a command is handled by the first process that takes it, and the observer hears of what comes again" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { discord.brokers.Memory } {
+            let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+            defer back.close()
+            let messages: Vec<discord.brokers.Message> = [
+                discord.brokers.Message { name: "INTERACTION_CREATE", json: click() },
+                discord.brokers.Message { name: "INTERACTION_CREATE", json: click() },
+                discord.brokers.Message { name: "MESSAGE_CREATE", json: PING.replace("!ping", "!stop") },
+            ]
+            discord.brokers.Broker.publish("events", messages)?
+            discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }?
+            let heard = Heard.all()
+            assert heard.count({ n => n is .Dispatched { event: "/x", outcome: .Unknown } }) == 1
+            assert heard.contains(.Repeated { event: "/x", tries: 1, handled: false })
+        } }
+    }
+}
+
+test "a process can answer questions while it passes events on, and both end together" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let front = discord.Fake.new(raw())?
+        defer front.close()
+        let client = front.client()
+        scope {
+            let gateway = fork {
+                all {
+                    discord.brokers.forward(client)?,
+                    discord.brokers.answer(client, "servers") { _: str => .Ok(client.guild_ids().len()) }?,
+                }
+            }
+            let answered = until() { (discord.brokers.ask<str, u64>("servers", "") ?? .None) == .Some(0u64) }
+            client.stop()
+            assert gateway.join() is .Ok(_)
+            assert answered
+        }
+    }
+}
+
+/// A store that is away.
+priv layer NoStore: discord.store.Store {
+    fn get(_key: str) -> Option<str> fails { discord.store.Error } { fail away() }
+    fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
+    fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { fail away() }
+    fn increment(_key: str, _ttl_ms: u64, _used: u64) -> u64 fails { discord.store.Error } { fail away() }
+    fn delete(_key: str) fails { discord.store.Error } { fail away() }
+    fn delete_many(_keys: Vec<str>) fails { discord.store.Error } { fail away() }
+}
+
+priv fn away() -> discord.store.Error { discord.store.Error { reason: "it is away" } }
+
+test "without the store, a command waits for later, and the observer hears why" {
+    provide { discord.Host, NoStore, Heard.Memory } {
+        provide { Listening } { provide { discord.brokers.Memory } {
+            let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+            defer back.close()
+            discord.brokers.Broker.publish("events", [.{ name: "INTERACTION_CREATE", json: click() }])?
+            scope {
+                let worker = fork { discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }? }
+                assert until() { Heard.all().any({ n => n is .StoreFailed(_) }) }
+                back.client().stop()
+                assert worker.join() is .Ok(_)
+            }
+            assert Heard.all().count({ n => n is .Dispatched { .. } | .BrokerFailed { .. } }) == 0
+            assert discord.brokers.Broker.next("events", 1, 0)? is .Some(d) && d.tries == 2
+        } }
+    }
+}
+
+test "the observer hears once that the broker fails" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { Broken(20, false) } {
+            let back = discord.Fake.new(discord.Options { concurrency: 4 })?
+            defer back.close()
+            scope {
+                let worker = fork { discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }? }
+                nap(1500)
+                back.client().stop()
+                assert worker.join() is .Ok(_)
+            }
+            assert Heard.all() == [discord.Notice.BrokerFailed { reason: "it is away" }]
+            // The four of them rested in between, and so didn't use up the failures.
+            assert (try discord.brokers.Broker.next("events", 1, 0)) is .Err(_)
+        } }
+    }
+}
+
+test "large events go out in smaller batches" {
+    provide { discord.Live, Sizes.Memory } { provide { Weighed } {
+        let front = discord.Fake.new(raw())?
+        defer front.close()
+        let half_a_megabyte = std.text.repeat("x", 500_000)
+        for _ in 0..8 { front.gateway().emit("GUILD_CREATE", "\"$half_a_megabyte\"") }
+        for i in 0..150 { front.gateway().emit("MESSAGE_CREATE", "$i") }
+        scope {
+            let gateway = fork { discord.brokers.forward(front.client())? }
+            let all_there = until() { Sizes.all().fold(0u64, { sum, s => sum + s.0 }) >= 158 }
+            front.client().stop()
+            assert gateway.join() is .Ok(_)
+            assert all_there
+        }
+        // Several at once, and never much more than a megabyte.
+        assert Sizes.all().any({ s => s.0 > 1 })
+        assert Sizes.all().all({ s => s.0 <= 100 && s.1 < 2_000_000 })
+    } }
+}
+
+/// The number of messages and bytes in each batch.
+shareable service Sizes {
+    fn add(count: u64, bytes: u64);
+    fn all() -> Vec<(u64, u64)>;
+}
+
+layer Sizes.Memory: Sizes {
+    let list: std.sync.Mutex<Vec<(u64, u64)>> = std.sync.Mutex.new([])
+    fn add(count: u64, bytes: u64) { list.with { mut l => l.push((count, bytes)) } }
+    fn all() -> Vec<(u64, u64)> { list.with { mut l => l.clone() } }
+}
+
+/// A slow broker that weighs what it gets.
+layer Weighed: discord.brokers.Broker needs { Sizes, std.sys.Clock } {
+    fn publish(_topic: str, messages: Vec<discord.brokers.Message>) fails { discord.Error } {
+        let bytes: u64 = 0
+        for m in messages { bytes += m.json.len() }
+        Sizes.add(messages.len(), bytes)
+        nap(20)
+    }
+    fn next(_topic: str, _at_once: u64, _wait_ms: u64) -> Option<discord.brokers.Delivery>
+        fails { discord.Error } { .None }
+    fn ack(_d: discord.brokers.Delivery) fails { discord.Error } {}
+    fn retry(_d: discord.brokers.Delivery) fails { discord.Error } {}
+    fn ask(_topic: str, _json: str, _all: bool, _timeout_ms: u64) -> discord.brokers.Replies
+        fails { discord.Error } { .{} }
+    fn next_question(_topic: str, _at_once: u64, _wait_ms: u64) -> Option<discord.brokers.Question>
+        fails { discord.Error } { .None }
+    fn reply(_q: discord.brokers.Question, _json: Option<str>) fails { discord.Error } {}
+    fn leave(_topic: str) {}
+    fn keep_alive(wait_ms: u64) { nap(std.num.min(wait_ms, 20)) }
+}
+
+/// What a loop has told its broker.
+shareable service Told {
+    fn note(what: str);
+    fn count(what: str) -> u64;
+}
+
+layer Told.Memory: Told {
+    let list: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn note(what: str) { list.with { mut l => l.push(what.clone()) } }
+    fn count(what: str) -> u64 { list.with { mut l => l.count({ w => w == what }) } }
+}
+
+/// The broker underneath, with an eye on what it is told.
+layer Watched: discord.brokers.Broker needs { discord.brokers.Broker, Told } {
+    fn publish(topic: str, messages: Vec<discord.brokers.Message>) fails { discord.Error } {
+        discord.brokers.Broker.publish(topic, messages)?
+    }
+    fn next(topic: str, at_once: u64, wait_ms: u64) -> Option<discord.brokers.Delivery> fails { discord.Error } {
+        discord.brokers.Broker.next(topic, at_once, wait_ms)?
+    }
+    fn ack(d: discord.brokers.Delivery) fails { discord.Error } {
+        Told.note("ack ${d.topic}")
+        discord.brokers.Broker.ack(d)?
+    }
+    fn retry(d: discord.brokers.Delivery) fails { discord.Error } { discord.brokers.Broker.retry(d)? }
+    fn ask(topic: str, json: str, everyone: bool, timeout_ms: u64) -> discord.brokers.Replies fails { discord.Error } {
+        discord.brokers.Broker.ask(topic, json, everyone, timeout_ms)?
+    }
+    fn next_question(topic: str, at_once: u64, wait_ms: u64) -> Option<discord.brokers.Question>
+        fails { discord.Error } { discord.brokers.Broker.next_question(topic, at_once, wait_ms)? }
+    fn reply(q: discord.brokers.Question, json: Option<str>) fails { discord.Error } {
+        discord.brokers.Broker.reply(q, json)?
+    }
+    fn leave(topic: str) {
+        Told.note("leave $topic")
+        discord.brokers.Broker.leave(topic)
+    }
+    fn keep_alive(wait_ms: u64) {
+        Told.note("keep alive")
+        discord.brokers.Broker.keep_alive(wait_ms)
+    }
+}
+
+test "a loop acknowledges what is done, looks after the connection, and leaves in the end" {
+    provide { discord.Live, Told.Memory, discord.brokers.Memory } { provide { Watched } {
+        let back = discord.Fake.new()?
+        defer back.close()
+        for _ in 0..3 { discord.brokers.Broker.publish("events", [.{ name: "MESSAGE_CREATE", json: PING }])? }
+        scope {
+            let worker = fork { discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }? }
+            let done = until() { Told.count("ack events") == 3 }
+            let is_alive = until() { Told.count("keep alive") > 2 }
+            let early = Told.count("leave events")
+            back.client().stop()
+            assert worker.join() is .Ok(_)
+            assert done && is_alive && early == 0 && Told.count("leave events") == 1
+        }
+        let client = a_client()?
+        defer client.close()
+        for i in 0..3 { discord.brokers.publish("jobs", i)? }
+        scope {
+            let worker = fork { discord.brokers.subscribe(client, "jobs") { _: u64 => fine() }? }
+            let done = until() { Told.count("ack jobs") == 3 }
+            client.stop()
+            assert worker.join() is .Ok(_)
+            assert done && Told.count("leave jobs") == 1
+        }
+    } }
+}
+
+test "the observer hears of an event that comes again and is handled again" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { discord.brokers.Memory } {
+            let back = discord.Fake.new(discord.Options { concurrency: 1 })?
+            defer back.close()
+            let stop = PING.replace("!ping", "!stop")
+            discord.brokers.Broker.publish("events", [.{ name: "MESSAGE_CREATE", json: stop }])?
+            let .Some(d) = discord.brokers.Broker.next("events", 1, 0)? else { assert false; return }
+            discord.brokers.Broker.retry(d)?
+            discord.brokers.work(back.client()) { ctx, event => try on_event(ctx, event) }?
+            assert Heard.all().contains(.Repeated { event: "message_create", tries: 2, handled: true })
+        } }
+    }
+}
+
+test "if Discord can't be reached, everything next to the gateway ends too" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let front = discord.Fake.new(discord.Options { raw: true, rest: discord.rest.Config { max_retries: 0 } })?
+        defer front.close()
+        front.api().reply("GET /gateway/bot", .Unreachable)
+        let client = front.client()
+        let ended = try {
+            let _ = all {
+                discord.brokers.forward(client)?,
+                discord.brokers.answer(client, "servers") { _: str => .Ok(1u64) }?,
+            }
+        }
+        assert ended is .Err(.Network { .. }) && client.is_stopping()
+    }
+}

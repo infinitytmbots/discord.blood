@@ -14,9 +14,12 @@ The package `discord.kit` has parts that many bots need, and that the library le
 |---|---|
 | to refuse something, from any function | `fail .Refused("I don't have that song.")` |
 | to answer when something goes wrong | [one `catch`](#say-why) with `discord.kit.tell` |
-| a cooldown | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?` |
+| a button or form that remembers what it is about | an enum with [`discord.kit.Components`](components.html#buttons-that-remember-something) or [`discord.kit.Modals`](forms.html#forms-from-an-enum) |
+| a cooldown, or a limit such as three times a day | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, and `uses: 3` |
 | to ask before doing something | `discord.kit.ask(..)?`, and `discord.kit.once(ctx)?` for the click |
+| to check a permission in a subcommand or for a click | `discord.kit.check_permission(ctx, .BanMembers)?` |
 | to compare roles before a ban, kick or timeout | `discord.kit.check_rank(ctx, who)?` |
+| to compare roles before giving or taking a role | `discord.kit.check_role(ctx, role)?` |
 | a long list with ◀ and ▶ | `discord.kit.Page.of(list, number)` and `discord.kit.show(ctx, ..)?` |
 | a `/help` | `discord.kit.help(discord.commands<Bot>())` |
 
@@ -27,7 +30,7 @@ Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project)
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -44,8 +47,10 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
         discord.kit.Error.Cooldown { until } => {
             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
         },
-        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
-        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+        discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
         discord.kit.Error.ClickedAlready => return,
         e => {
             discord.kit.tell(ctx, "That didn't work.") ?? ()
@@ -71,7 +76,15 @@ fn Daily.run(_: Daily, ctx: discord.Context) needs { discord.Io } fails { discor
 }
 ```
 
-Each user has their own. `per: .Channel` or `per: .Guild` after `seconds` makes everyone there share it. Commands with the same name, here `"daily"`, share one too.
+Each user has their own. After `seconds`, you can write more:
+
+| | |
+|---|---|
+| `uses: 3` | three uses in that time. Each counts from when it happened |
+| `per: .Channel`, `per: .Guild` | everyone there shares it |
+| `per: .Everyone` | all users of the bot share it |
+
+Commands with the same name, here `"daily"`, share a cooldown. So for a limit that belongs to something else, put that into the name, and use `per: .Everyone`. The [example below](#give-roles) does that for the person who gets a role.
 
 Cooldowns are in the memory of the bot, so a restart ends them. With [Redis](scaling.html), they stay, and hold for all processes. If a bot gives something away once a day, keep the time in [your database](database.html) instead, together with what you gave.
 
@@ -83,15 +96,15 @@ fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Er
     discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
 }
 
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Click {
-    @discord.Components(permission: .BanMembers)
     Ban { who: discord.UserId },
     Help { page: u64 },
 }
 
 /// Someone clicked on "Ban".
 fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.check_permission(ctx, .BanMembers)?
     discord.kit.once(ctx)?
     discord.kit.check_rank(ctx, who)?
     ctx.api().ban_member(ctx.guild_id()?, who)?
@@ -100,8 +113,36 @@ fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { d
 ```
 
 - Only the person who used the command sees the question. To cancel, they use Discord's "Dismiss message".
+- `check_permission` comes first, because [Discord doesn't check](errors.html#what-discord-doesnt-check) who clicks.
 - `once` takes the button away and lets only the first click through.
 - `check_rank` fails unless both the person and the bot have a higher role than the member. Discord checks this only for the bot. It asks Discord a few times, so answer first: `once` does that, and otherwise `ctx.defer_reply()?`.
+
+## Give roles
+
+```rust
+/// Gives someone a role
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageRoles)
+struct Give {
+    /// Who gets it
+    who: discord.User,
+    /// Which one
+    role: discord.Role,
+}
+
+fn Give.run(c: Give, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    discord.kit.check_role(ctx, c.role.id)?
+    // Three roles a day for each person, whoever gives them.
+    discord.kit.cooldown(ctx, "give ${c.who.id}", seconds: 86_400, uses: 3, per: .Everyone)?
+    ctx.api().add_member_role(ctx.guild_id()?, c.who.id, c.role.id)?
+    ctx.reply("${c.who.mention()} has ${c.role.mention()} now.")?
+}
+```
+
+Without `check_role`, a moderator could use the bot to give out a role that is above their own. It fails unless both the person and the bot have a higher role than the one they give. `permission` only says who may use the command.
+
+Roles that belong to a bot or another integration can't be given to anyone. Neither can `@everyone`. `check_role` then fails with `discord.kit.Error.RoleNotGivable`.
 
 ## Pages and /help
 
@@ -141,7 +182,7 @@ fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles
 
 ## Change a part
 
-Each part is one short file in [`kit`](https://github.com/infinitytmbots/discord.blood/tree/main/kit), and uses only what your bot can use, too. If you want a second button, another arrow or several uses per minute, copy the file into your bot and change it.
+The parts are short files in [`kit`](https://github.com/infinitytmbots/discord.blood/tree/main/kit), and use only what your bot can use, too. If you want a second button or another arrow, copy the part into your bot and change it.
 
 [All of it](../docs/discord-kit.html) · [A bot that uses it](examples.html)
 

@@ -108,12 +108,12 @@ priv fn check_bot<A: Events>(options: Options) -> Vec<Command> fails { Error } {
     commands
 }
 
-/// Handles one event: reads it as `A`, checks its [[Rules]] and calls `on`. [[Client.work]] does this for
+/// Handles one event: reads it as `A` and calls `on`. [[Client.work]] does this for
 /// every event. Call it yourself for events that arrive some other way.
 ///
 /// It never answers by itself. What became of the event is the result, and the [[Observer]] hears about
-/// all that wasn't handled. If a rule doesn't hold, or the event can't be read, `on` gets the
-/// `Blocked` or `Invalid` variant of `A` if it has one, with the same context.
+/// all that wasn't handled. If the event can't be read, `on` gets the `Invalid` variant of `A` if it has one,
+/// with the same context.
 pub fn Client.handle<A: Events, E: std.Show>(c: Client, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E>
     needs { Io } {
     c.handle_since(event, 0, .None, 0, on)
@@ -149,7 +149,6 @@ priv fn Client.handle_since<A: Events, E: std.Show>(
         .Failed { error, answer } => .Failed { error: std.text.show(error), answer },
         .Unknown => .Unknown,
         .Invalid(why) => .Invalid(why.clone()),
-        .Blocked(why) => .Blocked(why.clone()),
     }
     Observer.observe(.Dispatched { event: discord.internal.subject(ctx.event), outcome: shown })
     outcome
@@ -174,28 +173,11 @@ priv fn dispatch<A: Events, E: std.Show>(ctx: Context, on: (Context, A) -> Resul
 priv fn act_if<A: Events, E: std.Show>(ctx: Context, action: Option<A>, on: (Context, A) -> Result<(), E>)
     -> Outcome<E> needs { Io } {
     match action {
-        .Some(it) => act(ctx, it, on),
+        .Some(it) => match on(ctx, it) {
+            .Ok(_) => .Handled,
+            .Err(problem) => .Failed { error: problem, answer: ctx.answer() },
+        },
         .None => untaken(ctx.event, A.wants()),
-    }
-}
-
-/// Checks the action's rules, and calls `on`.
-priv fn act<A: Events, E: std.Show>(ctx: Context, action: A, on: (Context, A) -> Result<(), E>) -> Outcome<E>
-    needs { Io } {
-    let rules = if ctx.event is .InteractionCreate(i) && i.data is .Autocomplete(data) {
-        A.autocomplete_rules(data, 0) ?? Events.rules(action)
-    } else {
-        Events.rules(action)
-    }
-    if broken_rule(ctx, rules) is .Some(why) {
-        if A.blocked(why) is .Some(x) && on(ctx, x) is .Err(problem) {
-            return .Failed { error: problem, answer: ctx.answer() }
-        }
-        return .Blocked(why.clone())
-    }
-    match on(ctx, action) {
-        .Ok(_) => .Handled,
-        .Err(problem) => .Failed { error: problem, answer: ctx.answer() },
     }
 }
 
@@ -219,23 +201,13 @@ pub fn discord.internal.subject(event: Event) -> str {
         .Other { name, .. } | .Malformed { name, .. } => name.clone(),
         .InteractionCreate(i) => match i.data {
             .Command(data) | .Autocomplete(data) => "/${command_path(data)}",
-            .Component(data) => "click on ${id_kind(data.custom_id)}",
-            .ModalSubmit(data) => "form ${id_kind(data.custom_id)}",
+            .Component(data) => "click on ${id_start(data.custom_id)}",
+            .ModalSubmit(data) => "form ${id_start(data.custom_id)}",
             _ => "interaction",
         },
         other => std.Name.name(other),
     }
 }
 
-/// The id without the state in it, which may be about a person.
-priv fn id_kind(custom_id: str) -> str { custom_id.split(":")[0].clone() }
-
-/// The first rule that doesn't hold.
-priv fn broken_rule(ctx: Context, rules: Rules) -> Option<Blocked> {
-    let .InteractionCreate(i) = ctx.event else { return .None }
-    if rules.guild_only && i.guild_id is .None { return .Some(.GuildOnly) }
-    if rules.dm_only && i.guild_id is .Some(_) { return .Some(.DmOnly) }
-    let has = if i.member is .Some(m) { m.permissions ?? Permissions {} } else { Permissions {} }
-    let missing = has.missing(rules.permissions)
-    if missing.is_empty() { .None } else { .Some(.MissingPermissions(missing)) }
-}
+/// An id up to its first `:`. What bots write after that may be about a person, or something that one has typed.
+priv fn id_start(custom_id: str) -> str { custom_id.split(":")[0].clone() }

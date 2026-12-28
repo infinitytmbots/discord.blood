@@ -1,0 +1,11 @@
+namespace guide.confirm
+
+test "cancelling takes the buttons away and lifts no ban" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }
+        assert fake.reply().content == "Nothing happened." && fake.reply().components.is_empty()
+        assert ![s.route.clone() for s in fake.sent()].contains("DELETE /guilds/200/bans/5")
+    }
+}

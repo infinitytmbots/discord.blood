@@ -1,0 +1,593 @@
+/// Frames, and a real socket with a small pretended Discord behind it.
+namespace discord.rpc
+
+test "a frame has its kind, its length and its JSON" {
+    let out = std.bytes.Bytes.new()
+    write_frame(mut out, .Handshake, "{\"v\":1,\"client_id\":\"123456789012345678\"}")
+    // From Discord's documentation, apart from the length, which is wrong there.
+    let head = out.view_range(0, 8).to_vec()
+    assert head == [0u8, 0, 0, 0, 40, 0, 0, 0]
+    assert out.len() == 48
+    write_frame(mut out, .Pong, "\"ä\"")
+    // Two at once, and then nothing.
+    assert take_frame(mut out)? is .Some((.Handshake, json)) && json.ends_with("345678\"}")
+    assert take_frame(mut out)? is .Some((.Pong, json)) && json == "\"ä\""
+    assert take_frame(mut out)? is .None && out.is_empty()
+}
+
+test "a frame can arrive in any pieces" {
+    let whole = std.bytes.Bytes.new()
+    let texts: Vec<str> = ["{}", "{\"a\":\"ä👍\"}", std.text.repeat("x", 700)]
+    for t in texts { write_frame(mut whole, .Frame, t) }
+    for size in [1u64, 3, 7, 8, 9, 100] {
+        let (rx, at) = (std.bytes.Bytes.new(), 0u64)
+        let got: Vec<str> = []
+        while at < whole.len() {
+            let to = std.num.min(at + size, whole.len())
+            rx.push_bytes(whole.view_range(at, to))
+            at = to
+            while take_frame(mut rx)? is .Some((_, json)) { got.push(json) }
+        }
+        assert got == texts
+    }
+}
+
+test "what isn't a frame ends the connection" {
+    let odd = std.bytes.Bytes.new()
+    odd.push_str("HTTP/1.1 200 OK")
+    assert (try take_frame(mut odd)) is .Err(.Lost { .. })
+    let huge = std.bytes.Bytes.new()
+    huge.push_u32_le(1)
+    huge.push_u32_le(4_000_000_000)
+    assert (try take_frame(mut huge)) is .Err(.Lost { .. })
+}
+
+test "the socket is looked for in the usual places" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("XDG_RUNTIME_DIR", "/run/user/1000")
+        std.sys.Env.TestControl.set("TMPDIR", "/var/tmp/")
+        let all = addresses(.None)
+        assert all[0] == "/run/user/1000/discord-ipc-0"
+        for path in [
+            "/run/user/1000/app/com.discordapp.Discord/discord-ipc-0", "/run/user/1000/snap.discord/discord-ipc-3",
+            "/var/tmp/discord-ipc-9",
+        ] { assert all.contains(path) }
+        assert all.len() == 2 * PLACES.len() * PIPES
+        let second = addresses(.Some(1))
+        assert second.len() == 2 * PLACES.len() && second.all({ path => path.ends_with("/discord-ipc-1") })
+    }
+    // Everybody can write to this one, so it is only for those who have no other.
+    provide { std.sys.Env.Test } {
+        assert addresses(.None)[0] == "/tmp/discord-ipc-0" && addresses(.None).len() == PLACES.len() * PIPES
+    }
+}
+
+/// Reads the next frame. `.None` once the program has hung up.
+priv fn hear_frame(fd: std.os.Fd, mut rx: std.bytes.Bytes) -> Option<(Op, str)> needs { std.sys.Net } {
+    loop {
+        if (take_frame(mut rx) ?? .None) is .Some(frame) { return .Some(frame) }
+        if (try std.sys.Net.recv_upto(fd, mut rx, 100)) is .Ok(0) | .Err(_) { return .None }
+    }
+}
+
+/// Sends a frame in pieces, as a busy app may do.
+priv fn say_frame(fd: std.os.Fd, op: Op, json: str) needs { std.sys.Net } {
+    let out = std.bytes.Bytes.new()
+    write_frame(mut out, op, json)
+    let at: u64 = 0
+    while at < out.len() {
+        let to = std.num.min(at + 5, out.len())
+        std.sys.Net.send(fd, out.view_range(at, to)) ?? ()
+        at = to
+    }
+}
+
+/// Answers one program on a real socket, like the app. With `quits`, the app is closed soon after the first command.
+/// Returns whether the program has said goodbye.
+priv fn pretend(listener: std.os.Fd, quits: bool) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let fd = match move (try std.sys.Unix.accept(listener)) { .Ok(it) => it, .Err(_) => return false }
+    let rx = std.bytes.Bytes.new()
+    let (ponged, was_told) = (false, false)
+    while hear_frame(fd, mut rx) is .Some((op, json)) {
+        match op {
+            .Handshake => {
+                say_frame(fd, .Ping, "\"are you there\"")
+                let data = "{\"v\":1,\"user\":$USER}"
+                say_frame(fd, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":$data}")
+            },
+            .Pong => ponged = json == "\"are you there\"",
+            .Close => was_told = true,
+            _ => {
+                let bytes: [u8] = json
+                let nonce = std.json.Cursor.new(bytes).str_or("nonce", "") ?? ""
+                say_frame(fd, .Frame, "{\"cmd\":\"x\",\"evt\":null,\"data\":$ponged,\"nonce\":\"$nonce\"}")
+                if quits {
+                    std.sys.Clock.sleep(std.time.nanos(200 * MS))
+                    break
+                }
+            },
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    was_told
+}
+
+@target(os: "macos", os: "linux")
+test "a client finds a real socket, and gets along with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The usual folder has too long a name for a socket on macOS.
+        let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
+        let path = "${folder.path()}/discord-ipc-2"
+        let listener = match move (try std.sys.Unix.listen(path, 4)) {
+            .Ok(it) => it,
+            .Err(e) => {
+                folder.close()?
+                fail e
+            },
+        }
+        let c = client_on(discord.ApplicationId.new(1), ["/nowhere/discord-ipc-0", path.clone()], .None)
+        scope {
+            let discord_app = fork {
+                let _ = pretend(listener, true)
+                pretend(listener, false)
+            }
+            let start = std.sys.Clock.now()
+            assert (try c.user()) is .Ok(u) && u.username == "user500"
+            // It says that the ping was answered.
+            assert (try c.call("GET_VOICE_SETTINGS")) == .Ok("true")
+            assert (try c.next_event(5000)) is .Ok(.Some(.Connected(_)))
+            // The app is closed while the program waits.
+            assert (try c.next_event(5000)) is .Ok(.Some(.Disconnected { .. }))
+            // Everything that arrived has woken the program.
+            assert std.sys.Clock.now() - start < 3000 * MS
+            assert (try c.set_activity(.{ details: "Level 3" })) is .Ok(_)
+            c.close()
+            assert discord_app.join_ok()
+        }
+        std.sys.Net.close_quiet(move listener)
+        folder.close()?
+    }
+}
+
+@target(os: "macos", os: "linux")
+test "writing to an app that is gone is an error, and doesn't end the program" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
+        let path = "${folder.path()}/discord-ipc-0"
+        let is_error = match move (try std.sys.Unix.listen(path, 4)) {
+            .Err(_) => false,
+            .Ok(listener) => {
+                match move (try find_app([path.clone()])) {
+                    .Err(_) => {
+                        std.sys.Net.close_quiet(move listener)
+                        false
+                    },
+                    .Ok(fd) => {
+                        // It takes the connection, and closes it.
+                        match move (try std.sys.Unix.accept(listener)) {
+                            .Ok(other) => std.sys.Net.close_quiet(move other),
+                            .Err(_) => (),
+                        }
+                        std.sys.Net.close_quiet(move listener)
+                        let wire = Wire.Socket(fd)
+                        let sent = try wire_send(wire, .Frame, "{}")
+                        close_wire(move wire)
+                        sent is .Err(.Lost { .. })
+                    },
+                }
+            },
+        }
+        // Nobody is there any more.
+        let is_gone = match move (try find_app([path.clone()])) {
+            .Err(e) => e is .NotRunning,
+            .Ok(fd) => {
+                std.sys.Net.close_quiet(move fd)
+                false
+            },
+        }
+        folder.close()?
+        assert is_error && is_gone
+    }
+}
+
+/// A system that doesn't say who is at the other end.
+priv layer Nameless: std.sys.Unix needs { std.sys.Unix } {
+    fn peer(fd: std.os.Fd) -> std.os.UnixPeer fails { std.sys.IoError } {
+        let _ = fd
+        fail std.sys.IoError { path: "", kind: .Denied }
+    }
+    ..
+}
+
+@target(os: "macos", os: "linux")
+test "an app whose user isn't known gets nothing" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
+        let path = "${folder.path()}/discord-ipc-0"
+        let (known, unknown) = match move (try std.sys.Unix.listen(path, 4)) {
+            .Err(_) => (false, false),
+            .Ok(listener) => {
+                let known = is_there(path)
+                let unknown = provide { Nameless } { is_there(path) }
+                std.sys.Net.close_quiet(move listener)
+                (known, unknown)
+            },
+        }
+        folder.close()?
+        assert known && !unknown
+    }
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Unix, std.sys.Net } {
+    match move (try find_app([path.clone()])) {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+/// Another task needs real time.
+priv fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(300 * MS)) }
+
+priv fn looks(f: Fake) -> u64 { std.sync.Shared.with_mutex(f.desk) { mut d => d.looks } }
+
+test "waiting for events costs nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        let _ = app.next_event()?
+        let rounds = std.sync.Atomic.new(0u64)
+        scope {
+            let waiting = fork { app.run() ?? () }
+            pause()
+            // It only looks for the app's news when there are some, so the fake is hardly ever asked.
+            let before = looks(fake)
+            pause()
+            rounds.store(looks(fake) - before, .SeqCst)
+            app.stop()
+            waiting.join_ok()
+        }
+        assert rounds.load(.SeqCst) < 5
+    }
+}
+
+test "a login that the user has ended isn't tried again" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.authenticate(discord.Token.new("secret-token"))?
+        std.sync.Shared.with_mutex(fake.desk) { mut d =>
+            write_frame(mut d.out, .Close, "{\"code\":4003,\"message\":\"Token revoked\"}")
+        }
+        app.set_activity(.{ details: "Level 3" })?
+        assert fake.sent().count({ s => s.command == "AUTHENTICATE" }) == 1
+        assert app.next_event(0)? is .Some(.Connected(_))
+        assert app.next_event(0)? == .Some(.Disconnected { reason: "Token revoked" })
+        // The program hears that it has to log in again, and only once.
+        assert app.next_event(0)? is .Some(.Connected(_))
+        assert app.next_event(0)? == .Some(.LoggedOut { reason: "Token revoked" }) && app.next_event(0)? is .None
+        assert told_again(fake, app)? == 1
+        for _ in 0..2 { assert !(app.next_event(0)? is .Some(.LoggedOut { .. })) }
+    }
+}
+
+test "a call hears that Discord was closed, also if another one has tried to connect meanwhile" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        fake.reply("GET_GUILDS", .Silence)
+        let nonce = app.state.with { mut s => try start(app, mut s, "GET_GUILDS", "", "{}") }
+        fake.quit()
+        assert (try app.set_activity(.{ details: "Level 3" })) is .Err(.NotRunning)
+        let answer = try wait_for(app, "GET_GUILDS", nonce?, std.sys.Clock.now() + 1000 * MS)
+        assert answer is .Err(.Lost { .. })
+        assert app.state.with({ mut s => s.answers.is_empty() && s.awaited.is_empty() })
+    }
+}
+
+test "a call after a stop waits for its answer without looking all the time" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        app.stop()
+        fake.reply("GET_GUILDS", .Silence)
+        let before = looks(fake)
+        assert (try app.call("GET_GUILDS", "{}", 300)) is .Err(.TooLate { .. })
+        assert looks(fake) - before < 50
+        assert (try app.clear_activity()) is .Ok(_) && app.next_event()? is .None
+    }
+}
+
+test "an answer that comes too late is thrown away" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        fake.reply("GET_GUILDS", .Silence)
+        assert (try app.call("GET_GUILDS", "{}", 50)) is .Err(.TooLate { .. })
+        std.sync.Shared.with_mutex(fake.desk) { mut d =>
+            write_frame(mut d.out, .Frame, "{\"cmd\":\"GET_GUILDS\",\"data\":{},\"evt\":null,\"nonce\":\"late\"}")
+        }
+        app.set_activity(.{ details: "Level 3" })?
+        assert app.state.with({ mut s => s.answers.is_empty() && s.awaited.is_empty() })
+    }
+}
+
+test "an application id can be made good while the program runs" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        fake.refuse(4000, "Invalid Client ID")
+        assert (try app.next_event(0)) is .Err(.Refused { .. })
+        std.sync.Shared.with_mutex(fake.desk) { mut d => d.refusal = .None }
+        app.set_activity(.{ details: "Level 3" })?
+        assert app.next_event(0)? is .Some(.Connected(_)) && app.next_event(0)? is .None
+    }
+}
+
+priv fn change(f: Fake, how: (mut Desk) -> ()) { std.sync.Shared.with_mutex(f.desk) { mut d => how(mut d) } }
+
+test "a game that looks in each frame never waits, however slow Discord is" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        change(fake) { mut d => d.is_stuck = true }
+        let app = fake.client()
+        defer app.close()
+        let start = std.sys.Clock.now()
+        for _ in 0..50 { assert app.next_event(0)? is .None }
+        assert std.sys.Clock.now() - start < 500 * MS
+        // It is still the same connection, which goes on as soon as Discord does.
+        change(fake) { mut d =>
+            d.is_stuck = false
+            hear(mut d, .Handshake, "{}")
+        }
+        assert app.next_event(0)? is .Some(.Connected(_)) && app.next_event(0)? is .None
+    }
+}
+
+test "a stop ends the waiting for a Discord that hangs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = Fake.new()
+        defer fake.close()
+        change(fake) { mut d => d.is_stuck = true }
+        let app = fake.client()
+        defer app.close()
+        scope {
+            let running = fork { app.run() ?? () }
+            pause()
+            let start = std.sys.Clock.now()
+            app.stop()
+            running.join_ok()
+            assert std.sys.Clock.now() - start < 1000 * MS
+        }
+    }
+}
+
+test "a connection counts only once everything is back" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        app.set_activity(.{ details: "Level 3" })?
+        assert app.next_event(0)? is .Some(.Connected(_))
+        fake.quit()
+        assert app.next_event(0)? is .Some(.Disconnected { .. })
+        // This time Discord is closed before it has taken the activity.
+        fake.reply("SET_ACTIVITY", .Silence)
+        fake.start()
+        app.state.with { mut s => s.next_try = 0 }
+        assert app.next_event(0)? is .None && fake.sent().len() == 2
+        fake.quit()
+        assert app.next_event(0)? is .None && app.state.with({ mut s => s.user is .None && s.wire is .None })
+        // And now it takes it, and tells about it in the right order.
+        fake.reply("SET_ACTIVITY", .Json("null"))
+        fake.start()
+        app.state.with { mut s => s.next_try = 0 }
+        assert app.next_event(0)? is .Some(.Connected(_)) && app.next_event(0)? is .None
+        assert fake.activity() is .Some(_)
+    }
+}
+
+test "what happens while a connection is made comes after the news that there is one" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        app.subscribe(.ActivityJoin)?
+        app.set_activity(.{ details: "Level 3" })?
+        assert app.next_event(0)? is .Some(.Connected(_))
+        fake.reply("SET_ACTIVITY", .Silence)
+        fake.quit()
+        fake.start()
+        assert app.next_event(0)? is .Some(.Disconnected { .. })
+        app.state.with { mut s => s.next_try = 0 }
+        assert app.next_event(0)? is .None && fake.emit("ACTIVITY_JOIN", r#"{"secret":"s"}"#)
+        assert app.next_event(0)? is .None
+        // The app takes the activity at last.
+        change(fake) { mut d =>
+            let nonce = d.last_nonce.clone()
+            write_frame(mut d.out, .Frame, "{\"cmd\":\"SET_ACTIVITY\",\"data\":null,\"evt\":null,\"nonce\":\"$nonce\"}")
+        }
+        assert app.next_event(0)? is .Some(.Connected(_))
+        assert app.next_event(0)? == .Some(.ActivityJoin { secret: "s" }) && app.next_event(0)? is .None
+    }
+}
+
+test "a Discord that hangs is given up after a while, and tried again later" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        change(fake) { mut d => d.is_stuck = true }
+        let app = fake.client()
+        defer app.close()
+        assert app.next_event(0)? is .None
+        // As if five seconds had passed.
+        app.state.with { mut s => s.setup = .Some(Setup { until: 0 }) }
+        assert app.next_event(0)? is .None
+        assert app.state.with({ mut s => s.wire is .None && s.setup is .None && s.failures == 1 })
+    }
+}
+
+test "an app that never stops talking doesn't keep others out" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        assert app.next_event(0)? is .Some(.Connected(_))
+        change(fake) { mut d =>
+            d.piece = 16
+            for _ in 0..20_000 { write_frame(mut d.out, .Ping, "{}") }
+        }
+        let before = looks(fake)
+        assert app.next_event(0)? is .None
+        let took = looks(fake) - before
+        assert took <= 2 * MAX_READS && app.state.with({ mut s => s.has_more })
+        // Nothing is lost, and nobody sleeps while there is something to read.
+        change(fake) { mut d => d.piece = 65_536 }
+        assert (try app.set_activity(.{ details: "Level 3" })) is .Ok(_)
+    }
+}
+
+test "what Discord sends may have a `null` anywhere, and what isn't an event is left out" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        fake.reply("GET_GUILDS", .Json(r#"{"guilds":[{"id":"7","name":null}]}"#))
+        assert app.get_guilds()? == [Guild { id: discord.GuildId.new(7) }]
+        fake.reply("GET_VOICE_SETTINGS", .Json(r#"{"mute":null,"input":null}"#))
+        assert app.get_voice_settings()? == VoiceSettings {}
+        app.subscribe(.CurrentUserUpdate)?
+        assert app.next_event(0)? is .Some(.Connected(_))
+        let _ = fake.emit("CURRENT_USER_UPDATE", r#"{"id":"9","username":"ann","discriminator":null,"bot":null}"#)
+        assert app.next_event(0)? is .Some(.CurrentUserUpdate(u)) && u.username == "ann"
+        change(fake) { mut d => write_frame(mut d.out, .Frame, "{}") }
+        assert app.next_event(0)? is .None
+    }
+}
+
+test "a command's name is text like any other" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let name = "A\"B\\"
+        fake.reply(name, .Json("1"))
+        assert app.call(name)? == "1" && fake.sent()[0].command == name
+        assert (try app.call("X", std.text.repeat("1", MAX_FRAME))) is .Err(.Invalid(_))
+        // That one has cost nobody the connection.
+        assert app.next_event(0)? is .Some(.Connected(_)) && app.next_event(0)? is .None
+    }
+}
+
+/// Whether the next connection asks for it again.
+priv fn has_topic(app: Client, topic: Topic) -> bool {
+    knock(app)
+    app.state.with { mut s =>
+        come_in(app)
+        s.topics.contains(topic)
+    }
+}
+
+/// How many commands a new connection sends by itself.
+priv fn told_again(f: Fake, app: Client) -> u64 needs { Io } fails { Error } {
+    let before = f.sent().len()
+    f.quit()
+    f.start()
+    let _ = app.user()?
+    f.sent().len() - before
+}
+
+test "only what Discord has taken is told to the next connection" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        fake.reply("SET_ACTIVITY", .Refused { code: 4000, message: "no" })
+        assert (try app.set_activity(.{ details: "Level 3" })) is .Err(.Command { code: 4000, .. })
+        assert told_again(fake, app)? == 0
+        fake.reply("SET_ACTIVITY", .Json("null"))
+        app.set_activity(.{ details: "Level 3" })?
+        assert told_again(fake, app)? == 1
+        app.clear_activity()?
+        assert told_again(fake, app)? == 0
+        fake.reply("SUBSCRIBE", .Refused { code: 4006, message: "no" })
+        assert (try app.subscribe(.GuildCreate)) is .Err(.Command { .. })
+        assert told_again(fake, app)? == 0
+        // A second try that fails takes nothing away from the first.
+        fake.reply("SUBSCRIBE", .Json("null"))
+        app.subscribe(.GuildCreate)?
+        fake.reply("SUBSCRIBE", .Refused { code: 4006, message: "no" })
+        assert (try app.subscribe(.GuildCreate)) is .Err(.Command { .. })
+        assert told_again(fake, app)? == 1
+        // It is kept as soon as it is out, not only once the answer is there.
+        fake.reply("SUBSCRIBE", .Silence)
+        scope {
+            let subscribing = fork { try app.subscribe(.ChannelCreate) }
+            for _ in 0..20 { if !fake.sent().any({ s => s.event == "CHANNEL_CREATE" }) { pause() } }
+            assert has_topic(app, .ChannelCreate)
+            fake.quit()
+            assert subscribing.join_ok() is .Err(.Lost { .. })
+        }
+        assert !has_topic(app, .ChannelCreate)
+    }
+}
+
+test "a connection that ends right after it was made is told from its start to its end" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        change(fake) { mut d => d.is_stuck = true }
+        let app = fake.client()
+        defer app.close()
+        assert app.next_event(0)? is .None
+        // So much comes at once that the end is only read after the connection is ready.
+        change(fake) { mut d =>
+            d.is_stuck = false
+            d.piece = 100
+            hear(mut d, .Handshake, "{}")
+            write_frame(mut d.out, .Pong, " ".repeat(100 * MAX_READS))
+            write_frame(mut d.out, .Close, "{\"code\":1000,\"message\":\"Bye\"}")
+        }
+        assert app.next_event(0)? is .Some(.Connected(_))
+        assert app.next_event(0)? == .Some(.Disconnected { reason: "Bye" })
+    }
+}
+
+test "an activity that is too long isn't told to the next connection" {
+    provide { std.sys.Host } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        app.set_activity(.{ details: "Level 3" })?
+        let long = "{\"activity\":\"${"x".repeat(MAX_FRAME)}\"}"
+        assert (try app.call("SET_ACTIVITY", long)) is .Err(.Invalid(_))
+        // The one before is still there.
+        assert told_again(fake, app)? == 1 && fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}

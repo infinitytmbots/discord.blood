@@ -1,0 +1,160 @@
+/// A broker without a server.
+namespace discord.brokers
+
+/// Keeps everything in the memory of this process, for tests, and to try things out in one process. What waits is lost
+/// when the program ends.
+///
+/// ```blood
+/// provide { discord.Live, discord.brokers.Memory } {
+///     discord.brokers.publish("reminders", Reminder { user, text: "Tea" })?
+///     assert discord.brokers.Broker.next("reminders", 1, 0)? is .Some(d) && d.json.contains("Tea")
+/// }
+/// ```
+///
+/// It has one group. A message that wasn't done comes again at once, three times in all.
+pub layer Memory: Broker needs { std.sys.Clock, discord.Observer } {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
+    fn publish(topic: str, messages: Vec<Message>) fails { discord.Error } {
+        desk.with { mut d => for m in messages { store(mut d, topic, m) } }
+    }
+    fn next(topic: str, _at_once: u64, wait_ms: u64) -> Option<Delivery> fails { discord.Error } {
+        let found = look_for(desk, .Message(topic.clone()), std.num.min(wait_ms, SLICE_MS))
+        if found is .Some(.Message(d)) { .Some(d) } else { .None }
+    }
+    fn ack(d: Delivery) fails { discord.Error } { desk.with { mut all => let _ = all.open.remove(d.id) } }
+    fn retry(d: Delivery) fails { discord.Error } {
+        if desk.with({ mut all => put_back(mut all, d) }) {
+            discord.Observer.observe(.GaveUp { event: subject(d), tries: d.tries })
+        }
+    }
+    fn ask(topic: str, json: str, everyone: bool, timeout_ms: u64) -> Replies fails { discord.Error } {
+        let asked = desk.with { mut d => put_question(mut d, topic, json) }
+        let id = asked ?? return Replies { missing: if everyone { 0 } else { 1 } }
+        let found = look_for(desk, .Reply(id.clone()), timeout_ms)
+        desk.with { mut d => forget_question(mut d, id) }
+        if found is .Some(.Reply(.Some(answer))) { return Replies { answers: [answer.clone()] } }
+        Replies { missing: 1 }
+    }
+    fn next_question(topic: str, _at_once: u64, wait_ms: u64) -> Option<Question> fails { discord.Error } {
+        desk.with { mut d => let _ = d.answering.insert(topic.clone()) }
+        let found = look_for(desk, .Question(topic.clone()), std.num.min(wait_ms, SLICE_MS))
+        if found is .Some(.Question(q)) { .Some(q) } else { .None }
+    }
+    fn reply(q: Question, json: Option<str>) fails { discord.Error } {
+        desk.with { mut d => if d.asked.contains(q.id) { d.replies.insert(q.id.clone(), json.clone()) } }
+    }
+    fn leave(topic: str) { desk.with { mut d => let _ = d.answering.remove(topic) } }
+    fn keep_alive(wait_ms: u64) { doze(std.num.min(wait_ms, SLICE_MS)) }
+}
+
+/// How many messages a topic keeps.
+priv const MAX_LENGTH: u64 = 10_000
+
+/// How often a message is handed out.
+priv const MAX_TRIES: u64 = 3
+
+/// How often whoever waits looks again.
+priv const POLL_MS: u64 = 2
+
+/// How long a loop waits at most, so that it notices early when the client stops.
+priv const SLICE_MS: u64 = 50
+
+priv struct Desk {
+    waiting: Map<str, std.VecDeque<Delivery>> = Map.new(),
+    /// Handed out, and neither done nor back.
+    open: Map<str, Delivery> = Map.new(),
+    last_id: u64 = 0,
+    /// The topics on which somebody answers.
+    answering: Set<str> = Set.new(),
+    questions: Map<str, std.VecDeque<Question>> = Map.new(),
+    /// The ids of the questions for which somebody waits.
+    asked: Set<str> = Set.new(),
+    replies: Map<str, Option<str>> = Map.new(),
+}
+
+priv fn doze(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms.saturating_mul(1_000_000))) }
+
+/// What somebody waits for: a message or question on a topic, or the reply to a question.
+priv enum Wanted { Message(str), Question(str), Reply(str) }
+
+priv enum Found { Message(Delivery), Question(Question), Reply(Option<str>) }
+
+/// Looks until there is something, or the time is up.
+priv fn look_for(desk: std.sync.Mutex<Desk>, wanted: Wanted, wait_ms: u64) -> Option<Found> needs { std.sys.Clock } {
+    let deadline = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(1_000_000))
+    loop {
+        let found: Option<Found> = desk.with { mut d =>
+            match wanted {
+                .Message(topic) => hand_out(mut d, topic).map({ move one => Found.Message(one) }),
+                .Question(topic) => take_question(mut d, topic).map({ move q => Found.Question(q) }),
+                .Reply(id) => d.replies.remove(id).map({ move r => Found.Reply(r) }),
+            }
+        }
+        if found.is_some() || std.sys.Clock.now() >= deadline { return found }
+        doze(POLL_MS)
+    }
+}
+
+priv fn next_id(mut d: Desk) -> str {
+    d.last_id += 1
+    "${d.last_id}"
+}
+
+/// The messages or questions of a topic.
+priv fn row<T: std.Clone>(mut all: Map<str, std.VecDeque<T>>, topic: str, change: (mut std.VecDeque<T>) -> ()) {
+    let i = all.ensure_str(topic, std.VecDeque.new<T>())
+    all.with_value_mut(i, change)
+}
+
+priv fn store(mut d: Desk, topic: str, m: Message) {
+    let id = next_id(mut d)
+    let new = Delivery { topic: topic.clone(), id, name: m.name.clone(), json: m.json.clone() }
+    row(mut d.waiting, topic) { mut list =>
+        if list.len() >= MAX_LENGTH { let _ = list.pop_front() }
+        list.push_back(new.clone())
+    }
+}
+
+priv fn hand_out(mut d: Desk, topic: str) -> Option<Delivery> {
+    let found: Option<Delivery> = .None
+    row(mut d.waiting, topic) { mut list => found = list.pop_front() }
+    if found is .Some(one) { d.open.insert(one.id.clone(), one.clone()) }
+    found
+}
+
+/// True if this was the last try.
+priv fn put_back(mut d: Desk, done: Delivery) -> bool {
+    let one = d.open.remove(done.id) ?? return false
+    if one.tries >= MAX_TRIES { return true }
+    row(mut d.waiting, one.topic) { mut list => list.push_back(Delivery { tries: one.tries + 1, ..one.clone() }) }
+    false
+}
+
+/// The number of the question, unless nobody answers on this topic.
+priv fn put_question(mut d: Desk, topic: str, json: str) -> Option<str> {
+    if !d.answering.contains(topic) { return .None }
+    let id = next_id(mut d)
+    let _ = d.asked.insert(id.clone())
+    row(mut d.questions, topic) { mut list =>
+        list.push_back(Question { topic: topic.clone(), id: id.clone(), json: json.clone() })
+    }
+    .Some(id)
+}
+
+/// The next question for which somebody still waits.
+priv fn take_question(mut d: Desk, topic: str) -> Option<Question> {
+    loop {
+        let found: Option<Question> = .None
+        row(mut d.questions, topic) { mut list => found = list.pop_front() }
+        let q = found ?? return .None
+        if d.asked.contains(q.id) { return .Some(q) }
+    }
+}
+
+priv fn forget_question(mut d: Desk, id: str) {
+    let _ = d.asked.remove(id)
+    let _ = d.replies.remove(id)
+}
+
+/// What the observer calls a message.
+priv fn subject(d: Delivery) -> str { if d.name.is_empty() { d.topic.clone() } else { d.name.clone() } }

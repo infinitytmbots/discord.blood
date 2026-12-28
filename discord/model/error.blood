@@ -121,7 +121,7 @@ impl std.Show for Error {
                 if !a.details.is_empty() { out.push(": ${a.details}") }
             },
             .RateLimited { route, retry_after_ms, .. } => out.push("$route is rate limited for another $retry_after_ms ms"),
-            .Network { reason, .. } => out.push("can't reach Discord: $reason"),
+            .Network { reason, .. } => out.push("the connection failed: $reason"),
             .TooLate { route, .. } => out.push("$route was too late"),
             .Decode { route, reason } => out.push("unexpected answer to $route: $reason"),
             .Closed { code, reason } => out.push("Discord closed the connection: $reason (code $code)"),

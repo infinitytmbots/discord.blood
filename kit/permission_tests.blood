@@ -1,0 +1,39 @@
+/// Who may do what.
+namespace discord.kit_tests
+
+/// What `check_permission` says about a permission: whether the person has it, or which one is missing.
+priv fn lacks(ctx: discord.Context, permission: discord.Permission) -> Option<discord.Permission>
+    fails { discord.kit.Error } {
+    try { discord.kit.check_permission(ctx, permission)?; .None } catch {
+        discord.kit.Error.MissingPermission(p) => .Some(p),
+        e => fail e,
+    }
+}
+
+test "a person needs the permission, or to be an administrator" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert lacks(f.context(), .BanMembers)? == .Some(.BanMembers)
+        f.allow([.KickMembers, .ManageMessages])
+        for (permission, expected) in [(discord.Permission.KickMembers, true), (.ManageMessages, true), (.BanMembers, false)] {
+            for event in [f.command("x"), f.click("x"), f.submit(discord.Modal.new("x", "x")), f.typing("/x y:z")] {
+                assert lacks(f.client().context(event), permission)?.is_none() == expected
+            }
+        }
+        f.allow([.Administrator])
+        assert lacks(f.client().context(f.click("x")), .BanMembers)? is .None
+        assert f.sent().is_empty()
+    }
+}
+
+test "nobody has a permission in direct messages, and a message doesn't say" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.allow([.Administrator])
+        assert lacks(f.client().context(f.message("x")), .BanMembers)? == .Some(.BanMembers)
+        f.leave_server()
+        assert lacks(f.client().context(f.click("x")), .BanMembers)? == .Some(.BanMembers)
+    }
+}

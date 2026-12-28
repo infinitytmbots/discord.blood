@@ -11,6 +11,9 @@ fn version_places() -> Vec<VersionPlace> {
         VersionPlace { path: "redis/package.blood", start: "version: \"", end: "\"" },
         VersionPlace { path: "voice/package.blood", start: "version: \"", end: "\"" },
         VersionPlace { path: "kit/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "brokers/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "rpc/package.blood", start: "version: \"", end: "\"" },
+        VersionPlace { path: "examples/guide/package.blood", start: "version: \"", end: "\"" },
         VersionPlace { path: "docs/guides/voice.md", start: "discord.blood/v", end: "/scripts" },
         VersionPlace { path: "discord/rest/client.blood", start: "VERSION: str = \"", end: "\"" },
         VersionPlace { path: "docs/_config.yml", start: "version: ", end: "" },
@@ -18,7 +21,7 @@ fn version_places() -> Vec<VersionPlace> {
     ]
     for path in [
         "README.md", "docs/guides/setup.md", "docs/guides/scaling.md", "docs/guides/voice.md",
-        "docs/guides/kit.md", "skills/discord-blood/SKILL.md",
+        "docs/guides/kit.md", "docs/guides/rpc.md", "skills/discord-blood/SKILL.md",
     ] {
         out.push(VersionPlace { path: path.clone(), start: "discord.blood\", tag: \"v", end: "\"" })
     }

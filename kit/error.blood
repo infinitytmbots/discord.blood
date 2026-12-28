@@ -11,8 +11,10 @@ namespace discord.kit
 ///         discord.kit.Error.Cooldown { until } => {
 ///             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
 ///         },
-///         discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
-///         discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+///         discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+///         discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+///         discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+///         discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
 ///         discord.kit.Error.ClickedAlready => (),
 ///         e => {
 ///             discord.kit.tell(ctx, "That didn't work.") ?? ()
@@ -29,10 +31,14 @@ pub enum Error {
     Refused(str),
     /// See [[cooldown]]. `until` is when it ends.
     Cooldown { until: std.time.Timestamp },
-    /// See [[check_rank]]. The person needs a higher role than the other one has.
+    /// See [[check_permission]]. The person doesn't have it.
+    MissingPermission(discord.Permission),
+    /// See [[check_rank]] and [[check_role]]. The person's highest role is too low.
     UserTooLow,
-    /// See [[check_rank]]. The bot needs a higher role than the other one has.
+    /// See [[check_rank]] and [[check_role]]. The bot's highest role is too low.
     BotTooLow,
+    /// See [[check_role]]. Nobody can give this role to anyone, or take it away.
+    RoleNotGivable,
     /// See [[once]]. Usually there is nothing to say, because the first click does the work.
     ClickedAlready,
 }

@@ -3,6 +3,8 @@
 /// - [[Live]] is the store that its processes share.
 /// - [[Publisher]] and [[Subscriber]] hand events from the process with the gateway connection to
 ///   others that handle them.
+/// - [[Broker]] does so too, through `discord.brokers`, which also carries the bot's own messages and
+///   questions. Take this one for something new.
 namespace discord.redis
 
 /// Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or
@@ -73,6 +75,8 @@ priv enum Question {
     DeleteMany(Vec<str>),
     /// Any command, for what the store doesn't need.
     Command(Vec<str>),
+    /// Entries for a stream, all at once.
+    AddMany { stream: str, max_length: u64, messages: Vec<discord.brokers.Message> },
 }
 
 priv enum Reply { Nothing, Text(str), Count(u64), Value(redis.Value) }
@@ -178,6 +182,17 @@ priv fn put_question(mut c: redis.Client, q: Question) -> Reply
             .Nothing
         },
         .Command(words) => .Value(c.cmd_strs(words)?),
+        .AddMany { stream, max_length, messages } => {
+            let batch = redis.Pipeline.new()
+            for m in messages {
+                batch.cmd_strs([
+                    "XADD", stream.clone(), "MAXLEN", "~", "$max_length", "*", "name", m.name.clone(), "data",
+                    m.json.clone(),
+                ])
+            }
+            c.exec_pipeline_ok(move batch)?
+            .Nothing
+        },
     }
 }
 
@@ -190,10 +205,12 @@ priv fn is_broken(e: redis.Error) -> bool {
     }
 }
 
+priv const BAD_ADDRESS: str = "the Redis address isn't valid"
+
 /// The reason, without the address, which can contain a password.
 priv fn reason_of(e: redis.Error) -> str {
     match e {
-        .Config(_) => "the Redis address isn't valid",
+        .Config(_) => BAD_ADDRESS,
         .Auth(_) => "Redis refused the login",
         .Server(s) => "Redis answered ${s.code()}",
         .Timeout(_) => "Redis took too long",

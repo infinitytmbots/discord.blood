@@ -22,7 +22,7 @@ Source, examples and the skill for agents: https://github.com/infinitytmbots/dis
 - [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html): Common tasks for Discord bots in Blood, in a line or two each.
 - [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html): Error messages you may see with a Discord bot in Blood, why they appear, and what to do.
 - [Coming from another library](https://discord.bloodpkgs.org/guides/coming-from.html): How tasks from discord.js, discord.py and poise look in discord.blood.
-- [Benchmarks](https://discord.bloodpkgs.org/guides/benchmarks.html): Memory, CPU and events per second of discord.blood, discord.js, Discordeno, Twilight and Serenity, with the same bot and the same simulated traffic.
+- [Benchmarks](https://discord.bloodpkgs.org/guides/benchmarks.html): Memory, CPU and events per second of discord.blood, discord.js, Discordeno, Twilight, Serenity, D++, Discord.Net and Concord, with the same bot and the same simulated traffic.
 - [When you need more](https://discord.bloodpkgs.org/guides/more.html): Larger Discord bots in Blood: several files, registration, translations, several processes, Redis and HTTP.
 - [Several files](https://discord.bloodpkgs.org/guides/modules.html): Split the slash commands of a Discord bot in Blood over several files.
 - [Registering and translating](https://discord.bloodpkgs.org/guides/registering.html): How a Discord bot in Blood tells Discord about its commands, in a test server or everywhere, and in several languages.
@@ -30,8 +30,10 @@ Source, examples and the skill for agents: https://github.com/infinitytmbots/dis
 - [A moderation bot](https://discord.bloodpkgs.org/guides/examples.html): A complete Discord moderation bot in Blood with subcommands, a button, a form and a service of its own.
 - [Voice](https://discord.bloodpkgs.org/guides/voice.html): Join a voice channel and play Opus audio from a Discord bot in Blood, with a queue, pauses, and end-to-end encryption.
 - [Scaling](https://discord.bloodpkgs.org/guides/scaling.html): What a Discord bot in Blood keeps in memory, how many events it handles at once, and how to run it in several processes or with Redis.
+- [Messages between processes](https://discord.bloodpkgs.org/guides/brokers.html): Pass events, messages and questions between the processes of a Discord bot in Blood, through Redis, with discord.brokers.
 - [Commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a connection that stays open.
 - [The parts alone](https://discord.bloodpkgs.org/guides/parts.html): Post to a Discord webhook, or use only the HTTP API or only the gateway from Blood, without the full client.
+- [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html): Show on Discord what the user of your program is doing, with Rich Presence in Blood and discord.rpc: details, pictures, buttons and invitations to a game.
 - [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html): What the Discord client checks, which requests can notify users, and what has been tested against Discord.
 - [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html): What changed between versions of discord.blood, and what to write instead.
 
@@ -43,9 +45,11 @@ Source, examples and the skill for agents: https://github.com/infinitytmbots/dis
 - [discord.rest](https://discord.bloodpkgs.org/docs/discord-rest.html): Reference for discord.rest in Blood: Discord's HTTP API with rate limits, retries and uploads.
 - [discord.gateway](https://discord.bloodpkgs.org/docs/discord-gateway.html): Reference for discord.gateway in Blood: one gateway shard with login, heartbeats and resuming.
 - [discord.store](https://discord.bloodpkgs.org/docs/discord-store.html): Reference for discord.store in Blood: what a bot remembers, in memory.
-- [discord.redis](https://discord.bloodpkgs.org/docs/discord-redis.html): Reference for discord.redis in Blood: what the processes of a bot share, and events for workers, in Redis.
+- [discord.brokers](https://discord.bloodpkgs.org/docs/discord-brokers.html): Reference for discord.brokers in Blood: events, messages and questions between the processes of a bot.
+- [discord.redis](https://discord.bloodpkgs.org/docs/discord-redis.html): Reference for discord.redis in Blood: what the processes of a bot share, and the broker for Redis.
+- [discord.rpc](https://discord.bloodpkgs.org/docs/discord-rpc.html): Reference for discord.rpc in Blood: Rich Presence and more, through the Discord app on the same computer.
 - [discord.voice](https://discord.bloodpkgs.org/docs/discord-voice.html): Reference for discord.voice in Blood: joining voice channels and playing Opus audio, with Discord's end-to-end encryption.
-- [discord.kit](https://discord.bloodpkgs.org/docs/discord-kit.html): Reference for discord.kit in Blood: ready-made parts: cooldowns, questions, role checks, pages, a /help, and answers to errors.
+- [discord.kit](https://discord.bloodpkgs.org/docs/discord-kit.html): Reference for discord.kit in Blood: ready-made parts: buttons and forms from an enum, cooldowns, questions, role checks, pages, a /help, and answers to errors.
 
 ## Optional
 

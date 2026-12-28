@@ -10,7 +10,7 @@ namespace discord.kit
 /// ```
 ///
 /// Discord compares roles only for the bot, so without this, moderators could use the bot against each other. It
-/// doesn't look at permissions: `permission` on the command or button does.
+/// doesn't look at permissions: `permission` on the command and [[check_permission]] do.
 ///
 /// The owner is above everyone. Nobody is above themselves. Someone who isn't in the server is below everyone, so that
 /// they can be banned.
@@ -29,30 +29,66 @@ pub fn check_rank(ctx: discord.Context, target: discord.UserId)
             fail e
         },
     }
-    if me != guild.owner_id && !is_above(guild, ctx.api().get_member(guild.id, me)?, other) { fail Error.UserTooLow }
+    check_above(ctx, guild, top_role(guild, other))?
+}
+
+/// Fails with [[Error.UserTooLow]] or [[Error.BotTooLow]] unless both the person and the bot have a higher role than
+/// `role`. Call it before the bot gives a role to somebody, or takes it away:
+///
+/// ```blood
+/// discord.kit.check_role(ctx, c.role.id)?
+/// ctx.api().add_member_role(ctx.guild_id()?, c.who.id, c.role.id)?
+/// ```
+///
+/// Discord compares roles only for the bot, so without this, moderators could use the bot to give out roles that they
+/// can't give themselves. It doesn't look at permissions: put `permission: .ManageRoles` on the command.
+///
+/// Nobody can give out `@everyone`, or a role that belongs to a bot or another integration. That fails with
+/// [[Error.RoleNotGivable]], as does a role that the server doesn't have any more.
+///
+/// This asks Discord up to three times, so answer first, with [[discord.Context.defer_reply]] or [[once]].
+pub fn check_role(ctx: discord.Context, role: discord.RoleId) needs { discord.Io } fails { discord.Error, Error } {
+    // Not from the cache, which can leave roles out.
+    let guild = ctx.api().get_guild(ctx.guild_id()?)?
+    let i = guild.roles.find_index({ r => r.id == role }) ?? fail Error.RoleNotGivable
+    if role == guild.id.everyone() || guild.roles[i].managed { fail Error.RoleNotGivable }
+    check_above(ctx, guild, .Some(place_of(guild.roles[i])))?
+}
+
+/// Fails unless both the person and the bot have a role above `place`. The owner is above everything.
+priv fn check_above(ctx: discord.Context, guild: discord.Guild, place: Option<(i64, u64)>)
+    needs { discord.Io } fails { discord.Error, Error } {
+    let me = ctx.user()?.id
+    if me != guild.owner_id && !is_above(top_role(guild, ctx.api().get_member(guild.id, me)?), place) {
+        fail Error.UserTooLow
+    }
     let bot = if ctx.client.user() is .Some(u) { u.id } else {
         discord.UserId.new(ctx.client.application_id()?.get())
     }
-    if bot != guild.owner_id && !is_above(guild, ctx.api().get_member(guild.id, bot)?, other) { fail Error.BotTooLow }
+    if bot != guild.owner_id && !is_above(top_role(guild, ctx.api().get_member(guild.id, bot)?), place) {
+        fail Error.BotTooLow
+    }
 }
 
 /// Discord's code for someone who isn't in the server.
 priv const UNKNOWN_MEMBER: u64 = 10007
 
-priv fn is_above(guild: discord.Guild, a: discord.Member, b: discord.Member) -> bool {
-    let .Some(x) = top_role(guild, a) else { return false }
-    let .Some(y) = top_role(guild, b) else { return true }
+/// Where a role is: its position and id. Of two roles with one position, the older one is higher.
+priv fn place_of(role: discord.Role) -> (i64, u64) { (role.position, role.id.get()) }
+
+/// Compares two places. `.None` is below every role.
+priv fn is_above(a: Option<(i64, u64)>, b: Option<(i64, u64)>) -> bool {
+    let .Some(x) = a else { return false }
+    let .Some(y) = b else { return true }
     x.0 > y.0 || (x.0 == y.0 && x.1 < y.1)
 }
 
-/// The position and id of the member's highest role. Of two roles with one position, the older one is higher.
+/// The place of the member's highest role.
 priv fn top_role(guild: discord.Guild, member: discord.Member) -> Option<(i64, u64)> {
     let best: Option<(i64, u64)> = .None
     for role in guild.roles {
-        if !member.roles.contains(role.id) { continue }
-        let at = (role.position, role.id.get())
-        let is_higher = if best is .Some(b) { at.0 > b.0 || (at.0 == b.0 && at.1 < b.1) } else { true }
-        if is_higher { best = .Some(at) }
+        let at = Option<(i64, u64)>.Some(place_of(role))
+        if member.roles.contains(role.id) && is_above(at, best) { best = at }
     }
     best
 }

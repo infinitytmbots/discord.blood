@@ -1,0 +1,248 @@
+/// What the Discord app does for a program that the user has allowed it.
+///
+/// [[Client.accept_join_request]] and [[Client.reject_join_request]] are for every program. For all others, call
+/// [[Client.authenticate]] first.
+namespace discord.rpc
+
+/// Lets somebody join who has asked: see [[Event.ActivityJoinRequest]].
+pub fn Client.accept_join_request(c: Client, user: discord.UserId) needs { Io } fails { Error } {
+    let _ = c.call("SEND_ACTIVITY_JOIN_INVITE", "{\"user_id\":\"$user\"}")?
+}
+
+/// Turns away somebody who has asked to join.
+pub fn Client.reject_join_request(c: Client, user: discord.UserId) needs { Io } fails { Error } {
+    let _ = c.call("CLOSE_ACTIVITY_REQUEST", "{\"user_id\":\"$user\"}")?
+}
+
+// ---- Allowing the program ----
+
+/// How [[Client.authorize]] asks.
+@derive(Eq, Show)
+pub struct AuthorizeOptions {
+    /// For PKCE: the SHA-256 of a random `code_verifier`, in URL-safe Base64 without padding.
+    pub code_challenge: str = "",
+    /// Don't ask somebody again who has already said yes.
+    pub skip_if_allowed: bool = false,
+    /// How long the user may take.
+    pub timeout_ms: u64 = 300_000,
+}
+
+/// Asks the user in their Discord whether this application may act for them, with these
+/// [scopes](https://docs.discord.com/developers/topics/oauth2#shared-resources-oauth2-scopes), and waits for the
+/// answer. Fails with [[Error.Command]] if they say no.
+///
+/// It returns a code. `discord.rest.Client.exchange_code` swaps it for an access token, which is for
+/// [[Client.authenticate]]. That needs the application's secret, which mustn't be in a program that people download: do
+/// it on your server, or without the secret with a `code_challenge`.
+///
+/// **Discord only lets approved applications use the scopes that start with `rpc`.** Others can try them with up to 50
+/// testers, whom you add in the Developer Portal.
+pub fn Client.authorize(c: Client, scopes: Vec<str>, options: AuthorizeOptions = AuthorizeOptions {}) -> str
+    needs { Io } fails { Error } {
+    let args = Object {}
+    put_text(mut args, "client_id", "${c.app}")
+    put_raw(mut args, "scopes", std.json.encode(scopes))
+    if !options.code_challenge.is_empty() {
+        put_text(mut args, "code_challenge", options.code_challenge)
+        put_text(mut args, "code_challenge_method", "S256")
+    }
+    if options.skip_if_allowed { put_text(mut args, "prompt", "none") }
+    read<Code>("AUTHORIZE", c.call("AUTHORIZE", whole(args), options.timeout_ms)?)?.code
+}
+
+@derive(std.Json)
+priv struct Code { code: str }
+
+/// What a user has allowed.
+@derive(Eq, Show, std.Json)
+pub struct Session {
+    pub user: discord.User,
+    pub scopes: Vec<str> = [],
+    /// When the token ends, in ISO 8601.
+    pub expires: str = "",
+}
+
+/// Shows the app an access token, which opens the commands that its scopes allow. The client keeps the token in memory,
+/// and shows it again after Discord was restarted.
+pub fn Client.authenticate(c: Client, token: discord.Token) -> Session needs { Io } fails { Error } {
+    read<Session>("AUTHENTICATE", ask(c, "AUTHENTICATE", "", token_args(token), COMMAND_MS, .Token(token.clone()))?)?
+}
+
+priv fn read<T: std.Json>(command: str, json: str) -> T fails { Error } {
+    from_json<T>(json) catch { e => fail .Decode { command: command.clone(), reason: "$e" } }
+}
+
+// ---- Servers and channels ----
+
+/// A server that the user is in.
+@derive(Eq, Show, std.Json)
+pub struct Guild { pub id: discord.GuildId, pub name: str = "", pub icon_url: Option<str> = .None }
+
+/// A channel that the user can see.
+@derive(Eq, Show, std.Json)
+pub struct Channel {
+    pub id: discord.ChannelId,
+    pub guild_id: Option<discord.GuildId> = .None,
+    pub name: Option<str> = .None,
+    /// Discord's number for its type: 0 for text, 1 for direct messages, 2 for voice, 3 for a group.
+    @std.Json(rename: "type")
+    pub kind: u64 = 0,
+    pub topic: Option<str> = .None,
+    pub bitrate: Option<u64> = .None,
+    /// 0 for no limit.
+    pub user_limit: Option<u64> = .None,
+    pub position: Option<i64> = .None,
+}
+
+@derive(std.Json)
+priv struct Guilds { guilds: Vec<Guild> = [] }
+
+@derive(std.Json)
+priv struct Channels { channels: Vec<Channel> = [] }
+
+/// The servers that the user is in. **Only for approved applications,** as all that follows.
+pub fn Client.get_guilds(c: Client) -> Vec<Guild> needs { Io } fails { Error } {
+    read<Guilds>("GET_GUILDS", c.call("GET_GUILDS")?)?.guilds
+}
+
+/// One of the servers that the user is in.
+pub fn Client.get_guild(c: Client, guild: discord.GuildId) -> Guild needs { Io } fails { Error } {
+    read<Guild>("GET_GUILD", c.call("GET_GUILD", "{\"guild_id\":\"$guild\"}")?)?
+}
+
+/// The channels of a server that the user can see.
+pub fn Client.get_channels(c: Client, guild: discord.GuildId) -> Vec<Channel> needs { Io } fails { Error } {
+    read<Channels>("GET_CHANNELS", c.call("GET_CHANNELS", "{\"guild_id\":\"$guild\"}")?)?.channels
+}
+
+/// A channel. For the messages of a text channel, or who is in a voice channel, use [[Client.call]] with `GET_CHANNEL`.
+pub fn Client.get_channel(c: Client, channel: discord.ChannelId) -> Channel needs { Io } fails { Error } {
+    read<Channel>("GET_CHANNEL", c.call("GET_CHANNEL", in_channel(channel))?)?
+}
+
+/// The voice channel that the user is in.
+pub fn Client.get_selected_voice_channel(c: Client) -> Option<Channel> needs { Io } fails { Error } {
+    read<Option<Channel>>("GET_SELECTED_VOICE_CHANNEL", c.call("GET_SELECTED_VOICE_CHANNEL")?)?
+}
+
+/// How [[Client.select_voice_channel]] moves the user.
+@derive(Copy, Eq, Show)
+pub struct SelectOptions {
+    /// Also if they are in another voice channel. Without it, that fails with code 5003. **Ask the user first.**
+    pub force: bool = false,
+    /// Show the channel in the app.
+    pub navigate: bool = false,
+}
+
+/// Moves the user into a voice channel, or out of the one they are in with `.None`.
+pub fn Client.select_voice_channel(
+    c: Client,
+    channel: Option<discord.ChannelId>,
+    options: SelectOptions = SelectOptions {},
+) needs { Io } fails { Error } {
+    let args = Object {}
+    put_raw(mut args, "channel_id", if channel is .Some(id) { "\"$id\"" } else { "null" })
+    if options.force { put_raw(mut args, "force", "true") }
+    if options.navigate { put_raw(mut args, "navigate", "true") }
+    let _ = c.call("SELECT_VOICE_CHANNEL", whole(args))?
+}
+
+/// Shows a text channel in the app, or leaves it with `.None`.
+pub fn Client.select_text_channel(c: Client, channel: Option<discord.ChannelId>) needs { Io } fails { Error } {
+    let id = if channel is .Some(id) { "\"$id\"" } else { "null" }
+    let _ = c.call("SELECT_TEXT_CHANNEL", "{\"channel_id\":$id}")?
+}
+
+// ---- Voice settings ----
+
+/// A microphone, or headphones or a speaker.
+@derive(Eq, Show, std.Json)
+pub struct Device {
+    pub device_id: str = "",
+    /// Up to 100 for a microphone, and 200 for the other.
+    pub volume: f64 = 100.0,
+}
+
+/// What to change about a microphone or speaker. What is left out stays.
+@derive(Eq, Show)
+pub struct DeviceEdit {
+    /// Another device.
+    pub device_id: Option<str> = .None,
+    /// Up to 100 for a microphone, and 200 for the other.
+    pub volume: Option<f64> = .None,
+}
+
+priv fn device_json(d: DeviceEdit) -> str {
+    let out = Object {}
+    if d.device_id is .Some(id) { put_raw(mut out, "device_id", std.json.encode(id)) }
+    if d.volume is .Some(v) { put_raw(mut out, "volume", std.json.encode(v)) }
+    part(out)
+}
+
+/// The user's voice settings.
+@derive(Eq, Show, std.Json)
+pub struct VoiceSettings {
+    pub mute: bool = false,
+    pub deaf: bool = false,
+    pub input: Device = Device {},
+    pub output: Device = Device {},
+    pub automatic_gain_control: bool = false,
+    pub echo_cancellation: bool = false,
+    pub noise_suppression: bool = false,
+    pub qos: bool = false,
+    pub silence_warning: bool = false,
+}
+
+/// What to change about the voice settings. What is left out stays.
+@derive(Eq, Show)
+pub struct VoiceSettingsEdit {
+    pub mute: Option<bool> = .None,
+    pub deaf: Option<bool> = .None,
+    pub input: Option<DeviceEdit> = .None,
+    pub output: Option<DeviceEdit> = .None,
+    pub automatic_gain_control: Option<bool> = .None,
+    pub echo_cancellation: Option<bool> = .None,
+    pub noise_suppression: Option<bool> = .None,
+    pub qos: Option<bool> = .None,
+    pub silence_warning: Option<bool> = .None,
+}
+
+/// How the user's microphone and speaker are set, and whether they are muted.
+pub fn Client.get_voice_settings(c: Client) -> VoiceSettings needs { Io } fails { Error } {
+    read<VoiceSettings>("GET_VOICE_SETTINGS", c.call("GET_VOICE_SETTINGS")?)?
+}
+
+/// Changes the user's voice settings. Discord takes them back when this program disconnects, and lets no other program
+/// change them until then.
+pub fn Client.edit_voice_settings(c: Client, edit: VoiceSettingsEdit) needs { Io } fails { Error } {
+    let args = Object {}
+    put_flag(mut args, "mute", edit.mute)
+    put_flag(mut args, "deaf", edit.deaf)
+    if edit.input is .Some(d) { put_raw(mut args, "input", device_json(d)) }
+    if edit.output is .Some(d) { put_raw(mut args, "output", device_json(d)) }
+    put_flag(mut args, "automatic_gain_control", edit.automatic_gain_control)
+    put_flag(mut args, "echo_cancellation", edit.echo_cancellation)
+    put_flag(mut args, "noise_suppression", edit.noise_suppression)
+    put_flag(mut args, "qos", edit.qos)
+    put_flag(mut args, "silence_warning", edit.silence_warning)
+    let _ = c.call("SET_VOICE_SETTINGS", whole(args))?
+}
+
+/// What to change about how this user hears somebody. What is left out stays.
+@derive(Copy, Eq, Show)
+pub struct UserVoiceEdit {
+    /// From 0 to 200, where 100 is normal.
+    pub volume: Option<u64> = .None,
+    pub mute: Option<bool> = .None,
+}
+
+/// Changes how loud somebody in a voice channel is for this user.
+pub fn Client.edit_user_voice_settings(c: Client, user: discord.UserId, edit: UserVoiceEdit)
+    needs { Io } fails { Error } {
+    if edit.volume is .Some(v) && v > 200 { fail .Invalid("`volume` can be at most 200, and is $v") }
+    let args = Object {}
+    put_text(mut args, "user_id", "$user")
+    if edit.volume is .Some(v) { put_raw(mut args, "volume", "$v") }
+    put_flag(mut args, "mute", edit.mute)
+    let _ = c.call("SET_USER_VOICE_SETTINGS", whole(args))?
+}

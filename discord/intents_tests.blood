@@ -56,6 +56,27 @@ test "a variant that is named after an event takes only that event" {
     assert Tool.wants().is_empty() && discord.Event.wants() == ["*"]
 }
 
+@derive(discord.Events)
+enum Messages { MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum Joins { GuildMemberAdd(discord.Member) }
+
+@derive(discord.Events)
+enum Grouped { Messages(Messages), MessageCreate(discord.Message), Joins(Joins) }
+
+test "whoever comes first gets the event, also in an enum of its own" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.Events.read<Grouped>(f.message("a"))) is .Ok(.Some(.Messages(.MessageCreate(_))))
+        // Without such an enum above it, a variant for one kind of event is found without asking the others.
+        let (named, grouped) = (Option<Named>.None, Option<Grouped>.None)
+        assert discord.Events.fill<Named>(f.message("a"), mut named) && named is .Some(.MessageCreate(_))
+        assert !discord.Events.fill<Grouped>(f.message("a"), mut grouped) && grouped is .None
+    }
+}
+
 test "the intents are those of the events and of the cache" {
     provide { discord.Live } {
         let on = app_with([.GatewayGuildMembersLimited, .GatewayMessageContent])

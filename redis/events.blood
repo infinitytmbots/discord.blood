@@ -74,6 +74,7 @@ pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll } {
 /// How a [[Subscriber]] reads.
 @derive(Eq, Show)
 pub struct SubscriberOptions {
+    /// The one that the [[Publisher]] fills.
     pub stream: str = STREAM,
     /// Each group gets every event, and each event goes to one worker of the group.
     pub group: str = "workers",
@@ -94,6 +95,7 @@ pub struct Delivery {
     pub id: str,
     /// Such as `MESSAGE_CREATE`.
     pub name: str,
+    /// The event as Discord sent it.
     pub json: str,
     /// How often a worker got it, this time included. More than 1 means that a worker had it before, and
     /// may have done some or all of it.
@@ -120,6 +122,11 @@ pub struct Subscriber {
     priv acks: std.sync.Mutex<Line>,
     /// The ids of what this process is working on.
     priv open: std.sync.Mutex<Vec<str>>,
+    /// How many tasks are in [[Subscriber.next]].
+    priv hands: std.sync.Atomic<u64>,
+    /// The ids that wait to be acknowledged, and those for which that has failed, with the reason.
+    priv done: std.sync.Mutex<Vec<str>>,
+    priv undone: std.sync.Mutex<Vec<(str, str)>>,
 }
 
 priv struct Desk {
@@ -140,18 +147,21 @@ pub fn Subscriber.new(url: str, name: str, options: SubscriberOptions = Subscrib
     Subscriber {
         options: options.clone(), name: name.clone(),
         desk: std.sync.Mutex.new(Desk { line: Line { url: url.clone(), client: .None } }), acks: new_line(url),
-        open: std.sync.Mutex.new<Vec<str>>([]),
+        open: std.sync.Mutex.new<Vec<str>>([]), hands: std.sync.Atomic.new(0u64),
+        done: std.sync.Mutex.new<Vec<str>>([]), undone: std.sync.Mutex.new<Vec<(str, str)>>([]),
     }
 }
 
 /// Closes the connections. Events that weren't acknowledged go to other workers later.
 pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll } {
-    let Subscriber { desk, acks, open, .. } = move s
+    let Subscriber { desk, acks, open, done, undone, .. } = move s
     let Desk { line, .. } = std.sync.Mutex.into_inner(move desk)
     let Line { client, .. } = move line
     close_client(move client)
     hang_up(move acks)
     let _ = std.sync.Mutex.into_inner(move open)
+    let _ = std.sync.Mutex.into_inner(move done)
+    let _ = std.sync.Mutex.into_inner(move undone)
 }
 
 /// Handles events with your function, as `discord.cli.run` does, until `discord.Client.stop`. The client only
@@ -225,20 +235,29 @@ priv const PAUSE_NS: u64 = 1_000_000_000
 /// a time limit, so nothing is asked for other events.
 priv fn Subscriber.arrived(s: Subscriber, d: Delivery, event: discord.Event) -> u64 needs { Io } {
     if !(event is .InteractionCreate(_)) { return 0 }
-    let published = std.num.parse_u64(d.id.split("-")[0]) ?? return 0
-    let now = match (try ask(s.acks, .Command(["TIME"]))) {
+    let age_ms = age_of(s, d) ?? return 0
+    std.num.max(std.sys.Clock.now().saturating_sub(age_ms * 1_000_000), 1)
+}
+
+/// How many milliseconds ago the event was published.
+priv fn age_of(s: Subscriber, d: Delivery) -> Option<u64> needs { Io } {
+    let published = std.num.parse_u64(d.id.split("-")[0]) ?? return .None
+    match (try ask(s.acks, .Command(["TIME"]))) {
         .Ok(.Value(v)) if items(v).len() == 2 => {
-            (std.num.parse_u64(text(items(v)[0])) ?? 0) * 1000 + (std.num.parse_u64(text(items(v)[1])) ?? 0) / 1000
+            let now = (std.num.parse_u64(text(items(v)[0])) ?? 0) * 1000
+                + (std.num.parse_u64(text(items(v)[1])) ?? 0) / 1000
+            .Some(now.saturating_sub(published))
         },
-        _ => return 0,
+        _ => .None,
     }
-    std.num.max(std.sys.Clock.now().saturating_sub(now.saturating_sub(published) * 1_000_000), 1)
 }
 
 /// Waits up to `wait_ms` for an event. Call [[Subscriber.ack]] when it is done.
 pub fn Subscriber.next(s: Subscriber, wait_ms: u64) -> Option<Delivery>
     needs { Io, discord.Observer } fails { discord.store.Error } {
     let deadline = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(1_000_000))
+    let _ = s.hands.fetch_add(1, .AcqRel)
+    defer { let _ = s.hands.fetch_sub(1, .AcqRel) }
     loop {
         let got: Result<Option<Delivery>, redis.Error> = s.desk.with { mut d =>
             if at_capacity(s) { return .Ok(.None) }
@@ -266,9 +285,26 @@ priv fn at_capacity(s: Subscriber) -> bool {
 
 /// Says that an event is done, so that no other worker gets it.
 pub fn Subscriber.ack(s: Subscriber, d: Delivery) needs { Io } fails { discord.store.Error } {
-    let result = try ask(s.acks, .Command(["XACK", s.options.stream.clone(), s.options.group.clone(), d.id.clone()]))
+    s.done.with { mut ids => ids.push(d.id.clone()) }
+    // Whoever gets the connection also takes along what the others want to say, who are waiting for it meanwhile.
+    let answer: Result<Reply, redis.Error> = s.acks.with { mut l =>
+        let ids = s.done.with { mut ids => std.mem.take(mut ids) }
+        if ids.is_empty() { return .Ok(.Nothing) }
+        let words: Vec<str> = ["XACK", s.options.stream.clone(), s.options.group.clone()]
+        words.append_cloned(ids)
+        let answer = ask_twice(mut l, .Command(words))
+        if answer is .Err(e) { s.undone.with { mut all => for id in ids { all.push((id.clone(), reason_of(e))) } } }
+        answer
+    }
     s.retry(d)
-    if result is .Err(e) { fail e.clone() }
+    let why: Option<str> = s.undone.with { mut all =>
+        let i = all.find_index({ one => one.0 == d.id }) ?? return .None
+        let reason = all[i].1.clone()
+        let _ = all.remove(i) ?? return .None
+        .Some(reason)
+    }
+    if why is .Some(reason) { fail discord.store.Error { reason: reason.clone() } }
+    if answer is .Err(e) { fail discord.store.Error { reason: reason_of(e) } }
 }
 
 /// Leave the event pending for another attempt, including by this same worker.
@@ -309,13 +345,16 @@ priv fn fetch(s: Subscriber, mut d: Desk, deadline: u64) -> Result<Option<Delive
                 return .Ok(.Some(found))
             }
         }
-        // Only one event at a time: Redis counts the time and the tries from here, not from when there is a hand free
-        // for it. 0 would wait forever.
+        // No more events than there are hands free: Redis counts the time and the tries from here, not from when
+        // somebody starts on one.
+        let room = std.num.max(s.options.max_open, 1).saturating_sub(s.open.with { mut ids => ids.len() })
+        let most = std.num.clamp(s.hands.load(.Acquire), 1, std.num.max(room, 1))
+        // 0 would wait forever.
         let block = if owes_new { 1 } else { std.num.clamp(deadline.saturating_sub(now) / 1_000_000, 1, BLOCK_MS) }
         let answer = send(
             mut d.line,
             [
-                "XREADGROUP", "GROUP", s.options.group.clone(), s.name.clone(), "COUNT", "1", "BLOCK", "$block",
+                "XREADGROUP", "GROUP", s.options.group.clone(), s.name.clone(), "COUNT", "$most", "BLOCK", "$block",
                 "STREAMS", s.options.stream.clone(), ">",
             ],
         )
@@ -366,6 +405,8 @@ priv fn take_over(s: Subscriber, mut d: Desk) needs { Io, discord.Observer } fai
         if !claimed.is_empty() && count(parts[3]) >= s.options.max_tries {
             let _ = send(mut d.line, ["XACK", stream.clone(), group.clone(), id.clone()])?
             let event = match read(claimed[0]) {
+                // A message of the bot's own, from `discord.brokers`.
+                .Some(e) if e.name.is_empty() => topic_of(s.options.stream),
                 .Some(e) => discord.internal.subject(discord.Event.from_json(e.name, std.bytes.of_str(e.json))),
                 .None => "event $id",
             }
@@ -376,6 +417,12 @@ priv fn take_over(s: Subscriber, mut d: Desk) needs { Io, discord.Observer } fai
             return
         }
     }
+}
+
+/// What comes after the prefix in the name of a stream.
+priv fn topic_of(stream: str) -> str {
+    let parts = stream.split(":")
+    parts[parts.len() - 1].clone()
 }
 
 /// Keeps an entry for later, as a worker's `tries`th.

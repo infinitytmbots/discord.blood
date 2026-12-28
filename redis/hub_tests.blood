@@ -1,0 +1,194 @@
+/// What the broker leaves behind in Redis, and what it doesn't. All but the first need a server: see
+/// `store_tests.blood`.
+namespace discord.redis
+
+priv fn hub_here() -> Option<Hub> needs { std.sys.Env, std.sys.Clock, std.sys.Random } {
+    let url = std.sys.Env.var("DISCORD_TEST_REDIS")?
+    .Some(new_hub(.{ url, prefix: "discord-hub-${std.sys.Clock.now()}", retry_after_ms: 100 }))
+}
+
+/// When a process last said that it answers.
+priv const SCORE: str = "return math.floor(redis.call('ZSCORE', KEYS[1], ARGV[1]) or 0)"
+
+/// The answer to a command, as a number.
+priv fn number(hub: Hub, words: Vec<str>) -> i64 needs { Io } {
+    match (try ask(hub.out, .Command(words.clone()))) {
+        .Ok(.Value(.Int(n))) => n,
+        .Ok(.Value(v)) => std.num.parse_i64(text(v)) ?? -100,
+        _ => -100,
+    }
+}
+
+priv fn wait_for(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+test "whoever shares a failed acknowledgement hears of it" {
+    provide { discord.Live } {
+        let s = Subscriber.new("redis://127.0.0.1:1", "a")
+        let failed = std.sync.Atomic.new(0u64)
+        std.tasks.for_n_unordered(20, 20) { i =>
+            let done = try s.ack(Delivery { id: "$i", name: "", json: "" })
+            // Also with the reason.
+            if done is .Err(e) && e.reason.starts_with("can't reach Redis") { let _ = failed.fetch_add(1, .SeqCst) }
+        }
+        let is_empty = s.undone.with { mut ids => ids.is_empty() }
+        s.close()
+        assert failed.load(.SeqCst) == 20 && is_empty
+    }
+}
+
+test "Redis: a process that leaves is off the list, unless it leaves something undone" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        let stream = key(hub, "jobs")
+        defer { let _ = number(hub, ["DEL", stream.clone()]) }
+        for i in 0..2 { let _ = number(hub, ["XADD", stream.clone(), "*", "name", "", "data", "$i"]) }
+        let first = desk_for(hub, "jobs", 2)
+        let done = first.with { s =>
+            try {
+                if s.next(1000)? is .Some(d) { s.ack(d)? }
+                // This one isn't done.
+                s.next(1000)?.is_some()
+            }
+        }
+        release_desk(move first)
+        leave_topic(hub, "jobs")
+        let pending: Vec<str> = ["XGROUP", "DELCONSUMER", stream.clone(), "workers", hub.id.clone()]
+        // It had one entry left, which would be gone if it had been taken off the list.
+        let left = number(hub, pending)
+        let second = desk_for(hub, "jobs", 2)
+        let _ = second.with { s => try s.next(10) }
+        release_desk(move second)
+        leave_topic(hub, "jobs")
+        let left_again = number(hub, ["XGROUP", "CREATECONSUMER", stream.clone(), "workers", hub.id.clone()])
+        assert done == .Ok(true) && left == 1
+        // 1 means that it wasn't there any more.
+        assert left_again == 1
+    }
+}
+
+test "Redis: a process says again and again that it answers" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        let ear = ear_for(hub, "servers")
+        let list = answering_key(hub, "servers")
+        let _ = std.sync.Shared.with_mutex(ear) { mut e => try listen(hub, mut e, "servers", 0) }
+        let first = number(hub, ["EVAL", SCORE, "1", list.clone(), hub.id.clone()])
+        wait_for(HELLO_MS + 100)
+        let _ = std.sync.Shared.with_mutex(ear) { mut e => try listen(hub, mut e, "servers", 0) }
+        let second = number(hub, ["EVAL", SCORE, "1", list.clone(), hub.id.clone()])
+        release_ear(move ear)
+        leave_topic(hub, "servers")
+        assert first > 0 && second >= first + HELLO_MS.to_i64()
+        assert number(hub, ["ZCARD", list]) == 0
+    }
+}
+
+test "Redis: a process that is busy with a question still counts as one that answers" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        let ear = ear_for(hub, "servers")
+        let list = answering_key(hub, "servers")
+        let _ = std.sync.Shared.with_mutex(ear) { mut e => try listen(hub, mut e, "servers", 0) }
+        release_ear(move ear)
+        // As if it had been busy for long.
+        let _ = number(hub, ["ZADD", list.clone(), "1", hub.id.clone()])
+        stay_listed(hub)
+        let score = number(hub, ["EVAL", SCORE, "1", list.clone(), hub.id.clone()])
+        // Not with every look.
+        let _ = number(hub, ["ZADD", list.clone(), "1", hub.id.clone()])
+        stay_listed(hub)
+        let soon = number(hub, ["EVAL", SCORE, "1", list.clone(), hub.id.clone()])
+        leave_topic(hub, "servers")
+        // Once it has left, it stays off.
+        hub.listed_at.store(0, .Release)
+        stay_listed(hub)
+        assert score > 1 && soon == 1 && number(hub, ["ZCARD", list]) == 0
+    }
+}
+
+test "Redis: looking after the connection keeps a busy process on the list" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        let list = answering_key(hub, "servers")
+        provide { Broker(hub.options) } {
+            let _ = discord.brokers.Broker.next_question("servers", 1, 0)?
+            // As if everybody there had been busy for long.
+            let outdate = "for _, id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do redis.call('ZADD', KEYS[1], 1, id) end return 1"
+            assert number(hub, ["EVAL", outdate, "1", list.clone()]) == 1
+            assert number(hub, ["ZCOUNT", list.clone(), "2", "+inf"]) == 0
+            discord.brokers.Broker.keep_alive(0)
+            assert number(hub, ["ZCOUNT", list.clone(), "2", "+inf"]) == 1
+            discord.brokers.Broker.leave("servers")
+        }
+    }
+}
+
+test "a reply that arrives twice counts once" {
+    let (heard, answers) = (Set<str>.new(), Vec<str>.new())
+    for reply in ["a +1 2", "a +1 2", "b -", "c +3", "nonsense"] { hear(mut heard, mut answers, reply) }
+    assert heard.len() == 3 && answers == ["1 2", "3"]
+}
+
+test "names that would get in each other's way are refused" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let odd: Vec<(str, str)> = [("", "workers"), ("amq.bot", "workers"), ("discord", ""), ("discord", "a:later")]
+        for (prefix, group) in odd {
+            provide { Broker(.{ url: "redis://127.0.0.1:1", prefix: prefix.clone(), group: group.clone() }) } {
+                assert (try discord.brokers.Broker.publish("jobs", [.{ json: "1" }])) is .Err(.Config(_))
+                assert (try discord.brokers.Broker.next("jobs", 1, 0)) is .Err(.Config(_))
+                assert (try discord.brokers.Broker.ask("jobs", "1", true, 10)) is .Err(.Config(_))
+                assert (try discord.brokers.Broker.next_question("jobs", 1, 0)) is .Err(.Config(_))
+            }
+        }
+    }
+}
+
+test "Redis: a question goes out once, and stays as long as somebody waits for it" {
+    provide { std.sys.Host, discord.Observer.Quiet } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        let (list, questions) = (answering_key(hub, "servers"), ask_key(hub, "servers"))
+        let _ = number(hub, ["EVAL", HELLO, "1", list.clone(), "somebody", "$PRESENCE_MS"])
+        let put_question = [("a", 60_000u64), ("a", 60_000), ("b", 100)]
+        let expected: Vec<i64> = []
+        for (id, timeout_ms) in put_question {
+            expected.push(number(hub, [
+                "EVAL", ASK, "3", list.clone(), questions.clone(), "${hub.options.prefix}:asked:$id", "$PRESENCE_MS",
+                "$timeout_ms", "0", "$id 1",
+            ]))
+        }
+        // The first one was sent again, as after a broken connection.
+        let length = number(hub, ["LLEN", questions.clone()])
+        wait_for(300)
+        // The time of the second one is up, and not that of the first.
+        let later = number(hub, ["LLEN", questions.clone()])
+        let _ = number(hub, ["DEL", questions, list])
+        assert expected == [1, 1, 1] && length == 2 && later == 2
+    }
+}
+
+test "Redis: a reply that nobody fetches goes away" {
+    provide { discord.Live } {
+        let hub = hub_here() ?? return
+        defer close_hub(move hub)
+        provide { Broker(hub.options) } {
+            discord.brokers.Broker.reply(.{ topic: "servers", id: "nobody", json: "" }, .Some("1"))?
+        }
+        let left_ms = number(hub, ["PTTL", reply_key(hub, "nobody")])
+        let _ = number(hub, ["DEL", reply_key(hub, "nobody")])
+        assert left_ms > 0 && left_ms <= REPLY_MS.to_i64()
+    }
+}
+
+test "only a few connections stay open for the next question" {
+    provide { std.sys.Host } {
+        let hub = new_hub(.{ url: "redis://127.0.0.1:1" })
+        defer close_hub(move hub)
+        for _ in 0..MAX_SPARE + 3 { return_line(hub, move new_line(hub.options.url)) }
+        assert hub.spare.with({ mut all => all.len() }) == MAX_SPARE
+    }
+}

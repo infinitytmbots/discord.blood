@@ -19,7 +19,7 @@ A Discord bot library.
 Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
 
 - `cli.run` starts a bot and hands events to your function.
-- [`SlashCommand`](#slashcommand) makes a struct a command. [`Components`](#components) and [`Modals`](#modals) describe buttons and forms.
+- [`SlashCommand`](#slashcommand) makes a struct a command. `Button`, `StringSelect` and `Modal` are buttons, menus and forms.
 - [`Events`](#events) makes an enum the list of everything the bot handles.
 - [`Context`](#context) answers, and [`Context.api`](#context-api) does everything else on Discord.
 - [`Fake`](#fake) stands in for Discord, to test bots without a network.
@@ -27,7 +27,7 @@ Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't fo
 The parts can be used alone: `discord.rest` is the HTTP API, and `discord.gateway` one event
 connection.
 
-**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Intents`](#intents), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#fn-shard_of), [`CacheRule`](#cacherule), [`CacheItem`](#cacheitem), [`CacheFilter`](#cachefilter), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#fn-options), [`Collector`](#collector), [`SlashCommandAttrs`](#slashcommandattrs), [`Menu`](#menu), [`SlashCommand`](#slashcommand), [`Events`](#events), [`commands`](#fn-commands), [`Rules`](#rules), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`CustomId`](#customid), [`custom_id`](#fn-custom_id), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Autocomplete`](#autocomplete), [`command_path`](#fn-command_path), [`Context`](#context), [`Answer`](#answer), [`ReplyOptions`](#replyoptions), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`IntoModal`](#intomodal), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`Outcome`](#outcome), [`Blocked`](#blocked), [`Invalid`](#invalid), [`Observer`](#observer), [`Unresharded`](#unresharded), [`Notice`](#notice), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#fn-translate), [`Reshard`](#reshard), [`Endpoint`](#endpoint), [`Web`](#web), [`VoiceServer`](#voiceserver), [`VoiceOptions`](#voiceoptions), [`discord`](#discord-cli-run)
+**Contents:** [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Options`](#options), [`Intents`](#intents), [`Cached`](#cached), [`Shards`](#shards), [`Client`](#client), [`shard_of`](#fn-shard_of), [`CacheRule`](#cacherule), [`CacheItem`](#cacheitem), [`CacheFilter`](#cachefilter), [`ChoicesAttrs`](#choicesattrs), [`Choices`](#choices), [`options`](#fn-options), [`Collector`](#collector), [`SlashCommandAttrs`](#slashcommandattrs), [`Menu`](#menu), [`SlashCommand`](#slashcommand), [`Events`](#events), [`commands`](#fn-commands), [`Mentionable`](#mentionable), [`FromOption`](#fromoption), [`FromTarget`](#fromtarget), [`CustomId`](#customid), [`IntoModal`](#intomodal), [`Autocomplete`](#autocomplete), [`command_path`](#fn-command_path), [`Context`](#context), [`Answer`](#answer), [`ReplyOptions`](#replyoptions), [`IntoChoice`](#intochoice), [`Fake`](#fake), [`Said`](#said), [`Outcome`](#outcome), [`Invalid`](#invalid), [`Observer`](#observer), [`Unresharded`](#unresharded), [`Notice`](#notice), [`Register`](#register), [`Translation`](#translation), [`Registration`](#registration), [`translate`](#fn-translate), [`Reshard`](#reshard), [`Endpoint`](#endpoint), [`Web`](#web), [`VoiceServer`](#voiceserver), [`VoiceOptions`](#voiceoptions), [`discord`](#discord-cli-run)
 {: .contents }
 
 <h2 id="io">Io</h2>
@@ -367,16 +367,7 @@ pub fn Client.message(c: Client, channel: discord.ChannelId, id: discord.Message
 ```
 
 A message as it is now, from the cache or else from Discord, with the same parts either way. The cache
-doesn't count reactions. For one that was deleted, see [`Client.deleted_message`](#client-deleted_message).
-
-<h3 id="client-deleted_message">Client.deleted_message</h3>
-
-```rust
-pub fn Client.deleted_message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> Option<discord.Message> needs { Io }
-```
-
-What a message said that was deleted while it was in the cache, for an hour unless a [`CacheRule`](#cacherule) says
-otherwise. Discord doesn't keep it.
+doesn't count reactions. What a deleted one said is in [`Context.before`](#context-before).
 
 <h3 id="client-voice_state">Client.voice_state</h3>
 
@@ -422,8 +413,8 @@ Events from before the call don't count. If something could happen between two c
 
 In a handler this works too, but the handler keeps one of the `Options.concurrency` places while it waits.
 When as many people as there are places are being asked something, the bot handles nothing else until one
-of them answers. For questions to many people, describe the buttons with [`Components`](#components) instead: their ids
-remember what they are about, so nothing has to wait.
+of them answers. For questions to many people, put what the click is about into the id of the button instead,
+and take the click as an event, so that nothing has to wait.
 
 <h3 id="client-fetch_members">Client.fetch_members</h3>
 
@@ -512,12 +503,12 @@ The [`Observer`](#observer) hears what changed. [`Client.run`](#client-run) and 
 pub fn Client.handle<A: Events, E: std.Show>(c: Client, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io }
 ```
 
-Handles one event: reads it as `A`, checks its [`Rules`](#rules) and calls `on`. [`Client.work`](#client-work) does this for
+Handles one event: reads it as `A` and calls `on`. [`Client.work`](#client-work) does this for
 every event. Call it yourself for events that arrive some other way.
 
 It never answers by itself. What became of the event is the result, and the [`Observer`](#observer) hears about
-all that wasn't handled. If a rule doesn't hold, or the event can't be read, `on` gets the
-`Blocked` or `Invalid` variant of `A` if it has one, with the same context.
+all that wasn't handled. If the event can't be read, `on` gets the `Invalid` variant of `A` if it has one,
+with the same context.
 
 <h3 id="client-serve">Client.serve</h3>
 
@@ -665,8 +656,7 @@ Keeps everything. [`Live`](#live) and [`Host`](#host) have it.
 pub struct ChoicesAttrs {
     /// What people read, if it isn't the variant's name.
     pub name: str = "",
-    /// What Discord sends back, and what is kept in the ids of buttons, if it isn't the variant's
-    /// name in lower case.
+    /// What Discord sends back, if it isn't the variant's name in lower case.
     pub value: str = "",
     /// Sends a number instead. Then all variants need one, and the option is a whole number for Discord.
     pub number: i64 = 0,
@@ -687,8 +677,7 @@ pub trait Choices {
 }
 ```
 
-Makes an enum without fields a type for options, menus and forms, where people pick one of its
-variants.
+Makes an enum without fields a type for options and menus, where people pick one of its variants.
 
 ```rust
 @derive(discord.Choices)
@@ -746,8 +735,8 @@ pub struct SlashCommandAttrs {
     pub name: str = "",
 
     /// Who can use the command at first. Discord hides it from the others, and a server's admins can change
-    /// that for a role, a person or a channel. Discord knows no such rule for a subcommand, so over the struct
-    /// of one it is the bot that checks. Implies `guild_only`.
+    /// that for a role, a person or a channel. Discord has no such rule for a subcommand, so the compiler
+    /// refuses it there: check it in your function. Implies `guild_only`.
     pub permission: Permission = .Administrator,
     /// Like `permission`, for several: `"BanMembers | KickMembers"`.
     pub permissions: str = "",
@@ -802,10 +791,6 @@ pub trait SlashCommand {
     /// The options that someone has filled in, or `.None` if they used a subcommand that isn't in the enum.
     /// `level` is 0 for a command, and 1 or 2 for what is inside one.
     fn read(data: CommandData, level: u64) -> Option<Self> fails { Invalid };
-    /// What the bot checks, which leaves out the permissions of a whole command: see SlashCommandAttrs.permission.
-    fn rules(x: Self, level: u64) -> Rules;
-    /// The rules while someone is typing, when not all options are there yet.
-    fn typing(data: CommandData, level: u64) -> Rules;
 }
 ```
 
@@ -845,38 +830,34 @@ A variant can hold another such enum, for a group. [`SlashCommandAttrs`](#slashc
 ```rust
 pub trait Events {
     /// What to register with Discord.
-    fn commands() -> Vec<Command>;
-    /// What the ids of its buttons, menus and forms start with, to find two that are the same.
-    fn ids() -> Vec<str>;
+    fn commands() -> Vec<Command> { [] }
+    /// What it takes besides commands and events, in words such as "clicks on `cancel`". The bot doesn't start if
+    /// two variants say the same, because the second would never get anything.
+    fn ids() -> Vec<str> { [] }
     /// Whether it takes Autocomplete.
-    fn completes() -> bool;
+    fn completes() -> bool { false }
     /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
     fn wants() -> Vec<str> { [] }
-    /// Access checks while typing, before all required options are present.
-    fn autocomplete_rules(data: CommandData, level: u64) -> Option<Rules>;
     /// The event as this type, or `.None` if it is something else.
     fn read(event: Event) -> Option<Self> fails { Invalid };
     /// Puts an event that a variant takes as it is, such as `MessageCreate(discord.Message)`, into `out`. False if it
     /// isn't one. Nearly all events come this way, because what Events.read returns is copied several times.
     fn fill(_event: Event, mut _out: Option<Self>) -> bool { false }
-    fn rules(x: Self) -> Rules;
-    /// The variant that holds a Blocked, if there is one.
-    fn blocked(_why: Blocked) -> Option<Self> { .None }
     /// The variant that holds an Invalid, if there is one.
     fn invalid(_why: Invalid) -> Option<Self> { .None }
 }
 ```
 
 What a bot handles: an enum that lists its commands, which are types with [`SlashCommand`](#slashcommand), its
-[`Components`](#components) and [`Modals`](#modals), and the events it wants.
+buttons, menus and forms, and the events it wants.
 
 ```rust
 @derive(discord.Events)
 enum Bot {
     Ban(Ban),
     Note(Note),
-    Click(Click),
-    Form(Form),
+    Click(discord.ComponentData),
+    Form(discord.ModalData),
     Autocomplete(discord.Autocomplete),
     MessageCreate(discord.Message),
     GuildMemberAdd(discord.Member),
@@ -896,20 +877,6 @@ pub fn commands<A: Events>() -> Vec<Command>
 ```
 
 The commands that an enum describes, to register them or to list them in a `/help`.
-
-<h2 id="rules">Rules</h2>
-
-```rust
-pub struct Rules {
-    pub guild_only: bool = false,
-    pub dm_only: bool = false,
-    /// What the person needs.
-    pub permissions: Permissions = Permissions {},
-}
-```
-
-What must hold before an interaction is handled. It comes from the attributes, and has only what the bot
-checks: see [`Blocked`](#blocked).
 
 <h2 id="mentionable">Mentionable</h2>
 
@@ -942,97 +909,22 @@ pub trait FromTarget { fn from_target(data: CommandData) -> Self fails { Invalid
 
 What a menu command can be used on: a `User`, `Member` or `Message`.
 
-<h2 id="componentsattrs">ComponentsAttrs</h2>
-
-```rust
-pub struct ComponentsAttrs {
-    /// What the id starts with, if it isn't the variant's name in lower case. Keep the old name here
-    /// when you rename a variant, so that buttons in old messages still work.
-    pub name: str = "",
-    pub permission: Permission = .Administrator,
-    pub permissions: str = "",
-    pub guild_only: bool = false,
-    pub dm_only: bool = false,
-}
-```
-
-What `@discord.Components(..)` can say about a variant. See [`SlashCommandAttrs`](#slashcommandattrs) for the rules.
-
-<h2 id="components">Components</h2>
-
-```rust
-pub trait Components {
-    /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with Invalid if it is,
-    /// but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
-    fn read(data: ComponentData) -> Self fails { std.NotFound, Invalid };
-    fn rules(x: Self) -> Rules;
-}
-```
-
-Makes an enum the bot's buttons and menus. Each variant is one, and its fields are kept in the
-`custom_id`, so that a click still means something after a restart, or in another process:
-
-```rust
-@derive(discord.Components)
-enum Click {
-    ConfirmBan { who: discord.UserId },
-    Cancel,
-    PickRoles { picked: Vec<discord.Role> },
-}
-
-discord.Button.new(.Danger, Click.ConfirmBan { who }, "Ban")
-```
-
-A field can be a `str`, `i64`, `u64`, `bool`, an id such as `UserId`, an enum with [`Choices`](#choices), or
-an `Option` of these. An id has room for 100 characters. A `Vec` isn't kept: it is what people
-picked in a menu.
-
-**Whoever sees a button can click it**, and what is in the id can be read by anyone. Check who
-clicked, with `permission` or in your code, and don't put secrets there.
-
 <h2 id="customid">CustomId</h2>
 
 ```rust
 pub trait CustomId { fn custom_id(x: Self) -> str; }
 ```
 
-What a button or menu can have as its id: a text, or an enum with [`Components`](#components).
+What a button or menu can have as its id: a text, or a type of your own that knows its id. Discord keeps up to
+100 characters with the button, and sends them back with each click. What they mean is up to the bot.
 
-<h2 id="fn-custom_id">custom_id</h2>
-
-```rust
-pub fn custom_id<I: CustomId>(x: I) -> str
-```
-
-The id for a button or menu, for the places that take a text:
+<h2 id="intomodal">IntoModal</h2>
 
 ```rust
-discord.StringSelect { custom_id: discord.custom_id(Click.PickColor { picked: [] }), options: [..] }
+pub trait IntoModal { fn into_modal(x: Self) -> Modal; }
 ```
 
-<h2 id="incustomid">InCustomId</h2>
-
-```rust
-pub trait InCustomId {
-    /// Without a `:`, which separates the parts.
-    fn to_part(x: Self) -> str;
-    /// `.None` if `to_part` can't have written this.
-    fn from_part(move text: str) -> Option<Self>;
-}
-```
-
-A type that can be kept in a `custom_id`.
-
-<h2 id="picked">Picked</h2>
-
-```rust
-pub trait Picked {
-    /// What `values` stand for. `name` is the menu's, for Invalid.Outdated.
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> from {} fails { Invalid };
-}
-```
-
-What people can pick in a menu of a message.
+What can be opened as a form: a `Modal`, or a type of your own that can be made into one.
 
 <h2 id="autocomplete">Autocomplete</h2>
 
@@ -1232,7 +1124,7 @@ Accepts a click without a visible answer, and gives you 15 minutes for [`Context
 pub fn Context.show_modal<M: IntoModal>(ctx: Context, form: M) needs { Io } fails { Error }
 ```
 
-Opens a form: a `Modal`, or an enum with [`Modals`](#modals). It must be the first answer.
+Opens a form: a `Modal`, or a type of yours with [`IntoModal`](#intomodal). It must be the first answer.
 
 <h3 id="context-respond">Context.respond</h3>
 
@@ -1304,8 +1196,8 @@ Ping {}.run(fake.context())?
 assert fake.reply().content == "Pong!"
 ```
 
-[`Fake.run`](#fake-run) types the command instead, and goes the whole way: it reads the options, checks the rules, and calls
-your function.
+[`Fake.run`](#fake-run) types the command instead, and goes the whole way: it checks what Discord would, reads the
+options, and calls your function.
 
 Rate limits, retries and reconnects run the same code as in production. `api` and `gateway` make
 things go wrong, and `sent` has every request.
@@ -1382,8 +1274,8 @@ The event of that person using a slash command. `options` are as Discord sends t
 pub fn Fake.click<I: CustomId>(f: Fake, button: I, values: Vec<str> = []) -> Event
 ```
 
-The event of that person clicking a button, or picking `values` in a menu. The button is an enum with
-[`Components`](#components), or an id.
+The event of that person clicking a button, or picking `values` in a menu. The button is its
+id, or a type of yours with [`CustomId`](#customid).
 
 <h3 id="fake-submit">Fake.submit</h3>
 
@@ -1502,118 +1394,6 @@ pub struct Said {
 
 What the bot said, as far as tests look at it.
 
-<h2 id="modalsattrs">ModalsAttrs</h2>
-
-```rust
-pub struct ModalsAttrs {
-    /// What the id starts with, if it isn't the variant's name in lower case.
-    pub name: str = "",
-    /// What is over the form, if it isn't the comment. At most 45 characters.
-    pub title: str = "",
-    pub permission: Permission = .Administrator,
-    pub permissions: str = "",
-    pub guild_only: bool = false,
-    pub dm_only: bool = false,
-
-    /// Keeps the field in the form's `custom_id` instead of asking for it. The person can read it.
-    pub state: bool = false,
-    /// What is over the input, if it isn't the comment. At most 45 characters.
-    pub label: str = "",
-    /// Smaller text under the label.
-    pub description: str = "",
-    /// Shown until something is filled in.
-    pub placeholder: str = "",
-    /// Several lines of text instead of one.
-    pub paragraph: bool = false,
-    pub min_length: i64 = 0,
-    pub max_length: i64 = 0,
-    /// How many to pick or upload, for a `Vec`.
-    pub min: i64 = 0,
-    pub max: i64 = 0,
-    /// Something must be picked, though the field is an `Option` or a `Vec`.
-    pub required: bool = false,
-    /// Which kinds of channel to offer, such as `"GuildText | GuildVoice"`.
-    pub channels: str = "",
-    /// Which files to offer: `image`, `video`, `audio` or endings, as in `"image .pdf"`.
-    pub file_types: str = "",
-}
-```
-
-What `@discord.Modals(..)` can say about a form, on its variant, or about an input, on its field.
-See [`SlashCommandAttrs`](#slashcommandattrs) for the rules.
-
-<h2 id="modals">Modals</h2>
-
-```rust
-pub trait Modals {
-    /// The form that was sent. Fails with `std.NotFound` if its id isn't one of the enum's.
-    fn read(data: ModalData) -> Self fails { std.NotFound, Invalid };
-    fn rules(x: Self) -> Rules;
-}
-```
-
-Makes an enum the bot's forms. Each variant is one, and its fields are the inputs:
-
-```rust
-@derive(discord.Modals)
-enum Form {
-    /// Report someone
-    Report {
-        @discord.Modals(state)
-        who: discord.UserId,
-        /// What happened?
-        @discord.Modals(paragraph, max_length: 500)
-        what: str,
-    },
-}
-
-ctx.show_modal(Form.Report { who, what: "" })?
-```
-
-The form opens with the values you give it, and comes back as the same variant with what the person
-wrote. An input is a `str`, a `bool` for a checkbox, an enum with [`Choices`](#choices) for a menu, or a
-`User`, `Member`, `Role`, `Channel`, [`Mentionable`](#mentionable) or `Attachment` in an `Option` or
-`Vec`. Discord allows five.
-
-<h2 id="intomodal">IntoModal</h2>
-
-```rust
-pub trait IntoModal { fn into_modal(x: Self) -> Modal; }
-```
-
-What can be opened as a form: a `Modal`, or an enum with [`Modals`](#modals).
-
-<h2 id="inputoptions">InputOptions</h2>
-
-```rust
-pub struct InputOptions {
-    pub custom_id: str,
-    pub required: bool = false,
-    pub placeholder: str = "",
-    pub paragraph: bool = false,
-    pub min_length: Option<u64> = .None,
-    pub max_length: Option<u64> = .None,
-    pub min_values: u64 = 0,
-    pub max_values: u64 = 1,
-    pub channel_types: Vec<ChannelType> = [],
-    pub file_types: Vec<str> = [],
-}
-```
-
-What the attributes of an input say.
-
-<h2 id="forminput">FormInput</h2>
-
-```rust
-pub trait FormInput {
-    fn input(now: Vec<Self>, options: InputOptions) -> Component;
-    fn sent(data: ModalData, custom_id: str) -> Vec<Self> fails { Invalid };
-}
-```
-
-A type that a form can ask for. It always handles a list, which has one value at most unless the
-field is a `Vec`.
-
 <h2 id="outcome">Outcome</h2>
 
 ```rust
@@ -1628,8 +1408,6 @@ pub enum Outcome<E> {
     Unknown,
     /// It can't be read as the bot's types.
     Invalid(Invalid),
-    /// A rule of the command, button or form doesn't hold.
-    Blocked(Blocked),
     /// The bot's function failed with `error`. `answer` is what Discord had been told by then.
     Failed { error: E, answer: Answer },
 }
@@ -1637,33 +1415,8 @@ pub enum Outcome<E> {
 
 What became of an event that [`Client.handle`](#client-handle) was given. `E` is the error type of the bot's function.
 
-The library says nothing to the person in any of these cases. To answer when a rule doesn't hold or
-a button is too old, put `Blocked(discord.Blocked)` or `Invalid(discord.Invalid)` into the bot's enum.
-
-<h2 id="blocked">Blocked</h2>
-
-```rust
-pub enum Blocked {
-    /// The command only works in a server, and was used in direct messages.
-    GuildOnly,
-    /// The command only works in direct messages, and was used in a server.
-    DmOnly,
-    /// The person lacks these permissions.
-    MissingPermissions(Vec<Permission>),
-}
-```
-
-A rule that doesn't hold, so the bot's function isn't called with the command, click or form. The bot
-checks what Discord can't: the permissions for a subcommand, button or form. Those for a whole command are
-Discord's to check, because a server's admins can change them.
-
-With a variant such as `Blocked(discord.Blocked)` in the bot's enum, the bot gets this instead, with
-the same context:
-
-```rust
-.Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permissions.", ephemeral: true)?,
-.Blocked(_) => (),
-```
+The library says nothing to the person in any of these cases. To answer when something can't
+be read, put `Invalid(discord.Invalid)` into the bot's enum.
 
 <h2 id="invalid">Invalid</h2>
 
@@ -1747,7 +1500,8 @@ Why the bot doesn't run the shards that Discord recommends.
 ```rust
 pub enum Notice {
     /// An event that wasn't Outcome.Handled or Outcome.Ignored. `event` names it, such as `/ban`
-    /// or `click on vote`, without the state in an id. A failure is shown as text.
+    /// or `click on vote`. Of an id it only has what comes before the first `:`, because the rest may be about a
+    /// person. A failure is shown as text.
     Dispatched { event: str, outcome: Outcome<str> },
     /// An event waited this long for a handler, because all were busy. Only waits of a second or more are
     /// told.
@@ -1756,8 +1510,8 @@ pub enum Notice {
     /// worry about, and one after the other means that the bot is offline. `code` is Discord's, if it sent one.
     Disconnected { shard: u64, code: Option<u64>, reason: str },
     /// A call lost its connection to the voice server. If `is_over`, the bot has left the voice channel, and it was
-    /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This comes
-    /// from the package `discord.voice`.
+    /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This
+    /// comes from the package `discord.voice`.
     VoiceLost { guild: GuildId, code: Option<u64>, reason: str, is_over: bool },
     /// A gateway command that was accepted, and then couldn't be sent.
     Dropped { command: str, reason: NotSent },
@@ -1789,6 +1543,9 @@ pub enum Notice {
     /// doesn't know the requests of its other processes. What the cache couldn't be told stays as it was until it
     /// expires. Events that go through the store wait, or come again. You hear of this once a minute at most.
     StoreFailed(discord.store.Error),
+    /// The broker of `discord.brokers` failed while this process read from it. It is tried again until it works, and
+    /// what waits there comes later. You hear of this once a minute at most.
+    BrokerFailed { reason: str },
 }
 ```
 
@@ -1999,7 +1756,7 @@ blood run -- try "/roll sides:20"
 The person has all permissions, unlike in a new [`Fake`](#fake), where they have none. Without a command, this
 lists them all. Everything else your function does is real, such as writing to your database.
 
-The result is 0 if the command was handled, and 1 if it failed, was blocked or doesn't exist.
+The result is 0 if the command was handled, and 1 if it failed or doesn't exist.
 
 <h3 id="discord-cli-check">discord.cli.check</h3>
 

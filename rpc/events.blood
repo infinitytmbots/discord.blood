@@ -1,0 +1,137 @@
+/// What the Discord app tells a program.
+namespace discord.rpc
+
+/// Something that happened in the Discord app. Apart from the first three, they only come after [[Client.subscribe]].
+@derive(Eq, Show)
+pub enum Event {
+    /// The program is connected to the app of this user. This also comes when Discord was restarted. The activity, the
+    /// subscriptions and the login are back by then, unless [[Event.LoggedOut]] follows.
+    Connected(discord.User),
+    /// The app was closed, or the connection broke. [[Client.next_event]] opens a new one as soon as it can.
+    Disconnected { reason: str },
+    /// Discord doesn't take the token of [[Client.authenticate]] any more, for example because the user has withdrawn
+    /// what they allowed. Call it again with a new one.
+    LoggedOut { reason: str },
+    /// The user has accepted an invitation to join a game, or was let in. `secret` is the `join_secret` of the other
+    /// player's activity.
+    ActivityJoin { secret: str },
+    ActivitySpectate { secret: str },
+    /// Somebody asks to join. Answer with [[Client.accept_join_request]] or [[Client.reject_join_request]].
+    ActivityJoinRequest(discord.User),
+    /// The user has changed something about themselves, such as their name or avatar.
+    CurrentUserUpdate(discord.User),
+    /// The user has joined a voice channel, or left it, which is `.None`.
+    VoiceChannelSelect { guild: Option<discord.GuildId>, channel: Option<discord.ChannelId> },
+    SpeakingStart { channel: Option<discord.ChannelId>, user: discord.UserId },
+    SpeakingStop { channel: Option<discord.ChannelId>, user: discord.UserId },
+    VoiceSettingsUpdate(VoiceSettings),
+    /// Every other event, with Discord's name for it and its data as JSON.
+    Other { name: str, json: str },
+}
+
+/// An event to [[Client.subscribe]] to.
+///
+/// The first four and `CurrentUserUpdate` are for every program. **The others need [[Client.authenticate]], with a
+/// scope that Discord only gives to approved applications,** and to the testers of the others.
+@derive(Copy, Eq, Show)
+pub enum Topic {
+    ActivityJoin,
+    ActivitySpectate,
+    ActivityJoinRequest,
+    ActivityInvite,
+    CurrentUserUpdate,
+    /// Needs the scope `relationships.read`.
+    RelationshipUpdate,
+    GuildStatus(discord.GuildId),
+    GuildCreate,
+    ChannelCreate,
+    VoiceChannelSelect,
+    VoiceStateCreate(discord.ChannelId),
+    VoiceStateUpdate(discord.ChannelId),
+    VoiceStateDelete(discord.ChannelId),
+    VoiceSettingsUpdate,
+    VoiceConnectionStatus,
+    SpeakingStart(discord.ChannelId),
+    SpeakingStop(discord.ChannelId),
+    MessageCreate(discord.ChannelId),
+    MessageUpdate(discord.ChannelId),
+    MessageDelete(discord.ChannelId),
+    /// Needs the scope `rpc.notifications.read`.
+    NotificationCreate,
+    EntitlementCreate,
+    EntitlementDelete,
+}
+
+/// Discord's name for it, and its arguments as JSON.
+priv fn parts_of(t: Topic) -> (str, str) {
+    match t {
+        .ActivityJoin => ("ACTIVITY_JOIN", "{}"),
+        .ActivitySpectate => ("ACTIVITY_SPECTATE", "{}"),
+        .ActivityJoinRequest => ("ACTIVITY_JOIN_REQUEST", "{}"),
+        .ActivityInvite => ("ACTIVITY_INVITE", "{}"),
+        .CurrentUserUpdate => ("CURRENT_USER_UPDATE", "{}"),
+        .RelationshipUpdate => ("RELATIONSHIP_UPDATE", "{}"),
+        .GuildStatus(guild) => ("GUILD_STATUS", "{\"guild_id\":\"$guild\"}"),
+        .GuildCreate => ("GUILD_CREATE", "{}"),
+        .ChannelCreate => ("CHANNEL_CREATE", "{}"),
+        .VoiceChannelSelect => ("VOICE_CHANNEL_SELECT", "{}"),
+        .VoiceStateCreate(channel) => ("VOICE_STATE_CREATE", in_channel(channel)),
+        .VoiceStateUpdate(channel) => ("VOICE_STATE_UPDATE", in_channel(channel)),
+        .VoiceStateDelete(channel) => ("VOICE_STATE_DELETE", in_channel(channel)),
+        .VoiceSettingsUpdate => ("VOICE_SETTINGS_UPDATE", "{}"),
+        .VoiceConnectionStatus => ("VOICE_CONNECTION_STATUS", "{}"),
+        .SpeakingStart(channel) => ("SPEAKING_START", in_channel(channel)),
+        .SpeakingStop(channel) => ("SPEAKING_STOP", in_channel(channel)),
+        .MessageCreate(channel) => ("MESSAGE_CREATE", in_channel(channel)),
+        .MessageUpdate(channel) => ("MESSAGE_UPDATE", in_channel(channel)),
+        .MessageDelete(channel) => ("MESSAGE_DELETE", in_channel(channel)),
+        .NotificationCreate => ("NOTIFICATION_CREATE", "{}"),
+        .EntitlementCreate => ("ENTITLEMENT_CREATE", "{}"),
+        .EntitlementDelete => ("ENTITLEMENT_DELETE", "{}"),
+    }
+}
+
+priv fn in_channel(channel: discord.ChannelId) -> str { "{\"channel_id\":\"$channel\"}" }
+
+@derive(std.Json)
+priv struct WithSecret { secret: str }
+
+@derive(std.Json)
+priv struct WithUser { user: discord.User }
+
+@derive(std.Json, Copy)
+priv struct WhereSelected { guild_id: Option<discord.GuildId> = .None, channel_id: Option<discord.ChannelId> = .None }
+
+@derive(std.Json, Copy)
+priv struct WhoSpeaks { user_id: discord.UserId, channel_id: Option<discord.ChannelId> = .None }
+
+/// As the rest of the library reads what Discord sends: an unexpected `null` is as if it weren't there.
+priv fn from_json<T: std.Json>(json: str) -> T fails { std.json.Bad } {
+    discord.internal.lenient(std.bytes.of_str(json)) { j => try std.json.decode_bytes<T>(j) }?
+}
+
+/// Reads an event. One that isn't as documented becomes [[Event.Other]].
+priv fn read_event(name: str, json: str) -> Event {
+    try {
+        match name {
+            "ACTIVITY_JOIN" => Event.ActivityJoin { secret: from_json<WithSecret>(json)?.secret },
+            "ACTIVITY_SPECTATE" => .ActivitySpectate { secret: from_json<WithSecret>(json)?.secret },
+            "ACTIVITY_JOIN_REQUEST" => .ActivityJoinRequest(from_json<WithUser>(json)?.user),
+            "CURRENT_USER_UPDATE" => .CurrentUserUpdate(from_json<discord.User>(json)?),
+            "VOICE_CHANNEL_SELECT" => {
+                let at = from_json<WhereSelected>(json)?
+                .VoiceChannelSelect { guild: at.guild_id, channel: at.channel_id }
+            },
+            "SPEAKING_START" => {
+                let who = from_json<WhoSpeaks>(json)?
+                .SpeakingStart { channel: who.channel_id, user: who.user_id }
+            },
+            "SPEAKING_STOP" => {
+                let who = from_json<WhoSpeaks>(json)?
+                .SpeakingStop { channel: who.channel_id, user: who.user_id }
+            },
+            "VOICE_SETTINGS_UPDATE" => .VoiceSettingsUpdate(from_json<VoiceSettings>(json)?),
+            _ => .Other { name: name.clone(), json: json.clone() },
+        }
+    } catch { std.json.Bad { .. } => Event.Other { name: name.clone(), json: json.clone() } }
+}
