@@ -327,7 +327,7 @@ fn report(changes: Changes, version: str, old: Pins, new: Pins) -> str {
 /// The report is the text of a pull request. It goes to `report_to`, or is printed. In GitHub Actions the new
 /// version is the output `version`, which is empty if nothing changed.
 fn update(root: str, report_to: Option<str>)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Clock } fails { Problem, Trouble, std.sys.IoError } {
     let old = pins(root)?
     let new = Pins { spec: newest(SPEC)?, docs: newest(DOCS)? }
     let made = if old == new { "" } else { follow(root, old, new, report_to)? }
@@ -341,7 +341,7 @@ fn update(root: str, report_to: Option<str>)
 
 /// Goes from the old commits to the new ones, and returns the new version. It's empty if nothing changed.
 priv fn follow(root: str, old: Pins, new: Pins, report_to: Option<str>) -> str
-    needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { Problem, Trouble, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Clock } fails { Problem, Trouble, std.sys.IoError } {
     let after = Api.at(root, new)?
     let changes = compare(Api.at(root, old)?, after)?
     // Before the first change, so that a question leaves everything as it was.

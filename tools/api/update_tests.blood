@@ -189,3 +189,16 @@ test "the newest commit is the one that `main` is at" {
     assert commit_of_main("<html>not refs/heads/main</html>") is .None
     assert commit_of_main("not a commit refs/heads/main\n") is .None
 }
+
+test "a download that fails is tried again, but not forever" {
+    provide { std.sys.Host } {
+        for (failures, is_ok) in [(0u64, true), (3, true), (4, false)] {
+            let tries = std.sync.Atomic.new(0u64)
+            let got: Result<u64, str> = patiently(1) {
+                let n = tries.fetch_add(1, .Relaxed)
+                if n < failures { Result<u64, str>.Err("dropped") } else { .Ok(n) }
+            }
+            assert got is .Ok(_) == is_ok && tries.load(.Relaxed) == std.num.min(failures + 1, 4)
+        }
+    }
+}
