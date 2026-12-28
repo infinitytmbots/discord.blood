@@ -1,0 +1,53 @@
+/// A timer for work and breaks, which the user's friends see on Discord. It needs the Application ID of an application
+/// from the Developer Portal, and no token:
+///
+/// ```sh
+/// DISCORD_APP_ID=1234567890 blood run presence.main -- "Learning Blood"
+/// ```
+namespace presence
+
+/// What the profile shows.
+fn activity(topic: str, is_break: bool, minutes: u64) -> discord.rpc.Activity needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    discord.rpc.Activity {
+        details: topic.clone()
+        state: if is_break { "Having a break" } else { "Working" }
+        start: .Some(now)
+        end: .Some(.{ ns: now.ns + minutes.to_i64() * 60_000_000_000 })
+        buttons: [.{ label: "What is this?", url: "https://discord.bloodpkgs.org/guides/rpc.html" }]
+    }
+}
+
+/// Work and breaks take turns, `rounds` times.
+fn run_timer(app: discord.rpc.Client, topic: str, rounds: u64, minute_ms: u64 = 60_000)
+    needs { discord.rpc.Io, std.sys.Stdio } {
+    for round in 0..rounds * 2 {
+        let is_break = round % 2 == 1
+        let minutes: u64 = if is_break { 5 } else { 25 }
+        std.sys.Stdio.eprintln("${if is_break { "Have a break" } else { "Work" }} for $minutes minutes.")
+        // Discord may not be running, and the timer works without it.
+        app.set_activity(activity(topic, is_break, minutes)) catch { e => std.sys.Stdio.eprintln("$e") }
+        std.sys.Clock.sleep(std.time.nanos(minutes * minute_ms * 1_000_000))
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let id = std.num.parse_u64(std.sys.Env.var("DISCORD_APP_ID") ?? "") catch {
+            _ => {
+                std.sys.Stdio.eprintln("Set DISCORD_APP_ID to the Application ID from the Developer Portal.")
+                return 1
+            },
+        }
+        let app = discord.rpc.Client.new(discord.ApplicationId.new(id))
+        defer app.close()
+        scope {
+            // Brings the activity back when Discord was closed meanwhile.
+            let link = fork { app.run() catch { e => std.sys.Stdio.eprintln("$e") } }
+            run_timer(app, std.sys.Env.arg(0) ?? "Learning Blood", 4)
+            app.stop()
+            link.join_ok()
+        }
+        0
+    }
+}

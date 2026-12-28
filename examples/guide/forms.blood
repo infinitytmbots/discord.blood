@@ -1,44 +1,37 @@
 namespace guide.forms
 
 /// Tells us what you think
-@derive(discord.SlashCommand)
-struct Feedback {
-    /// What it is about
-    @discord.SlashCommand(max_length: 50)
-    topic: str,
+@derive(discord.SlashCommand, Copy)
+struct Feedback {}
+
+fn Feedback.run(_: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let form = discord.Modal.new("feedback", "Your feedback")
+        .with_text_input("What do you think?", discord.TextInput {
+            custom_id: "text"
+            paragraph: true
+            max_length: .Some(1000)
+        })
+        .with_text_input("Your name", discord.TextInput {
+            custom_id: "name"
+            placeholder: "You can leave this out"
+            required: false
+        })
+    ctx.show_modal(form)?
 }
 
-fn Feedback.run(c: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
-    ctx.show_modal(Form.Feedback { topic: c.topic.clone(), text: "", name: .None })?
-}
-
-@derive(discord.Modals)
-enum Form {
-    /// Your feedback
-    Feedback {
-        @discord.Modals(state)
-        topic: str,
-        /// What do you think?
-        @discord.Modals(paragraph, max_length: 1000)
-        text: str,
-        /// Your name
-        @discord.Modals(placeholder: "You can leave this out")
-        name: Option<str>,
-    },
-}
-
-fn Form.run(f: Form, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
-    match f {
-        .Feedback { topic, text, name } => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
-    }
+fn on_form(ctx: discord.Context, form: discord.ModalData) needs { discord.Io } fails { discord.Error } {
+    if form.custom_id != "feedback" { return }
+    let text = form.get_text("text") ?? ""
+    let name = form.get_text("name") ?? ""
+    ctx.reply("${if name.is_empty() { "Someone" } else { name }}: $text")?
 }
 
 @derive(discord.Events)
-enum Bot { Feedback(Feedback), Form(Form) }
+enum Bot { Feedback(Feedback), Form(discord.ModalData) }
 
 fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
     match event {
         .Feedback(c) => c.run(ctx)?,
-        .Form(f) => f.run(ctx)?,
+        .Form(form) => on_form(ctx, form)?,
     }
 }

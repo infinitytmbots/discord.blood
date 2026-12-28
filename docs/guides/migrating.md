@@ -3,11 +3,67 @@ title: Moving from older versions
 seo_title: Upgrade discord.blood to a newer version
 description: "What changed between versions of discord.blood, and what to write instead."
 parent: When you need more
-nav_order: 10
+nav_order: 12
 redirect_from: /migrating.html
 ---
 
 # Moving from older versions
+
+## From 0.5.1 to 0.6.0
+
+Write `v0.6.0` as the `tag` in `package.blood`, also for the other packages of the library.
+
+What the bot decides has moved out of the library: what the id of a button means, and who may click it. Most bots need three steps. The compiler shows you each place.
+
+**1. Add [`discord.kit`](kit.html#set-up)** to `package.blood`, and run `blood pkg lock`.
+
+**2. Rename the enums for buttons and forms:**
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `@derive(discord.Components)`, `@discord.Components(..)` | `@derive(discord.kit.Components)`, `@discord.kit.Components(..)` |
+| `@derive(discord.Modals)`, `@discord.Modals(..)` | `@derive(discord.kit.Modals)`, `@discord.kit.Modals(..)` |
+| `discord.custom_id(Click.Pick { picked: [] })` | `Click.Pick { picked: [] }.custom_id()` |
+| `discord.InCustomId`, `discord.Picked`, `discord.FormInput`, `discord.InputOptions` | the same in `discord.kit` |
+
+The ids are the same as before, so buttons in old messages still work.
+
+**3. Check permissions in your function** for subcommands, buttons and forms. For a whole command nothing changes:
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `permission: .BanMembers` over a subcommand, button or form | `discord.kit.check_permission(ctx, .BanMembers)?` as the first line of its function |
+| `permissions: "BanMembers \| KickMembers"` there | one such line for each permission |
+| the same, for suggestions while someone types | the same line where you answer `Autocomplete` |
+| `guild_only` over a subcommand, button or form | over the whole command, or `ctx.guild_id()?`, which fails in direct messages |
+| `dm_only` over a subcommand, button or form | over the whole command, or refuse if `ctx.interaction()?.guild_id` is `.Some(_)` |
+| `Blocked(discord.Blocked)` in your enum, `Outcome.Blocked` | [catch `discord.kit.Error.MissingPermission(_)`](kit.html#say-why) |
+
+If you use the kit already, add `MissingPermission(_)` and `RoleNotGivable` to the `catch` that answers its errors, and `.Everyone` to a `match` over every `discord.kit.Per`. A pattern for `discord.kit.Cooldown` that names all of its fields needs `uses` or `..`.
+
+### Less common
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `client.deleted_message(channel, id)` | `ctx.before()` when you get `MessageDelete`. To keep a message for longer, save it yourself |
+| a type of your own with `discord.Events` | remove `rules` and `autocomplete_rules`. `commands`, `ids` and `completes` can go if they are empty |
+| an enum of your own with `discord.InCustomId`, `discord.Picked` or `discord.FormInput`, as a field | put it into a struct, and write the `impl` for that. An enum as a field needs `discord.Choices` now |
+| a `match` over every `discord.Notice` | add `.BrokerFailed { .. }` |
+| a test that types a command where Discord doesn't show it, with `fake.run` | that is an error now. Call `fake.leave_server()` first for a command that is only for direct messages |
+| a test that compares the text of `discord.Error.Network` | it is `the connection failed` now, without `can't reach Discord` |
+
+Without the kit, put `Click(discord.ComponentData)` and `Form(discord.ModalData)` into your enum, and look at `custom_id`: see [Buttons and menus](components.html).
+
+`discord.redis.Publisher` and `Subscriber` work as before. For something new, use [`discord.brokers`](brokers.html), which can do more. It reads and writes the same stream, so you can change one process after the other:
+
+| `discord.redis` | `discord.brokers` |
+|---|---|
+| `Publisher.new(url)`, `events.forward(client)?` | `discord.brokers.forward(client)?` |
+| `Subscriber.new(url, "worker-1")`, `events.work(client) { .. }?` | `discord.brokers.work(client) { .. }?` |
+| a name for each worker | nothing: each gets one by itself |
+| a `stream` of its own for each bot | a `prefix` in `discord.brokers.Options` |
+
+Provide `discord.redis.Broker(options)` in `main`, as in [Scaling](scaling.html#events-for-workers).
 
 ## From 0.5.0 to 0.5.1
 
@@ -132,7 +188,7 @@ Requests have names and arguments by the same rules everywhere: first where, the
 | `if !client.set_presence(p) { .. }`, and the same for `request_guild_members`, `request_soundboard_sounds` and `request_channel_info` | `client.set_presence(p)?`, or `try` to see the reason |
 | `i.context == .Some(0)` | `i.context == .Some(.Guild)` |
 | `.Config(text)` for a missing intent, a closed connection or an interaction that can't be answered | `.IntentOff { .. }`, `.NotSent(..)`, `.Interaction(text)` and the others of `discord.Error` |
-| `client.message(channel, id)` for a message that was deleted | `client.deleted_message(channel, id)`, or `ctx.before()` in the handler of `MessageDelete` |
+| `client.message(channel, id)` for a message that was deleted | `ctx.before()` in the handler of `MessageDelete` |
 | a type of your own with `discord.FromOption`: `fails { discord.Error }`, `fail .Invalid("why")` | `fails { discord.Invalid }`, `fail .Refused("why")` |
 | `.Disconnected { shard, reason }` | `.Disconnected { shard, reason, .. }`. It also has a `code` |
 
@@ -143,7 +199,7 @@ The compiler doesn't find these.
 **Every bot:**
 
 - **The bot registers its commands only if you say so.** Add `register: .Global` to the options of the process that should, or call `client.register` when you deploy. Before, every process registered everywhere.
-- **The bot says nothing by itself.** If your function fails or a check doesn't hold, it only prints the reason, and Discord tells the person that the app didn't respond. To answer, [catch the error](errors.html#a-global-error-handler), or add [`Blocked` and `Invalid`](errors.html#respond-to-failed-checks) to `Bot`.
+- **The bot says nothing by itself.** If your function fails or a check doesn't hold, it only prints the reason, and Discord tells the person that the app didn't respond. To answer, [catch the error](errors.html#a-global-error-handler), or add [`Blocked` and `Invalid`](errors.html#when-something-cant-be-read) to `Bot`.
 - **A server's admins decide who uses a command.** `permission` on a whole command is where they start, and the bot no longer blocks someone they have let in. If a command must never be open to others, look at `ctx.interaction()?.member` in its function. Subcommands, buttons and forms are checked as before.
 - **The bot keeps nothing unless you say so.** `client.guild(id)` and `client.channel(id)` ask Discord each time. For the old behaviour, add `cache: [.Guilds, .Channels]`. In a server with 100 channels and 20 roles, that keeps 102 entries, about 95 KB, and saves 101 requests for 101 lookups.
 - Blood must be 0.0.23. It keeps what it builds in a cache of its own, so the `.blood` folder in your project can go.

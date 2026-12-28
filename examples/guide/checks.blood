@@ -23,22 +23,21 @@ fn Clear.run(c: Clear, ctx: discord.Context) needs { discord.Io } fails { discor
     ctx.reply("Removed ${recent.len()} messages.")?
 }
 
-@derive(discord.Components, Copy)
-enum Click {
-    @discord.Components(permission: .ManageMessages)
-    CloseReport,
+/// Someone clicked on "Close" under a report.
+fn close_report(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    discord.kit.check_permission(ctx, .ManageMessages) catch {
+        _ => return ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
+    }
+    ctx.update("This report is closed.")?
 }
 
 @derive(discord.Events)
-enum Bot { Clear(Clear), Click(Click), Blocked(discord.Blocked), Invalid(discord.Invalid) }
+enum Bot { Clear(Clear), Click(discord.ComponentData), Invalid(discord.Invalid) }
 
 fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
     match event {
         .Clear(c) => c.run(ctx)?,
-        .Click(.CloseReport) => ctx.update("This report is closed.")?,
-        .Blocked(.MissingPermissions(_)) => ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
-        .Blocked(.GuildOnly) => ctx.reply("This works only in a server.", ephemeral: true)?,
-        .Blocked(.DmOnly) => ctx.reply("This works only in direct messages.", ephemeral: true)?,
+        .Click(click) => if click.custom_id == "close" { close_report(ctx)? },
         .Invalid(.NotAMember(_)) => ctx.reply("They aren't in this server.", ephemeral: true)?,
         .Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
     }

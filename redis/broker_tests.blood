@@ -1,0 +1,375 @@
+/// The broker of `discord.brokers` on a real Redis: see `store_tests.blood`. Each `provide` with a broker stands for a process.
+namespace discord.redis_broker_tests
+
+/// Settings with a prefix of their own, so that tests don't get in each other's way. `.None` without a server.
+fn settings() -> Option<discord.brokers.Options> needs { std.sys.Env, std.sys.Clock } {
+    let url = std.sys.Env.var("DISCORD_TEST_REDIS")?
+    .Some(.{ url, prefix: "discord-test-${std.sys.Clock.now()}", retry_after_ms: 300 })
+}
+
+/// Keeps what [[Listening]] heard.
+pub shareable service Heard {
+    fn add(notice: discord.Notice);
+    fn all() -> Vec<discord.Notice>;
+}
+
+pub layer Heard.Memory: Heard {
+    let list: std.sync.Mutex<Vec<discord.Notice>> = std.sync.Mutex.new([])
+    fn add(notice: discord.Notice) { list.with { mut l => l.push(notice.clone()) } }
+    fn all() -> Vec<discord.Notice> { list.with { mut l => l.clone() } }
+}
+
+/// An observer that passes everything on to [[Heard]].
+pub layer Listening: discord.Observer needs { Heard } {
+    fn observe(notice: discord.Notice) { Heard.add(notice) }
+}
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+/// Waits until something is true, for ten seconds at most.
+fn until(is_true: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..1000 { if is_true() { return true }; nap(10) }
+    false
+}
+
+/// The next message, one at a time, waiting for up to five seconds.
+fn take(topic: str) -> Option<discord.brokers.Delivery> needs { discord.brokers.Broker } {
+    for _ in 0..50 { if (discord.brokers.Broker.next(topic, 1, 100) ?? .None) is .Some(d) { return .Some(d) } }
+    .None
+}
+
+fn a_client() -> discord.Client fails { discord.Error } {
+    discord.Client.new(std.Redacted.new("MQ.x.y"), discord.Options {})?
+}
+
+/// Leaves nothing behind on the server.
+fn clean_up(options: discord.brokers.Options) needs { std.sys.Stdio, discord.redis.Io } {
+    delete_all(options) catch { e => std.sys.Stdio.eprintln("can't clean up: $e") }
+}
+
+const DELETE: str = "for _, k in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', k) end return 0"
+
+fn delete_all(options: discord.brokers.Options) needs { discord.redis.Io } fails { redis.Error } {
+    let c = redis.Client.connect_url(options.url)?
+    defer c.close()
+    let _ = c.eval(DELETE, [], ["${options.prefix}*"])?
+}
+
+test "each group gets every message, in order, and one process of the group has it" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        provide { discord.redis.Broker(options) } {
+            // Nobody has read this topic yet, and the messages wait.
+            for i in 0..5 { discord.brokers.publish("jobs", "$i ä\r\n\"")? }
+            for i in 0..5 {
+                let .Some(d) = take("jobs") else { assert false; return }
+                assert d.topic == "jobs" && d.name == "" && d.json == std.json.encode("$i ä\r\n\"") && d.tries == 1
+                discord.brokers.Broker.ack(d)?
+            }
+            let log = discord.brokers.Options { group: "log", ..options.clone() }
+            provide { discord.redis.Broker(log) } {
+                // Redis may hand out the older ones to a new group.
+                if discord.brokers.Broker.next("jobs", 1, 100)? is .Some(d) { discord.brokers.Broker.ack(d)? }
+                discord.brokers.publish("jobs", "for all")?
+                let found = until() {
+                    let .Some(d) = take("jobs") else { return false }
+                    discord.brokers.Broker.ack(d) ?? ()
+                    d.json == "\"for all\""
+                }
+                assert found
+            }
+            assert take("jobs") is .Some(d) && d.json == "\"for all\""
+            // Many at once, as from the gateway.
+            let many: Vec<discord.brokers.Message> = [.{ name: "X", json: "$i" } for i in 0..500]
+            discord.brokers.Broker.publish("events", many)?
+            for i in 0..500 {
+                let .Some(d) = take("events") else { assert false; return }
+                assert d.name == "X" && d.json == "$i"
+                discord.brokers.Broker.ack(d)?
+            }
+        }
+    }
+}
+
+test "two processes share the work" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        provide { discord.redis.Broker(options) } { for i in 0..40 { discord.brokers.publish("jobs", i)? } }
+        let seen: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+        scope {
+            let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for _ in 0..2 {
+                crew.push_linear(move fork {
+                    provide { discord.redis.Broker(options) } {
+                        for _ in 0..20 {
+                            if take("jobs") is .Some(d) {
+                                seen.with { mut s => s.push(d.json.clone()) }
+                                discord.brokers.Broker.ack(d) ?? ()
+                                nap(5)
+                            }
+                        }
+                    }
+                })
+            }
+            std.Vec.drain_with(move crew) { move one => one.join_ok() }
+        }
+        let all = std.sync.Mutex.into_inner(move seen)
+        all.sort()
+        all.dedup()
+        assert all.len() == 40
+    }
+}
+
+test "a message whose function fails comes again after a rest, but not forever" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } {
+            let options = settings() ?? return
+            defer clean_up(options)
+            provide { discord.redis.Broker(options) } {
+                discord.brokers.publish("jobs", "bad")?
+                let last: u64 = 0
+                for tries in 1u64..=3 {
+                    let .Some(d) = take("jobs") else { assert false; return }
+                    assert d.json == "\"bad\"" && d.tries == tries
+                    let now = std.sys.Clock.now()
+                    assert last == 0 || now - last >= 290_000_000
+                    last = now
+                    discord.brokers.Broker.retry(d)?
+                    // It doesn't hold up the others.
+                    discord.brokers.publish("jobs", "good")?
+                    let .Some(good) = take("jobs") else { assert false; return }
+                    assert good.json == "\"good\""
+                    discord.brokers.Broker.ack(good)?
+                }
+                let gave_up = until() {
+                    let none_left = (discord.brokers.Broker.next("jobs", 1, 50) ?? .None) is .None
+                    none_left && Heard.all().contains(.GaveUp { event: "jobs", tries: 3 })
+                }
+                assert gave_up
+            }
+        }
+    }
+}
+
+test "what a crashed process had goes to another one, and one that crashes them all is dropped" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } {
+            let options = settings() ?? return
+            defer clean_up(options)
+            provide { discord.redis.Broker(options) } {
+                let both: Vec<discord.brokers.Message> = [.{ name: "POISON", json: "1" }, .{ name: "GOOD", json: "2" }]
+                discord.brokers.Broker.publish("events", both)?
+            }
+            for tries in 1u64..=3 {
+                // Ends without a word about the message, as in a crash.
+                provide { discord.redis.Broker(options) } {
+                    let found = until() {
+                        let .Some(d) = take("events") else { return false }
+                        if d.name == "GOOD" { discord.brokers.Broker.ack(d) ?? () }
+                        d.name == "POISON" && d.tries == tries
+                    }
+                    assert found
+                }
+            }
+            provide { discord.redis.Broker(options) } {
+                let gave_up = until() {
+                    if (discord.brokers.Broker.next("events", 1, 50) ?? .None) is .Some(d) {
+                        assert d.name == "GOOD"
+                        discord.brokers.Broker.ack(d) ?? ()
+                    }
+                    Heard.all().contains(.GaveUp { event: "POISON", tries: 3 })
+                }
+                assert gave_up
+            }
+            // It is gone for good.
+            nap(400)
+            provide { discord.redis.Broker(options) } { assert discord.brokers.Broker.next("events", 1, 500)? is .None }
+            assert Heard.all().count({ n => n is .GaveUp { .. } }) == 1
+        }
+    }
+}
+
+test "a process gets no more messages than it handles at once" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        let waiting = discord.brokers.Options { retry_after_ms: 60_000, ..options.clone() }
+        provide { discord.redis.Broker(waiting) } {
+            for i in 0..6 { discord.brokers.publish("jobs", i)? }
+            let first = until() { (discord.brokers.Broker.next("jobs", 2, 100) ?? .None) is .Some(_) }
+            assert first
+            let .Some(second) = discord.brokers.Broker.next("jobs", 2, 2000)? else { assert false; return }
+            assert discord.brokers.Broker.next("jobs", 2, 300)? is .None
+            // Another process isn't held up, because nobody hoards the rest.
+            provide { discord.redis.Broker(waiting) } {
+                for _ in 0..3 {
+                    let .Some(d) = take("jobs") else { assert false; return }
+                    discord.brokers.Broker.ack(d)?
+                }
+            }
+            discord.brokers.Broker.ack(second)?
+            assert discord.brokers.Broker.next("jobs", 2, 2000)? is .Some(_)
+        }
+    }
+}
+
+test "a topic keeps the newest messages" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        provide { discord.redis.Broker(discord.brokers.Options { max_length: 100, ..options.clone() }) } {
+            let many: Vec<discord.brokers.Message> = [.{ json: "$i" } for i in 0..1000]
+            discord.brokers.Broker.publish("jobs", many)?
+            let .Some(d) = take("jobs") else { assert false; return }
+            assert (std.num.parse_u64(d.json) ?? 0) > 700
+        }
+    }
+}
+
+test "a question goes to one process or to all of them" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        let client = a_client()?
+        defer client.close()
+        let handled = std.sync.Atomic.new(0u64)
+        scope {
+            let crew: Vec<std.tasks.Task<(), discord.Error>> = Vec.new_linear()
+            for id in 1u64..=3 {
+                crew.push_linear(move fork {
+                    provide { discord.redis.Broker(options) } {
+                        discord.brokers.answer(client, "servers") { factor: u64 =>
+                            let _ = handled.fetch_add(1, .SeqCst)
+                            if factor == 0 { .Err(.Missing("a factor")) } else { .Ok(id * factor) }
+                        }?
+                    }
+                })
+            }
+            let good = std.sync.Atomic.new(0u64)
+            provide { discord.redis.Broker(options) } {
+                let all_there = until() {
+                    let all = discord.brokers.ask_all<u64, u64>("servers", 10) ?? .{ answers: [], missing: 9 }
+                    all.answers.sort()
+                    all == .{ answers: [10, 20, 30], missing: 0 }
+                }
+                if all_there { let _ = good.fetch_add(1, .SeqCst) }
+                handled.store(0, .SeqCst)
+                let one: Option<u64> = discord.brokers.ask("servers", 1u64) ?? .None
+                if one is .Some(n) && n <= 3 && handled.load(.SeqCst) == 1 { let _ = good.fetch_add(1, .SeqCst) }
+                // All of them fail, which is known before the time is up.
+                let start = std.sys.Clock.now()
+                let none = discord.brokers.ask_all<u64, u64>("servers", 0) ?? .{ answers: [], missing: 9 }
+                if none.answers.is_empty() && none.missing == 3 { let _ = good.fetch_add(1, .SeqCst) }
+                if std.sys.Clock.now() - start < 3_000_000_000 { let _ = good.fetch_add(1, .SeqCst) }
+                client.stop()
+                std.Vec.drain_with(move crew) { move one => assert one.join() is .Ok(_) }
+                // They have signed off, so nobody waits for them.
+                let after = std.sys.Clock.now()
+                assert (try discord.brokers.ask<u64, u64>("servers", 1)) is .Ok(.None)
+                assert (try discord.brokers.ask_all<u64, u64>("servers", 1)) == .Ok(.{ answers: [], missing: 0 })
+                assert std.sys.Clock.now() - after < 3_000_000_000
+            }
+            assert good.load(.SeqCst) == 4
+        }
+    }
+}
+
+test "a question that nobody took in time isn't handled later" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        let client = a_client()?
+        defer client.close()
+        let handled = std.sync.Atomic.new(0u64)
+        scope {
+            let loop_ = fork {
+                provide { discord.redis.Broker(options) } {
+                    discord.brokers.answer(client, "slow") { ms: u64 =>
+                        let _ = handled.fetch_add(1, .SeqCst)
+                        nap(ms)
+                        .Ok(ms)
+                    }?
+                }
+            }
+            provide { discord.redis.Broker(options) } {
+                let is_there = until() { (discord.brokers.ask<u64, u64>("slow", 0) ?? .None) is .Some(0) }
+                handled.store(0, .SeqCst)
+                let start = std.sys.Clock.now()
+                let late = discord.brokers.ask<u64, u64>("slow", 1500, timeout_ms: 300) ?? .Some(9)
+                let took = std.sys.Clock.now() - start
+                let given_up = discord.brokers.ask<u64, u64>("slow", 1, timeout_ms: 200) ?? .Some(9)
+                let next = discord.brokers.ask<u64, u64>("slow", 2) ?? .None
+                client.stop()
+                assert loop_.join() is .Ok(_)
+                assert is_there && late is .None && given_up is .None && next == .Some(2u64)
+                assert took >= 300_000_000 && took < 1_200_000_000
+                assert handled.load(.SeqCst) == 2
+            }
+        }
+    }
+}
+
+test "many can ask at the same time, and each gets their own answer" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        let client = a_client()?
+        defer client.close()
+        let right = std.sync.Atomic.new(0u64)
+        scope {
+            let loop_ = fork {
+                provide { discord.redis.Broker(options) } {
+                    discord.brokers.answer(client, "double", at_once: 4) { n: u64 => .Ok(n * 2) }?
+                }
+            }
+            provide { discord.redis.Broker(options) } {
+                let is_there = until() { (discord.brokers.ask<u64, u64>("double", 1) ?? .None) is .Some(2) }
+                std.tasks.for_n_unordered(100, 10) { i =>
+                    if (discord.brokers.ask<u64, u64>("double", i) ?? .None) == .Some(i * 2) {
+                        let _ = right.fetch_add(1, .SeqCst)
+                    }
+                }
+                let before = std.sys.Clock.now()
+                client.stop()
+                assert loop_.join() is .Ok(_)
+                assert is_there && right.load(.SeqCst) == 100
+                // The four who answered didn't wait for each other.
+                assert std.sys.Clock.now() - before < 2_500_000_000
+            }
+        }
+    }
+}
+
+test "the age of a command is known" {
+    provide { discord.Live } {
+        let options = settings() ?? return
+        defer clean_up(options)
+        provide { discord.redis.Broker(options) } {
+            discord.brokers.Broker.publish("events", [.{ name: "INTERACTION_CREATE", json: "{}" }])?
+            nap(200)
+            let .Some(d) = take("events") else { assert false; return }
+            assert d.age_ms is .Some(ms) && ms >= 190 && ms < 5000
+        }
+    }
+}
+
+test "without a server, everything fails with a reason and without the password" {
+    provide { discord.Live } {
+        provide { discord.redis.Broker(.{ url: "redis://:pass-word@127.0.0.1:1" }) } {
+            for result in [
+                try discord.brokers.publish("jobs", 1u64),
+                (try discord.brokers.Broker.next("jobs", 1, 100)).map({ move _ => () }),
+                (try discord.brokers.ask<u64, u64>("jobs", 1)).map({ move _ => () }),
+                (try discord.brokers.Broker.next_question("jobs", 1, 100)).map({ move _ => () }),
+            ] {
+                assert result is .Err(.Network { reason, .. }) && !reason.contains("pass-word")
+            }
+        }
+        provide { discord.redis.Broker(.{ url: "nonsense://pass-word" }) } {
+            assert (try discord.brokers.publish("jobs", 1u64)) is .Err(.Config(reason)) && !reason.contains("pass-word")
+            assert (try discord.brokers.Broker.next("jobs", 1, 100)) is .Err(.Config(_))
+        }
+    }
+}

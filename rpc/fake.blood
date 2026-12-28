@@ -1,0 +1,271 @@
+/// A stand-in for the Discord app, for testing programs that use this package.
+namespace discord.rpc
+
+/// A Discord app that only exists in the test. It takes the same commands, and remembers what it was told.
+///
+/// ```blood
+/// let fake = discord.rpc.Fake.new()
+/// defer fake.close()
+/// let app = fake.client()
+/// defer app.close()
+/// app.set_activity(discord.rpc.Activity { details: "Level 3" })?
+/// assert fake.activity() is .Some(a) && a.details == "Level 3"
+/// ```
+///
+/// Its user has the id 500 and the name `user500`. It says yes to everything, unless [[Fake.reply]] says otherwise.
+pub struct Fake { priv desk: std.sync.Shared<std.sync.Mutex<Desk>> }
+
+/// What a [[Fake]] answers to a command.
+@derive(Eq, Show)
+pub enum Reply {
+    /// The `data` of the answer.
+    Json(str),
+    Refused { code: u64, message: str },
+    /// Nothing, as if the app hung.
+    Silence,
+}
+
+/// A command that a [[Fake]] was sent.
+@derive(Eq, Show)
+pub struct Sent { pub command: str, pub event: str, pub args: str }
+
+/// Everything about the pretended app.
+priv struct Desk {
+    is_running: bool = true,
+    /// It takes connections and never says that it is ready, as a real one that hangs.
+    is_stuck: bool = false,
+    /// Somebody is connected.
+    is_open: bool = false,
+    /// What the program hasn't read yet.
+    out: std.bytes.Bytes = std.bytes.Bytes.new(),
+    /// How often a program has looked for something new.
+    looks: u64 = 0,
+    /// How much it gets at once.
+    piece: u64 = 65_536,
+    activity: Option<str> = .None,
+    topics: Set<str> = Set.new(),
+    replies: Map<str, Reply> = Map.new(),
+    refusal: Option<(u64, str)> = .None,
+    sent: Vec<Sent> = [],
+    /// The number of the last command.
+    last_nonce: str = "",
+    /// Those of the clients.
+    bells: Vec<std.sys.Waker> = Vec.new_linear(),
+}
+
+/// An app that is running.
+pub fn Fake.new() -> Fake { Fake { desk: std.sync.Shared.new_mutex(Desk {}) } }
+
+/// Close its clients first.
+pub fn Fake.close(move f: Fake) {
+    let Fake { desk } = move f
+    release_desk(move desk)
+}
+
+priv fn release_desk(move desk: std.sync.Shared<std.sync.Mutex<Desk>>) {
+    std.sync.Shared.release_mutex_with(move desk) { move d =>
+        let Desk { bells, .. } = move d
+        std.Vec.drain_with(move bells) { move w => w.release() }
+    }
+}
+
+/// A client that is connected to this app instead of the real one.
+pub fn Fake.client(f: Fake) -> Client { client_on(discord.ApplicationId.new(1), [], .Some(f.desk.share())) }
+
+/// The activity on the user's profile. `.None` if there is none, or nobody is connected.
+pub fn Fake.activity(f: Fake) -> Option<Activity> {
+    let json = std.sync.Shared.with_mutex(f.desk) { mut d =>
+        if d.is_open { d.activity.clone() } else { Option<str>.None }
+    }
+    read_activity(json ?? return .None)
+}
+
+/// Every command so far, in order.
+pub fn Fake.sent(f: Fake) -> Vec<Sent> { std.sync.Shared.with_mutex(f.desk) { mut d => d.sent.clone() } }
+
+/// Sets the answer to a command, such as `GET_GUILDS`.
+pub fn Fake.reply(f: Fake, command: str, reply: Reply) {
+    std.sync.Shared.with_mutex(f.desk) { mut d => d.replies.insert(command.clone(), reply.clone()) }
+}
+
+/// Lets something happen in the app. `name` is Discord's, such as `ACTIVITY_JOIN`, and `json` the event's data. False
+/// if the program hasn't subscribed to it, and so doesn't hear of it.
+pub fn Fake.emit(f: Fake, name: str, json: str) -> bool {
+    std.sync.Shared.with_mutex(f.desk) { mut d =>
+        if !d.is_open || !d.topics.contains(name) { return false }
+        write_frame(mut d.out, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":${std.json.encode(name)},\"data\":$json,\"nonce\":null}")
+        ring_all(d)
+        true
+    }
+}
+
+/// Closes the app. Clients can't connect until [[Fake.start]].
+pub fn Fake.quit(f: Fake) {
+    std.sync.Shared.with_mutex(f.desk) { mut d =>
+        d.is_running = false
+        hang_up(mut d)
+        ring_all(d)
+    }
+}
+
+/// Opens the app again after [[Fake.quit]]. It remembers nothing.
+pub fn Fake.start(f: Fake) { std.sync.Shared.with_mutex(f.desk) { mut d => d.is_running = true } }
+
+/// Refuses everyone who connects, as Discord does with 4000 if the application id doesn't exist.
+pub fn Fake.refuse(f: Fake, code: u64, message: str) {
+    std.sync.Shared.with_mutex(f.desk) { mut d => d.refusal = .Some((code, message.clone())) }
+}
+
+priv fn ring_all(d: Desk) { for w in d.bells { w.wake() } }
+
+/// A connection takes everything with it that it has set.
+priv fn hang_up(mut d: Desk) {
+    d.is_open = false
+    d.activity = .None
+    d.topics.clear()
+    d.out.clear()
+}
+
+/// Somebody connects. False if the app isn't running.
+priv fn pick_up(mut d: Desk) -> bool {
+    if !d.is_running { return false }
+    hang_up(mut d)
+    d.is_open = true
+    true
+}
+
+/// Takes in a frame from the program.
+priv fn hear(mut d: Desk, op: Op, json: str) {
+    if !d.is_open { return }
+    match op {
+        .Handshake if d.is_stuck => (),
+        .Handshake => if d.refusal is .Some((code, message)) {
+            write_frame(mut d.out, .Close, "{\"code\":$code,\"message\":${std.json.encode(message)}}")
+        } else {
+            let data = "{\"v\":1,\"config\":{\"environment\":\"production\"},\"user\":$USER}"
+            write_frame(mut d.out, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"nonce\":null,\"data\":$data}")
+        },
+        .Frame => {
+            let bytes: [u8] = json
+            let c = std.json.Cursor.new(bytes)
+            let sent = Sent {
+                command: c.str_or("cmd", "") ?? "", event: c.str_or("evt", "") ?? "",
+                args: part_of(c, "args") ?? "null",
+            }
+            d.last_nonce = c.str_or("nonce", "") ?? ""
+            answer(mut d, sent, d.last_nonce)
+            d.sent.push(sent)
+        },
+        .Close => hang_up(mut d),
+        .Ping | .Pong => (),
+    }
+    ring_all(d)
+}
+
+priv const USER: str = r#"{"id":"500","username":"user500","discriminator":"0","global_name":null,"avatar":null}"#
+
+priv fn answer(mut d: Desk, sent: Sent, nonce: str) {
+    let Sent { command, event, args } = sent
+    let named = std.json.encode(command)
+    let data = match d.replies.lookup(command) {
+        .Some(.Silence) => return,
+        .Some(.Refused { code, message }) => {
+            let why = "{\"code\":$code,\"message\":${std.json.encode(message)}}"
+            write_frame(mut d.out, .Frame, "{\"cmd\":$named,\"data\":$why,\"evt\":\"ERROR\",\"nonce\":\"$nonce\"}")
+            return
+        },
+        .Some(.Json(json)) => json,
+        .None => match command {
+            "AUTHORIZE" => "{\"code\":\"a-code\"}",
+            "AUTHENTICATE" => "{\"user\":$USER,\"scopes\":[\"identify\",\"rpc\"],\"expires\":\"2030-01-01\"}",
+            "SUBSCRIBE" | "UNSUBSCRIBE" => "{\"evt\":\"$event\"}",
+            "GET_GUILDS" => "{\"guilds\":[]}",
+            "GET_CHANNELS" => "{\"channels\":[]}",
+            _ => "null",
+        },
+    }
+    match command {
+        "SET_ACTIVITY" => {
+            let bytes: [u8] = args
+            let activity = part_of(std.json.Cursor.new(bytes), "activity") ?? "null"
+            d.activity = if activity == "null" { .None } else { .Some(activity) }
+        },
+        "SUBSCRIBE" => { let _ = d.topics.insert(event.clone()) },
+        "UNSUBSCRIBE" => { let _ = d.topics.remove(event) },
+        _ => (),
+    }
+    write_frame(mut d.out, .Frame, "{\"cmd\":$named,\"data\":$data,\"evt\":null,\"nonce\":\"$nonce\"}")
+}
+
+/// Hands out the next piece of what the app has said.
+priv fn say_next(mut d: Desk) -> Vec<u8> fails { Error } {
+    d.looks += 1
+    if d.out.is_empty() {
+        if !d.is_open { fail .Lost { reason: "it was closed" } }
+        return []
+    }
+    let n = std.num.min(d.out.len(), d.piece)
+    let piece = d.out.view_range(0, n).to_vec()
+    d.out.consume(n)
+    piece
+}
+
+@derive(std.Json, Copy)
+priv struct ReadTimes { start: Option<i64> = .None, end: Option<i64> = .None }
+
+@derive(std.Json)
+priv struct ReadAssets {
+    large_image: str = "", large_text: str = "", large_url: str = "", small_image: str = "", small_text: str = "",
+    small_url: str = "",
+}
+
+@derive(std.Json)
+priv struct ReadParty { id: str = "", size: Vec<u64> = [] }
+
+@derive(std.Json)
+priv struct ReadSecrets { join: str = "" }
+
+@derive(std.Json)
+priv struct ReadButton { label: str, url: str }
+
+@derive(std.Json)
+priv struct ReadActivity {
+    @std.Json(rename: "type")
+    kind: u64 = 0,
+    name: str = "",
+    details: str = "",
+    details_url: str = "",
+    state: str = "",
+    state_url: str = "",
+    status_display_type: u64 = 0,
+    timestamps: ReadTimes = ReadTimes {},
+    assets: ReadAssets = ReadAssets {},
+    party: Option<ReadParty> = .None,
+    buttons: Vec<ReadButton> = [],
+    secrets: ReadSecrets = ReadSecrets {},
+}
+
+priv fn at_ms(ms: Option<i64>) -> Option<std.time.Timestamp> {
+    if ms is .Some(it) { .Some(std.time.Timestamp { ns: it * 1_000_000 }) } else { .None }
+}
+
+/// The opposite of [[activity_json]].
+priv fn read_activity(json: str) -> Option<Activity> {
+    let r = std.json.decode<ReadActivity>(json) catch { std.json.Bad { .. } => return .None }
+    let ReadAssets { large_image, large_text, large_url, small_image, small_text, small_url } = r.assets.clone()
+    let party: Option<Party> = if r.party is .Some(p) && p.size.len() == 2 {
+        .Some(Party { id: p.id.clone(), size: p.size[0], max: p.size[1] })
+    } else {
+        .None
+    }
+    .Some(Activity {
+        kind: match r.kind { 2 => .Listening, 3 => .Watching, 5 => .Competing, _ => .Playing },
+        display: match r.status_display_type { 1 => .State, 2 => .Details, _ => .Name },
+        name: r.name.clone(), details: r.details.clone(), details_url: r.details_url.clone(), state: r.state.clone(),
+        state_url: r.state_url.clone(), start: at_ms(r.timestamps.start), end: at_ms(r.timestamps.end), party,
+        large_image: Image { image: large_image, text: large_text, url: large_url },
+        small_image: Image { image: small_image, text: small_text, url: small_url },
+        buttons: [Button { label: b.label.clone(), url: b.url.clone() } for b in r.buttons],
+        join_secret: r.secrets.join.clone(),
+    })
+}

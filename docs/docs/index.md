@@ -19,6 +19,8 @@ Every public item, from the comments in the code.
 | [`discord.rest`](discord-rest.html) | Discord's HTTP API with rate limits, retries and uploads |
 | [`discord.gateway`](discord-gateway.html) | one gateway shard with login, heartbeats and resuming |
 | [`discord.store`](discord-store.html) | what a bot remembers, in memory |
-| [`discord.redis`](discord-redis.html) | what the processes of a bot share, and events for workers, in Redis |
+| [`discord.brokers`](discord-brokers.html) | events, messages and questions between the processes of a bot |
+| [`discord.redis`](discord-redis.html) | what the processes of a bot share, and the broker for Redis |
+| [`discord.rpc`](discord-rpc.html) | Rich Presence and more, through the Discord app on the same computer |
 | [`discord.voice`](discord-voice.html) | joining voice channels and playing Opus audio, with Discord's end-to-end encryption |
-| [`discord.kit`](discord-kit.html) | ready-made parts: cooldowns, questions, role checks, pages, a /help, and answers to errors |
+| [`discord.kit`](discord-kit.html) | ready-made parts: buttons and forms from an enum, cooldowns, questions, role checks, pages, a /help, and answers to errors |

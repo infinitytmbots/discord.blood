@@ -7,7 +7,8 @@ priv fn use_it(ctx: discord.Context, name: str, options: discord.kit.Cooldown) -
     let until = try { discord.kit.cooldown(ctx, name, options)?; return .None } catch {
         discord.kit.Error.Cooldown { until } => until,
         discord.kit.Error.Refused(_) | discord.kit.Error.ClickedAlready => return .None,
-        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return .None,
+        discord.kit.Error.RoleNotGivable => return .None,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow | discord.kit.Error.MissingPermission(_) => return .None,
         e => fail e,
     }
     // Rounded up.
@@ -134,5 +135,92 @@ test "without the store, a cooldown fails and lets nobody through" {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try use_it(f.context(), "x", .{ seconds: 5 })) is .Err(.Store("gone"))
+    }
+}
+
+test "several uses are allowed, and each counts for the whole time" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        provide { std.sys.Clock.Test, discord.store.Memory } {
+            let three = discord.kit.Cooldown { seconds: 600, uses: 3 }
+            // At 0, 120 and 300 seconds.
+            for pause in [0u64, 120, 180] {
+                std.sys.Clock.Test.advance(std.time.nanos(pause * 1_000_000_000))
+                assert use_it(f.context(), "feed", three)? is .None
+            }
+            // At 360 the first one still counts for 240 seconds. Asking again doesn't make it longer.
+            std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+            for _ in 0..3 { assert use_it(f.context(), "feed", three)? == .Some(240) }
+            // At 600 one is free again, and the next at 720.
+            std.sys.Clock.Test.advance(std.time.nanos(240_000_000_000))
+            assert use_it(f.context(), "feed", three)? is .None
+            assert use_it(f.context(), "feed", three)? == .Some(120)
+        }
+    }
+}
+
+test "of many at once, as many get through as are allowed" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let passed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+        std.tasks.for_n_unordered(24, 12) { _ =>
+            let event = used_by(1, 10, 100)
+            if (try use_it(f.client().context(event), "x", .{ seconds: 60, uses: 5 })) is .Ok(.None) {
+                let _ = passed.fetch_add(1, .Relaxed)
+            }
+        }
+        assert passed.load(.Acquire) == 5
+    }
+}
+
+test "a cooldown can be for everyone together" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let c = discord.kit.Cooldown { seconds: 60, uses: 2, per: .Everyone }
+        assert use_it(f.client().context(used_by(1, 10, 100)), "award 9", c)? is .None
+        // Someone else, in direct messages.
+        assert use_it(f.client().context(used_by(2, 11, 0)), "award 9", c)? is .None
+        assert use_it(f.client().context(used_by(3, 12, 101)), "award 9", c)?.is_some()
+        assert use_it(f.client().context(used_by(3, 12, 101)), "award 8", c)? is .None
+    }
+}
+
+test "a number of uses that makes no sense is an error" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for uses in [0u64, 101] {
+            assert (try use_it(f.context(), "x", .{ seconds: 60, uses })) is .Err(.Config(_))
+        }
+        for _ in 0..100 { assert use_it(f.context(), "x", .{ seconds: 60, uses: 100 })? is .None }
+        assert use_it(f.context(), "x", .{ seconds: 60, uses: 100 })?.is_some()
+    }
+}
+
+/// A store in which the first place of a cooldown becomes free between the two looks at it, and the second one doesn't.
+layer Slipping: discord.store.Store {
+    let looks: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn get(key: str) -> Option<str> {
+        // Far in the future.
+        if key.ends_with("/1") { .Some("9000000000000000000") } else { .None }
+    }
+    fn set(_key: str, _value: str, _ttl_ms: u64) {}
+    fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
+    fn set_if_absent(key: str, _value: str, _ttl_ms: u64) -> bool {
+        !key.ends_with("/1") && looks.fetch_add(1, .SeqCst) > 0
+    }
+    fn increment(_key: str, _ttl_ms: u64, used: u64) -> u64 { used + 1 }
+    fn delete(_key: str) {}
+    fn delete_many(_keys: Vec<str>) {}
+}
+
+test "a use that becomes free at the last moment is given out" {
+    provide { discord.Host, Slipping } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert use_it(f.context(), "x", .{ seconds: 60, uses: 2 })? is .None
     }
 }

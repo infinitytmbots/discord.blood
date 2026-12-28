@@ -18,7 +18,9 @@ Most bots work well without these pages. Read the one you need. Your commands st
 - [A moderation bot](examples.html): a longer example
 - [Voice](voice.html): play audio in a voice channel
 - [Scaling](scaling.html): many servers, the cache, several processes, Redis
+- [Messages between processes](brokers.html): through Redis, also from other programs
 - [Commands over HTTP](http-interactions.html): without a connection that stays open
 - [The parts alone](parts.html): webhooks, only the HTTP API, or only the events
+- [Rich Presence](rpc.html): for games and desktop programs, not for bots
 - [Security and limits](security-and-limits.html): what is checked, and what has been tested
 - [Moving from older versions](migrating.html)

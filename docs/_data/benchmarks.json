@@ -1,7 +1,7 @@
 {
  "measured": "2026-12-27",
  "claim": {
-  "factor": "1.8",
+  "factor": "1.6",
   "holds": true
  },
  "charts": [
@@ -9,41 +9,55 @@
    "id": "kept",
    "title": "Memory",
    "better": "less",
-   "note": "90,000 servers with their channels and roles in memory, before any traffic.",
+   "note": "90,000 servers with their channels and roles in memory, before any traffic. Discord.Net needed less once events arrived.",
    "rows": [
     {
      "name": "discord.blood",
      "language": "Blood",
      "ours": true,
-     "text": "1,131 MB",
-     "share": 17.4
+     "text": "1,142 MB",
+     "share": 16.4
+    },
+    {
+     "name": "D++ 10.1.7",
+     "language": "C++",
+     "ours": false,
+     "text": "1,780 MB",
+     "share": 25.6
     },
     {
      "name": "Discordeno 21.0.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "2,040 MB",
-     "share": 31.4
+     "text": "2,133 MB",
+     "share": 30.6
     },
     {
      "name": "Serenity 0.12.5",
      "language": "Rust",
      "ours": false,
-     "text": "3,632 MB",
-     "share": 55.8
+     "text": "3,644 MB",
+     "share": 52.3
     },
     {
      "name": "discord.js 14.29.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "5,468 MB",
-     "share": 84.1
+     "text": "5,541 MB",
+     "share": 79.5
     },
     {
      "name": "Twilight 0.18",
      "language": "Rust",
      "ours": false,
-     "text": "6,506 MB",
+     "text": "6,536 MB",
+     "share": 93.8
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "language": "C#",
+     "ours": false,
+     "text": "6,966 MB",
      "share": 100.0
     }
    ]
@@ -52,42 +66,56 @@
    "id": "speed",
    "title": "Events per second",
    "better": "more",
-   "note": "As fast as each library can go. The JavaScript libraries use one processor core, and the others four.",
+   "note": "As fast as each library can go. The JavaScript libraries use one processor core, and the others can use four.",
    "rows": [
     {
      "name": "discord.blood",
      "language": "Blood",
      "ours": true,
-     "text": "990,000",
+     "text": "1,008,000",
      "share": 100.0
     },
     {
      "name": "Twilight 0.18",
      "language": "Rust",
      "ours": false,
-     "text": "897,000",
-     "share": 90.6
+     "text": "805,000",
+     "share": 79.8
     },
     {
      "name": "Discordeno 21.0.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "224,000",
+     "text": "229,000",
      "share": 22.7
     },
     {
      "name": "Serenity 0.12.5",
      "language": "Rust",
      "ours": false,
-     "text": "119,000",
-     "share": 12.0
+     "text": "131,000",
+     "share": 13.0
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "language": "C#",
+     "ours": false,
+     "text": "58,000",
+     "share": 5.7
     },
     {
      "name": "discord.js 14.29.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "46,000",
-     "share": 4.6
+     "text": "51,000",
+     "share": 5.0
+    },
+    {
+     "name": "D++ 10.1.7",
+     "language": "C++",
+     "ours": false,
+     "text": "28,000",
+     "share": 2.8
     }
    ]
   },
@@ -102,34 +130,48 @@
      "language": "Blood",
      "ours": true,
      "text": "3.9 µs",
-     "share": 13.3
+     "share": 7.5
     },
     {
      "name": "Twilight 0.18",
      "language": "Rust",
      "ours": false,
-     "text": "3.9 µs",
-     "share": 13.4
+     "text": "4.0 µs",
+     "share": 7.8
     },
     {
      "name": "Discordeno 21.0.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "4.5 µs",
-     "share": 15.4
+     "text": "4.4 µs",
+     "share": 8.6
     },
     {
      "name": "Serenity 0.12.5",
      "language": "Rust",
      "ours": false,
-     "text": "22.7 µs",
-     "share": 77.1
+     "text": "20.8 µs",
+     "share": 40.4
     },
     {
      "name": "discord.js 14.29.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "29.4 µs",
+     "text": "24.5 µs",
+     "share": 47.6
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "language": "C#",
+     "ours": false,
+     "text": "36.4 µs",
+     "share": 70.8
+    },
+    {
+     "name": "D++ 10.1.7",
+     "language": "C++",
+     "ours": false,
+     "text": "51.5 µs",
      "share": 100.0
     }
    ]
@@ -138,41 +180,55 @@
    "id": "idle",
    "title": "Memory, nothing kept",
    "better": "less",
-   "note": "90,000 servers, each library as it starts out. discord.js and Serenity keep a lot unless told otherwise, and the others nothing.",
+   "note": "90,000 servers, each library as it starts out. discord.js, Serenity, D++ and Discord.Net keep a lot unless told otherwise, and the others nothing.",
    "rows": [
     {
      "name": "Twilight 0.18",
      "language": "Rust",
      "ours": false,
-     "text": "25 MB",
-     "share": 0.4
+     "text": "31 MB",
+     "share": 0.5
     },
     {
      "name": "discord.blood",
      "language": "Blood",
      "ours": true,
-     "text": "42 MB",
-     "share": 0.7
+     "text": "38 MB",
+     "share": 0.6
     },
     {
      "name": "Discordeno 21.0.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "147 MB",
-     "share": 2.6
+     "text": "122 MB",
+     "share": 2.0
+    },
+    {
+     "name": "D++ 10.1.7",
+     "language": "C++",
+     "ours": false,
+     "text": "1,936 MB",
+     "share": 31.0
     },
     {
      "name": "Serenity 0.12.5",
      "language": "Rust",
      "ours": false,
      "text": "3,643 MB",
-     "share": 64.3
+     "share": 58.3
     },
     {
      "name": "discord.js 14.29.0",
      "language": "JavaScript",
      "ours": false,
-     "text": "5,664 MB",
+     "text": "5,635 MB",
+     "share": 90.3
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "language": "C#",
+     "ours": false,
+     "text": "6,243 MB",
      "share": 100.0
     }
    ]
@@ -194,24 +250,24 @@
      "name": "discord.blood",
      "ours": true,
      "cells": [
-      "42 MB",
-      "433 MB",
-      "3.4%",
-      "4.3%",
-      "4.0 µs",
-      "999,203"
+      "38 MB",
+      "332 MB",
+      "3.6%",
+      "4.5%",
+      "3.8 µs",
+      "1,038,849"
      ]
     },
     {
      "name": "Twilight 0.18",
      "ours": false,
      "cells": [
-      "25 MB",
-      "145 MB",
-      "2.2%",
-      "3.3%",
-      "4.9 µs",
-      "136,977"
+      "31 MB",
+      "35 MB",
+      "2.4%",
+      "3.5%",
+      "5.1 µs",
+      "77,969"
      ]
     },
     {
@@ -219,35 +275,59 @@
      "ours": false,
      "cells": [
       "3,643 MB",
-      "5,878 MB",
+      "5,245 MB",
       "5.6%",
-      "8.2%",
-      "25.5 µs",
-      "117,779"
+      "8.4%",
+      "25.2 µs",
+      "119,169"
      ]
     },
     {
      "name": "Discordeno 21.0.0",
      "ours": false,
      "cells": [
-      "147 MB",
-      "539 MB",
-      "5.3%",
-      "6.4%",
+      "122 MB",
+      "404 MB",
+      "5.9%",
+      "7.6%",
       "4.6 µs",
-      "223,172"
+      "223,233"
      ]
     },
     {
      "name": "discord.js 14.29.0",
      "ours": false,
      "cells": [
-      "5,664 MB",
-      "7,593 MB",
-      "13.5%",
-      "17.3%",
-      "51.6 µs",
-      "29,910"
+      "5,635 MB",
+      "7,221 MB",
+      "13.6%",
+      "16.9%",
+      "53.8 µs",
+      "34,871"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "1,936 MB",
+      "2,074 MB",
+      "16.5%",
+      "19.9%",
+      "51.0 µs",
+      "17,876"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "6,243 MB",
+      "7,156 MB",
+      "26.0%",
+      "31.4%",
+      "36.2 µs",
+      "59,574"
      ]
     }
    ]
@@ -267,60 +347,84 @@
      "name": "discord.blood",
      "ours": true,
      "cells": [
-      "1,131 MB",
-      "1,240 MB",
+      "1,142 MB",
+      "1,261 MB",
       "4.1%",
-      "5.4%",
-      "8.3 µs",
-      "480,087"
+      "6.0%",
+      "7.4 µs",
+      "532,374"
      ]
     },
     {
      "name": "Twilight 0.18",
      "ours": false,
      "cells": [
-      "6,506 MB",
-      "6,652 MB",
-      "2.5%",
-      "3.6%",
-      "5.8 µs",
-      "135,007"
+      "6,536 MB",
+      "6,538 MB",
+      "2.7%",
+      "4.2%",
+      "5.9 µs",
+      "77,031"
      ]
     },
     {
      "name": "Serenity 0.12.5",
      "ours": false,
      "cells": [
-      "3,632 MB",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–"
+      "3,644 MB",
+      "4,986 MB",
+      "5.5%",
+      "8.2%",
+      "24.3 µs",
+      "123,225"
      ]
     },
     {
      "name": "Discordeno 21.0.0",
      "ours": false,
      "cells": [
-      "2,040 MB",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–"
+      "2,133 MB",
+      "2,747 MB",
+      "5.9%",
+      "7.3%",
+      "7.1 µs",
+      "178,467"
      ]
     },
     {
      "name": "discord.js 14.29.0",
      "ours": false,
      "cells": [
-      "5,468 MB",
-      "–",
-      "–",
-      "–",
-      "–",
-      "–"
+      "5,541 MB",
+      "6,237 MB",
+      "11.7%",
+      "16.1%",
+      "46.5 µs",
+      "38,067"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "1,780 MB",
+      "1,864 MB",
+      "13.3%",
+      "18.2%",
+      "57.7 µs",
+      "23,102"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "6,966 MB",
+      "7,092 MB",
+      "36.8%",
+      "31.1%",
+      "38.9 µs",
+      "55,122"
      ]
     }
    ]
@@ -341,59 +445,83 @@
      "ours": true,
      "cells": [
       "8 MB",
-      "50 MB",
-      "2.9%",
-      "4.4%",
+      "58 MB",
+      "3.1%",
+      "4.5%",
       "3.9 µs",
-      "989,906"
+      "1,008,414"
      ]
     },
     {
      "name": "Twilight 0.18",
      "ours": false,
      "cells": [
-      "6 MB",
-      "51 MB",
-      "2.5%",
-      "3.8%",
-      "3.9 µs",
-      "896,751"
+      "5 MB",
+      "49 MB",
+      "2.7%",
+      "4.1%",
+      "4.0 µs",
+      "804,640"
      ]
     },
     {
      "name": "Serenity 0.12.5",
      "ours": false,
      "cells": [
-      "417 MB",
-      "2,735 MB",
+      "418 MB",
+      "1,804 MB",
       "5.2%",
-      "8.5%",
-      "22.7 µs",
-      "119,178"
+      "8.2%",
+      "20.8 µs",
+      "130,908"
      ]
     },
     {
      "name": "Discordeno 21.0.0",
      "ours": false,
      "cells": [
-      "85 MB",
-      "298 MB",
-      "6.3%",
-      "7.3%",
-      "4.5 µs",
-      "224,316"
+      "70 MB",
+      "314 MB",
+      "5.5%",
+      "6.9%",
+      "4.4 µs",
+      "228,932"
      ]
     },
     {
      "name": "discord.js 14.29.0",
      "ours": false,
      "cells": [
-      "700 MB",
-      "4,075 MB",
-      "10.9%",
-      "13.9%",
-      "29.4 µs",
-      "45,917"
+      "699 MB",
+      "3,279 MB",
+      "9.8%",
+      "14.9%",
+      "24.5 µs",
+      "50,569"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "219 MB",
+      "327 MB",
+      "10.6%",
+      "17.8%",
+      "51.5 µs",
+      "27,934"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "554 MB",
+      "1,046 MB",
+      "22.1%",
+      "28.1%",
+      "36.4 µs",
+      "57,755"
      ]
     }
    ]
@@ -413,60 +541,302 @@
      "name": "discord.blood",
      "ours": true,
      "cells": [
-      "145 MB",
-      "163 MB",
+      "144 MB",
+      "170 MB",
       "3.5%",
-      "5.3%",
-      "8.6 µs",
-      "426,912"
+      "5.6%",
+      "7.7 µs",
+      "462,779"
      ]
     },
     {
      "name": "Twilight 0.18",
      "ours": false,
      "cells": [
-      "771 MB",
-      "808 MB",
-      "2.6%",
-      "4.0%",
-      "4.1 µs",
-      "858,965"
+      "765 MB",
+      "803 MB",
+      "2.7%",
+      "4.3%",
+      "4.4 µs",
+      "682,265"
      ]
     },
     {
      "name": "Serenity 0.12.5",
      "ours": false,
      "cells": [
-      "414 MB",
-      "2,445 MB",
-      "5.1%",
-      "8.4%",
-      "22.8 µs",
-      "119,495"
+      "415 MB",
+      "1,535 MB",
+      "5.0%",
+      "8.2%",
+      "20.1 µs",
+      "139,677"
      ]
     },
     {
      "name": "Discordeno 21.0.0",
      "ours": false,
      "cells": [
-      "284 MB",
-      "600 MB",
-      "6.2%",
-      "7.6%",
-      "5.1 µs",
-      "213,774"
+      "281 MB",
+      "590 MB",
+      "5.6%",
+      "7.1%",
+      "4.9 µs",
+      "221,340"
      ]
     },
     {
      "name": "discord.js 14.29.0",
      "ours": false,
      "cells": [
-      "681 MB",
-      "2,843 MB",
-      "10.5%",
-      "13.2%",
-      "19.4 µs",
-      "59,793"
+      "684 MB",
+      "2,079 MB",
+      "9.5%",
+      "13.8%",
+      "17.3 µs",
+      "64,463"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "207 MB",
+      "217 MB",
+      "10.7%",
+      "15.6%",
+      "45.4 µs",
+      "31,238"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "536 MB",
+      "1,050 MB",
+      "21.9%",
+      "27.7%",
+      "38.5 µs",
+      "55,063"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "1,000 servers. As the library starts out",
+   "columns": [
+    "Memory, quiet",
+    "Memory, highest",
+    "CPU at average traffic",
+    "CPU at the peak",
+    "CPU per event, flat out",
+    "Events per second, flat out"
+   ],
+   "rows": [
+    {
+     "name": "discord.blood",
+     "ours": true,
+     "cells": [
+      "5 MB",
+      "22 MB",
+      "2.7%",
+      "3.4%",
+      "3.0 µs",
+      "334,084"
+     ]
+    },
+    {
+     "name": "Twilight 0.18",
+     "ours": false,
+     "cells": [
+      "6 MB",
+      "9 MB",
+      "2.4%",
+      "3.4%",
+      "4.7 µs",
+      "239,458"
+     ]
+    },
+    {
+     "name": "Serenity 0.12.5",
+     "ours": false,
+     "cells": [
+      "52 MB",
+      "212 MB",
+      "4.6%",
+      "7.6%",
+      "30.1 µs",
+      "49,000"
+     ]
+    },
+    {
+     "name": "Discordeno 21.0.0",
+     "ours": false,
+     "cells": [
+      "39 MB",
+      "103 MB",
+      "5.5%",
+      "6.4%",
+      "4.2 µs",
+      "238,999"
+     ]
+    },
+    {
+     "name": "discord.js 14.29.0",
+     "ours": false,
+     "cells": [
+      "145 MB",
+      "2,419 MB",
+      "11.0%",
+      "14.6%",
+      "26.4 µs",
+      "49,067"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "26 MB",
+      "130 MB",
+      "8.2%",
+      "13.3%",
+      "49.5 µs",
+      "30,388"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "125 MB",
+      "517 MB",
+      "18.8%",
+      "21.8%",
+      "27.2 µs",
+      "41,185"
+     ]
+    },
+    {
+     "name": "Concord 2.4.0",
+     "ours": false,
+     "cells": [
+      "10 MB",
+      "11 MB",
+      "4.2%",
+      "6.5%",
+      "26.2 µs",
+      "38,161"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "1,000 servers. Keeping servers, channels and roles",
+   "columns": [
+    "Memory, quiet",
+    "Memory, highest",
+    "CPU at average traffic",
+    "CPU at the peak",
+    "CPU per event, flat out",
+    "Events per second, flat out"
+   ],
+   "rows": [
+    {
+     "name": "discord.blood",
+     "ours": true,
+     "cells": [
+      "16 MB",
+      "27 MB",
+      "3.0%",
+      "4.3%",
+      "5.2 µs",
+      "192,655"
+     ]
+    },
+    {
+     "name": "Twilight 0.18",
+     "ours": false,
+     "cells": [
+      "92 MB",
+      "98 MB",
+      "2.5%",
+      "3.5%",
+      "4.2 µs",
+      "260,509"
+     ]
+    },
+    {
+     "name": "Serenity 0.12.5",
+     "ours": false,
+     "cells": [
+      "49 MB",
+      "158 MB",
+      "4.9%",
+      "7.9%",
+      "30.1 µs",
+      "48,779"
+     ]
+    },
+    {
+     "name": "Discordeno 21.0.0",
+     "ours": false,
+     "cells": [
+      "64 MB",
+      "275 MB",
+      "5.6%",
+      "6.7%",
+      "4.5 µs",
+      "230,477"
+     ]
+    },
+    {
+     "name": "discord.js 14.29.0",
+     "ours": false,
+     "cells": [
+      "115 MB",
+      "665 MB",
+      "9.9%",
+      "12.5%",
+      "16.4 µs",
+      "69,055"
+     ]
+    },
+    {
+     "name": "D++ 10.1.7",
+     "ours": false,
+     "cells": [
+      "24 MB",
+      "33 MB",
+      "8.2%",
+      "12.1%",
+      "43.4 µs",
+      "33,670"
+     ]
+    },
+    {
+     "name": "Discord.Net 3.20.2",
+     "ours": false,
+     "cells": [
+      "89 MB",
+      "482 MB",
+      "19.1%",
+      "22.2%",
+      "27.1 µs",
+      "41,465"
+     ]
+    },
+    {
+     "name": "Concord 2.4.0",
+     "ours": false,
+     "cells": [
+      "9 MB",
+      "10 MB",
+      "4.5%",
+      "6.8%",
+      "26.7 µs",
+      "37,513"
      ]
     }
    ]

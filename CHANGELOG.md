@@ -2,6 +2,38 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.6.0
+
+For Blood 0.0.25. A bot can be split over several processes with Redis, and programs can show Rich Presence. What a button means and who may click it is now up to the bot, so bots with buttons, forms or subcommand permissions have to change some code: see [the migration guide](docs/guides/migrating.md).
+
+### Added
+
+- **`discord.brokers`**, a new package that passes events, messages of your own and questions between the processes of a bot, through Redis. `forward` and `work` split a bot into a gateway process and workers, `publish` and `subscribe` hand work to another process or bring messages from another program, and `ask` and `ask_all` get answers, such as how many servers each process has. See [the guide](docs/guides/brokers.md).
+- `discord.redis.Broker`, the broker for Redis. `discord.brokers.Memory` is one for tests.
+- **`discord.rpc`**, a new package for games and desktop programs on macOS and Linux. It shows on the user's Discord profile what they are doing (Rich Presence), lets friends join a game, and has the commands that Discord allows to approved applications. See [the guide](docs/guides/rpc.md).
+- `discord.kit.check_role`: before the bot gives someone a role, it checks that the role is below those of the person and the bot. Without it, moderators can use a bot to give out roles above their own.
+- `discord.kit.cooldown` takes `uses: 3` for several uses in the time, and `per: .Everyone`.
+- `discord.Notice.BrokerFailed`: a process can't read from its broker, and tries again.
+- [examples/presence](examples/presence), a timer that shows on Discord what you are working on.
+- The [benchmarks](docs/guides/benchmarks.md) also have D++, Discord.Net and Concord.
+- `Click(discord.ComponentData)` and `Form(discord.ModalData)` in an enum with `discord.Events` take clicks and forms as Discord sends them. Until now this needed `Event(discord.Event)`.
+
+### Changed
+
+- **The enums for buttons and forms are in `discord.kit`**: `discord.Components` is now `discord.kit.Components`, and `discord.Modals` is `discord.kit.Modals`. What the id of a button means is up to the bot, so the library leaves it alone. The ids are the same, so buttons in old messages still work. See [the migration guide](docs/guides/migrating.md).
+- **Permissions of subcommands, buttons and forms are for the bot to check**, with the new `discord.kit.check_permission(ctx, .BanMembers)?`. Discord doesn't check them, and the library no longer does it on its own. The compiler refuses `permission`, `guild_only` and `dm_only` there, so no check gets lost. Over a whole command they work as before. `discord.Blocked`, `discord.Rules` and `Outcome.Blocked` are gone.
+- `discord.kit.Error` has two new variants, `MissingPermission` and `RoleNotGivable`.
+- `client.deleted_message` is gone. `ctx.before()` has the message when it is deleted, and how long to remember it is up to the bot.
+- `discord.custom_id(x)` is gone. Write `x.custom_id()`.
+- `fake.run` refuses a command that Discord wouldn't show in a server, or in direct messages.
+- The value of a choice can have a `:`.
+- Workers with `discord.redis` fetch as many events at once as they have hands free, and acknowledge several at once. The further away Redis is, the more this helps.
+- The text of `discord.Error.Network` is `the connection failed`, not `can't reach Discord`, because it can also be another server.
+
+### Fixed
+
+- `discord.redis.Subscriber.ack` tells the real reason to everyone whose acknowledgement went out together and failed.
+
 ## 0.5.1
 
 For Blood 0.0.25. This release is about speed and memory. Code for 0.5.0 works as before.

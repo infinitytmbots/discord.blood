@@ -37,33 +37,44 @@ fn Clear.run(c: Clear, ctx: discord.Context) needs { discord.Io } fails { discor
 
 ## Checks
 
-These go over a command, a subcommand, a button or a form:
+These go over a command:
 
 | | |
 |---|---|
 | `permission: .ManageMessages` | The permission a member needs. Implies `guild_only` |
 | `guild_only`, `dm_only` | Only in servers, or only in direct messages |
-| `nsfw` | Only for commands: only in channels for adults |
+| `nsfw` | Only in channels for adults |
 
 For several permissions, write `permissions: "BanMembers | KickMembers"`.
 
-**Where a permission is enforced depends on what it is on.** On a top-level command it is Discord's `default_member_permissions`: Discord enforces it, and server admins can override it under **Server Settings → Integrations**. On subcommands, buttons and forms, which Discord doesn't check, the library enforces it.
+Discord does all of this, so your function isn't even called. Server admins can change who may use a command under **Server Settings → Integrations**. If a command must never be open to others, whatever an admin decides, check the permission in your function as well.
 
-If a command must never be open to others, whatever an admin decides, look at the `permissions` in `ctx.interaction()?.member` yourself.
+## What Discord doesn't check
 
-## Respond to failed checks
-
-If a check doesn't hold, or the bot can't read a click, your function isn't called. The reason is logged, and the user sees "The application did not respond". To respond instead, add `Blocked(discord.Blocked)` and `Invalid(discord.Invalid)` to `Bot`, and these lines to `match`:
+Anyone who may use a command may use all of its subcommands, and anyone who sees a button can click it. If that is too much, check it in your function. [`discord.kit`](kit.html#set-up) has a function for that:
 
 ```rust
-.Blocked(.MissingPermissions(_)) => ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
-.Blocked(.GuildOnly) => ctx.reply("This works only in a server.", ephemeral: true)?,
-.Blocked(.DmOnly) => ctx.reply("This works only in direct messages.", ephemeral: true)?,
+/// Someone clicked on "Close" under a report.
+fn close_report(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    discord.kit.check_permission(ctx, .ManageMessages) catch {
+        _ => return ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
+    }
+    ctx.update("This report is closed.")?
+}
+```
+
+Without the kit, look at the `permissions` in `ctx.interaction()?.member`. If a bot has many such checks, let one function [answer for all of them](kit.html#say-why).
+
+## When something can't be read
+
+If the bot can't read what someone sent, your function isn't called. The reason is logged, and the user sees "The application did not respond". To respond instead, add `Invalid(discord.Invalid)` to `Bot`, and these lines to `match`:
+
+```rust
 .Invalid(.NotAMember(_)) => ctx.reply("They aren't in this server.", ephemeral: true)?,
 .Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
 ```
 
-`NotAMember` occurs when an option of type `discord.Member` gets a user who isn't in the server. `_` covers the rest, mostly components from an older version of the bot. `MissingPermissions` never occurs for a top-level command.
+`NotAMember` occurs when an option of type `discord.Member` gets a user who isn't in the server. `_` covers the rest, mostly buttons from an older version of the bot.
 
 ## The bot's permissions
 
@@ -71,7 +82,7 @@ The bot needs permissions as well: for `/clear`, **Manage Messages**. You choose
 
 **The role hierarchy applies as well.** The bot can't kick, ban or edit members whose highest role is at or above its own, nor assign such roles. Move the bot's role up under **Server Settings → Roles**.
 
-Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. [`discord.kit.check_rank`](kit.html#ask-first-and-compare-roles) does it.
+Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. [`discord.kit.check_rank`](kit.html#ask-first-and-compare-roles) does it, and [`discord.kit.check_role`](kit.html#give-roles) before the bot gives someone a role.
 
 ## Error handling
 

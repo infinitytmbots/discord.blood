@@ -5,15 +5,13 @@ namespace discord
 pub struct ChoicesAttrs {
     /// What people read, if it isn't the variant's name.
     pub name: str = "",
-    /// What Discord sends back, and what is kept in the ids of buttons, if it isn't the variant's
-    /// name in lower case.
+    /// What Discord sends back, if it isn't the variant's name in lower case.
     pub value: str = "",
     /// Sends a number instead. Then all variants need one, and the option is a whole number for Discord.
     pub number: i64 = 0,
 }
 
-/// Makes an enum without fields a type for options, menus and forms, where people pick one of its
-/// variants.
+/// Makes an enum without fields a type for options and menus, where people pick one of its variants.
 ///
 /// ```blood
 /// @derive(discord.Choices)
@@ -22,14 +20,10 @@ pub struct ChoicesAttrs {
 @deriver(
     discord.internal.derive_choices,
     attrs: ChoicesAttrs,
-    outputs: [
-        "default", "impl discord.FromOption for {T}", "impl discord.InCustomId for {T}", "impl discord.Picked for {T}",
-        "impl discord.FormInput for {T}",
-    ],
+    outputs: ["default", "impl discord.FromOption for {T}"],
     uses: [
-        Choice, OptionType, FromOption, InCustomId, Picked, FormInput, discord.internal.choice,
-        discord.internal.number_choice, discord.internal.read_choice, discord.internal.pick_choices,
-        discord.internal.choice_input, discord.internal.choice_sent,
+        Choice, OptionType, FromOption, discord.internal.choice, discord.internal.number_choice,
+        discord.internal.read_choice,
     ],
 )
 pub trait Choices {
@@ -48,7 +42,7 @@ pub fn discord.internal.number_choice(name: str, value: i64) -> Choice {
     Choice { name: name.clone(), value: .Integer(value) }
 }
 
-/// The value as text, as menus and the ids of buttons need it.
+/// The value as text, as menus need it.
 priv fn text_of_value(v: ChoiceValue) -> str {
     match v { .String(s) => s.clone(), .Integer(n) => "$n", .Number(n) => "$n" }
 }
@@ -60,13 +54,6 @@ pub fn discord.internal.read_choice<T: Choices>(data: CommandData, name: str) ->
         _ => fail outdated(name),
     }
     T.from_value(sent) ?? fail outdated(name)
-}
-
-/// What was picked in the menu or input called `name`.
-pub fn discord.internal.pick_choices<T: Choices>(name: str, values: Vec<str>) -> Vec<T> fails { Invalid } {
-    let out: Vec<T> = []
-    for v in values { out.push(T.from_value(v) ?? fail outdated(name)) }
-    out
 }
 
 priv const CHOICES_HOW: str = "`@derive(discord.Choices)` goes on an enum of 1 to 25 variants without fields"
@@ -105,9 +92,6 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         if name.is_empty() || characters(name) > 100 || value.is_empty() || characters(value) > 100 {
             fail refuse(v.name, "the name and value of a choice have 1 to 100 characters")
         }
-        if value.contains(":") {
-            fail refuse(v.name, "a value can't have a `:`, because it separates values in the ids of buttons")
-        }
         if !names.insert(name.clone()) || !values.insert(value.clone()) {
             fail refuse(v.name, "two choices have the same name or value")
         }
@@ -145,33 +129,12 @@ priv fn choices_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     }
     let same: std.meta.Expr = quote { $this.choices::<$own>() }
     let read: std.meta.Expr = quote { $read_choice::<$own>($data, $name)? }
-    let part = std.meta.param(mut b, 0)
-    let to_part: std.meta.Expr = quote { $this.to_value::<$own>($part) }
-    let written = std.meta.param(mut b, 0)
-    let from_part: std.meta.Expr = quote { $this.from_value::<$own>($written) }
-    let pick_choices = std.meta.declared_use(s, "discord.internal.pick_choices")?
-    let menu = std.meta.param(mut b, 0)
-    let values = std.meta.param(mut b, 1)
-    let picked: std.meta.Expr = quote { $pick_choices::<$own>($menu, $values)? }
-    let choice_input = std.meta.declared_use(s, "discord.internal.choice_input")?
-    let choice_sent = std.meta.declared_use(s, "discord.internal.choice_sent")?
-    let now = std.meta.param(mut b, 0)
-    let options = std.meta.param(mut b, 1)
-    let input: std.meta.Expr = quote { $choice_input::<$own>($now, $options) }
-    let form = std.meta.param(mut b, 0)
-    let id = std.meta.param(mut b, 1)
-    let sent: std.meta.Expr = quote { $choice_sent::<$own>($form, $id)? }
     std.meta.items(b, [
         implement(this, own, [("choices", all), ("from_value", from_value), ("to_value", to_value)]),
         implement(
             std.meta.declared_use(s, "discord.FromOption")?, own,
             [("option_type", kind), ("choices", same), ("from_option", read)],
         ),
-        implement(
-            std.meta.declared_use(s, "discord.InCustomId")?, own, [("to_part", to_part), ("from_part", from_part)],
-        ),
-        implement(std.meta.declared_use(s, "discord.Picked")?, own, [("picked", picked)]),
-        implement(std.meta.declared_use(s, "discord.FormInput")?, own, [("input", input), ("sent", sent)]),
     ])
 }
 

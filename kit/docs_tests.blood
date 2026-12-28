@@ -23,6 +23,25 @@ fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Er
     discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
 }
 
+/// Gives someone a role
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageRoles)
+struct Give {
+    /// Who gets it
+    who: discord.User,
+    /// Which one
+    role: discord.Role,
+}
+
+fn Give.run(c: Give, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    discord.kit.check_role(ctx, c.role.id)?
+    // Three roles a day for each person, whoever gives them.
+    discord.kit.cooldown(ctx, "give ${c.who.id}", seconds: 86_400, uses: 3, per: .Everyone)?
+    ctx.api().add_member_role(ctx.guild_id()?, c.who.id, c.role.id)?
+    ctx.reply("${c.who.mention()} has ${c.role.mention()} now.")?
+}
+
 /// Lists what this bot can do
 @derive(discord.SlashCommand, Copy)
 struct Help {}
@@ -36,15 +55,15 @@ fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { dis
     })?
 }
 
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Click {
-    @discord.Components(permission: .BanMembers)
     Ban { who: discord.UserId },
     Help { page: u64 },
 }
 
 /// Someone clicked on "Ban".
 fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.check_permission(ctx, .BanMembers)?
     discord.kit.once(ctx)?
     discord.kit.check_rank(ctx, who)?
     ctx.api().ban_member(ctx.guild_id()?, who)?
@@ -52,12 +71,13 @@ fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { d
 }
 
 @derive(discord.Events)
-enum Bot { Daily(Daily), Ban(Ban), Help(Help), Click(Click) }
+enum Bot { Daily(Daily), Ban(Ban), Give(Give), Help(Help), Click(Click) }
 
 fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
     match event {
         .Daily(c) => c.run(ctx)?,
         .Ban(c) => c.run(ctx)?,
+        .Give(c) => c.run(ctx)?,
         .Help(_) => show_help(ctx, 1)?,
         .Click(.Ban { who }) => ban(ctx, who)?,
         .Click(.Help { page }) => show_help(ctx, page)?,
@@ -71,8 +91,10 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
         discord.kit.Error.Cooldown { until } => {
             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
         },
-        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
-        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+        discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
         discord.kit.Error.ClickedAlready => return,
         e => {
             discord.kit.tell(ctx, "That didn't work.") ?? ()
@@ -96,6 +118,9 @@ test "/ban asks, and a click bans" {
     provide { discord.Live } {
         let fake = discord.Fake.new()?
         defer fake.close()
+        // Nobody bans with a button that they found somewhere.
+        assert fake.handle(fake.click(Click.Ban { who: discord.UserId.new(9) })) { ctx, event => try on_event(ctx, event) } is .Handled
+        assert fake.reply().content == "You aren't allowed to do that." && fake.sent().len() == 1
         fake.allow([.BanMembers])
         assert fake.run("/ban who:9") { ctx, event => try on_event(ctx, event) }? is .Handled
         assert fake.reply().content == "Ban <@9>?"
@@ -107,6 +132,35 @@ test "/ban asks, and a click bans" {
         let click = fake.click(Click.Ban { who: discord.UserId.new(9) })
         assert fake.handle(click) { ctx, event => try on_event(ctx, event) } is .Handled
         assert fake.reply().content == "<@9> is banned."
+    }
+}
+
+/// The person in the fake has the role 21, the bot 22, and 23 is below both.
+fn set_roles(fake: discord.Fake) {
+    let roles = r#"[{"id":"21","position":5},{"id":"22","position":4},{"id":"23","position":1}]"#
+    fake.api().reply("GET /guilds/200", .Json("{\"id\":\"200\",\"owner_id\":\"3\",\"roles\":$roles}"))
+    fake.api().reply("GET /guilds/200/members/500", .Json(r#"{"user":{"id":"500"},"roles":["21"]}"#))
+    fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["22"]}"#))
+}
+
+test "/give gives a role that is low enough, three times a day" {
+    provide { discord.Live } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.allow([.ManageRoles])
+        for _ in 0..3 {
+            set_roles(fake)
+            assert fake.run("/give who:9 role:23") { ctx, event => try on_event(ctx, event) }? is .Handled
+            assert fake.reply().content == "<@9> has <@&23> now."
+        }
+        set_roles(fake)
+        assert fake.run("/give who:9 role:23") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.reply().content.starts_with("Try again <t:")
+        for (role, answer) in [("21", "You need a higher role for that."), ("22", "I need a higher role for that.")] {
+            set_roles(fake)
+            assert fake.run("/give who:9 role:$role") { ctx, event => try on_event(ctx, event) }? is .Handled
+            assert fake.reply().content == answer
+        }
     }
 }
 

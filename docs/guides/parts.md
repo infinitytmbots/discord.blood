@@ -3,7 +3,7 @@ title: The parts alone
 seo_title: Discord webhooks and HTTP API in Blood
 description: "Post to a Discord webhook, or use only the HTTP API or only the gateway from Blood, without the full client."
 parent: When you need more
-nav_order: 8
+nav_order: 9
 redirect_from: /parts.html
 ---
 
@@ -75,4 +75,4 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
 
 If your bot is a part of a bigger program, make a `discord.Client` yourself, and call `client.run { ctx, event => .. }`. It does the same as `discord.cli.run`, without the command line. `client.connect()`, `client.next_event()` and `client.handle(event) { .. }` do it [step by step](../docs/discord.html#client).
 
-Next: [Security and limits](security-and-limits.html)
+Next: [Rich Presence](rpc.html)

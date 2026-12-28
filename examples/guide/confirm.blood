@@ -1,0 +1,53 @@
+namespace guide.confirm
+
+/// Lifts someone's ban, after asking you
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Unban {
+    /// Who may come back
+    who: discord.User,
+}
+
+fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Let ${c.who.mention()} come back?"
+        components: [.buttons([
+            discord.Button.new(.Success, Click.Unban { who: c.who.id }, "Yes"),
+            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+        ])]
+    })?
+}
+
+@derive(discord.kit.Components, Copy)
+enum Click {
+    Unban { who: discord.UserId },
+    Cancel,
+}
+
+fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match c {
+        .Unban { who } => {
+            discord.kit.check_permission(ctx, .BanMembers) catch {
+                _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)?,
+            }
+            ctx.api().unban_member(ctx.guild_id()?, who)?
+            ctx.update(done("${discord.user_mention(who)} may come back."))?
+        },
+        .Cancel => ctx.update(done("Nothing happened."))?,
+    }
+}
+
+/// Changes the question to its answer, and takes the buttons away.
+fn done(text: str) -> discord.MessageEdit {
+    discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) }
+}
+
+@derive(discord.Events)
+enum Bot { Unban(Unban), Click(Click) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Unban(c) => c.run(ctx)?,
+        .Click(c) => c.run(ctx)?,
+    }
+}

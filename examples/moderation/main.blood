@@ -85,25 +85,23 @@ fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { dis
 @derive(discord.Choices, Copy)
 enum Period { LastHour, LastDay, LastWeek }
 
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Click {
-    @discord.Components(permission: .BanMembers)
     Ban { who: discord.UserId, delete: Option<Period> },
-    @discord.Components(permission: .ModerateMembers)
     Warnings { who: discord.UserId, page: u64 },
     Help { page: u64 },
 }
 
-@derive(discord.Modals)
+@derive(discord.kit.Modals)
 enum Form {
     /// Report a message
     Report {
-        @discord.Modals(state)
+        @discord.kit.Modals(state)
         channel: discord.ChannelId,
-        @discord.Modals(state)
+        @discord.kit.Modals(state)
         message: discord.MessageId,
         /// What is wrong with it?
-        @discord.Modals(paragraph, max_length: 1000)
+        @discord.kit.Modals(paragraph, max_length: 1000)
         what: str,
     },
 }
@@ -123,8 +121,10 @@ fn on_event(ctx: discord.Context, event: Bot, settings: Settings)
         discord.kit.Error.Cooldown { until } => {
             discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
         },
-        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role than they have.")?,
-        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role than they have.")?,
+        discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+        discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
         discord.kit.Error.ClickedAlready => return,
         e => {
             discord.kit.tell(ctx, "That didn't work.") ?? ()
@@ -142,7 +142,10 @@ fn handle(ctx: discord.Context, event: Bot, settings: Settings)
         .Report(c) => c.run(ctx)?,
         .Help(_) => show_help(ctx, 1)?,
         .Click(.Ban { who, delete }) => ban(ctx, who, delete)?,
-        .Click(.Warnings { who, page }) => show_warnings(ctx, who, page)?,
+        .Click(.Warnings { who, page }) => {
+            discord.kit.check_permission(ctx, .ModerateMembers)?
+            show_warnings(ctx, who, page)?
+        },
         .Click(.Help { page }) => show_help(ctx, page)?,
         .Form(.Report { channel, message, what }) => {
             let link = "https://discord.com/channels/${ctx.guild_id()?}/$channel/$message"
@@ -153,9 +156,10 @@ fn handle(ctx: discord.Context, event: Bot, settings: Settings)
     }
 }
 
-/// Someone clicked on "Ban". The button has checked the permission already.
+/// Someone clicked on "Ban".
 fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>)
     needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.check_permission(ctx, .BanMembers)?
     discord.kit.once(ctx)?
     discord.kit.check_rank(ctx, who)?
     let seconds: u64 = match delete {

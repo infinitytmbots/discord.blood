@@ -1,7 +1,8 @@
-/// Ready-made parts for bots: saying why something isn't done, cooldowns, questions, roles, pages and a `/help`.
+/// Ready-made parts for bots: buttons and forms from an enum, saying why something isn't done, cooldowns, questions,
+/// roles, pages and a `/help`.
 Package {
     name: "discord.kit"
-    version: "0.5.1"
+    version: "0.6.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

@@ -134,17 +134,32 @@ fn pins(root: str) -> Pins needs { std.sys.Fs } fails { Trouble } {
 
 fn Pins.text(pins: Pins) -> str { "${std.json.encode_pretty(pins)}\n" }
 
-/// The commit that `main` is at.
-fn newest(repository: str) -> str needs { std.sys.Process } fails { Problem, Trouble } {
-    let git = std.sys.command("git")
-    git.args = ["ls-remote", "https://github.com/$repository.git", "refs/heads/main"]
-    let out = std.sys.Process.run(git) catch {
-        std.sys.Nonzero { output } => fail Trouble { text: "git ls-remote: ${output.stderr.trim()}" },
-        std.sys.IoError { path, kind } => fail Trouble { text: "$path: ${kind.message()}" },
+/// The commit that `main` is at. This asks what `git ls-remote` asks.
+fn newest(repository: str) -> str needs { http.Client } fails { Problem, Trouble } {
+    // Somebody else's branch may have a name that isn't valid text.
+    let refs = try {
+        let answer = http.Client.get("https://github.com/$repository.git/info/refs?service=git-upload-pack")?
+        std.text.from_utf8_lossy(answer.filter_status_ok()?.bytes())
+    } catch { e => fail Trouble { text: "$repository: ${e.describe()}" } }
+    if !refs.starts_with("001e# service=git-upload-pack") { fail Trouble { text: "$repository: GitHub sent something else" } }
+    let .Some(commit) = commit_of_main(refs) else { fail Problem { text: "$repository has no main branch" } }
+    commit
+}
+
+/// The commit of `main` in the list of branches that Git gets over HTTP. Each line is its own length in four digits,
+/// the commit and the name. After the first name comes a zero byte and what the server can do.
+fn commit_of_main(refs: str) -> Option<str> {
+    for line in refs.split("\n") {
+        let words = line.split("\0")[0].split(" ")
+        if words.len() != 2 || words[1] != "refs/heads/main" || words[0].len() < 44 { continue }
+        let end = words[0].len()
+        for i in end - 40..end {
+            let c = words[0].byte(i)
+            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+        }
+        return .Some(words[0][end - 40..end].clone())
     }
-    let words = out.stdout.split_whitespace()
-    if words.is_empty() { fail Problem { text: "$repository has no main branch" } }
-    words[0].clone()
+    .None
 }
 
 /// A repository of Discord at a commit.

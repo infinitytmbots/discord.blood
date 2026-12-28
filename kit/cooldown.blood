@@ -10,47 +10,81 @@ pub enum Per {
     Channel,
     /// Everyone in the server. This fails in direct messages, so put `guild_only` on the command.
     Guild,
+    /// Everyone together. For a limit that belongs to something else, put that into the name.
+    Everyone,
 }
 
 /// How long a [[cooldown]] is, and for whom.
 @derive(Copy, Eq, Show)
-pub struct Cooldown { pub seconds: u64, pub per: Per = .User }
+pub struct Cooldown {
+    pub seconds: u64,
+    pub per: Per = .User,
+    /// How often it can be used in that time, from 1 to 100. Each use counts for `seconds` from when it happened.
+    pub uses: u64 = 1,
+}
 
 /// Starts a cooldown, or fails with [[Error.Cooldown]] while it lasts:
 ///
 /// ```blood
 /// discord.kit.cooldown(ctx, "daily", seconds: 86_400)?
 /// discord.kit.cooldown(ctx, "search", seconds: 5, per: .Channel)?
+/// // Three times in ten minutes, for the whole server.
+/// discord.kit.cooldown(ctx, "feed", seconds: 600, uses: 3, per: .Guild)?
+/// // Each member can get three awards a day, whoever gives them.
+/// discord.kit.cooldown(ctx, "award ${member.id}", seconds: 86_400, uses: 3, per: .Everyone)?
 /// ```
 ///
 /// Commands with the same `name` share a cooldown. Call this after the checks that can refuse the command, or people
 /// wait for something they didn't get.
 ///
-/// It is kept in the bot's [[discord.store.Store]]. With `discord.redis`, all processes share it. In memory, it is
-/// gone after a restart, so a bot that gives something away once a day should keep the time in its database.
+/// It is kept in the bot's [[discord.store.Store]]. With `discord.redis`, all processes share it, and together they
+/// never allow more than `uses`. In memory, it is gone after a restart, so a bot that gives something away once a day
+/// should keep the time in its database. When all are taken, each of the `uses` costs two questions to the store, so keep
+/// them few.
 pub fn cooldown(ctx: discord.Context, name: str, options: Cooldown)
     needs { discord.store.Store, std.sys.Clock } fails { discord.Error, Error } {
+    if options.uses == 0 || options.uses > MOST_USES {
+        fail discord.Error.Config("a cooldown allows 1 to $MOST_USES uses, not ${options.uses}")
+    }
     if options.seconds == 0 { return }
     let who = match options.per {
         .User => "user/${ctx.user()?.id}",
         .Channel => "channel/${ctx.channel_id()?}",
         .Guild => "guild/${ctx.guild_id()?}",
+        .Everyone => "everyone",
     }
     let key = "cooldown/$name/$who"
-    let seconds = std.num.min(options.seconds, LONGEST)
-    // It can end between the two questions, and then it can start again.
+    let length = (std.num.min(options.seconds, LONGEST) * 1_000_000_000).to_i64()
+    // Each use has a place of its own, which is free again when its time is up.
+    let first: Option<i64> = .None
     for _ in 0..3 {
-        let until = std.sys.Clock.wall().ns + (seconds * 1_000_000_000).to_i64()
-        if claim(key, "$until", seconds * 1000)? { return }
-        let held = discord.store.Store.get("$PREFIX/$key") catch {
-            discord.store.Error { reason } => fail discord.Error.Store(reason.clone()),
+        first = .None
+        let is_one_free = false
+        for i in 0..options.uses {
+            let place = "$key${if i == 0 { "" } else { "/$i" }}"
+            let until = std.sys.Clock.wall().ns + length
+            if claim(place, "$until", (length / 1_000_000).to_u64())? { return }
+            let held = held_until(place)?
+            if held is .Some(ns) { first = .Some(std.num.min(first ?? ns, ns)) }
+            // It can become free while this looks at it, and then it can be taken.
+            if held is .None { is_one_free = true }
         }
-        let text = held ?? continue
-        let ns = std.num.parse_i64(text) catch { _ => fail discord.Error.Store("$PREFIX/$key holds something else") }
-        fail Error.Cooldown { until: std.time.Timestamp { ns } }
+        if !is_one_free && first is .Some(ns) && ns > std.sys.Clock.wall().ns { break }
     }
-    fail discord.Error.Store("$PREFIX/$key comes and goes")
+    let .Some(ns) = first else { fail discord.Error.Store("$PREFIX/$key comes and goes") }
+    fail Error.Cooldown { until: std.time.Timestamp { ns } }
 }
+
+/// When a place is free again, or `.None` if it just became free.
+priv fn held_until(place: str) -> Option<i64> needs { discord.store.Store } fails { discord.Error } {
+    let held = discord.store.Store.get("$PREFIX/$place") catch {
+        discord.store.Error { reason } => fail discord.Error.Store(reason.clone()),
+    }
+    let text = held ?? return .None
+    .Some(std.num.parse_i64(text) catch { _ => fail discord.Error.Store("$PREFIX/$place holds something else") })
+}
+
+priv const MOST_USES: u64 = 100
 
 /// A hundred years, which still fits a [[std.time.Timestamp]].
 priv const LONGEST: u64 = 3_155_760_000

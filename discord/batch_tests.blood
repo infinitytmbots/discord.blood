@@ -1,0 +1,32 @@
+/// Reading several events at once, for `discord.brokers`.
+namespace discord
+
+test "events that are taken together no longer count as waiting" {
+    provide { Live } {
+        let f = Fake.new(Options { raw: true, intents: .Only([.GuildMessages]) })?
+        defer f.close()
+        for i in 0..300 { f.gateway().emit("MESSAGE_CREATE", "$i") }
+        let c = f.client()
+        let (next, batches, wrong) = (
+            std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64),
+        )
+        discord.internal.for_each_batch(c, 50) { events =>
+            let _ = batches.fetch_add(1, .SeqCst)
+            if events.is_empty() || events.len() > 50 { let _ = wrong.fetch_add(1, .SeqCst) }
+            for e in events {
+                if e is .Other { name: "MESSAGE_CREATE", json } {
+                    if json != "${next.fetch_add(1, .SeqCst)}" { let _ = wrong.fetch_add(1, .SeqCst) }
+                }
+            }
+            // Some of them wait now, and are taken at once.
+            short_break()
+            if next.load(.SeqCst) == 300 { c.stop() }
+        }?
+        assert next.load(.SeqCst) == 300 && wrong.load(.SeqCst) == 0 && batches.load(.SeqCst) < 200
+        assert bytes_waiting(c) == 0
+    }
+}
+
+priv fn bytes_waiting(c: Client) -> u64 { c.queued_bytes.load(.SeqCst) }
+
+priv fn short_break() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(2_000_000)) }

@@ -1,0 +1,4 @@
+{
+  "logging": { "level": "error", "quiet": false, "use_color": false, "http": { "enable": false } },
+  "discord": { "token": "MTEwMDAwMDAwMDAwMDAwMDAwMQ.bench0.not-a-real-token", "default_prefix": { "enable": false, "prefix": "" } }
+}

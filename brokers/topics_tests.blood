@@ -1,0 +1,205 @@
+/// Messages and questions, with the broker in memory.
+namespace discord.brokers_tests
+
+/// Keeps what [[Listening]] heard.
+pub shareable service Heard {
+    fn add(notice: discord.Notice);
+    fn all() -> Vec<discord.Notice>;
+}
+
+pub layer Heard.Memory: Heard {
+    let list: std.sync.Mutex<Vec<discord.Notice>> = std.sync.Mutex.new([])
+    fn add(notice: discord.Notice) { list.with { mut l => l.push(notice.clone()) } }
+    fn all() -> Vec<discord.Notice> { list.with { mut l => l.clone() } }
+}
+
+/// An observer that passes everything on to [[Heard]].
+pub layer Listening: discord.Observer needs { Heard } {
+    fn observe(notice: discord.Notice) { Heard.add(notice) }
+}
+
+@derive(std.Json, Eq, Show)
+struct Reminder { user: discord.UserId, text: str }
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+/// Waits until something is true, for five seconds at most.
+fn until(is_true: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..1000 { if is_true() { return true }; nap(5) }
+    false
+}
+
+fn a_client() -> discord.Client fails { discord.Error } {
+    discord.Client.new(std.Redacted.new("MQ.x.y"), discord.Options {})?
+}
+
+fn fine() -> Result<(), discord.Error> { .Ok(()) }
+
+test "a message reaches one process, once" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let client = a_client()?
+        defer client.close()
+        let user = discord.UserId.new(5)
+        for i in 0..20 { discord.brokers.publish("reminders", Reminder { user, text: "$i ä\"" })? }
+        discord.brokers.publish("other", "not this one")?
+        let got: std.sync.Mutex<Vec<Reminder>> = std.sync.Mutex.new([])
+        scope {
+            let loop_ = fork {
+                discord.brokers.subscribe(client, "reminders") { r: Reminder =>
+                    got.with { mut g => g.push(r.clone()) }
+                    fine()
+                }?
+            }
+            assert until() { got.with { mut g => g.len() == 20 } }
+            nap(50)
+            client.stop()
+            assert loop_.join() is .Ok(_)
+        }
+        let all = std.sync.Mutex.into_inner(move got)
+        // One process that handles one after the other keeps the order.
+        assert all.len() == 20 && all[0] == Reminder { user: discord.UserId.new(5), text: "0 ä\"" }
+        for i in 0..20 { assert all[i].text == "$i ä\"" }
+        assert discord.brokers.Broker.next("reminders", 1, 0)? is .None
+        assert discord.brokers.Broker.next("other", 1, 0)? is .Some(_)
+    }
+}
+
+test "a message whose function fails comes again, but not forever" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { discord.brokers.Memory } {
+            let client = a_client()?
+            defer client.close()
+            let tries = std.sync.Atomic.new(0u64)
+            discord.brokers.publish("jobs", "bad")?
+            discord.brokers.publish("jobs", 7u64)?
+            discord.brokers.publish("jobs", "good")?
+            scope {
+                let loop_ = fork {
+                    discord.brokers.subscribe(client, "jobs") { text: str =>
+                        if text == "good" { return .Ok(()) }
+                        let _ = tries.fetch_add(1, .SeqCst)
+                        Result<(), discord.Error>.Err(.Missing("a reason"))
+                    }?
+                }
+                assert until() { Heard.all().count({ n => n is .GaveUp { .. } }) == 2 }
+                client.stop()
+                assert loop_.join() is .Ok(_)
+            }
+            assert tries.load(.SeqCst) == 3
+            let heard = Heard.all()
+            assert heard.contains(.GaveUp { event: "jobs", tries: 3 })
+            // Three times each, for the one that fails and the one that isn't text.
+            assert heard.count({ n => n is .Dispatched { event: "jobs", outcome: .Failed { .. } } }) == 3
+            assert heard.count({ n => n is .Dispatched { event: "jobs", outcome: .Invalid(.Malformed(_)) } }) == 3
+        } }
+    }
+}
+
+test "several messages can be handled at once" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let client = a_client()?
+        defer client.close()
+        let inside = std.sync.Atomic.new(0u64)
+        for i in 0..4 { discord.brokers.publish("slow", i)? }
+        scope {
+            let loop_ = fork {
+                discord.brokers.subscribe(client, "slow", at_once: 4) { _: u64 =>
+                    let _ = inside.fetch_add(1, .SeqCst)
+                    // Each waits until all four are here.
+                    let all_here = until() { inside.load(.SeqCst) == 4 }
+                    if all_here { fine() } else { Result<(), discord.Error>.Err(.Missing("the others")) }
+                }?
+            }
+            assert until() { inside.load(.SeqCst) == 4 }
+            client.stop()
+            assert loop_.join() is .Ok(_)
+        }
+        assert discord.brokers.Broker.next("slow", 1, 0)? is .None
+    }
+}
+
+fn count(q: Reminder) -> u64 fails { discord.Error } {
+    if q.text.is_empty() { fail .Missing("the text") }
+    q.text.len()
+}
+
+test "a question gets an answer, or none" {
+    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+        provide { Listening } { provide { discord.brokers.Memory } {
+            let client = a_client()?
+            defer client.close()
+            let start = std.sys.Clock.now()
+            // Nobody is there, which is known at once.
+            assert discord.brokers.ask<str, u64>("length", "x")? is .None
+            assert discord.brokers.ask_all<str, u64>("length", "x")? == .{ answers: [], missing: 0 }
+            assert std.sys.Clock.now() - start < 1_000_000_000
+            scope {
+                let loop_ = fork { discord.brokers.answer(client, "length") { q: Reminder => try count(q) }? }
+                let question = Reminder { user: discord.UserId.new(1), text: "four" }
+                assert until() { (discord.brokers.ask<Reminder, u64>("length", question) ?? .None) == .Some(4u64) }
+                let all = try discord.brokers.ask_all<Reminder, u64>("length", question)
+                assert all == .Ok(.{ answers: [4], missing: 0 })
+                // The function fails, so there is no answer, and nobody waits for it.
+                let before = std.sys.Clock.now()
+                let empty = Reminder { user: discord.UserId.new(1), text: "" }
+                assert (try discord.brokers.ask<Reminder, u64>("length", empty)) is .Ok(.None)
+                assert (try discord.brokers.ask_all<Reminder, u64>("length", empty)) is .Ok(all) && all.missing == 1
+                // The same if the question can't be read.
+                assert (try discord.brokers.ask<str, u64>("length", "x")) is .Ok(.None)
+                assert std.sys.Clock.now() - before < 2_000_000_000
+                // An answer of another type is an error.
+                assert (try discord.brokers.ask<Reminder, str>("length", question)) is .Err(.Decode { .. })
+                client.stop()
+                assert loop_.join() is .Ok(_)
+                assert (try discord.brokers.ask<Reminder, u64>("length", question)) is .Ok(.None)
+            }
+            let heard = Heard.all()
+            assert heard.count({ n => n is .Dispatched { event: "question on length", outcome: .Failed { .. } } }) == 2
+            assert heard.count({ n => n is .Dispatched { event: "question on length", outcome: .Invalid(_) } }) == 1
+        } }
+    }
+}
+
+test "whoever asks waits only as long as they said, and a late answer is for nobody" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let client = a_client()?
+        defer client.close()
+        let handled = std.sync.Atomic.new(0u64)
+        scope {
+            let loop_ = fork {
+                discord.brokers.answer(client, "slow") { ms: u64 =>
+                    let _ = handled.fetch_add(1, .SeqCst)
+                    nap(ms)
+                    .Ok(ms)
+                }?
+            }
+            assert until() { (discord.brokers.ask<u64, u64>("slow", 0) ?? .None) is .Some(0) }
+            let start = std.sys.Clock.now()
+            assert (try discord.brokers.ask<u64, u64>("slow", 400, timeout_ms: 100)) is .Ok(.None)
+            let took = std.sys.Clock.now() - start
+            assert took >= 100_000_000 && took < 350_000_000
+            // This one is given up before anybody could take it, so nobody handles it.
+            assert (try discord.brokers.ask<u64, u64>("slow", 1, timeout_ms: 50)) is .Ok(.None)
+            assert (try discord.brokers.ask<u64, u64>("slow", 2)) is .Ok(.Some(2))
+            assert handled.load(.SeqCst) == 3
+            client.stop()
+            assert loop_.join() is .Ok(_)
+        }
+    }
+}
+
+test "a topic has a plain name" {
+    provide { discord.Live, discord.brokers.Memory } {
+        let client = a_client()?
+        defer client.close()
+        // The topic of the events isn't for messages of your own.
+        for bad in ["events", "", "a b", "a:b", "ä", "a*", std.text.repeat("x", 101)] {
+            assert (try discord.brokers.publish(bad, 1u64)) is .Err(.Config(_))
+            assert (try discord.brokers.ask<u64, u64>(bad, 1)) is .Err(.Config(_))
+            assert (try discord.brokers.ask_all<u64, u64>(bad, 1)) is .Err(.Config(_))
+            assert (try discord.brokers.subscribe(client, bad) { _: u64 => fine() }) is .Err(.Config(_))
+            assert (try discord.brokers.answer(client, bad) { n: u64 => .Ok(n) }) is .Err(.Config(_))
+        }
+        discord.brokers.publish("a-b_c.9", 1u64)?
+    }
+}

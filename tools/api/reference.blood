@@ -152,10 +152,22 @@ fn packages() -> Vec<Package> {
             guide: "[Scaling](../guides/scaling.html)",
         },
         Package {
+            folders: ["brokers"],
+            title: "discord.brokers",
+            about: "events, messages and questions between the processes of a bot",
+            guide: "[Messages between processes](../guides/brokers.html)",
+        },
+        Package {
             folders: ["redis"],
             title: "discord.redis",
-            about: "what the processes of a bot share, and events for workers, in Redis",
+            about: "what the processes of a bot share, and the broker for Redis",
             guide: "[Scaling](../guides/scaling.html#events-for-workers)",
+        },
+        Package {
+            folders: ["rpc"],
+            title: "discord.rpc",
+            about: "Rich Presence and more, through the Discord app on the same computer",
+            guide: "[Rich Presence](../guides/rpc.html)",
         },
         Package {
             folders: ["voice"],
@@ -166,7 +178,7 @@ fn packages() -> Vec<Package> {
         Package {
             folders: ["kit"],
             title: "discord.kit",
-            about: "ready-made parts: cooldowns, questions, role checks, pages, a /help, and answers to errors",
+            about: "ready-made parts: buttons and forms from an enum, cooldowns, questions, role checks, pages, a /help, and answers to errors",
             guide: "[Ready-made parts](../guides/kit.html)",
         },
     ]
@@ -209,7 +221,8 @@ priv fn continues(line: str) -> bool { !line.is_empty() && has_byte("@) \t\r", l
 
 priv fn is_internal(line: str) -> bool {
     let end = word_end(line, 4)
-    line.starts_with("pub ") && end > 4 && line.matches_at(end, " discord.internal.")
+    if !line.starts_with("pub ") || end <= 4 { return false }
+    line.matches_at(end, " discord.internal.") || line.matches_at(end, " discord.kit.internal.")
 }
 
 struct Declared { kind: str, name: str }

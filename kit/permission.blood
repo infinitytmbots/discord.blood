@@ -1,0 +1,23 @@
+/// Who may do what.
+namespace discord.kit
+
+/// Fails with [[Error.MissingPermission]] unless the person has `permission` in the channel. Call it first in the
+/// function for a subcommand, button, menu or form:
+///
+/// ```blood
+/// discord.kit.check_permission(ctx, .BanMembers)?
+/// ctx.api().unban_member(ctx.guild_id()?, who)?
+/// ```
+///
+/// Discord checks permissions only for a whole command, with `permission` in [[discord.SlashCommandAttrs]]. Everyone
+/// who sees a button can click it, and everyone who may use a command can use all of its subcommands. The suggestions
+/// while someone types need the check, too, if they show what isn't for everyone.
+///
+/// Administrators have every permission. In direct messages nobody has any, and a message or another event doesn't say,
+/// so there it always fails. This asks Discord nothing.
+pub fn check_permission(ctx: discord.Context, permission: discord.Permission) fails { Error } {
+    if ctx.event is .InteractionCreate(i) && i.member is .Some(m) && m.permissions is .Some(has) {
+        if has.contains(permission) { return }
+    }
+    fail .MissingPermission(permission)
+}

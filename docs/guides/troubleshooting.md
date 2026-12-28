@@ -61,8 +61,6 @@ Other lines:
 
 **"the call in server .. has no connection, and tries again"**: the bot repairs this itself. If the lines keep coming, check the network.
 
-**"/note show was blocked: .."**: a check didn't hold. See [Checks](errors.html#checks).
-
 **".. can't be read: \`who\` isn't as this version of the bot expects it"**: a button or form from an older version, or a command that has changed since it was registered.
 
 **"shard 0 has no connection, and tries again"**: one such line is nothing to worry about. If they keep coming, the bot is offline: check the network.

@@ -137,7 +137,7 @@ priv fn switch_of(i: Intent) -> str {
 /// The person has all permissions, unlike in a new [[Fake]], where they have none. Without a command, this
 /// lists them all. Everything else your function does is real, such as writing to your database.
 ///
-/// The result is 0 if the command was handled, and 1 if it failed, was blocked or doesn't exist.
+/// The result is 0 if the command was handled, and 1 if it failed or doesn't exist.
 pub fn discord.cli.try_out<A: Events, E: std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>)
     -> u8 needs { Io } {
     match (try try_command(options, std.text.join(words, " ").trim(), on)) {
@@ -168,7 +168,6 @@ priv fn try_command<A: Events, E: std.Show>(options: Options, typed: str, on: (C
         .Failed { error, answer } => .Failed { error: std.text.show(error), answer },
         .Unknown => .Unknown,
         .Invalid(why) => .Invalid(why.clone()),
-        .Blocked(why) => .Blocked(why.clone()),
     }
     std.sys.Stdio.eprintln(log_line(.Dispatched { event: typed_name(typed), outcome: shown }))
     false

@@ -34,7 +34,6 @@ discord.Client.guild discord.html#client-guild A server, from the cache or else 
 discord.Client.channel discord.html#client-channel A channel or thread, from the cache or else from Discord, with the same parts either way
 discord.Client.member discord.html#client-member A member of a server, from the cache or else from Discord, with the same parts either way
 discord.Client.message discord.html#client-message A message as it is now, from the cache or else from Discord, with the same parts either way
-discord.Client.deleted_message discord.html#client-deleted_message What a message said that was deleted while it was in the cache, for an hour unless a `CacheRule` says otherwise
 discord.Client.voice_state discord.html#client-voice_state In which voice channel a user is, from the cache or else from Discord, with the same parts either way
 discord.Client.presence discord.html#client-presence Whether a user is online, and what they are doing
 discord.CacheRule discord.html#cacherule How to keep one kind of thing in the cache
@@ -42,7 +41,7 @@ discord.CacheItem discord.html#cacheitem Something that could go into the cache
 discord.CacheFilter discord.html#cachefilter Decides about each thing whether the cache keeps it
 discord.CacheFilter.KeepAll discord.html#cachefilter-keepall Keeps everything
 discord.ChoicesAttrs discord.html#choicesattrs What `@discord.Choices(..)` can say about a variant
-discord.Choices discord.html#choices Makes an enum without fields a type for options, menus and forms, where people pick one of its variants
+discord.Choices discord.html#choices Makes an enum without fields a type for options and menus, where people pick one of its variants
 discord.options discord.html#fn-options The choices of `T` for a menu, in the order of its variants
 discord.cli.run discord.html#discord-cli-run Runs a bot
 discord.cli.serve discord.html#discord-cli-serve Runs a bot that gets its commands, clicks and forms over HTTP: see `Client.serve`
@@ -59,18 +58,13 @@ discord.Client.fetch_members discord.html#client-fetch_members Asks for members 
 discord.SlashCommandAttrs discord.html#slashcommandattrs What `@discord.SlashCommand(..)` can say about a command, over its struct or enum, or about an option, over its field
 discord.Menu discord.html#menu Where a command shows up, if it isn't a slash command
 discord.SlashCommand discord.html#slashcommand Makes a struct a slash command
-discord.Events discord.html#events What a bot handles: an enum that lists its commands, which are types with `SlashCommand`, its `Components` and `Modals`, and the events it wants
+discord.Events discord.html#events What a bot handles: an enum that lists its commands, which are types with `SlashCommand`, its buttons, menus and forms, and the events it wants
 discord.commands discord.html#fn-commands The commands that an enum describes, to register them or to list them in a `/help`
-discord.Rules discord.html#rules What must hold before an interaction is handled
 discord.Mentionable discord.html#mentionable A user or a role, for an option that takes either
 discord.FromOption discord.html#fromoption A type that an option can have
 discord.FromTarget discord.html#fromtarget What a menu command can be used on: a `User`, `Member` or `Message`
-discord.ComponentsAttrs discord.html#componentsattrs What `@discord.Components(..)` can say about a variant
-discord.Components discord.html#components Makes an enum the bot's buttons and menus
-discord.CustomId discord.html#customid What a button or menu can have as its id: a text, or an enum with `Components`
-discord.custom_id discord.html#fn-custom_id The id for a button or menu, for the places that take a text:
-discord.InCustomId discord.html#incustomid A type that can be kept in a `custom_id`
-discord.Picked discord.html#picked What people can pick in a menu of a message
+discord.CustomId discord.html#customid What a button or menu can have as its id: a text, or a type of your own that knows its id
+discord.IntoModal discord.html#intomodal What can be opened as a form: a `Modal`, or a type of your own that can be made into one
 discord.Autocomplete discord.html#autocomplete Someone is typing in an option with `autocomplete`
 discord.command_path discord.html#fn-command_path A command as people type it, without the slash
 discord.Context discord.html#context What happened, and the way to answer it
@@ -92,7 +86,7 @@ discord.Context.edit_reply discord.html#context-edit_reply Changes the answer
 discord.Context.delete_reply discord.html#context-delete_reply Deletes the answer
 discord.Context.update discord.html#context-update Changes the message with the button or menu that was used
 discord.Context.defer_update discord.html#context-defer_update Accepts a click without a visible answer, and gives you 15 minutes for `Context.update`
-discord.Context.show_modal discord.html#context-show_modal Opens a form: a `Modal`, or an enum with `Modals`
+discord.Context.show_modal discord.html#context-show_modal Opens a form: a `Modal`, or a type of yours with `IntoModal`
 discord.Context.respond discord.html#context-respond Answers an `Autocomplete` with up to 25 suggestions of up to 100 characters: texts, or `Choice`s with a value that differs from what people read
 discord.IntoChoice discord.html#intochoice What can be suggested: a text, or a `Choice`
 discord.Fake discord.html#fake Discord without the network: a real `Client` that is connected to a scripted server
@@ -117,14 +111,8 @@ discord.Fake.typing discord.html#fake-typing The event of that person typing in 
 discord.Fake.reply discord.html#fake-reply What the bot said last in the latest run, handle or context, or an empty text if it said nothing there
 discord.Fake.form discord.html#fake-form The form that the bot opened in the latest run, handle or context, if the fake took it
 discord.Fake.suggestions discord.html#fake-suggestions The names that the bot suggested in the latest run, handle or context, if the fake took them
-discord.ModalsAttrs discord.html#modalsattrs What `@discord.Modals(..)` can say about a form, on its variant, or about an input, on its field
-discord.Modals discord.html#modals Makes an enum the bot's forms
-discord.IntoModal discord.html#intomodal What can be opened as a form: a `Modal`, or an enum with `Modals`
-discord.InputOptions discord.html#inputoptions What the attributes of an input say
-discord.FormInput discord.html#forminput A type that a form can ask for
 discord.Client.intents discord.html#client-intents What the client asks Discord for, or has asked for if it is connected
 discord.Outcome discord.html#outcome What became of an event that `Client.handle` was given
-discord.Blocked discord.html#blocked A rule that doesn't hold, so the bot's function isn't called with the command, click or form
 discord.Invalid discord.html#invalid Why a command, click or form can't be read as the bot's types
 discord.Observer discord.html#observer Hears what the bot does without a word to anyone: events that weren't handled, events that waited long, and work that was given up
 discord.Unresharded discord.html#unresharded Why the bot doesn't run the shards that Discord recommends
@@ -141,7 +129,7 @@ discord.Client.shard_count discord.html#client-shard_count How many shards the b
 discord.Client.run discord.html#client-run Connects to Discord and calls your function for every event until `Client.stop`
 discord.Client.work discord.html#client-work Handles waiting events until the client stops, as many at once as `Options.concurrency` says
 discord.Client.prepare discord.html#client-prepare Checks that `A` and the options can work, and only then registers the commands if the options say so
-discord.Client.handle discord.html#client-handle Handles one event: reads it as `A`, checks its `Rules` and calls `on`
+discord.Client.handle discord.html#client-handle Handles one event: reads it as `A` and calls `on`
 discord.Endpoint discord.html#endpoint Where Discord sends interactions
 discord.Client.serve discord.html#client-serve Gets commands, clicks and forms over HTTP instead of the gateway, and calls your function for each until `Client.stop`
 discord.Web discord.html#web The endpoint as a part of your own web server
@@ -1315,7 +1303,29 @@ discord.store.Config discord-store.html#config How much `Bounded` holds before i
 discord.store.Memory discord-store.html#memory Keeps everything in this process's memory, up to the limits in `Config`
 discord.store.Bounded discord-store.html#bounded Like `Memory`, with your own limits
 
+## discord.brokers
+discord.brokers.Options discord-brokers.html#options Settings of a broker
+discord.brokers.Options.check discord-brokers.html#options-check Fails if a broker can't work with these names
+discord.brokers.Message discord-brokers.html#message Something to send
+discord.brokers.Delivery discord-brokers.html#delivery A message that has arrived
+discord.brokers.Question discord-brokers.html#question A question from another process
+discord.brokers.Replies discord-brokers.html#replies What came back for a question, as JSON
+discord.brokers.Broker discord-brokers.html#broker What a broker has to do
+discord.brokers.EVENTS discord-brokers.html#events The topic for events from the gateway
+discord.brokers.forward discord-brokers.html#fn-forward Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`
+discord.brokers.work discord-brokers.html#fn-work Handles the events that `forward` passes on, with your function, as `discord.cli.run` does, until `discord.Client.stop`
+discord.brokers.Memory discord-brokers.html#memory Keeps everything in the memory of this process, for tests, and to try things out in one process
+discord.brokers.publish discord-brokers.html#fn-publish Sends a message to a topic, where one process of each group handles it with `subscribe`
+discord.brokers.HandleOptions discord-brokers.html#handleoptions How `subscribe` and `answer` work
+discord.brokers.subscribe discord-brokers.html#fn-subscribe Handles the messages of a topic with your function, until `discord.Client.stop`
+discord.brokers.AskOptions discord-brokers.html#askoptions How `ask` and `ask_all` wait
+discord.brokers.ask discord-brokers.html#fn-ask Puts a question to one of the processes that `answer` on this topic
+discord.brokers.Answers discord-brokers.html#answers What the processes answered
+discord.brokers.ask_all discord-brokers.html#fn-ask_all Puts a question to every process that `answer`s on this topic, and waits until all have answered or the time is up
+discord.brokers.answer discord-brokers.html#fn-answer Answers the questions on a topic with your function, until `discord.Client.stop`
+
 ## discord.redis
+discord.redis.Broker discord-redis.html#broker Carries the messages of `discord.brokers` through the Redis server at `url`, which can be the one of `Live`
 discord.redis.STREAM discord-redis.html#stream The stream that is used if you don't name another
 discord.redis.Publisher discord-redis.html#publisher Puts events into a stream, for `Subscriber`s in other processes
 discord.redis.Publisher.new discord-redis.html#publisher-new Prepares a publisher for the server at `url`
@@ -1333,6 +1343,67 @@ discord.redis.Subscriber.ack discord-redis.html#subscriber-ack Says that an even
 discord.redis.Subscriber.retry discord-redis.html#subscriber-retry Leave the event pending for another attempt, including by this same worker
 discord.redis.Live discord-redis.html#live Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or `rediss://user:password@host` for TLS
 discord.redis.Io discord-redis.html#io What this package needs
+
+## discord.rpc
+discord.rpc.Io discord-rpc.html#io Everything that a call may use
+discord.rpc.Options discord-rpc.html#options How a `Client` finds the app
+discord.rpc.Client discord-rpc.html#client A program's connection to the Discord app
+discord.rpc.Client.new discord-rpc.html#client-new Makes a client for an application from the [Developer Portal](https://discord.com/developers/applications)
+discord.rpc.Client.close discord-rpc.html#client-close Ends the connection, and with it the activity
+discord.rpc.Client.stop discord-rpc.html#client-stop Makes `Client.next_event` and `Client.run` return
+discord.rpc.Client.is_stopping discord-rpc.html#client-is_stopping True after `Client.stop`
+discord.rpc.Client.user discord-rpc.html#client-user The user whose Discord this is
+discord.rpc.Client.set_activity discord-rpc.html#client-set_activity Shows on the user's profile what they are doing, instead of what was there before
+discord.rpc.Client.clear_activity discord-rpc.html#client-clear_activity Removes the activity from the user's profile
+discord.rpc.Client.subscribe discord-rpc.html#client-subscribe Asks the app to tell when something happens: see `Topic`
+discord.rpc.Client.unsubscribe discord-rpc.html#client-unsubscribe Ends a subscription
+discord.rpc.Client.call discord-rpc.html#client-call Sends any command of Discord's [RPC protocol](https://docs.discord.com/developers/topics/rpc), for which this package has no method, such as `SET_CERTIFIED_DEVICES`
+discord.rpc.Client.next_event discord-rpc.html#client-next_event Waits up to `wait_ms` for something to happen in the app, or without a limit if it is left out
+discord.rpc.Client.run discord-rpc.html#client-run Keeps the connection until `Client.stop`, so that the activity is back by itself after Discord was closed
+discord.rpc.Activity discord-rpc.html#activity What the user is doing in the program, as their profile shows it
+discord.rpc.Image discord-rpc.html#image A picture next to an activity
+discord.rpc.Party discord-rpc.html#party The group that the user is in, shown as `2 of 5` after the state
+discord.rpc.Button discord-rpc.html#button A link under an activity
+discord.rpc.Client.accept_join_request discord-rpc.html#client-accept_join_request Lets somebody join who has asked: see `Event.ActivityJoinRequest`
+discord.rpc.Client.reject_join_request discord-rpc.html#client-reject_join_request Turns away somebody who has asked to join
+discord.rpc.AuthorizeOptions discord-rpc.html#authorizeoptions How `Client.authorize` asks
+discord.rpc.Client.authorize discord-rpc.html#client-authorize Asks the user in their Discord whether this application may act for them, with these [scopes](https://docs.discord.com/developers/topics/oauth2#shared-resources-oauth2-scopes), and waits for the answer
+discord.rpc.Session discord-rpc.html#session What a user has allowed
+discord.rpc.Client.authenticate discord-rpc.html#client-authenticate Shows the app an access token, which opens the commands that its scopes allow
+discord.rpc.Guild discord-rpc.html#guild A server that the user is in
+discord.rpc.Channel discord-rpc.html#channel A channel that the user can see
+discord.rpc.Client.get_guilds discord-rpc.html#client-get_guilds The servers that the user is in
+discord.rpc.Client.get_guild discord-rpc.html#client-get_guild One of the servers that the user is in
+discord.rpc.Client.get_channels discord-rpc.html#client-get_channels The channels of a server that the user can see
+discord.rpc.Client.get_channel discord-rpc.html#client-get_channel A channel
+discord.rpc.Client.get_selected_voice_channel discord-rpc.html#client-get_selected_voice_channel The voice channel that the user is in
+discord.rpc.SelectOptions discord-rpc.html#selectoptions How `Client.select_voice_channel` moves the user
+discord.rpc.Client.select_voice_channel discord-rpc.html#client-select_voice_channel Moves the user into a voice channel, or out of the one they are in with `.None`
+discord.rpc.Client.select_text_channel discord-rpc.html#client-select_text_channel Shows a text channel in the app, or leaves it with `.None`
+discord.rpc.Device discord-rpc.html#device A microphone, or headphones or a speaker
+discord.rpc.DeviceEdit discord-rpc.html#deviceedit What to change about a microphone or speaker
+discord.rpc.VoiceSettings discord-rpc.html#voicesettings The user's voice settings
+discord.rpc.VoiceSettingsEdit discord-rpc.html#voicesettingsedit What to change about the voice settings
+discord.rpc.Client.get_voice_settings discord-rpc.html#client-get_voice_settings How the user's microphone and speaker are set, and whether they are muted
+discord.rpc.Client.edit_voice_settings discord-rpc.html#client-edit_voice_settings Changes the user's voice settings
+discord.rpc.UserVoiceEdit discord-rpc.html#uservoiceedit What to change about how this user hears somebody
+discord.rpc.Client.edit_user_voice_settings discord-rpc.html#client-edit_user_voice_settings Changes how loud somebody in a voice channel is for this user
+discord.rpc.Error discord-rpc.html#error Every failure in this package
+discord.rpc.Event discord-rpc.html#event Something that happened in the Discord app
+discord.rpc.Topic discord-rpc.html#topic An event to `Client.subscribe` to
+discord.rpc.Fake discord-rpc.html#fake A Discord app that only exists in the test
+discord.rpc.Reply discord-rpc.html#reply What a `Fake` answers to a command
+discord.rpc.Sent discord-rpc.html#sent A command that a `Fake` was sent
+discord.rpc.Fake.new discord-rpc.html#fake-new An app that is running
+discord.rpc.Fake.close discord-rpc.html#fake-close Close its clients first
+discord.rpc.Fake.client discord-rpc.html#fake-client A client that is connected to this app instead of the real one
+discord.rpc.Fake.activity discord-rpc.html#fake-activity The activity on the user's profile
+discord.rpc.Fake.sent discord-rpc.html#fake-sent Every command so far, in order
+discord.rpc.Fake.reply discord-rpc.html#fake-reply Sets the answer to a command, such as `GET_GUILDS`
+discord.rpc.Fake.emit discord-rpc.html#fake-emit Lets something happen in the app
+discord.rpc.Fake.quit discord-rpc.html#fake-quit Closes the app
+discord.rpc.Fake.start discord-rpc.html#fake-start Opens the app again after `Fake.quit`
+discord.rpc.Fake.refuse discord-rpc.html#fake-refuse Refuses everyone who connects, as Discord does with 4000 if the application id doesn't exist
 
 ## discord.voice
 discord.voice.Audio discord-voice.html#audio Opus audio, ready to be played with `play`
@@ -1374,14 +1445,24 @@ discord.voice.Stream.finish discord-voice.html#stream-finish Lets the stream end
 ## discord.kit
 discord.kit.ask discord-kit.html#fn-ask Asks the person with a red button, which only they see
 discord.kit.once discord-kit.html#fn-once Lets a click do its work only once
+discord.kit.ComponentsAttrs discord-kit.html#componentsattrs What `@discord.kit.Components(..)` can say about a variant
+discord.kit.Components discord-kit.html#components Makes an enum the bot's buttons and menus
+discord.kit.InCustomId discord-kit.html#incustomid A type that can be kept in a `custom_id`
+discord.kit.Picked discord-kit.html#picked What people can pick in a menu of a message
 discord.kit.Per discord-kit.html#per Who shares a cooldown
 discord.kit.Cooldown discord-kit.html#cooldown How long a `cooldown` is, and for whom
 discord.kit.cooldown discord-kit.html#fn-cooldown Starts a cooldown, or fails with `Error.Cooldown` while it lasts:
 discord.kit.Error discord-kit.html#error Why the bot doesn't do something
 discord.kit.tell discord-kit.html#fn-tell Tells the person something, whatever the bot has answered so far
+discord.kit.ModalsAttrs discord-kit.html#modalsattrs What `@discord.kit.Modals(..)` can say about a form, on its variant, or about an input, on its field
+discord.kit.Modals discord-kit.html#modals Makes an enum the bot's forms
+discord.kit.InputOptions discord-kit.html#inputoptions What the attributes of an input say
+discord.kit.FormInput discord-kit.html#forminput A type that a form can ask for
 discord.kit.help discord-kit.html#fn-help One line for each command and subcommand that people can type, such as `` `/note show` Shows a note ``
 discord.kit.Page discord-kit.html#page A part of a list
 discord.kit.Page.of discord-kit.html#page-of Page `number` of a list, with up to `size` items
 discord.kit.Page.buttons discord-kit.html#page-buttons A row with ◀ and ▶, or nothing if there is only one page
 discord.kit.show discord-kit.html#fn-show Answers a command or form with a message
+discord.kit.check_permission discord-kit.html#fn-check_permission Fails with `Error.MissingPermission` unless the person has `permission` in the channel
 discord.kit.check_rank discord-kit.html#fn-check_rank Fails with `Error.UserTooLow` or `Error.BotTooLow` unless both the person and the bot have a higher role than `target`
+discord.kit.check_role discord-kit.html#fn-check_role Fails with `Error.UserTooLow` or `Error.BotTooLow` unless both the person and the bot have a higher role than `role`

@@ -1,7 +1,7 @@
 /// Pages and `/help`.
 namespace discord.kit_tests
 
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Turn { To { page: u64 } }
 
 /// The ids of the buttons, with `!` after those that can't be clicked.

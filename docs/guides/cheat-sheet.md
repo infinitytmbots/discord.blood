@@ -96,4 +96,4 @@ In `Bot`, besides commands, buttons and forms:
 |---|---|
 | `MessageCreate(discord.Message)` | An [event](events.html), by its name |
 | `Autocomplete(discord.Autocomplete)` | Autocomplete for an option with [suggestions](commands.html#suggestions-while-typing) |
-| `Blocked(discord.Blocked)`, `Invalid(discord.Invalid)` | [Answer yourself](errors.html#respond-to-failed-checks) when a check doesn't hold, or a click can't be read |
+| `Invalid(discord.Invalid)` | [Answer yourself](errors.html#when-something-cant-be-read) when a command or click can't be read |

@@ -317,7 +317,7 @@ pub fn Context.defer_update(ctx: Context) needs { Io } fails { Error } {
     answer_first(ctx, .DeferredUpdate, ACCEPTED)?
 }
 
-/// Opens a form: a [[Modal]], or an enum with [[Modals]]. It must be the first answer.
+/// Opens a form: a [[Modal]], or a type of yours with [[IntoModal]]. It must be the first answer.
 pub fn Context.show_modal<M: IntoModal>(ctx: Context, form: M) needs { Io } fails { Error } {
     let _ = step(ctx, .Form)?
     answer_first(ctx, .Modal(IntoModal.into_modal(form)), MODAL)?

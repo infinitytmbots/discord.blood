@@ -17,7 +17,10 @@ priv fn rank_of(f: discord.Fake, target: u64) -> str needs { discord.Io } {
     try { discord.kit.check_rank(f.context(), discord.UserId.new(target))?; "ok" } catch {
         discord.kit.Error.UserTooLow => "user",
         discord.kit.Error.BotTooLow => "bot",
+        discord.kit.Error.MissingPermission(_) => "permission",
+        discord.kit.Error.RoleNotGivable => "not givable",
         discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } | discord.kit.Error.ClickedAlready => "?",
+        discord.Error.Missing(_) => "missing",
         e => "$e",
     }
 }
@@ -124,6 +127,81 @@ test "if Discord doesn't say, it isn't allowed" {
         f.api().reply("GET /guilds/200/members/8", .Status { status: 403, json: r#"{"code":50001,"message":"Missing Access"}"# })
         assert rank_of(f, 8).contains("Missing Access")
         f.leave_server()
-        assert rank_of(f, 9).contains("server")
+        assert rank_of(f, 9) == "missing"
+    }
+}
+
+/// `ok`, or what isn't.
+priv fn role_check(f: discord.Fake, role: u64) -> str needs { discord.Io } {
+    try { discord.kit.check_role(f.context(), discord.RoleId.new(role))?; "ok" } catch {
+        discord.kit.Error.UserTooLow => "user",
+        discord.kit.Error.BotTooLow => "bot",
+        discord.kit.Error.MissingPermission(_) => "permission",
+        discord.kit.Error.RoleNotGivable => "not givable",
+        discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } | discord.kit.Error.ClickedAlready => "?",
+        discord.Error.Missing(_) => "missing",
+        e => "$e",
+    }
+}
+
+test "a role can be given by those above it, and only if the bot is above it too" {
+    for (person, role, bot, expected) in [
+        ("\"21\"", 22u64, "\"21\"", "ok"),
+        // Nobody can give the role that they have themselves, or a higher one.
+        ("\"21\"", 21, "\"21\"", "user"),
+        ("\"22\"", 21, "\"21\"", "user"),
+        ("", 22, "\"21\"", "user"),
+        ("\"21\"", 22, "\"22\"", "bot"),
+        ("\"21\"", 22, "", "bot"),
+        ("\"22\",\"21\"", 23, "\"21\"", "ok"),
+        // Of two that are level, the older one is higher.
+        ("\"22\"", 23, "\"21\"", "ok"),
+        ("\"23\"", 22, "\"21\"", "user"),
+        ("\"21\"", 23, "\"22\"", "ok"),
+    ] {
+        provide { discord.Live } {
+            let f = discord.Fake.new()?
+            defer f.close()
+            set_roles(f, 3, person, "", bot)
+            assert role_check(f, role) == expected
+        }
+    }
+}
+
+test "the owner can give every role that the bot can" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for (role, expected) in [(22u64, "ok"), (21, "bot")] {
+            set_roles(f, 500, "", "", "\"21\"")
+            assert role_check(f, role) == expected
+        }
+    }
+}
+
+/// 24 is the role of a bot.
+const WITH_A_BOT: str = r#"{"id":"200","owner_id":"500","roles":["#
+    .concat(r#"{"id":"200"},{"id":"21","position":5},{"id":"24","position":1,"managed":true}]}"#)
+
+test "some roles can't be given to anyone" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        // The role of a bot, @everyone, and one that is gone.
+        for role in [24u64, 200, 99] {
+            // The person is the owner, and the bot is above all of them.
+            f.api().reply("GET /guilds/200", .Json(WITH_A_BOT))
+            f.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["21"]}"#))
+            assert role_check(f, role) == "not givable"
+        }
+    }
+}
+
+test "outside of a server there are no roles to give" {
+    provide { discord.Live } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.leave_server()
+        assert role_check(f, 22) == "missing"
     }
 }

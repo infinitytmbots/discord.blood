@@ -1,7 +1,7 @@
 /// Questions with a button.
 namespace discord.kit_tests
 
-@derive(discord.Components, Copy)
+@derive(discord.kit.Components, Copy)
 enum Click { Pay { points: u64 } }
 
 /// Pays once, and counts it as a message to channel 7.
@@ -16,7 +16,8 @@ priv fn on_click(ctx: discord.Context, c: Click) needs { discord.Io } fails { di
     pay(ctx, c) catch {
         discord.kit.Error.ClickedAlready => return,
         discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } => return,
-        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow => return,
+        discord.kit.Error.RoleNotGivable => return,
+        discord.kit.Error.UserTooLow | discord.kit.Error.BotTooLow | discord.kit.Error.MissingPermission(_) => return,
         e => fail e,
     }
 }

@@ -1,0 +1,85 @@
+/// The functions in docs/guides/rpc.md.
+namespace mygame
+
+fn show_level(app: discord.rpc.Client, level: u64) needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    app.set_activity(discord.rpc.Activity {
+        details: "Level $level"
+        state: "Looking for the key"
+        start: .Some(std.sys.Clock.wall())
+        large_image: .{ image: "castle", text: "The castle" }
+        party: .Some(.{ id: "party-7", size: 2, max: 4 })
+    })?
+}
+
+fn invite(app: discord.rpc.Client) needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    app.subscribe(.ActivityJoin)?
+    app.subscribe(.ActivityJoinRequest)?
+    app.set_activity(discord.rpc.Activity {
+        details: "In the lobby"
+        party: .Some(.{ id: "party-7", size: 1, max: 4 })
+        join_secret: "join-party-7"
+    })?
+}
+
+fn listen(app: discord.rpc.Client) needs { discord.rpc.Io, std.sys.Stdio } fails { discord.rpc.Error } {
+    while app.next_event()? is .Some(event) {
+        match event {
+            .ActivityJoin { secret } => std.sys.Stdio.eprintln("Joining $secret"),
+            .ActivityJoinRequest(user) => app.accept_join_request(user.id)?,
+            _ => (),
+        }
+    }
+}
+
+fn log_in(app: discord.rpc.Client, get_token: str -> discord.Token)
+    needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    let code = app.authorize(["identify", "rpc"])?
+    let session = app.authenticate(get_token(code))?
+    if session.scopes.contains("rpc") { app.edit_voice_settings(.{ mute: .Some(true) })? }
+}
+
+test "the profile shows the level" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        show_level(app, 3)?
+        assert fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}
+
+test "somebody who asks may join" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        invite(app)?
+        scope {
+            let events = fork { listen(app)? }
+            let _ = fake.emit("ACTIVITY_JOIN_REQUEST", r#"{"user":{"id":"9","username":"ann"}}"#)
+            for _ in 0..500 {
+                if fake.sent().any({ s => s.command == "SEND_ACTIVITY_JOIN_INVITE" }) { break }
+                nap()
+            }
+            app.stop()
+            assert events.join() is .Ok(_)
+        }
+        assert fake.sent().any({ s => s.command == "SEND_ACTIVITY_JOIN_INVITE" && s.args.contains("\"9\"") })
+    }
+}
+
+test "after the login, the program may mute the user" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        log_in(app, { _ => discord.Token.new("from-the-server") })?
+        assert fake.sent().any({ s => s.command == "SET_VOICE_SETTINGS" && s.args == "{\"mute\":true}" })
+    }
+}
+
+/// Another task needs real time.
+fn nap() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(5_000_000)) }

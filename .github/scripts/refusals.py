@@ -72,6 +72,10 @@ COMMANDS = {
     "Ban: a command in the menu of messages gets a `discord.Message`": command("    a: discord.User", "menu: .Message"),
     "Ban: a command in the menu of users gets a `discord.User` or `discord.Member`": command("    a: str", "menu: .User"),
     "Note.Show: `nsfw` is for a whole command: put it over `Note`": group("Show(Ban)", command(attrs="nsfw")),
+    "Note.Show: Discord checks `permission` only for a whole command: put it over `Note`": group("Show(Ban)", command(attrs="permission: .BanMembers")),
+    "Note.Show: `guild_only` is for a whole command: put it over `Note`": group("Show(Ban)", command(attrs="guild_only")),
+    "Note.Show: `dm_only` is for a whole command: put it over `Note`": group("Show(Ban)", command(attrs="dm_only")),
+    "Note.B: Discord checks `permissions` only for a whole command: put it over `Note`": group("B(B)", group("D(Ban)", name="B", attrs='permissions: "BanMembers"'), command()),
     "Note.Show: a subcommand is called like its variant": group("Show(Ban)", command(attrs='name: "x"')),
     "Note.Show: a subcommand has a struct of its own": group("Show"),
     "Note.Two: two subcommands are called `one`": group('One(Ban), @discord.SlashCommand(name: "one") Two(Ban)', command()),
@@ -102,8 +106,10 @@ COMPONENTS = {
     "Go.e: an id has 100 characters, and with this field it can need 107": "Go { a: u64, b: u64, c: u64, d: u64, e: u64 }",
     "Go.b: one `Vec` is enough": "Go { a: Vec<str>, b: Vec<str> }",
     "Go: give the fields names": "Go(u64)",
-    "Go: the name has 1 to 100 characters": '@discord.Components(name: "a:b")\n    Go',
-    "Stop: two variants are called `go`": 'Go, @discord.Components(name: "go") Stop',
+    "Go: the name has 1 to 100 characters": '@discord.kit.Components(name: "a:b")\n    Go',
+    "Stop: two variants are called `go`": 'Go, @discord.kit.Components(name: "go") Stop',
+    "Go.a: `name` doesn't go on a field here": 'Go { @discord.kit.Components(name: "b") a: u64 }',
+    "Go.at: one `Option` is enough": "Go { at: Option<Option<u64>> }",
 }
 
 FIELD = "/// t\n    Ask {{\n        /// l\n        {} }}"
@@ -111,18 +117,23 @@ MODALS = {
     "Ask: Discord shows a description here": "Ask {\n        /// l\n        a: str }",
     "Ask: Discord allows 45 characters here": "/// " + "t" * 46 + "\n    Ask {\n        /// l\n        a: str }",
     "Ask: Discord wants 1 to 5 inputs in a form": "/// t\n    Ask",
-    "Ask.a: a form can't ask for this: mark it with `@discord.Modals(state)`": FIELD.format("a: discord.UserId"),
+    "Ask.a: a form can't ask for this: mark it with `@discord.kit.Modals(state)`": FIELD.format("a: discord.UserId"),
     "Ask.a: a form opens before this is picked": FIELD.format("a: discord.User"),
     "Ask.a: a checkbox is a `bool`": FIELD.format("a: Option<bool>"),
     "Ask.a: a form can't ask for a list of these": FIELD.format("a: Vec<str>"),
-    "Ask.a: `min` and `max` are for a `Vec`": FIELD.format("@discord.Modals(max: 2)\n        a: Option<discord.User>"),
-    "Ask.a: `paragraph` doesn't go on an input of this type": FIELD.format("@discord.Modals(paragraph)\n        a: bool"),
-    "Ask.a: `max_length` goes from 0 to 4000": FIELD.format("@discord.Modals(max_length: 4001)\n        a: str"),
+    "Ask.a: `min` and `max` are for a `Vec`": FIELD.format("@discord.kit.Modals(max: 2)\n        a: Option<discord.User>"),
+    "Ask.a: `paragraph` doesn't go on an input of this type": FIELD.format("@discord.kit.Modals(paragraph)\n        a: bool"),
+    "Ask.a: no text fits between `min_length` and `max_length`": FIELD.format("@discord.kit.Modals(min_length: 5, max_length: 4)\n        a: str"),
+    "Ask.a: `min` is more than `max`": FIELD.format("@discord.kit.Modals(min: 3, max: 2)\n        a: Vec<discord.User>"),
+    "Ask.a: `max` is at least 1": FIELD.format("@discord.kit.Modals(max: 0)\n        a: Vec<discord.User>"),
+    "Ask.a: there is no channel type `Text`": FIELD.format('@discord.kit.Modals(channels: "Text")\n        a: Vec<discord.Channel>'),
+    "Ask.a: `pdf` isn't a file type": FIELD.format('@discord.kit.Modals(file_types: "pdf")\n        a: Vec<discord.Attachment>'),
+    "Ask.a: `max_length` goes from 0 to 4000": FIELD.format("@discord.kit.Modals(max_length: 4001)\n        a: str"),
 }
 
 
 def enum(trait, code):
-    return f"@derive(discord.{trait})\nenum Bad {{\n    {code},\n}}"
+    return f"@derive(discord.kit.{trait})\nenum Bad {{\n    {code},\n}}"
 
 
 def main():
@@ -132,7 +143,7 @@ def main():
         bad = work / "examples" / "bad"
         bad.mkdir()
         deps = "caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]"
-        (bad / "package.blood").write_text(f'Package {{ name: "bad", deps: [Dep {{ name: "discord", source: .Path {{ path: "../../discord" }}, {deps} }}] }}\n')
+        (bad / "package.blood").write_text(f'Package {{ name: "bad", deps: [Dep {{ name: "discord", source: .Path {{ path: "../../discord" }}, {deps} }}, Dep {{ name: "discord.kit", source: .Path {{ path: "../../kit" }}, {deps} }}] }}\n')
         workspace = work / "workspace.blood"
         workspace.write_text(workspace.read_text().replace('"examples/first"', '"examples/first", "examples/bad"', 1))
         cases = list(COMMANDS.items())

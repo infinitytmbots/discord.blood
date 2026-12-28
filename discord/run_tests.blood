@@ -58,29 +58,20 @@ struct ShowTag {}
 
 /// Deletes one
 @derive(discord.SlashCommand, Copy)
-@discord.SlashCommand(permission: .ManageMessages)
 struct DeleteTag {}
 
 /// Notes
 @derive(discord.SlashCommand, Copy)
 enum Tag { Show(ShowTag), Delete(DeleteTag) }
 
-@derive(discord.Components, Copy)
-enum Click {
-    Yes,
-    Later,
-    @discord.Components(permission: .ManageMessages)
-    Purge,
-}
-
 @derive(discord.Events)
-enum Action { Command(Slash), Click(Click), Event(discord.Event) }
+enum Action { Command(Slash), Click(discord.ComponentData), Event(discord.Event) }
 
 fn on_action(ctx: discord.Context, action: Action) needs { discord.Io, Notes } fails { discord.Error } {
     match action {
         .Command(command) => on_command(ctx, command)?,
-        .Click(.Yes) | .Click(.Purge) => ctx.update("Done")?,
-        .Click(.Later) => {
+        .Click(data) if data.custom_id == "yes" => ctx.update("Done")?,
+        .Click(_) => {
             ctx.defer_update()?
             ctx.update("Changed")?
             ctx.reply("And more")?
@@ -204,51 +195,6 @@ test "the server of a direct message is missing" {
     }
 }
 
-fn answer_to(name: str, member: str) -> (discord.Outcome<discord.Error>, str) needs { discord.Io, Notes } fails { discord.Error } {
-    let f = discord.Fake.new()?
-    defer f.close()
-    let json = "{\"id\":\"7\",\"application_id\":\"1\",\"type\":2,\"token\":\"t\",\"channel_id\":\"100\",$member,\"data\":{\"id\":\"1\",\"name\":\"$name\",\"type\":1}}"
-    let outcome = handle(f, discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str(json)))
-    (outcome, f.reply().content)
-}
-
-const ALONE: str = r#""user":{"id":"500"}"#
-
-fn member(permissions: u64) -> str {
-    "\"guild_id\":\"200\",\"member\":{\"user\":{\"id\":\"500\"},\"roles\":[],\"permissions\":\"$permissions\"}"
-}
-
-test "rules are checked before the command runs, and the bot stays silent" {
-    provide { discord.Live, Notes.Memory } {
-        assert answer_to("server", ALONE)? == (.Blocked(.GuildOnly), "")
-        assert answer_to("server", member(0))? == (.Handled, "Pong!")
-        assert answer_to("alone", member(0))? == (.Blocked(.DmOnly), "")
-        assert answer_to("alone", ALONE)? == (.Handled, "Pong!")
-        assert answer_to("ban", ALONE)? == (.Blocked(.GuildOnly), "")
-        // Discord has checked the permission, or an admin has let this person use the command.
-        assert answer_to("ban", member(0))? == (.Handled, "Pong!")
-        assert answer_to("ban", member(4))? == (.Handled, "Pong!")
-        assert Notes.count("used") == 5
-    }
-}
-
-/// Discord doesn't check permissions of these, so the library must.
-test "subcommands and buttons are only for those with the permission" {
-    provide { discord.Live, Notes.Memory } {
-        let f = discord.Fake.new()?
-        defer f.close()
-        f.run("/tag show") { ctx, action => try on_action(ctx, action) }?
-        assert f.sent().len() == 1
-        f.run("/tag delete") { ctx, action => try on_action(ctx, action) }?
-        assert handle(f, f.click(Click.Purge)) is .Blocked(_)
-        assert f.sent().len() == 1
-        f.allow([.ManageMessages])
-        f.run("/tag delete") { ctx, action => try on_action(ctx, action) }?
-        assert handle(f, f.click(Click.Purge)) is .Handled
-        assert f.sent().len() == 3 && f.reply().content == "Done"
-    }
-}
-
 test "a command or click that the bot doesn't have is unknown" {
     provide { discord.Live, Notes.Memory } {
         let f = discord.Fake.new()?
@@ -298,60 +244,6 @@ test "one function can check every command before it runs" {
         assert f.reply().content == "`/ping` is closed today." && Notes.count("used") == 1
         f.run("/slow") { ctx, action => try guarded(ctx, action) }?
         assert f.reply().content == "Ready"
-    }
-}
-
-@derive(discord.Events)
-enum Lookup { Records(Records) }
-
-/// Search
-@derive(discord.SlashCommand)
-@discord.SlashCommand(permission: .ManageRoles)
-struct SearchRecords {
-    /// Search term
-    @discord.SlashCommand(autocomplete)
-    term: str,
-    /// Another required option
-    count: u64,
-}
-
-/// Moderation records
-@derive(discord.SlashCommand)
-@discord.SlashCommand(permission: .BanMembers)
-enum Records { Search(SearchRecords) }
-
-@derive(discord.Events)
-enum SearchAction { Commands(Lookup), Typing(discord.Autocomplete) }
-
-fn on_search(ctx: discord.Context, action: SearchAction) needs { discord.Io } fails { discord.Error } {
-    match action {
-        .Typing(_) => ctx.respond(["record"])?,
-        .Commands(_) => ctx.reply("Found")?,
-    }
-}
-
-fn suggestions(f: discord.Fake, line: str) -> Vec<str> needs { discord.Io } {
-    f.handle(f.typing(line)) { ctx, a => try on_search(ctx, a) }
-    f.suggestions()
-}
-
-test "suggestions check the permissions of a subcommand, and leave those of the command to Discord" {
-    provide { discord.Live } {
-        let f = discord.Fake.new()?
-        defer f.close()
-        assert suggestions(f, "/records search term:a").is_empty()
-        f.allow([.BanMembers])
-        assert suggestions(f, "/records search term:a").is_empty()
-        f.allow([.ManageRoles])
-        assert suggestions(f, "/records search term:a") == ["record"]
-        f.allow([.BanMembers, .ManageRoles])
-        f.run("/records search term:a count:2") { ctx, a => try on_search(ctx, a) }?
-        assert f.reply().content == "Found"
-        let direct = discord.Fake.new()?
-        defer direct.close()
-        direct.allow([.BanMembers, .ManageRoles])
-        direct.leave_server()
-        assert suggestions(direct, "/records search term:a").is_empty()
     }
 }
 

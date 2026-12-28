@@ -1,7 +1,7 @@
 ---
 title: discord.voice
 description: "Reference for discord.voice in Blood: joining voice channels and playing Opus audio, with Discord's end-to-end encryption."
-nav_order: 7
+nav_order: 9
 nav_exclude: true
 redirect_from: /reference/discord-voice.html
 ---

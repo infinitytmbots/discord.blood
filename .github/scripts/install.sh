@@ -14,7 +14,7 @@ if [[ "${1:-}" != "--public" ]]; then
     git -C "$work/repo" init -q
     git -C "$work/repo" add -A
     git -C "$work/repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm copy
-    git -C "$work/repo" tag v0.5.1
+    git -C "$work/repo" tag v0.6.0
     source_url="file://$work/repo"
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
@@ -23,8 +23,8 @@ python3 - "$root/docs/guides/setup.md" "$source_url" <<'P'
 import os, re, sys
 from pathlib import Path
 code = re.findall(r"```rust\n(.*?)```", Path(sys.argv[1]).read_text(), re.S)
-if os.environ.get("GITHUB_REF_TYPE") == "tag" and sys.argv[2].startswith("https:"):
-    tag = os.environ["GITHUB_REF_NAME"]
+tag = os.environ.get("RELEASE_TAG")
+if tag and sys.argv[2].startswith("https:"):
     if f'tag: "{tag}"' not in code[1]:
         raise SystemExit("Installation guide tag differs from the release tag")
 Path("package.blood").write_text(code[1].replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
@@ -53,6 +53,23 @@ manifest = blocks("setup.md")[1].replace('"mybot', '"scaled')
 dep = next(b for b in blocks("scaling.md") if b.startswith("Dep {"))
 grant = next(b for b in blocks("scaling.md") if b.startswith("Grant {"))
 manifest = manifest.replace("    ]\n    grants: [\n", dep + "    ]\n    grants: [\n" + grant)
+Path("package.blood").write_text(manifest.replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
+P
+blood pkg lock
+blood check
+
+# And a desktop program with Rich Presence.
+mkdir "$work/presence"
+cd "$work/presence"
+cp "$root/examples/presence/main.blood" .
+python3 - "$root/docs/guides" "$source_url" <<'P'
+import re, sys
+from pathlib import Path
+blocks = lambda name: re.findall(r"```rust\n(.*?)```", (Path(sys.argv[1]) / name).read_text(), re.S)
+manifest = blocks("setup.md")[1].replace('"mybot', '"presence')
+deps = next(b for b in blocks("rpc.md") if b.startswith("Dep {"))
+start, end = manifest.index("        Dep {"), manifest.index("    ]\n    grants: [\n")
+manifest = manifest[:start] + deps + manifest[end:]
 Path("package.blood").write_text(manifest.replace("https://github.com/infinitytmbots/discord.blood", sys.argv[2]))
 P
 blood pkg lock

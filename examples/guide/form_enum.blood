@@ -1,0 +1,44 @@
+namespace guide.form_enum
+
+/// Tells us what you think
+@derive(discord.SlashCommand)
+struct Feedback {
+    /// What it is about
+    @discord.SlashCommand(max_length: 30)
+    topic: str,
+}
+
+fn Feedback.run(c: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.show_modal(Form.Feedback { topic: c.topic.clone(), text: "", name: .None })?
+}
+
+@derive(discord.kit.Modals)
+enum Form {
+    /// Your feedback
+    Feedback {
+        @discord.kit.Modals(state)
+        topic: str,
+        /// What do you think?
+        @discord.kit.Modals(paragraph, max_length: 1000)
+        text: str,
+        /// Your name
+        @discord.kit.Modals(placeholder: "You can leave this out")
+        name: Option<str>,
+    },
+}
+
+fn Form.run(f: Form, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match f {
+        .Feedback { topic, text, name } => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
+    }
+}
+
+@derive(discord.Events)
+enum Bot { Feedback(Feedback), Form(Form) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Feedback(c) => c.run(ctx)?,
+        .Form(f) => f.run(ctx)?,
+    }
+}

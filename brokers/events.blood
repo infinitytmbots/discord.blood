@@ -1,0 +1,125 @@
+/// Events of the gateway, for other processes.
+namespace discord.brokers
+
+/// How many events are sent at once, when they come faster than the broker answers.
+priv const BATCH: u64 = 100
+
+/// How long [[forward]] tries to get rid of events while the broker can't be reached.
+priv const PATIENCE_NS: u64 = 60_000_000_000
+
+/// Runs the gateway connection and passes every event on, in order, until `discord.Client.stop`. [[work]] handles them
+/// in other processes.
+///
+/// ```blood
+/// let client = discord.Client.new(token, discord.Options { raw: true })?
+/// defer client.close()
+/// discord.brokers.forward(client)?
+/// ```
+///
+/// With `raw: true` the client doesn't read events but passes on their name and JSON.
+///
+/// If the broker can't be reached, this tries for up to a minute, while the connection stays open and events queue up.
+/// Then it drops those that it was sending, and the observer hears of each, as `discord.Notice.NotPublished`. After
+/// `stop`, what is left gets one try.
+pub fn forward(client: discord.Client) needs { discord.Io, Broker } fails { discord.Error } {
+    if !client.options().raw { fail .Config("set `raw: true` in the options of a client whose events are passed on") }
+    let watch = new_watch()
+    let ended = scope {
+        let upkeep = fork { look_after(client) }
+        let ended = try discord.internal.for_each_batch(client, BATCH) { events =>
+            if (try pass_on(client, events)) is .Err(e) { go_on(client, watch, .Err(e.clone())) }
+        }
+        client.stop()
+        upkeep.join_ok()
+        ended
+    }
+    settle(move watch)?
+    ended?
+}
+
+/// Sends the events. Fails only if trying again can't help.
+priv fn pass_on(client: discord.Client, events: Vec<discord.Event>)
+    needs { discord.Io, Broker } fails { discord.Error } {
+    let messages: Vec<Message> = []
+    for event in events {
+        if event is .Other { name, json } { messages.push(Message { name: name.clone(), json: json.clone() }) }
+    }
+    if messages.is_empty() { return }
+    let deadline = std.sys.Clock.now().saturating_add(PATIENCE_NS)
+    let pause: u64 = 100_000_000
+    loop {
+        let .Err(e) = (try Broker.publish(EVENTS, messages)) else { return }
+        let is_final = e is .Config(_)
+        if is_final || std.sys.Clock.now() >= deadline || client.is_stopping() {
+            for m in messages { discord.Observer.observe(.NotPublished { event: m.name.clone(), error: reason_of(e) }) }
+            if is_final { fail e.clone() }
+            return
+        }
+        std.sys.Clock.sleep(std.time.nanos(pause))
+        pause = std.num.min(pause * 2, 2_000_000_000)
+    }
+}
+
+/// Handles the events that [[forward]] passes on, with your function, as `discord.cli.run` does, until
+/// `discord.Client.stop`. The client only sends requests, and never connects.
+///
+/// ```blood
+/// discord.brokers.work(client) { ctx, event => try on_event(ctx, event) }?
+/// ```
+///
+/// Up to `discord.Options.concurrency` events are handled at once. An event is done when your function has returned,
+/// also if it failed, because doing it again could post something twice.
+///
+/// If the process crashes before that, another one gets the event and handles it again, so what your function does must
+/// be safe to repeat. A command, click or form is the exception: it is handled by the first process that takes it,
+/// because Discord takes one first answer only. For that, the processes need a store that they share. The observer
+/// hears of every event that comes again, as `discord.Notice.Repeated`.
+pub fn work<A: discord.Events, E: std.Show>(client: discord.Client, on: (discord.Context, A) -> Result<(), E>)
+    needs { discord.Io, Broker } fails { discord.Error } {
+    client.prepare<A>()?
+    let at_once = std.num.max(client.options().concurrency, 1)
+    defer Broker.leave(EVENTS)
+    let watch = new_watch()
+    scope {
+        let crew: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        crew.push_linear(move fork { look_after(client) })
+        for _ in 0..at_once {
+            crew.push_linear(move fork {
+                while !client.is_stopping() { go_on(client, watch, try handle_one(client, at_once, on)) }
+            })
+        }
+        std.Vec.drain_with(move crew) { move one => one.join_ok() }
+    }
+    settle(move watch)?
+}
+
+priv fn handle_one<A: discord.Events, E: std.Show>(
+    client: discord.Client,
+    at_once: u64,
+    on: (discord.Context, A) -> Result<(), E>,
+) needs { discord.Io, Broker } fails { discord.Error } {
+    let d = Broker.next(EVENTS, at_once, LOOK_MS)? ?? return
+    let event = discord.Event.from_json(d.name, std.bytes.of_str(d.json))
+    let is_new = client.claim(event) catch {
+        e => {
+            // The store can't say whether somebody has it already. It would fail for the next ones too, and each has
+            // only so many tries.
+            discord.internal.store_failed(client.api(), discord.store.Error { reason: "$e" })
+            Broker.retry(d)?
+            std.sys.Clock.sleep(std.time.nanos(REST_NS))
+            return
+        },
+    }
+    if d.tries > 1 || !is_new {
+        discord.Observer.observe(.Repeated { event: discord.internal.subject(event), tries: d.tries, handled: is_new })
+    }
+    if is_new { let _ = discord.internal.handle_arrived(client, event, arrived(d), on) }
+    Broker.ack(d)?
+}
+
+/// When the event was sent, by this process's clock, or 0 if that isn't known. Discord's three seconds count from about
+/// then.
+priv fn arrived(d: Delivery) -> u64 needs { std.sys.Clock } {
+    let age = d.age_ms ?? return 0
+    std.num.max(std.sys.Clock.now().saturating_sub(age.saturating_mul(1_000_000)), 1)
+}

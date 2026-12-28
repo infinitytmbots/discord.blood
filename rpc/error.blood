@@ -1,0 +1,40 @@
+/// What can go wrong between a program and the Discord app.
+namespace discord.rpc
+
+/// Every failure in this package. None of them contains an access token.
+@derive(Eq)
+pub enum Error {
+    /// Discord isn't running, or not where this program can see it.
+    NotRunning,
+    /// Discord doesn't let programs talk to it in this way here. On Windows it does, but Blood can't yet.
+    Unsupported,
+    /// The activity or an argument breaks Discord's rules. Nothing was sent.
+    Invalid(str),
+    /// Discord doesn't take the connection. The usual reason is an application id that doesn't exist.
+    Refused { code: u64, message: str },
+    /// Discord refused a command. 4006 means that it needs [[Client.authenticate]] first, or that the user or Discord
+    /// hasn't allowed it.
+    Command { command: str, code: u64, message: str },
+    /// The connection ended, for example because Discord was closed. The next call opens a new one.
+    Lost { reason: str },
+    /// Discord didn't answer in time. The command may have worked.
+    TooLate { command: str },
+    /// Discord's answer isn't as documented. The command itself worked.
+    Decode { command: str, reason: str },
+}
+
+/// A sentence for the program's developer.
+impl std.Show for Error {
+    fn show(e: Self, mut out: str) {
+        match e {
+            .NotRunning => out.push("Discord isn't running"),
+            .Unsupported => out.push("this package can't reach Discord on Windows"),
+            .Invalid(why) => out.push(why),
+            .Refused { code, message } => out.push("Discord refused the connection: $message (code $code)"),
+            .Command { command, code, message } => out.push("Discord refused $command: $message (code $code)"),
+            .Lost { reason } => out.push("the connection to Discord ended: $reason"),
+            .TooLate { command } => out.push("Discord didn't answer $command in time"),
+            .Decode { command, reason } => out.push("unexpected answer to $command: $reason"),
+        }
+    }
+}

@@ -13,6 +13,7 @@ test "private things are left out" {
     assert codes("pub struct A {\n    pub a: u64\n    /// Hidden.\n    priv b: u64\n}\n\nfn c() {}") == "A: pub struct A {\n    pub a: u64\n    // private fields\n}"
     assert codes("pub struct Id { priv raw: u64 }") == "Id: pub struct Id {}  // private fields"
     assert codes("pub trait discord.internal.A {}").is_empty()
+    assert codes("pub trait discord.kit.internal.A {}").is_empty()
 }
 
 test "a comment stays with its item" {

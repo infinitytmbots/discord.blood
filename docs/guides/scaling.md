@@ -35,7 +35,7 @@ The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/e
 
 - The library asks for these intents, unless you [choose them yourself](events.html#all-events-or-your-own-choice).
 - What isn't in the cache comes from Discord, except for presences.
-- [`ctx.before()`](events.html#the-state-before-a-change) and `client.deleted_message(channel, id)` also need the cache.
+- [`ctx.before()`](events.html#the-state-before-a-change) also needs the cache.
 - Entries stay for a day after their last change, and messages for an hour.
 - The cache can be stale. Don't base authorization for destructive actions on it alone.
 
@@ -148,63 +148,68 @@ If Redis fails, the bot goes on, and each process keeps to the limits for its ow
 
 ## Events for workers
 
-Here, one process keeps the connection to Discord and puts every event into a stream in Redis. Other processes, the *workers*, take events from the stream, run your functions and answer. You can restart or add workers while the bot stays online.
+Here, one process keeps the connection to Discord and passes every event on through Redis. Other processes, the *workers*, take the events, run your functions and answer. You can restart or add workers while the bot stays online.
 
-Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project):
+Add two packages to `deps` in your [`package.blood`](setup.html#2-make-a-project):
 
 ```rust
 Dep {
+    name: "discord.brokers"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "brokers" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+Dep {
     name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.5.1", path: "redis" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "redis" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
 
-It needs one more grant:
+They need one more grant:
 
 ```rust
 Grant { via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
 ```
 
+In `main`, both kinds of process get the same: `provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(options) } { .. }`, with `discord.brokers.Options { url: url.clone() }` as the options. `Live` is what they share, and `Broker` carries the events.
+
 ### Gateway process
 
 ```rust
 /// Keeps the connection to the gateway, and passes events on to the workers.
-fn gateway(url: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+fn gateway() needs { discord.Io, discord.brokers.Broker, std.sys.Env } fails { discord.Error } {
     let client = discord.Client.new(discord.cli.token()?, discord.Options { raw: true })?
     defer client.close()
-    let events = discord.redis.Publisher.new(url)
-    defer events.close()
-    events.forward(client)?
+    discord.brokers.forward(client)?
 }
 ```
 
-If Redis can't be reached, this waits up to a minute for each event, and then drops it. This process can't see which events the workers handle, so choose the intents yourself, with `intents: .Only([..])`.
+If Redis can't be reached, this tries for up to a minute, and then drops the events that it was sending. This process can't see which events the workers handle, so choose the intents yourself, with `intents: .Only([..])`.
 
 ### Worker process
 
 A worker never connects to Discord's gateway. `on_event` is the same as in one process:
 
 ```rust
-/// Handles events. There can be many of these, each with a name of its own.
-fn worker(url: str, name: str) needs { discord.Io, discord.redis.Io, std.sys.Env } fails { discord.Error } {
+/// Handles events. There can be many of these.
+fn worker() needs { discord.Io, discord.brokers.Broker, std.sys.Env } fails { discord.Error } {
     let client = discord.Client.new(discord.cli.token()?, discord.Options {})?
     defer client.close()
-    let events = discord.redis.Subscriber.new(url, name)
-    defer events.close()
-    events.work(client) { ctx, event => try on_event(ctx, event) }?
+    discord.brokers.work(client) { ctx, event => try on_event(ctx, event) }?
 }
 ```
 
-- Provide `discord.redis.Live(url)` in both kinds of process, and give them the same `cache` and `intents`.
-- Each worker needs a name of its own, and each bot a stream of its own.
+- Give both kinds of process the same `cache` and `intents`.
+- If several bots share a Redis, each needs a `prefix` of its own in the options.
 - `wait_for`, `fetch_members`, `set_presence` and `ctx.before()` don't work in a worker.
-- The stream keeps about 10,000 events. Workers that fall further behind miss some.
+- About 10,000 events are kept. Workers that fall further behind miss some.
 - Whoever can write to this Redis can send your bot commands. Let only the bot use it.
+
+The processes can also [send each other messages and questions](brokers.html), such as how many servers each one has.
 
 ### When a worker crashes
 
-An event is done when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after 30 seconds, up to three times in all. `retry_after_ms` in `SubscriberOptions` changes the time. It must be longer than your slowest function takes.
+An event is done when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after 30 seconds, up to three times in all. `retry_after_ms` in the options changes the time. It must be longer than your slowest function takes.
 
 | The first worker crashed | A message or other event | A command, click or form |
 |---|---|---|
@@ -226,4 +231,4 @@ If other programs use the same token, they can share a proxy that keeps to the l
 
 To use another database in place of Redis, write a layer for [`discord.store.Store`](../docs/discord-store.html). `set_if_absent` and `increment` must be atomic, because several processes call them at the same time.
 
-Next: [Commands over HTTP](http-interactions.html)
+Next: [Messages between processes](brokers.html)

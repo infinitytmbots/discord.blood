@@ -105,12 +105,10 @@ struct AddAccess {
 
 /// Forgets all roles
 @derive(discord.SlashCommand, Copy, Eq, Show)
-@discord.SlashCommand(permission: .Administrator)
 struct ClearAccess {}
 
 /// Changes who may write notes
 @derive(discord.SlashCommand, Eq, Show)
-@discord.SlashCommand(permission: .ManageGuild)
 enum Access { Add(AddAccess), Clear(ClearAccess) }
 
 fn find(name: str) -> discord.Command {
@@ -220,14 +218,6 @@ test "a member option refuses someone who isn't in the server" {
     assert (try discord.Events.read<Slash>(used(data)?)) is .Err(.NotAMember(user)) && user == discord.UserId.new(9)
 }
 
-test "rules come with the variant, and a group's rules hold for what is in it" {
-    let ban = discord.Events.rules(Slash.Ban(Ban { who: discord.User { id: discord.UserId.new(1) }, reason: .None }))
-    assert ban == discord.Rules { guild_only: true }
-    assert discord.Events.rules(Slash.Ping(Ping {})) == discord.Rules {}
-    let clear = discord.Events.rules(Slash.Tag(.Access(.Clear(ClearAccess {}))))
-    assert clear.permissions == discord.Permissions.of([.ManageGuild, .Administrator]) && clear.guild_only
-}
-
 /// Plays a song
 @derive(discord.SlashCommand, Eq, Show)
 struct Play {
@@ -253,7 +243,6 @@ test "the enums of several files become one list of commands" {
     assert play == .Some(.Music(.Play(Play { song: "x" })))
     let other: Option<Joined> = discord.Events.read(used(r#"{"id":"1","name":"nope","type":1}"#)?)?
     assert other is .None
-    assert discord.Events.rules(Joined.Music(.Stop(Stop {}))).guild_only && discord.Events.rules(Joined.Ping(Ping {})) == discord.Rules {}
 }
 
 @derive(discord.Choices, Copy, Eq, Show)
@@ -320,7 +309,7 @@ test "a subcommand is called like its variant, or as it says" {
     let read: Option<Notes> = discord.Events.read(used(r#"{"id":"1","name":"notes","type":1,"options":[{"name":"list","type":1}]}"#)?)?
     assert read == .Some(.Note(.All(Ping {})))
     assert c.default_member_permissions == .Some(discord.Permissions.of([.ManageGuild]))
-    assert discord.Events.rules(Notes.Note(.All(Ping {}))) == discord.Rules { guild_only: true }
+    assert c.contexts == .Some([.Guild])
 }
 
 test "command names can be in any language, and hold nothing but letters" {

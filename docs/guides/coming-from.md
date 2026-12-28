@@ -25,7 +25,7 @@ A command is a struct with its options, and a function that answers. One enum li
 | `interaction.reply({ content: "Hi", flags: MessageFlags.Ephemeral })` | `ctx.reply("Hi", ephemeral: true)?` |
 | `interaction.deferReply()`, `editReply(..)` | `ctx.defer_reply()?`, `ctx.reply(..)?` |
 | `interaction.update(..)` | `ctx.update(..)?` |
-| `new ModalBuilder()`, `fields.getTextInputValue(..)` | [an enum of forms](forms.html) |
+| `new ModalBuilder()`, `fields.getTextInputValue(..)` | [`discord.Modal.new(..)`, `form.get_text(..)`](forms.html) |
 | `customId: "unban:" + id`, `customId.split(":")` | `Click.Unban { who }` |
 | `rest.put(Routes.applicationCommands(..))` | `register: .Global` in the options, or [`client.register(..)`](registering.html) in a script of its own |
 | `.setDefaultMemberPermissions(..)` | `permission: .BanMembers` over the command |
@@ -42,6 +42,9 @@ A command is a struct with its options, and a function that answers. One enum li
 | `new EmbedBuilder().setTitle(..)` | `discord.Embed.new().with_title(..)` |
 | `joinVoiceChannel(..)`, `createAudioPlayer()`, `player.play(resource)` | `discord.voice.join(ctx.client, guild, channel)?`, `discord.voice.play(guild, audio)?`: see [Voice](voice.html) |
 | `player.on(AudioPlayerStatus.Idle, ..)` | `discord.voice.wait(guild)` |
+| `@discordjs/brokers`: `broker.publish(..)`, `broker.on(..)`, `ack()` | `discord.brokers.publish("topic", x)?`, `subscribe(client, "topic") { x: T => .. }?`: see [Messages between processes](brokers.html) |
+| `broker.call(..)`, `client.shard.fetchClientValues(..)` | `discord.brokers.ask("topic", x)?`, and `ask_all` for every process |
+| `@discordjs/rpc`: `client.user.setActivity(..)` | `app.set_activity(discord.rpc.Activity { .. })?`: see [Rich Presence](rpc.html) |
 | `time(date, TimestampStyles.RelativeTime)` | `discord.time_mention(time, .Relative)` |
 
 ## discord.py
@@ -55,9 +58,9 @@ A command is a struct with its options, and a function that answers. One enum li
 | `app_commands.Choice`, `Literal` | an enum with `@derive(discord.Choices)` |
 | `app_commands.Range[int, 1, 10]` | `@discord.SlashCommand(min: 1, max: 10)` |
 | `@app_commands.default_permissions(..)` | `permission: .BanMembers` over the command |
-| `@app_commands.checks.has_permissions(..)` | a look at `ctx.interaction()?.member` in your function |
-| `discord.ui.View`, `DynamicItem` | [an enum of buttons](components.html) |
-| `discord.ui.Modal` | [an enum of forms](forms.html) |
+| `@app_commands.checks.has_permissions(..)` | [`discord.kit.check_permission(ctx, .BanMembers)?`](errors.html#what-discord-doesnt-check) in your function |
+| `discord.ui.View`, `DynamicItem` | [an enum of buttons](components.html#buttons-that-remember-something) from `discord.kit` |
+| `discord.ui.Modal` | [an enum of forms](forms.html#forms-from-an-enum) from `discord.kit` |
 | `await tree.sync()` | `register: .Global` in the options |
 | `await bot.wait_for("message", ..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |
 | `@app_commands.checks.cooldown(1, 5)` | [`discord.kit.cooldown(ctx, "name", seconds: 5)?`](kit.html#cooldowns) |
@@ -75,7 +78,7 @@ A command is a struct with its options, and a function that answers. One enum li
 | `Option<serenity::User>` | `Option<discord.User>` |
 | `#[derive(poise::ChoiceParameter)]` | `@derive(discord.Choices)` |
 | `default_member_permissions = ".."` | `permission: .BanMembers` over the command |
-| `required_permissions = ".."` | a look at `ctx.interaction()?.member` in your function |
+| `required_permissions = ".."` | [`discord.kit.check_permission(ctx, .BanMembers)?`](errors.html#what-discord-doesnt-check) in your function |
 | `Data` | [a service](database.html) |
 | `event_handler` | `MessageCreate(discord.Message)` and the like in [the enum](events.html) |
 | `on_error` | [a function around yours](errors.html#a-global-error-handler) |

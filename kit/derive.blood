@@ -1,0 +1,572 @@
+/// The compile-time side of `@derive(discord.kit.Components)` and `@derive(discord.kit.Modals)`: reads the enum,
+/// refuses what Discord would refuse, and writes the functions of the traits.
+namespace discord.kit
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+/// `RollDice` becomes `roll_dice`.
+priv fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'A' && c <= 'Z' && i > 0 { out.push("_") }
+        out.push(std.text.lower(name[i..i + 1]))
+    }
+    out
+}
+
+/// The first paragraph of a comment, on one line.
+priv fn first_paragraph(doc: str) -> str {
+    let out = ""
+    for line in doc.trim().lines() {
+        if line.trim().is_empty() { break }
+        if !out.is_empty() { out.push(" ") }
+        out.push(line.trim())
+    }
+    out
+}
+
+/// The comment as a description of 1 to `max` characters.
+priv fn description_of(at: str, doc: str, max: u64) -> str fails { std.meta.Refused } {
+    let text = first_paragraph(doc)
+    if text.is_empty() { fail refuse(at, "Discord shows a description here: write a `///` comment above it") }
+    let n = characters(text)
+    if n > max { fail refuse(at, "Discord allows $max characters here, and the first paragraph of the comment has $n") }
+    text
+}
+
+priv fn characters(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
+/// The enum's variants, or a refusal that shows how it should look.
+priv fn variants_of(s: std.meta.Schema, how: str) -> Vec<std.meta.Variant> fails { std.meta.Refused } {
+    let std.meta.DefShape.Enum { variants, .. } = std.meta.def_info(s, s.target).shape else { fail refuse("", how) }
+    if variants.is_empty() { fail refuse("", how) }
+    variants
+}
+
+/// A name from a list such as `"BanMembers | KickMembers"`.
+priv fn listed(text: str) -> Vec<str> { [part.trim() for part in text.split("|")] }
+
+/// The channel types under `channels`, by the names that [[discord.ChannelType]] has.
+priv fn channel_names(s: std.meta.Schema, at: str, attrs: Vec<std.meta.AttrArg>) -> Vec<str>
+    fails { std.meta.Refused } {
+    let known = std.meta.def_info(s, std.meta.declared_use(s, "discord.ChannelType")?).shape
+    let std.meta.DefShape.Enum { variants, .. } = known else { fail refuse(at, "there are no channel types") }
+    let names = listed(std.meta.attr_str(attrs, "channels", "")?)
+    for name in names {
+        let found = false
+        for v in variants { if v.name == name && name != "Other" { found = true } }
+        if !found { fail refuse(at, "there is no channel type `$name`") }
+    }
+    names
+}
+
+priv fn size(mut b: std.meta.Builder, n: Option<u64>) -> std.meta.Expr {
+    let .Some(value) = n else { return quote { std.Option.None } }
+    quote { std.Option.Some { value: $value } }
+}
+
+/// A whole number that isn't negative.
+priv fn natural(at: str, attrs: Vec<std.meta.AttrArg>, key: str, max: i64) -> u64 fails { std.meta.Refused } {
+    let n = std.meta.attr_int(attrs, key, 0)?
+    if n < 0 || n > max { fail refuse(at, "`$key` goes from 0 to $max") }
+    n.to_u64()
+}
+
+/// `keys` are those that make sense, with spaces between.
+priv fn only_allows(at: str, attrs: Vec<std.meta.AttrArg>, keys: str, what: str) fails { std.meta.Refused } {
+    for a in attrs { if !keys.split(" ").contains(a.key) { fail refuse(at, "`${a.key}` doesn't go on $what") } }
+}
+
+/// The type of a field, as far as its attributes and its place depend on it.
+@derive(Copy, Eq)
+priv enum Kind {
+    Text, Whole, Natural, Decimal, Flag, User, Member, Role, Channel, Mentionable, Message, Attachment, Id,
+    /// An enum, which needs `discord.Choices`.
+    Choice,
+    /// A struct with the traits of its own.
+    Other,
+}
+
+priv fn kind_of(s: std.meta.Schema, at: str, ty: std.meta.Ty) -> Kind fails { std.meta.Refused } {
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Str => .Text,
+        std.meta.TyNode.Bool => .Flag,
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.I64 => .Whole,
+            std.meta.Scalar.U64 => .Natural,
+            std.meta.Scalar.F64 => .Decimal,
+            std.meta.Scalar.Bool => .Flag,
+            _ => fail refuse(at, "write `i64`, `u64` or `f64`"),
+        },
+        std.meta.TyNode.Named { def, .. } => match std.meta.def_info(s, def).path {
+            "discord.User" => .User,
+            "discord.Member" => .Member,
+            "discord.Role" => .Role,
+            "discord.Channel" => .Channel,
+            "discord.Mentionable" => .Mentionable,
+            "discord.Message" => .Message,
+            "discord.Attachment" => .Attachment,
+            "discord.UserId" | "discord.RoleId" | "discord.ChannelId" => .Id,
+            "discord.MessageId" | "discord.GuildId" | "discord.Snowflake" => .Id,
+            _ => if std.meta.def_info(s, def).shape is std.meta.DefShape.Enum { .. } { .Choice } else { .Other },
+        },
+        _ => fail refuse(at, "a value from Discord can't have this type"),
+    }
+}
+
+/// `T` of an `Option<T>`.
+priv fn optional(s: std.meta.Schema, at: str, ty: std.meta.Ty) -> (std.meta.Ty, bool) fails { std.meta.Refused } {
+    let .Some(inner) = std.meta.instance_item(s, ty, "std.Option") else { return (ty, false) }
+    if std.meta.instance_item(s, inner, "std.Option").is_some() { fail refuse(at, "one `Option` is enough") }
+    (inner, true)
+}
+
+priv fn file_types_of(at: str, attrs: Vec<std.meta.AttrArg>) -> Vec<str> fails { std.meta.Refused } {
+    let types = [t.clone() for t in std.meta.attr_str(attrs, "file_types", "")?.split(" ") if !t.is_empty()]
+    if types.is_empty() || types.len() > 10 { fail refuse(at, "name 1 to 10 file types") }
+    for t in types {
+        if t != "image" && t != "video" && t != "audio" && !(t.starts_with(".") && t.len() > 1) {
+            fail refuse(at, "`$t` isn't a file type: write `image`, `video`, `audio` or an ending such as `.pdf`")
+        }
+    }
+    types
+}
+
+// Writing the code.
+
+priv fn implement(trait_def: std.meta.Def, own: std.meta.Ty, fns: Vec<(str, std.meta.Expr)>) -> std.meta.Item {
+    std.meta.Item.Impl {
+        trait_def, self_type: own,
+        fns: [std.meta.ImplFn { name: f.0.clone(), overflow: .Default, body: f.1 } for f in fns],
+    }
+}
+
+// Ids.
+
+priv const COMPONENTS_HOW: str = "`@derive(discord.kit.Components)` goes on an enum with a variant for each button or menu"
+
+/// How the values of a field are handled. `ty` is the type inside its `Option` or `Vec` if it is a choice.
+priv struct Item { field: str, ty: std.meta.Ty, is_choice: bool, is_optional: bool }
+
+/// How many characters a value can take up in an id, or 0 if that depends on it.
+priv fn room(kind: Kind) -> u64 {
+    match kind { .Whole | .Natural | .Id => 20, .Flag => 1, _ => 0 }
+}
+
+priv fn state_spec(s: std.meta.Schema, at: str, f: std.meta.Field, mut length: u64) -> Item
+    fails { std.meta.Refused } {
+    let (ty, is_optional) = optional(s, at, f.ty)?
+    let kind = kind_of(s, at, ty)?
+    if kind is .Decimal | .User | .Member | .Role | .Channel | .Mentionable | .Message | .Attachment {
+        fail refuse(
+            at,
+            "an id has no room for this: keep a `str`, `i64`, `u64`, `bool`, an enum with `discord.Choices`, or an id such as `discord.UserId`",
+        )
+    }
+    length += room(kind) + 1 + (if is_optional { 1 } else { 0 })
+    if length > 100 { fail refuse(at, "an id has 100 characters, and with this field it can need $length") }
+    let is_choice = kind == .Choice
+    Item { field: f.name.clone(), ty: if is_choice { ty } else { f.ty }, is_choice, is_optional }
+}
+
+/// The name that the id of a variant starts with.
+priv fn id_name_of(v: std.meta.Variant, mut seen: Set<str>) -> str fails { std.meta.Refused } {
+    let name = std.meta.attr_str(v.attrs, "name", snake(v.name))?
+    if name.is_empty() || name.contains(":") || name.contains("/") || characters(name) > 100 {
+        fail refuse(v.name, "the name has 1 to 100 characters, and no `:` or `/`")
+    }
+    if !seen.insert(name.clone()) { fail refuse(v.name, "two variants are called `$name`") }
+    name
+}
+
+priv struct ClickSpec { variant: str, name: str, state: Vec<Item>, picked: Option<Item> }
+
+@budget(max_steps: 200000000)
+pub fn discord.kit.internal.derive_components(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { components_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason }
+    }
+}
+
+priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let specs: Vec<ClickSpec> = []
+    let seen: Set<str> = Set.new()
+    for v in variants_of(s, COMPONENTS_HOW)? {
+        only_allows(v.name, v.attrs, "name", "a button or menu")?
+        if v.positional { fail refuse(v.name, "give the fields names, as in `${v.name} { who: discord.UserId }`") }
+        let name = id_name_of(v, mut seen)?
+        let length = characters(name)
+        let state: Vec<Item> = []
+        let picked: Option<Item> = .None
+        for f in v.fields {
+            let at = "${v.name}.${f.name}"
+            only_allows(at, f.attrs, "", "a field here")?
+            if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(item) {
+                if picked.is_some() { fail refuse(at, "one `Vec` is enough: it is what people picked") }
+                let is_choice = kind_of(s, at, item)? == .Choice
+                picked = .Some(Item { field: f.name.clone(), ty: item, is_choice, is_optional: false })
+            } else { state.push(state_spec(s, at, f, mut length)?) }
+        }
+        specs.push(ClickSpec { variant: v.name.clone(), name, state, picked })
+    }
+    let b = std.meta.builder(s)
+    let own = std.meta.named_ty(mut b, s.target)
+    let read: Vec<ReadArm> = []
+    let ids: Vec<std.meta.MatchArm> = []
+    for c in specs {
+        let inits = state_inits(mut b, s, c.state)?
+        if c.picked is .Some(p) {
+            let picked_fn = std.meta.declared_use(
+                s, if p.is_choice { "discord.kit.internal.picked_choices" } else { "discord.kit.internal.picked" },
+            )?
+            let data = std.meta.param(mut b, 0)
+            let ty = p.ty
+            inits.push(std.meta.FieldInit { name: p.field.clone(), value: quote { $picked_fn::<$ty>($data)? } })
+        }
+        read.push(ReadArm { key: "${c.name}/${c.state.len()}", variant: c.variant.clone(), inits })
+        ids.push(id_arm(mut b, s, c.variant, c.name, c.state)?)
+    }
+    let this = s.trait_def
+    let read_body = read_by_id(mut b, s, read)?
+    let x = std.meta.param(mut b, 0)
+    let id_body = std.meta.match_expr(mut b, x, ids)
+    let ids_list = key_list(mut b, ["clicks on `${c.name}` (${c.state.len()} values)" for c in specs])
+    let read_component = std.meta.declared_use(s, "discord.kit.internal.read_component")?
+    let i = std.meta.param(mut b, 0)
+    let from: std.meta.Expr = quote { $read_component::<$own>($i)? }
+    std.meta.items(b, [
+        implement(this, own, [("read", read_body)]),
+        implement(std.meta.declared_use(s, "discord.CustomId")?, own, [("custom_id", id_body)]),
+        implement(std.meta.declared_use(s, "discord.Events")?, own, [("ids", ids_list), ("read", from)]),
+    ])
+}
+
+/// What the variants take, for [[discord.Events.ids]].
+priv fn key_list(mut b: std.meta.Builder, keys: Vec<str>) -> std.meta.Expr {
+    let list = [std.meta.str_lit(mut b, key) for key in keys]
+    quote { [..$list] }
+}
+
+/// `who: id_part(parts, 1)?, ..`
+priv fn state_inits(mut b: std.meta.Builder, s: std.meta.Schema, state: Vec<Item>) -> Vec<std.meta.FieldInit>
+    fails { std.meta.Refused } {
+    let inits: Vec<std.meta.FieldInit> = []
+    for n in 0..state.len() {
+        let part = std.meta.declared_use(
+            s,
+            match (state[n].is_choice, state[n].is_optional) {
+                (false, _) => "discord.kit.internal.id_part",
+                (true, false) => "discord.kit.internal.id_choice",
+                (true, true) => "discord.kit.internal.id_choice_or_none",
+            },
+        )?
+        let parts = std.meta.local(mut b, "parts")
+        let ty = state[n].ty
+        let at = n + 1
+        inits.push(std.meta.FieldInit { name: state[n].field.clone(), value: quote { $part::<$ty>($parts, $at)? } })
+    }
+    inits
+}
+
+priv struct ReadArm { key: str, variant: str, inits: Vec<std.meta.FieldInit> }
+
+/// `let parts = id_parts(data.custom_id); match id_name(parts) { "ban/1" => Click.Ban { .. }, _ => fail NotFound {} }`
+priv fn read_by_id(mut b: std.meta.Builder, s: std.meta.Schema, list: Vec<ReadArm>) -> std.meta.Expr
+    fails { std.meta.Refused } {
+    let arms: Vec<std.meta.MatchArm> = []
+    let target = s.target
+    for r in list {
+        let inits = r.inits.clone()
+        let variant = r.variant.clone()
+        let pat = std.meta.str_pat(mut b, r.key)
+        arms.push(std.meta.arm(mut b, pat, quote { $target.$variant { ..$inits } }))
+    }
+    let other = std.meta.wild_pat(mut b)
+    arms.push(std.meta.arm(mut b, other, quote { fail std.NotFound {} }))
+    let id_name = std.meta.declared_use(s, "discord.kit.internal.id_name")?
+    let id_parts = std.meta.declared_use(s, "discord.kit.internal.id_parts")?
+    let parts = std.meta.local(mut b, "parts")
+    let key: std.meta.Expr = quote { $id_name($parts) }
+    let picked = std.meta.match_expr(mut b, key, arms)
+    let data = std.meta.param(mut b, 0)
+    let id = std.meta.field_expr(mut b, data, "custom_id")
+    let split: std.meta.Expr = quote { $id_parts($id) }
+    let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let list_ty = std.meta.push_ty(
+        mut b, std.meta.TyNode.Named { def: std.meta.declared_use(s, "std.Vec")?, args: [str_ty] },
+    )
+    std.meta.let_expr(mut b, "parts", list_ty, split, picked)
+}
+
+/// Binds each field that the id keeps, and adds it to the id: `id_add(mut id, v_who)`.
+priv fn id_steps(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    state: Vec<Item>,
+    mut fields: Vec<std.meta.PatField>,
+) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Expr> = []
+    for f in state {
+        let add = std.meta.declared_use(
+            s,
+            match (f.is_choice, f.is_optional) {
+                (false, _) => "discord.kit.internal.id_add",
+                (true, false) => "discord.kit.internal.id_add_choice",
+                (true, true) => "discord.kit.internal.id_add_choice_or_none",
+            },
+        )?
+        let bound = std.meta.bind_pat(mut b, "v_${f.field}")
+        fields.push(std.meta.PatField { name: f.field.clone(), pat: bound })
+        let id = std.meta.local(mut b, "id")
+        let value = std.meta.local(mut b, "v_${f.field}")
+        let ty = f.ty
+        steps.push(quote { $add::<$ty>(mut $id, $value) })
+    }
+    steps
+}
+
+/// `.Ban { who: v_who, .. } => { let id = "ban"; id_add(mut id, v_who); id }`
+priv fn id_arm(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    variant: str,
+    name: str,
+    state: Vec<Item>,
+) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let fields: Vec<std.meta.PatField> = []
+    let steps = id_steps(mut b, s, state, mut fields)?
+    let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: variant.clone(), fields })
+    let start = std.meta.str_lit(mut b, name)
+    if steps.is_empty() { return std.meta.arm(mut b, pat, start) }
+    let tail = std.meta.local(mut b, "id")
+    let block = std.meta.block_tail(mut b, steps, tail)
+    let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let body = std.meta.let_expr(mut b, "id", str_ty, start, block)
+    std.meta.arm(mut b, pat, body)
+}
+
+// Forms.
+
+priv const MODALS_HOW: str = "`@derive(discord.kit.Modals)` goes on an enum with a variant for each form"
+
+@derive(Copy, Eq)
+priv enum Count { One, Optional, Many }
+
+/// `min` and `max` are how many values to pick.
+priv struct InputSpec {
+    field: str, ty: std.meta.Ty, is_choice: bool, count: Count, label: str, description: str, placeholder: str,
+    required: bool, paragraph: bool, min: u64, max: u64, min_length: Option<u64>, max_length: Option<u64>,
+    channels: Vec<str>, file_types: Vec<str>,
+}
+
+priv struct FormSpec {
+    variant: str, name: str, title: str, state: Vec<Item>, inputs: Vec<InputSpec>,
+}
+
+/// The text under `key`, or the comment, with at most 45 characters.
+priv fn heading(at: str, attrs: Vec<std.meta.AttrArg>, key: str, doc: str) -> str fails { std.meta.Refused } {
+    if !std.meta.has_attr(attrs, key)? { return description_of(at, doc, 45)? }
+    limited(at, attrs, key, 1, 45)?
+}
+
+priv fn limited(at: str, attrs: Vec<std.meta.AttrArg>, key: str, min: u64, max: u64) -> str fails { std.meta.Refused } {
+    let text = std.meta.attr_str(attrs, key, "")?
+    let n = characters(text)
+    if n < min || n > max { fail refuse(at, "`$key` has $min to $max characters") }
+    text
+}
+
+priv fn input_spec(s: std.meta.Schema, at: str, f: std.meta.Field) -> InputSpec fails { std.meta.Refused } {
+    let (ty, count) = if std.meta.instance_item(s, f.ty, "std.Vec") is .Some(item) { (item, Count.Many) } else {
+        let (inner, is_optional) = optional(s, at, f.ty)?
+        (inner, if is_optional { Count.Optional } else { Count.One })
+    }
+    let kind = kind_of(s, at, ty)?
+    let common = "label description"
+    let keys = match kind {
+        .Text => "$common placeholder paragraph min_length max_length",
+        .Flag => common.clone(),
+        .User | .Member | .Role | .Mentionable => "$common placeholder min max required",
+        .Channel => "$common placeholder min max required channels",
+        .Attachment => "$common min max required file_types",
+        .Choice | .Other => "$common placeholder min max required",
+        _ => fail refuse(
+            at, "a form can't ask for this: mark it with `@discord.kit.Modals(state)` to keep it in the form's id",
+        ),
+    }
+    only_allows(at, f.attrs, keys, "an input of this type")?
+    if kind is .Text | .Flag && count == .Many { fail refuse(at, "a form can't ask for a list of these") }
+    if kind is .Flag && count == .Optional { fail refuse(at, "a checkbox is a `bool`: it is always on or off") }
+    if kind is .User | .Member | .Role | .Channel | .Mentionable | .Attachment && count == .One {
+        fail refuse(
+            at,
+            "a form opens before this is picked: write `Option<..>` or `Vec<..>`, with `required` if it can't stay empty",
+        )
+    }
+    let required = std.meta.attr_bool(f.attrs, "required")? || count == .One
+    let shortest = natural(at, f.attrs, "min_length", 4000)?
+    let longest = natural(at, f.attrs, "max_length", 4000)?
+    let has_longest = std.meta.has_attr(f.attrs, "max_length")?
+    if has_longest && (longest == 0 || shortest > longest) {
+        fail refuse(at, "no text fits between `min_length` and `max_length`")
+    }
+    let limit: i64 = if kind is .Attachment { 10 } else { 25 }
+    let least = natural(at, f.attrs, "min", limit)?
+    let most = natural(at, f.attrs, "max", limit)?
+    let has_most = std.meta.has_attr(f.attrs, "max")?
+    if count != .Many && (least > 0 || has_most) { fail refuse(at, "`min` and `max` are for a `Vec`") }
+    if has_most && most == 0 { fail refuse(at, "`max` is at least 1") }
+    if has_most && least > most { fail refuse(at, "`min` is more than `max`") }
+    InputSpec {
+        field: f.name.clone(), ty, is_choice: kind == .Choice, count, label: heading(at, f.attrs, "label", f.doc)?,
+        description: limited(at, f.attrs, "description", 0, 100)?,
+        placeholder: limited(at, f.attrs, "placeholder", 0, if kind is .Text { 100 } else { 150 })?,
+        required, paragraph: std.meta.attr_bool(f.attrs, "paragraph")?,
+        min: std.num.max(least, if required { 1 } else { 0 }),
+        max: if count != .Many { 1 } else if has_most { most } else { limit.to_u64() },
+        min_length: if shortest > 0 { .Some(shortest) } else { .None },
+        max_length: if has_longest { .Some(longest) } else { .None },
+        channels: if std.meta.has_attr(f.attrs, "channels")? { channel_names(s, at, f.attrs)? } else { [] },
+        file_types: if std.meta.has_attr(f.attrs, "file_types")? { file_types_of(at, f.attrs)? } else { [] },
+    }
+}
+
+@budget(max_steps: 200000000)
+pub fn discord.kit.internal.derive_modals(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { modals_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+priv fn modals_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let specs: Vec<FormSpec> = []
+    let seen: Set<str> = Set.new()
+    for v in variants_of(s, MODALS_HOW)? {
+        only_allows(v.name, v.attrs, "name title", "a form")?
+        if v.positional { fail refuse(v.name, "give the inputs names, as in `${v.name} { reason: str }`") }
+        let name = id_name_of(v, mut seen)?
+        let length = characters(name)
+        let state: Vec<Item> = []
+        let inputs: Vec<InputSpec> = []
+        for f in v.fields {
+            let at = "${v.name}.${f.name}"
+            if std.meta.attr_bool(f.attrs, "state")? {
+                only_allows(at, f.attrs, "state", "a field that is kept in the id")?
+                state.push(state_spec(s, at, f, mut length)?)
+            } else { inputs.push(input_spec(s, at, f)?) }
+        }
+        if inputs.is_empty() || inputs.len() > 5 { fail refuse(v.name, "Discord wants 1 to 5 inputs in a form") }
+        specs.push(FormSpec {
+            variant: v.name.clone(), name, title: heading(v.name, v.attrs, "title", v.doc)?,
+            state, inputs,
+        })
+    }
+    let b = std.meta.builder(s)
+    let own = std.meta.named_ty(mut b, s.target)
+    let read: Vec<ReadArm> = []
+    let made: Vec<std.meta.MatchArm> = []
+    for c in specs {
+        let inits = state_inits(mut b, s, c.state)?
+        for i in c.inputs {
+            let sent = std.meta.declared_use(
+                s, if i.is_choice { "discord.kit.internal.sent_choices" } else { "discord.kit.internal.sent" },
+            )?
+            let data = std.meta.param(mut b, 0)
+            let ty = i.ty
+            let id = i.field.clone()
+            let list: std.meta.Expr = quote { $sent::<$ty>($data, $id)? }
+            let value = match i.count {
+                .One => quote { discord.kit.internal.only::<$ty>($list, $id)? },
+                .Optional => quote { discord.kit.internal.first::<$ty>($list) },
+                .Many => list,
+            }
+            inits.push(std.meta.FieldInit { name: i.field.clone(), value })
+        }
+        read.push(ReadArm { key: "${c.name}/${c.state.len()}", variant: c.variant.clone(), inits })
+        made.push(form_arm(mut b, s, c)?)
+    }
+    let this = s.trait_def
+    let read_body = read_by_id(mut b, s, read)?
+    let x = std.meta.param(mut b, 0)
+    let modal_body = std.meta.match_expr(mut b, x, made)
+    let ids_list = key_list(mut b, ["the form `${c.name}` (${c.state.len()} values)" for c in specs])
+    let read_modal = std.meta.declared_use(s, "discord.kit.internal.read_modal")?
+    let i = std.meta.param(mut b, 0)
+    let from: std.meta.Expr = quote { $read_modal::<$own>($i)? }
+    std.meta.items(b, [
+        implement(this, own, [("read", read_body)]),
+        implement(std.meta.declared_use(s, "discord.IntoModal")?, own, [("into_modal", modal_body)]),
+        implement(std.meta.declared_use(s, "discord.Events")?, own, [("ids", ids_list), ("read", from)]),
+    ])
+}
+
+/// `.Report { who: v_who, what: v_what } => { let id = ..; let m = new_modal(id, title); add_input(mut m, ..); m }`
+priv fn form_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: FormSpec) -> std.meta.MatchArm
+    fails { std.meta.Refused } {
+    let new_modal = std.meta.declared_use(s, "discord.kit.internal.new_modal")?
+    let fields: Vec<std.meta.PatField> = []
+    let steps = id_steps(mut b, s, c.state, mut fields)?
+    let inputs: Vec<std.meta.Expr> = []
+    for i in c.inputs {
+        let bound = std.meta.bind_pat(mut b, "v_${i.field}")
+        fields.push(std.meta.PatField { name: i.field.clone(), pat: bound })
+        let add = std.meta.declared_use(
+            s, if i.is_choice { "discord.kit.internal.add_choices" } else { "discord.kit.internal.add_input" },
+        )?
+        let m = std.meta.local(mut b, "m")
+        let value = std.meta.local(mut b, "v_${i.field}")
+        let ty = i.ty
+        let now: std.meta.Expr = match i.count {
+            .One => quote { discord.kit.internal.one::<$ty>($value) },
+            .Optional => quote { discord.kit.internal.optional::<$ty>($value) },
+            .Many => value,
+        }
+        let label = i.label.clone()
+        let description = i.description.clone()
+        let options = options_expr(mut b, s, i)?
+        inputs.push(quote { $add::<$ty>(mut $m, $label, $description, $options, $now) })
+    }
+    let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: s.target, variant: c.variant.clone(), fields })
+    let title = c.title.clone()
+    let id = std.meta.local(mut b, "id")
+    let start: std.meta.Expr = quote { $new_modal($id, $title) }
+    let modal_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "discord.Modal")?)
+    let tail = std.meta.local(mut b, "m")
+    let filled = std.meta.block_tail(mut b, inputs, tail)
+    let modal = std.meta.let_expr(mut b, "m", modal_ty, start, filled)
+    let body = std.meta.block_tail(mut b, steps, modal)
+    let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let name = std.meta.str_lit(mut b, c.name)
+    let whole = std.meta.let_expr(mut b, "id", str_ty, name, body)
+    std.meta.arm(mut b, pat, whole)
+}
+
+/// What the attributes of an input say, as [[InputOptions]].
+priv fn options_expr(mut b: std.meta.Builder, s: std.meta.Schema, i: InputSpec) -> std.meta.Expr
+    fails { std.meta.Refused } {
+    let channel_type = std.meta.declared_use(s, "discord.ChannelType")?
+    let channels: Vec<std.meta.Expr> = []
+    for name in i.channels { channels.push(quote { $channel_type.$name {} }) }
+    let file_types: Vec<std.meta.Expr> = []
+    for t in i.file_types { file_types.push(quote { $t }) }
+    let custom_id = i.field.clone()
+    let placeholder = i.placeholder.clone()
+    let required = i.required
+    let paragraph = i.paragraph
+    let min_values = i.min
+    let max_values = i.max
+    let min_length = size(mut b, i.min_length)
+    let max_length = size(mut b, i.max_length)
+    quote {
+        discord.kit.InputOptions {
+            custom_id: $custom_id, required: $required, placeholder: $placeholder, paragraph: $paragraph,
+            min_length: $min_length, max_length: $max_length, min_values: $min_values, max_values: $max_values,
+            channel_types: [..$channels], file_types: [..$file_types],
+        }
+    }
+}

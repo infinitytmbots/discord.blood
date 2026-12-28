@@ -1,0 +1,745 @@
+/// Talks to the Discord app on the same computer.
+///
+/// - [[Client]] connects, and shows an [[Activity]] on the user's profile.
+/// - [[Client.next_event]] tells what happens in the app, such as that somebody wants to join a game.
+/// - [[Client.authorize]] and [[Client.authenticate]] open the rest, for applications that Discord has approved.
+/// - [[Fake]] stands in for the app in tests.
+///
+/// This is for programs on the user's own computer. A bot has nothing to do with it, and sets its status with
+/// `discord.Client.set_presence`.
+namespace discord.rpc
+
+/// Everything that a call may use. `provide { std.sys.Host }` in `main` and in tests has all of it.
+pub bundle Io = { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process }
+
+/// How a [[Client]] finds the app.
+@derive(Copy, Eq, Show)
+pub struct Options {
+    /// Which app, from 0 to 9, if several run at the same time, such as Discord and Discord Canary. Without a number,
+    /// it is the first one that answers.
+    pub pipe: Option<u64> = .None,
+}
+
+/// A program's connection to the Discord app.
+///
+/// ```blood
+/// let app = discord.rpc.Client.new(discord.ApplicationId.new(1234567890))
+/// defer app.close()
+/// app.set_activity(discord.rpc.Activity { details: "Level 3" })?
+/// ```
+///
+/// It connects when it is first used. If Discord isn't running, the call fails with [[Error.NotRunning]], which most
+/// programs can ignore. The client remembers the last activity, the subscriptions and the login, and sets them again
+/// when Discord is back. That happens with the next call, or by itself while some task is in [[Client.run]] or
+/// [[Client.next_event]].
+///
+/// Tasks can share a client. Start them with `fork`: `std.tasks.par_map` and the like can't use one, because Blood
+/// doesn't pass `std.sys.Unix` on to them. The activity goes away when the program ends or closes the client.
+pub struct Client {
+    priv app: discord.ApplicationId,
+    /// Where the app may listen.
+    priv addresses: Vec<str>,
+    priv fake: Option<std.sync.Shared<std.sync.Mutex<Desk>>>,
+    priv state: std.sync.Mutex<State>,
+    /// Ends the waiting of whoever has `state`, so that others get it.
+    priv bell: std.sync.Mutex<Option<std.sys.Waker>>,
+    /// How many want `state`.
+    priv callers: std.sync.Atomic<u64>,
+    /// True while whoever has `state` waits for something.
+    priv is_resting: std.sync.Atomic<bool>,
+    priv stopping: std.sync.Atomic<bool>,
+}
+
+priv struct State {
+    wire: Option<Wire> = .None,
+    poll: Option<std.sys.Poller> = .None,
+    /// Received, and not yet read.
+    rx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    /// The last look has left something to read, so there is nothing to wait for.
+    has_more: bool = false,
+    /// While a new connection isn't ready for the program.
+    setup: Option<Setup> = .None,
+    /// Whose app it is, once the app has said that it is ready.
+    user: Option<discord.User> = .None,
+    /// The commands whose answers somebody waits for, and those that have come.
+    awaited: Set<str> = Set.new(),
+    answers: Map<str, Result<str, Error>> = Map.new(),
+    events: std.VecDeque<Event> = std.VecDeque.new(),
+    /// What a new connection is told: the arguments of the last `SET_ACTIVITY`, and so on.
+    activity: Option<str> = .None,
+    topics: Vec<Topic> = [],
+    token: Option<discord.Token> = .None,
+    /// Why Discord has ended the login. The program hears it after the next [[Event.Connected]].
+    revoked: Option<str> = .None,
+    /// Trying again by itself can't fix this, so [[Client.next_event]] doesn't.
+    refused: Option<Error> = .None,
+    last_number: u64 = 0,
+    failures: u64 = 0,
+    /// When [[Client.next_event]] looks for the app again.
+    next_try: u64 = 0,
+}
+
+/// How far a new connection is. First comes the handshake, and then the app is told everything that the one before was
+/// told, one thing after the other, because some need the login. Each look at the connection goes on with it, so nobody
+/// has to stand still for it.
+priv struct Setup {
+    /// When the app has taken too long for this step.
+    until: u64,
+    is_greeted: bool = false,
+    left: std.VecDeque<Step> = std.VecDeque.new(),
+    /// The command that is being answered, by its number.
+    current: Option<(str, Step)> = .None,
+    /// Events from meanwhile. The program hears first that it is connected.
+    news: Vec<Event> = [],
+}
+
+priv enum Step { Login(discord.Token), Subscription(Topic), Activity(str) }
+
+/// What to remember for the next connection when a command has gone out.
+priv enum Keep { Nothing, Topic(Topic), Token(discord.Token) }
+
+priv const MS: u64 = 1_000_000
+
+/// How long the app may take for each step of a new connection.
+priv const HANDSHAKE_NS: u64 = 5_000 * MS
+
+/// How long a command may take, if nobody has to click something.
+priv const COMMAND_MS: u64 = 10_000
+
+/// The longest time between two looks for the app.
+priv const MAX_REST_MS: u64 = 10_000
+
+/// Events that nobody fetches. The oldest go first.
+priv const MAX_EVENTS: u64 = 1000
+
+/// How often one look reads, so that an app that never stops talking doesn't keep everybody else out.
+priv const MAX_READS: u64 = 64
+
+/// Makes a client for an application from the [Developer Portal](https://discord.com/developers/applications). It
+/// connects when it is first used.
+pub fn Client.new(app: discord.ApplicationId, options: Options = Options {}) -> Client needs { std.sys.Env } {
+    client_on(app, addresses(options.pipe), .None)
+}
+
+priv fn client_on(
+    app: discord.ApplicationId,
+    addresses: Vec<str>,
+    move fake: Option<std.sync.Shared<std.sync.Mutex<Desk>>>,
+) -> Client {
+    Client {
+        app, addresses: addresses.clone(), fake, state: std.sync.Mutex.new(State {}),
+        bell: std.sync.Mutex.new(Option<std.sys.Waker>.None),
+        callers: std.sync.Atomic.new(0u64), is_resting: std.sync.Atomic.new(false),
+        stopping: std.sync.Atomic.new(false),
+    }
+}
+
+/// Ends the connection, and with it the activity.
+pub fn Client.close(move c: Client) needs { Io } {
+    let Client { fake, state, bell, .. } = move c
+    let State { wire, poll, .. } = std.sync.Mutex.into_inner(move state)
+    match move wire {
+        .Some(w) => {
+            wire_send(w, .Close, "{}") ?? ()
+            close_wire(move w)
+        },
+        .None => (),
+    }
+    match move std.sync.Mutex.into_inner(move bell) { .Some(w) => w.release(), .None => () }
+    match move poll { .Some(p) => std.sys.Poll.close(mut p) ?? (), .None => () }
+    match move fake { .Some(f) => release_desk(move f), .None => () }
+}
+
+/// Makes [[Client.next_event]] and [[Client.run]] return.
+pub fn Client.stop(c: Client) {
+    c.stopping.store(true, .Release)
+    ring(c)
+}
+
+/// True after [[Client.stop]].
+pub fn Client.is_stopping(c: Client) -> bool { c.stopping.load(.Acquire) }
+
+/// The user whose Discord this is.
+pub fn Client.user(c: Client) -> discord.User needs { Io } fails { Error } {
+    knock(c)
+    let found: Result<discord.User, Error> = c.state.with { mut s =>
+        come_in(c)
+        try {
+            get_ready(c, mut s)?
+            s.user.clone() ?? fail .Lost { reason: "it was closed" }
+        }
+    }
+    found?
+}
+
+/// Shows on the user's profile what they are doing, instead of what was there before.
+///
+/// Discord shows a change after a moment, and at most five in 20 seconds. If nothing shows up at all, the user may have
+/// turned it off under **Activity Privacy** in their settings.
+///
+/// Fails with [[Error.Invalid]] before anything is sent if Discord wouldn't take the activity, and with
+/// [[Error.Command]] if it refuses it. In all other cases the client remembers it, and sets it when it can.
+pub fn Client.set_activity(c: Client, activity: Activity) needs { Io } fails { Error } {
+    check_activity(activity)?
+    c.show("{\"pid\":${std.sys.Process.pid()},\"activity\":${activity_json(activity)}}")?
+}
+
+/// Removes the activity from the user's profile.
+pub fn Client.clear_activity(c: Client) needs { Io } fails { Error } { c.show("{\"pid\":${std.sys.Process.pid()}}")? }
+
+priv fn Client.show(c: Client, args: str) needs { Io } fails { Error } {
+    match (try c.call("SET_ACTIVITY", args)) {
+        .Ok(_) => (),
+        // Whoever connects next sets it, so that is all there is to do.
+        .Err(.Lost { .. }) => { let _ = c.user()? },
+        .Err(e) => {
+            if e is .Command { .. } {
+                knock(c)
+                c.state.with { mut s =>
+                    come_in(c)
+                    if s.activity == .Some(args.clone()) { s.activity = .None }
+                }
+            }
+            fail e
+        },
+    }
+}
+
+/// Asks the app to tell when something happens: see [[Topic]]. [[Client.next_event]] then brings it. If this fails, as
+/// when Discord isn't running, the client doesn't remember it: call it again later.
+pub fn Client.subscribe(c: Client, topic: Topic) needs { Io } fails { Error } {
+    let (name, args) = parts_of(topic)
+    let _ = ask(c, "SUBSCRIBE", name, args, COMMAND_MS, .Topic(topic))?
+}
+
+/// Ends a subscription.
+pub fn Client.unsubscribe(c: Client, topic: Topic) needs { Io } fails { Error } {
+    knock(c)
+    c.state.with { mut s =>
+        come_in(c)
+        s.topics.retain { t => t != topic }
+    }
+    let (name, args) = parts_of(topic)
+    let _ = ask(c, "UNSUBSCRIBE", name, args, COMMAND_MS, .Nothing)?
+}
+
+/// Sends any command of Discord's [RPC protocol](https://docs.discord.com/developers/topics/rpc), for which this
+/// package has no method, such as `SET_CERTIFIED_DEVICES`. `args` and the result are JSON.
+pub fn Client.call(c: Client, command: str, args: str = "{}", timeout_ms: u64 = COMMAND_MS) -> str
+    needs { Io } fails { Error } { ask(c, command, "", args, timeout_ms, .Nothing)? }
+
+/// Waits up to `wait_ms` for something to happen in the app, or without a limit if it is left out. `.None` if nothing
+/// did, or after [[Client.stop]].
+///
+/// ```blood
+/// while app.next_event()? is .Some(event) {
+///     if event is .ActivityJoin { secret } { join_game(secret) }
+/// }
+/// ```
+///
+/// Meanwhile, it connects again whenever Discord was closed and is back. A game can also call it in each frame, with 0:
+/// then it only looks, and never waits for Discord by itself. But if another task is connecting just then, it waits
+/// until that is done, which can take some seconds if Discord hangs.
+///
+/// It only fails if trying again can't help, such as with an application id that doesn't exist.
+pub fn Client.next_event(c: Client, wait_ms: u64 = std.u64.MAX) -> Option<Event> needs { Io } fails { Error } {
+    let deadline = std.sys.Clock.now().saturating_add(wait_ms.saturating_mul(MS))
+    let turns: u64 = 0
+    loop {
+        if c.is_stopping() { return .None }
+        knock(c)
+        let got: Result<Option<Event>, Error> = c.state.with { mut s =>
+            come_in(c)
+            try find_event(c, mut s, deadline)
+        }
+        let found = got?
+        if found.is_some() || std.sys.Clock.now() >= deadline { return found }
+        make_way(c, mut turns)
+    }
+}
+
+/// Keeps the connection until [[Client.stop]], so that the activity is back by itself after Discord was closed. Let it
+/// run next to the program:
+///
+/// ```blood
+/// scope {
+///     let link = fork { app.run() ?? () }
+///     play(app)
+///     app.stop()
+///     link.join_ok()
+/// }
+/// ```
+///
+/// A program that wants to know what happens calls [[Client.next_event]] in a loop instead.
+pub fn Client.run(c: Client) needs { Io } fails { Error } { while !c.is_stopping() { let _ = c.next_event()? } }
+
+// ---- One at a time ----
+
+priv fn ring(c: Client) { c.bell.with { mut b => if b is .Some(w) { w.wake() } } }
+
+/// Whoever wants the state calls this first, and [[come_in]] once they have it. Whoever waits for something in there is
+/// woken.
+priv fn knock(c: Client) {
+    let _ = c.callers.fetch_add(1, .SeqCst)
+    // Not otherwise, or everyone would wake themselves the next time.
+    if c.is_resting.load(.SeqCst) { ring(c) }
+}
+
+priv fn come_in(c: Client) { let _ = c.callers.fetch_sub(1, .AcqRel) }
+
+/// Lets others have a turn. When several wait for long, they take turns less and less often: whoever has the connection
+/// also reads what is for the others.
+priv fn make_way(c: Client, mut turns: u64) needs { std.sys.Clock } {
+    if c.callers.load(.Acquire) == 0 { return }
+    std.sys.Clock.sleep(std.time.nanos(std.num.min(1 << std.num.min(turns, 5), 20) * MS))
+    turns += 1
+}
+
+/// Waits until something arrives, somebody rings, or it is `until`. [[Client.stop]] only ends the waiting for events: a
+/// call still gets its answer.
+priv fn rest(c: Client, mut s: State, until: u64, ends_with_stop: bool) needs { Io } fails { Error } {
+    let now = std.sys.Clock.now()
+    if now >= until || s.has_more { return }
+    open_poll(c, mut s)?
+    // In this order, and the other way round in [[knock]], so that one of the two notices the other.
+    c.is_resting.store(true, .SeqCst)
+    if c.callers.load(.SeqCst) == 0 && !(ends_with_stop && c.is_stopping()) { wait_on_poll(mut s, until - now) }
+    c.is_resting.store(false, .SeqCst)
+}
+
+priv fn wait_on_poll(mut s: State, wait_ns: u64) needs { std.sys.Poll } {
+    if s.has_more { return }
+    match move std.mem.replace(mut s.poll, .None) {
+        .Some(p) => {
+            let seen: Vec<std.sys.PollEvent> = []
+            let _ = std.sys.Poll.wait(mut p, mut seen, .Some(wait_ns)) ?? 0
+            put_poll(mut s, move p)
+        },
+        .None => (),
+    }
+}
+
+priv fn put_poll(mut s: State, move p: std.sys.Poller) needs { std.sys.Poll } {
+    match move std.mem.replace(mut s.poll, .Some(p)) { .Some(old) => std.sys.Poll.close(mut old) ?? (), .None => () }
+}
+
+/// Starts or stops to watch the socket. Returns whether that worked.
+priv fn watch(mut s: State, on: bool) -> bool needs { std.sys.Poll } {
+    let is_fine = true
+    match move std.mem.replace(mut s.poll, .None) {
+        .Some(p) => {
+            if s.wire is .Some(.Socket(fd)) {
+                if on {
+                    let done = try std.sys.Poll.register_fd(mut p, fd.borrow(), WIRE, std.sys.Interest.of(.Readable))
+                    is_fine = done is .Ok(_)
+                } else {
+                    std.sys.Poll.deregister_fd(mut p, fd.borrow()) ?? ()
+                }
+            }
+            put_poll(mut s, move p)
+        },
+        .None => (),
+    }
+    is_fine
+}
+
+priv const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
+
+priv fn open_poll(c: Client, mut s: State) needs { std.sys.Poll } fails { Error } {
+    if s.poll is .Some(_) { return }
+    let p = std.sys.Poll.open() catch { _ => fail .Lost { reason: "the system can't wait for it" } }
+    match (try p.waker(std.sys.WAKE_TOKEN)) {
+        .Ok(w) => {
+            if c.fake is .Some(desk) { std.sync.Shared.with_mutex(desk) { mut d => d.bells.push_linear(w.share()) } }
+            let old: Option<std.sys.Waker> = c.bell.with { mut b => std.mem.replace(mut b, .Some(w)) }
+            match move old { .Some(o) => o.release(), .None => () }
+        },
+        .Err(_) => {
+            std.sys.Poll.close(mut p) ?? ()
+            fail .Lost { reason: "the system can't wait for it" }
+        },
+    }
+    put_poll(mut s, move p)
+}
+
+// ---- The connection ----
+
+/// Connects unless there is a connection that works, and waits until everything is set again.
+priv fn get_ready(c: Client, mut s: State) needs { Io } fails { Error } {
+    if s.setup is .None {
+        // This notices if the app was closed.
+        read_all(mut s)
+        if s.wire is .Some(_) { return }
+    }
+    let done = try {
+        if s.wire is .None { begin(c, mut s)? }
+        loop {
+            go_on(mut s)?
+            let until = until_of(s) ?? break
+            // Nobody else gets in meanwhile, not even if they ring.
+            wait_on_poll(mut s, until.saturating_sub(std.sys.Clock.now()))
+        }
+    }
+    if done is .Err(e) {
+        give_up(mut s, e)
+        fail e.clone()
+    }
+}
+
+/// When the app has taken too long for the current step of a new connection. `.None` if it is ready.
+priv fn until_of(s: State) -> Option<u64> { if s.setup is .Some(it) { .Some(it.until) } else { .None } }
+
+/// Opens a connection and says hello. [[go_on]] does the rest.
+priv fn begin(c: Client, mut s: State) needs { Io } fails { Error } {
+    open_poll(c, mut s)?
+    let wire: Wire = if c.fake is .Some(desk) {
+        let is_running = std.sync.Shared.with_mutex(desk) { mut d => pick_up(mut d) }
+        if !is_running { fail .NotRunning }
+        .Fake(desk.share())
+    } else {
+        .Socket(find_app(c.addresses)?)
+    }
+    s.rx.clear()
+    s.user = .None
+    s.setup = .Some(Setup { until: std.sys.Clock.now() + HANDSHAKE_NS })
+    match move std.mem.replace(mut s.wire, .Some(wire)) { .Some(old) => close_wire(move old), .None => () }
+    if !watch(mut s, true) { fail .Lost { reason: "the system can't wait for it" } }
+    say(s, .Handshake, "{\"v\":1,\"client_id\":\"${c.app}\"}")?
+}
+
+/// Goes on with a new connection as far as that is possible without waiting.
+priv fn go_on(mut s: State) needs { Io } fails { Error } {
+    loop {
+        take_in(mut s)?
+        if !take_step(mut s)? { break }
+    }
+    if until_of(s) is .Some(until) && std.sys.Clock.now() >= until { fail .TooLate { command: "the handshake" } }
+}
+
+/// One step of a new connection. False if it was the last, or the app has to answer first.
+priv fn take_step(mut s: State) -> bool needs { Io } fails { Error } {
+    let .Some(setup) = std.mem.replace(mut s.setup, .None) else { return false }
+    let user = s.user.clone()
+    if user is .None {
+        s.setup = .Some(setup)
+        return false
+    }
+    if setup.current is .Some((nonce, step)) {
+        let .Some(answer) = s.answers.remove(nonce) else {
+            s.setup = .Some(setup)
+            return false
+        }
+        // Only a login that isn't taken any more matters. What needs it fails too then, and Discord may refuse an
+        // activity today that it took before.
+        if answer is .Err(.Command { message, .. }) && step is .Login(_) {
+            s.token = .None
+            setup.news.push(.LoggedOut { reason: message.clone() })
+        } else if answer is .Err(e) && !(e is .Command { .. }) {
+            s.setup = .Some(setup)
+            fail e.clone()
+        }
+        setup.current = .None
+    }
+    if !setup.is_greeted {
+        setup.is_greeted = true
+        if s.token is .Some(token) { setup.left.push_back(.Login(token.clone())) }
+        for topic in s.topics { setup.left.push_back(.Subscription(topic)) }
+        if s.activity is .Some(args) { setup.left.push_back(.Activity(args.clone())) }
+    }
+    if setup.left.pop_front() is .Some(step) {
+        let (command, event, args) = match step {
+            .Login(token) => ("AUTHENTICATE", "", token_args(token)),
+            .Subscription(topic) => {
+                let (name, args) = parts_of(topic)
+                ("SUBSCRIBE", name, args)
+            },
+            .Activity(args) => ("SET_ACTIVITY", "", args.clone()),
+        }
+        let sent = try send_command(mut s, command, event, args)
+        if sent is .Ok(nonce) { setup.current = .Some((nonce.clone(), step.clone())) }
+        setup.until = std.sys.Clock.now() + HANDSHAKE_NS
+        s.setup = .Some(setup)
+        let _ = sent?
+        return true
+    }
+    s.failures = 0
+    s.refused = .None
+    if user is .Some(who) { tell(mut s, .Connected(who.clone())) }
+    if std.mem.replace(mut s.revoked, .None) is .Some(reason) { tell(mut s, .LoggedOut { reason }) }
+    for event in setup.news { tell(mut s, event) }
+    // From here on, an end is one of a connection that the program knows, and no longer one of a try to connect.
+    false
+}
+
+/// After a new connection has failed. The program only hears of it from a call: it was never connected.
+priv fn give_up(mut s: State, e: Error) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    drop_wire(mut s)
+    s.awaited.clear()
+    if std.mem.replace(mut s.setup, .None) is .Some(setup) {
+        // The other answers stay: they are for calls that still have to hear that the connection before was lost.
+        if setup.current is .Some((nonce, _)) { let _ = s.answers.remove(nonce) }
+        for event in setup.news { tell(mut s, event) }
+    }
+    let rest_ms = std.num.min(1000 << std.num.min(s.failures, 6), MAX_REST_MS)
+    s.next_try = std.sys.Clock.now() + rest_ms * MS
+    s.failures += 1
+    if e is .Refused { code: 4000 | 4004, .. } | .Unsupported { s.refused = .Some(e.clone()) }
+}
+
+priv fn token_args(token: discord.Token) -> str { "{\"access_token\":${std.json.encode(token.expose().to_owned())}}" }
+
+priv fn say(s: State, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    if s.wire is .Some(w) { wire_send(w, op, json)? } else { fail .Lost { reason: "it was closed" } }
+}
+
+/// Adds an event for the program.
+priv fn tell(mut s: State, event: Event) {
+    if std.mem.replace(mut s.setup, .None) is .Some(one) {
+        let setup = one.clone()
+        if setup.news.len() < MAX_EVENTS { setup.news.push(event.clone()) }
+        s.setup = .Some(setup)
+        return
+    }
+    if s.events.len() >= MAX_EVENTS { let _ = s.events.pop_front() }
+    s.events.push_back(event.clone())
+}
+
+priv fn drop_wire(mut s: State) needs { std.sys.Net, std.sys.Poll } {
+    let _ = watch(mut s, false)
+    match move std.mem.replace(mut s.wire, .None) { .Some(w) => close_wire(move w), .None => () }
+    s.rx.clear()
+    s.has_more = false
+    s.user = .None
+}
+
+/// After a connection has ended.
+priv fn lose(mut s: State, e: Error) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    drop_wire(mut s)
+    s.next_try = std.sys.Clock.now() + 1000 * MS
+    for id in s.awaited.items() { s.answers.insert(id.clone(), .Err(e.clone())) }
+    s.awaited.clear()
+    tell(mut s, .Disconnected { reason: match e { .Lost { reason } => reason.clone(), _ => "$e" } })
+}
+
+/// Reads everything that has arrived, and notices if the connection has ended.
+priv fn read_all(mut s: State) needs { Io } {
+    if s.wire is .None { return }
+    if s.setup is .Some(_) {
+        if (try go_on(mut s)) is .Err(e) { give_up(mut s, e) }
+    } else if (try take_in(mut s)) is .Err(e) {
+        lose(mut s, e)
+    }
+}
+
+priv fn take_in(mut s: State) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    s.has_more = false
+    for _ in 0..MAX_READS {
+        // What came before the end still counts.
+        let received: Result<bool, Error> = if s.wire is .Some(w) { try wire_receive(w, mut s.rx) } else { .Ok(false) }
+        while take_frame(mut s.rx)? is .Some((op, json)) { take_frame_in(mut s, op, json)? }
+        if !received? { return }
+    }
+    s.has_more = true
+}
+
+priv fn take_frame_in(mut s: State, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    match op {
+        .Ping => say(s, .Pong, json)?,
+        .Frame => take_message(mut s, json)?,
+        .Close => {
+            let (code, message) = read_trouble(json)
+            // The user has withdrawn what they allowed.
+            if code == 4003 && s.token.is_some() {
+                s.token = .None
+                s.revoked = .Some(message.clone())
+            }
+            if s.user is .None { fail .Refused { code, message } }
+            fail .Lost { reason: if message.is_empty() { "Discord closed it" } else { message } }
+        },
+        .Handshake | .Pong => (),
+    }
+}
+
+/// Discord's code and text for something that went wrong.
+priv fn read_trouble(json: str) -> (u64, str) {
+    let bytes: [u8] = json
+    let c = std.json.Cursor.new(bytes)
+    (c.u64_or("code", 0) ?? 0, c.str_or("message", "") ?? "")
+}
+
+/// Takes an answer or an event. What can't be read is left out: Discord may send anything one day.
+priv fn take_message(mut s: State, json: str) fails { Error } {
+    let bytes: [u8] = json
+    let c = std.json.Cursor.new(bytes)
+    let event = c.str_or("evt", "") ?? ""
+    let nonce = c.str_or("nonce", "") ?? ""
+    let data = match (try part_of(c, "data")) { .Ok(it) => it, .Err(_) => "null" }
+    if nonce.is_empty() {
+        match event {
+            "READY" => s.user = .Some(read_user(data)?),
+            "ERROR" if s.user is .None => {
+                let (code, message) = read_trouble(data)
+                fail .Refused { code, message }
+            },
+            // Neither an answer nor an event.
+            "" => (),
+            _ => tell(mut s, read_event(event, data)),
+        }
+        return
+    }
+    if !s.awaited.remove(nonce) { return }
+    let answer: Result<str, Error> = if event == "ERROR" {
+        let (code, message) = read_trouble(data)
+        .Err(.Command { command: c.str_or("cmd", "") ?? "", code, message })
+    } else {
+        .Ok(data)
+    }
+    s.answers.insert(nonce, answer)
+}
+
+/// The JSON of a field.
+priv fn part_of(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    match c.get_field(name)? { .Some(field) => std.text.from_utf8_lossy(field.raw()?), .None => "null" }
+}
+
+priv fn read_user(data: str) -> discord.User fails { Error } {
+    let bytes: [u8] = data
+    let user = part_of(std.json.Cursor.new(bytes), "user") ?? "null"
+    from_json<discord.User>(user) catch { e => fail .Decode { command: "the handshake", reason: "$e" } }
+}
+
+// ---- Commands ----
+
+/// Sends a command, and returns its number.
+priv fn send_command(mut s: State, command: str, event: str, args: str)
+    -> str needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+    s.last_number += 1
+    let nonce = "${discord.internal.random_u64()}-${s.last_number}"
+    let named = if event.is_empty() { "" } else { ",\"evt\":${std.json.encode(event)}" }
+    let _ = s.awaited.insert(nonce.clone())
+    let sent = try say(s, .Frame, "{\"cmd\":${std.json.encode(command)},\"nonce\":\"$nonce\"$named,\"args\":$args}")
+    if sent is .Err(e) {
+        let _ = s.awaited.remove(nonce)
+        fail e.clone()
+    }
+    nonce
+}
+
+/// Sends a command and waits for its answer. If it fails, there is nothing to `keep`.
+priv fn ask(c: Client, command: str, event: str, args: str, timeout_ms: u64, keep: Keep) -> str
+    needs { Io } fails { Error } {
+    let deadline = std.sys.Clock.now().saturating_add(timeout_ms.saturating_mul(MS))
+    knock(c)
+    let sent: Result<(str, Keep), Error> = c.state.with { mut s =>
+        come_in(c)
+        try {
+            let nonce = start(c, mut s, command, event, args)?
+            // Right away, or it would be missing if the connection breaks as soon as the app has answered.
+            (nonce, remember(mut s, keep))
+        }
+    }
+    let (nonce, before) = sent?
+    let answer = try wait_for(c, command, nonce, deadline)
+    if answer is .Err(_) {
+        knock(c)
+        c.state.with { mut s =>
+            come_in(c)
+            forget(mut s, keep, before)
+        }
+    }
+    answer?
+}
+
+/// Returns what [[forget]] needs to undo it.
+priv fn remember(mut s: State, keep: Keep) -> Keep {
+    match keep {
+        .Nothing => .Nothing,
+        .Topic(topic) => {
+            if s.topics.contains(topic) { return .Topic(topic) }
+            s.topics.push(topic)
+            .Nothing
+        },
+        .Token(token) => match std.mem.replace(mut s.token, .Some(token.clone())) {
+            .Some(old) => .Token(old),
+            .None => .Nothing,
+        },
+    }
+}
+
+/// Undoes [[remember]], back to `before`.
+priv fn forget(mut s: State, keep: Keep, before: Keep) {
+    match keep {
+        .Nothing => (),
+        .Topic(topic) => if before is .Nothing { s.topics.retain { t => t != topic } },
+        .Token(_) => s.token = if before is .Token(old) { .Some(old.clone()) } else { .None },
+    }
+}
+
+priv fn wait_for(c: Client, command: str, nonce: str, deadline: u64) -> str needs { Io } fails { Error } {
+    let turns: u64 = 0
+    loop {
+        knock(c)
+        let got: Result<Option<str>, Error> = c.state.with { mut s =>
+            come_in(c)
+            try find_answer(c, mut s, nonce, deadline)
+        }
+        if got? is .Some(answer) { return answer }
+        if std.sys.Clock.now() >= deadline {
+            // Nobody wants the answer any more.
+            knock(c)
+            c.state.with { mut s =>
+                come_in(c)
+                let _ = s.awaited.remove(nonce)
+                let _ = s.answers.remove(nonce)
+            }
+            fail .TooLate { command: command.clone() }
+        }
+        make_way(c, mut turns)
+    }
+}
+
+/// Sends a command, connecting first if there is no connection.
+priv fn start(c: Client, mut s: State, command: str, event: str, args: str) -> str needs { Io } fails { Error } {
+    // Before it is remembered, or no new connection could be made any more.
+    if args.len() > MAX_FRAME / 2 { fail .Invalid("the arguments of $command are too long") }
+    let ready = try get_ready(c, mut s)
+    // Remembered in any case. It comes after connecting, which would set it once more.
+    if command == "SET_ACTIVITY" { s.activity = if has_activity(args) { .Some(args.clone()) } else { .None } }
+    ready?
+    let sent = try send_command(mut s, command, event, args)
+    if sent is .Err(e) && !(e is .Invalid(_)) { lose(mut s, e) }
+    sent?
+}
+
+/// Without one, `SET_ACTIVITY` removes the activity.
+priv fn has_activity(args: str) -> bool {
+    let bytes: [u8] = args
+    (part_of(std.json.Cursor.new(bytes), "activity") ?? "null") != "null"
+}
+
+/// Looks for the answer, and waits for it until `deadline` or until somebody else needs the connection.
+priv fn find_answer(c: Client, mut s: State, nonce: str, deadline: u64) -> Option<str> needs { Io } fails { Error } {
+    read_all(mut s)
+    if s.answers.remove(nonce) is .Some(answer) { return .Some(answer?) }
+    rest(c, mut s, deadline, false)?
+    read_all(mut s)
+    if s.answers.remove(nonce) is .Some(answer) { return .Some(answer?) }
+    .None
+}
+
+/// The next event, waiting for one until `deadline` or until somebody else needs the connection. Connects if it is
+/// time.
+priv fn find_event(c: Client, mut s: State, deadline: u64) -> Option<Event> needs { Io } fails { Error } {
+    read_all(mut s)
+    if s.events.pop_front() is .Some(event) { return .Some(event) }
+    if s.refused is .Some(e) { fail e.clone() }
+    if s.wire is .None && std.sys.Clock.now() >= s.next_try {
+        if (try begin(c, mut s)) is .Err(e) { give_up(mut s, e) } else { read_all(mut s) }
+        if s.refused is .Some(e) { fail e.clone() }
+        if s.events.pop_front() is .Some(event) { return .Some(event) }
+    }
+    let until = std.num.min(deadline, if s.wire is .None { s.next_try } else { until_of(s) ?? deadline })
+    rest(c, mut s, until, true)?
+    read_all(mut s)
+    s.events.pop_front()
+}

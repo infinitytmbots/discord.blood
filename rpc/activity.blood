@@ -1,0 +1,174 @@
+/// Rich Presence: what the user's profile shows about the program.
+namespace discord.rpc
+
+/// What the user is doing in the program, as their profile shows it. The application's name in the Developer Portal is
+/// the title.
+///
+/// ```blood
+/// discord.rpc.Activity { details: "Level 3", state: "Looking for the key", start: .Some(std.sys.Clock.wall()) }
+/// ```
+@derive(Eq, Show)
+pub struct Activity {
+    /// `Playing`, `Listening`, `Watching` or `Competing`.
+    pub kind: discord.ActivityType = .Playing,
+    /// Another title than the application's name.
+    pub name: str = "",
+    /// The first line.
+    pub details: str = "",
+    /// Opens when somebody clicks the first line.
+    pub details_url: str = "",
+    /// The second line.
+    pub state: str = "",
+    pub state_url: str = "",
+    /// Which of them the member list shows next to the user's name.
+    pub display: discord.ActivityDisplay = .Name,
+    /// Discord shows the time since then, or, together with `end`, a bar for `Listening` and `Watching`.
+    pub start: Option<std.time.Timestamp> = .None,
+    /// Discord shows the time until then.
+    pub end: Option<std.time.Timestamp> = .None,
+    pub large_image: Image = Image {},
+    /// In the corner of the large one.
+    pub small_image: Image = Image {},
+    pub party: Option<Party> = .None,
+    /// At most two. **The user doesn't see them on their own profile,** only others do.
+    pub buttons: Vec<Button> = [],
+    /// Lets others join the game from their Discord, where [[Event.ActivityJoin]] brings it. Needs a `party`, and can't
+    /// be combined with `buttons`.
+    pub join_secret: str = "",
+}
+
+/// A picture next to an activity.
+@derive(Eq, Show)
+pub struct Image {
+    /// The address of a picture, or the name of one under **Rich Presence, Art Assets** in the Developer Portal.
+    pub image: str = "",
+    /// Shown when the mouse is over it.
+    pub text: str = "",
+    /// Opens when somebody clicks it.
+    pub url: str = "",
+}
+
+/// The group that the user is in, shown as `2 of 5` after the state.
+@derive(Eq, Show)
+pub struct Party { pub id: str, pub size: u64, pub max: u64 }
+
+/// A link under an activity.
+@derive(Eq, Show)
+pub struct Button { pub label: str, pub url: str }
+
+/// Discord counts characters.
+priv fn check_length(what: str, text: str, least: u64, most: u64) fails { Error } {
+    let length = std.text.char_count(text)
+    if length < least || length > most { fail .Invalid("$what must have $least to $most characters, and has $length") }
+}
+
+/// A text that may be left out.
+priv fn check_text(what: str, text: str, least: u64, most: u64) fails { Error } {
+    if !text.is_empty() { check_length(what, text, least, most)? }
+}
+
+priv fn check_url(what: str, url: str, most: u64) fails { Error } {
+    if url.is_empty() { return }
+    let has_host = url.starts_with("https://") && url.len() > 8 || url.starts_with("http://") && url.len() > 7
+    if !has_host { fail .Invalid("$what must be an address that starts with https:// or http://") }
+    check_length(what, url, 1, most)?
+}
+
+priv fn check_image(what: str, i: Image) fails { Error } {
+    if i.image.is_empty() && !(i.text.is_empty() && i.url.is_empty()) { fail .Invalid("$what has no `image`") }
+    check_text("the `image` of $what", i.image, 1, 300)?
+    check_text("the `text` of $what", i.text, 2, 128)?
+    check_url("the `url` of $what", i.url, 256)?
+}
+
+/// Discord answers a mistake here with little more than that there is one.
+priv fn check_activity(a: Activity) fails { Error } {
+    if !(a.kind is .Playing | .Listening | .Watching | .Competing) {
+        fail .Invalid("`kind` can only be Playing, Listening, Watching or Competing")
+    }
+    check_text("`name`", a.name, 2, 128)?
+    check_text("`details`", a.details, 2, 128)?
+    check_text("`state`", a.state, 2, 128)?
+    check_url("`details_url`", a.details_url, 256)?
+    check_url("`state_url`", a.state_url, 256)?
+    check_image("`large_image`", a.large_image)?
+    check_image("`small_image`", a.small_image)?
+    if a.start is .Some(start) && a.end is .Some(end) && end.ns < start.ns { fail .Invalid("`end` is before `start`") }
+    if a.party is .Some(p) {
+        check_length("the `id` of `party`", p.id, 2, 128)?
+        if p.size == 0 || p.size > p.max { fail .Invalid("`party` must have 1 to `max` members") }
+    }
+    if a.buttons.len() > 2 { fail .Invalid("an activity can have two buttons") }
+    for b in a.buttons {
+        check_length("the `label` of a button", b.label, 1, 32)?
+        if b.url.is_empty() { fail .Invalid("a button needs a `url`") }
+        check_url("the `url` of a button", b.url, 512)?
+    }
+    if !a.join_secret.is_empty() {
+        check_length("`join_secret`", a.join_secret, 2, 128)?
+        if a.party is .None { fail .Invalid("`join_secret` needs a `party`") }
+        if !a.buttons.is_empty() { fail .Invalid("Discord doesn't take `join_secret` and `buttons` together") }
+    }
+}
+
+/// Builds a JSON object. What is empty is left out.
+priv struct Object { json: str = "" }
+
+priv fn put_raw(mut o: Object, name: str, json: str) {
+    if json.is_empty() { return }
+    if !o.json.is_empty() { o.json.push(",") }
+    o.json.push("\"$name\":$json")
+}
+
+priv fn put_text(mut o: Object, name: str, text: str) {
+    if !text.is_empty() { put_raw(mut o, name, std.json.encode(text)) }
+}
+
+priv fn put_number(mut o: Object, name: str, n: Option<i64>) { if n is .Some(it) { put_raw(mut o, name, "$it") } }
+
+priv fn put_flag(mut o: Object, name: str, b: Option<bool>) { if b is .Some(it) { put_raw(mut o, name, "$it") } }
+
+/// The object, also if there is nothing in it.
+priv fn whole(o: Object) -> str { "{${o.json}}" }
+
+/// The object, or nothing if there is nothing in it.
+priv fn part(o: Object) -> str { if o.json.is_empty() { "" } else { whole(o) } }
+
+priv fn in_ms(t: Option<std.time.Timestamp>) -> Option<i64> {
+    if t is .Some(it) { .Some(it.ns / 1_000_000) } else { .None }
+}
+
+/// The activity as Discord takes it.
+priv fn activity_json(a: Activity) -> str {
+    let times = Object {}
+    put_number(mut times, "start", in_ms(a.start))
+    put_number(mut times, "end", in_ms(a.end))
+    let assets = Object {}
+    for (size, i) in [("large", a.large_image.clone()), ("small", a.small_image.clone())] {
+        put_text(mut assets, "${size}_image", i.image)
+        put_text(mut assets, "${size}_text", i.text)
+        put_text(mut assets, "${size}_url", i.url)
+    }
+    let secrets = Object {}
+    put_text(mut secrets, "join", a.join_secret)
+    let buttons: Vec<str> = []
+    for b in a.buttons {
+        buttons.push("{\"label\":${std.json.encode(b.label)},\"url\":${std.json.encode(b.url)}}")
+    }
+    let out = Object {}
+    put_raw(mut out, "type", "${a.kind.code()}")
+    put_text(mut out, "name", a.name)
+    put_text(mut out, "details", a.details)
+    put_text(mut out, "details_url", a.details_url)
+    put_text(mut out, "state", a.state)
+    put_text(mut out, "state_url", a.state_url)
+    if !(a.display is .Name) { put_raw(mut out, "status_display_type", "${a.display.code()}") }
+    put_raw(mut out, "timestamps", part(times))
+    put_raw(mut out, "assets", part(assets))
+    if a.party is .Some(p) {
+        put_raw(mut out, "party", "{\"id\":${std.json.encode(p.id)},\"size\":[${p.size},${p.max}]}")
+    }
+    put_raw(mut out, "secrets", part(secrets))
+    if !buttons.is_empty() { put_raw(mut out, "buttons", "[${std.text.join(buttons, ",")}]") }
+    whole(out)
+}

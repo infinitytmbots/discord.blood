@@ -1,51 +1,33 @@
 namespace guide.buttons
 
-/// Lifts someone's ban, after asking you
-@derive(discord.SlashCommand)
-@discord.SlashCommand(permission: .BanMembers)
-struct Unban {
-    /// Who may come back
-    who: discord.User,
-}
+/// Switches the lamp
+@derive(discord.SlashCommand, Copy)
+struct Lamp {}
 
-fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+fn Lamp.run(_: Lamp, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
     ctx.reply(discord.MessageOptions {
-        content: "Let ${c.who.mention()} come back?"
+        content: "The lamp is off."
         components: [.buttons([
-            discord.Button.new(.Success, Click.Unban { who: c.who.id }, "Yes"),
-            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+            discord.Button.new(.Success, "on", "On"),
+            discord.Button.new(.Secondary, "off", "Off"),
         ])]
     })?
 }
 
-@derive(discord.Components, Copy)
-enum Click {
-    @discord.Components(permission: .BanMembers)
-    Unban { who: discord.UserId },
-    Cancel,
-}
-
-fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
-    match c {
-        .Unban { who } => {
-            ctx.api().unban_member(ctx.guild_id()?, who)?
-            ctx.update(done("${discord.user_mention(who)} may come back."))?
-        },
-        .Cancel => ctx.update(done("Nothing happened."))?,
+fn on_click(ctx: discord.Context, click: discord.ComponentData) needs { discord.Io } fails { discord.Error } {
+    match click.custom_id {
+        "on" => ctx.update("The lamp is on.")?,
+        "off" => ctx.update("The lamp is off.")?,
+        _ => ctx.reply("This button is out of date.", ephemeral: true)?,
     }
 }
 
-/// Changes the question to its answer, and takes the buttons away.
-fn done(text: str) -> discord.MessageEdit {
-    discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) }
-}
-
 @derive(discord.Events)
-enum Bot { Unban(Unban), Click(Click) }
+enum Bot { Lamp(Lamp), Click(discord.ComponentData) }
 
 fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
     match event {
-        .Unban(c) => c.run(ctx)?,
-        .Click(c) => c.run(ctx)?,
+        .Lamp(c) => c.run(ctx)?,
+        .Click(click) => on_click(ctx, click)?,
     }
 }

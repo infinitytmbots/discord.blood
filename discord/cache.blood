@@ -146,18 +146,11 @@ pub fn Client.member(c: Client, guild: discord.GuildId, user: discord.UserId) ->
 }
 
 /// A message as it is now, from the cache or else from Discord, with the same parts either way. The cache
-/// doesn't count reactions. For one that was deleted, see [[Client.deleted_message]].
+/// doesn't count reactions. What a deleted one said is in [[Context.before]].
 pub fn Client.message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> discord.Message
     needs { Io } fails { discord.Error } {
     if look_up<discord.Message>(c, .Messages, "$channel:$id") is .Some(m) { return m.clone() }
     as_kept(c, .Messages, c.api.get_message(channel, id)?)
-}
-
-/// What a message said that was deleted while it was in the cache, for an hour unless a [[CacheRule]] says
-/// otherwise. Discord doesn't keep it.
-pub fn Client.deleted_message(c: Client, channel: discord.ChannelId, id: discord.MessageId) -> Option<discord.Message>
-    needs { Io } {
-    look_up(c, .Messages, "deleted:$channel:$id")
 }
 
 /// In which voice channel a user is, from the cache or else from Discord, with the same parts either way.
@@ -410,8 +403,8 @@ priv fn learn(c: Client, event: discord.Event, shard: u64) needs { Keeping } {
             }
         },
         .MessageUpdate(m) => put(c, .Messages, .Message(m.clone())),
-        .MessageDelete(m) => set_aside(c, m.channel_id, [m.id]),
-        .MessageDeleteBulk(m) => set_aside(c, m.channel_id, m.ids),
+        .MessageDelete(m) => forget_messages(c, m.channel_id, [m.id]),
+        .MessageDeleteBulk(m) => forget_messages(c, m.channel_id, m.ids),
         .VoiceStateUpdate(v) => if v.guild_id is .Some(guild) { learn_voice(c, guild, v) },
         .PresenceUpdate(p) => if p.guild_id is .Some(guild) {
             put(c, .Presences, .Presence { guild, presence: p.clone() })
@@ -549,16 +542,7 @@ priv fn restore_identity(c: Client, shard: u64) needs { Reading } {
     }
 }
 
-/// Keeps deleted messages apart, so that they aren't taken for ones that are there.
-priv fn set_aside(c: Client, channel: discord.ChannelId, ids: Vec<discord.MessageId>) needs { Reading } {
+priv fn forget_messages(c: Client, channel: discord.ChannelId, ids: Vec<discord.MessageId>) needs { Reading } {
     if !caches(c.options, .Messages) { return }
-    for id in ids {
-        let key = place(c, .Messages, "$channel:$id")
-        let held = ask_store(c, key)
-        noted(c, try discord.store.Store.delete(key))
-        if held is .Some(json) {
-            let aside = place(c, .Messages, "deleted:$channel:$id")
-            noted(c, try discord.store.Store.set(aside, json, lifetime(c.options, .Messages)))
-        }
-    }
+    for id in ids { noted(c, try discord.store.Store.delete(place(c, .Messages, "$channel:$id"))) }
 }

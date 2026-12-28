@@ -1,0 +1,385 @@
+/// Programs and the pretended Discord app.
+namespace discord.rpc_tests
+
+const PARTY: discord.rpc.Party = discord.rpc.Party { id: "party-1", size: 2, max: 5 }
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
+
+test "an activity shows up as it was set, and goes away" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let now = std.time.Timestamp { ns: 1_700_000_000_000_000_000 }
+        let before = fake.sent().len()
+        let whole = discord.rpc.Activity {
+            kind: .Listening, name: "Radio \"One\"", details: "Näme 👍", details_url: "https://example.com/a",
+            state: "By nobody", state_url: "https://example.com/b", display: .Details, start: .Some(now),
+            end: .Some(.{ ns: now.ns + 60_000_000_000 }), party: .Some(PARTY),
+            large_image: .{ image: "cover", text: "The cover", url: "https://example.com/c" },
+            small_image: .{ image: "https://example.com/d.png", text: "Playing" },
+            buttons: [.{ label: "Listen", url: "https://example.com/e" }, .{ label: "x", url: "http://example.com" }],
+        }
+        app.set_activity(whole)?
+        assert fake.activity() == .Some(whole)
+        let small = discord.rpc.Activity { details: "Level 3" }
+        app.set_activity(small)?
+        assert fake.activity() == .Some(small)
+        // Only what is set is sent, with the number of this process.
+        let sent = fake.sent()
+        assert before == 0 && sent.len() == 2 && sent[1].command == "SET_ACTIVITY"
+            && sent[1].args == "{\"pid\":${std.sys.Process.pid()},\"activity\":{\"type\":0,\"details\":\"Level 3\"}}"
+        app.clear_activity()?
+        assert fake.activity() is .None
+        assert app.user()?.username == "user500"
+    }
+}
+
+test "the activity ends with the program" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        let done = try app.set_activity(.{ details: "Level 3" })
+        let shown = fake.activity().is_some()
+        app.close()
+        assert done is .Ok(_) && shown && fake.activity() is .None
+    }
+}
+
+test "what Discord wouldn't take is an error before anything is sent" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let long = std.text.repeat("ä", 129)
+        let button = discord.rpc.Button { label: "x", url: "https://example.com" }
+        let bad: Vec<discord.rpc.Activity> = [
+            .{ kind: .Streaming }, .{ kind: .Custom }, .{ details: "x" }, .{ details: long.clone() }, .{ state: "x" },
+            .{ state: long.clone() }, .{ name: long.clone() }, .{ details_url: "example.com" },
+            .{ state_url: "ftp://example.com" }, .{ state_url: "https://" }, .{ large_image: .{ text: "no image" } },
+            .{ small_image: .{ image: "x", text: "y" } }, .{ large_image: .{ image: "x", url: "nowhere" } },
+            .{ party: .Some(.{ id: "ab", size: 0, max: 2 }) }, .{ party: .Some(.{ id: "ab", size: 3, max: 2 }) },
+            .{ party: .Some(.{ id: "", size: 1, max: 2 }) },
+            .{ buttons: [button.clone(), button.clone(), button.clone()] },
+            .{ buttons: [.{ label: "", url: button.url.clone() }] }, .{ buttons: [.{ label: "x", url: "" }] },
+            .{ buttons: [.{ label: std.text.repeat("x", 33), url: button.url.clone() }] },
+            .{ start: .Some(.{ ns: 2 }), end: .Some(.{ ns: 1 }) }, .{ join_secret: "secret" },
+            .{ join_secret: "secret", party: .Some(PARTY), buttons: [button.clone()] },
+        ]
+        for a in bad { assert (try app.set_activity(a)) is .Err(.Invalid(_)) }
+        assert fake.sent().is_empty()
+        // Just within the limits.
+        app.set_activity(.{ details: std.text.repeat("ä", 128), join_secret: "secret", party: .Some(PARTY) })?
+        app.set_activity(discord.rpc.Activity {})?
+        assert fake.sent().len() == 2
+    }
+}
+
+test "Discord may be closed, and what was set comes back with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        fake.quit()
+        let app = fake.client()
+        defer app.close()
+        let activity = discord.rpc.Activity { details: "Level 3" }
+        assert (try app.set_activity(activity)) is .Err(.NotRunning)
+        assert app.next_event(0)? is .None
+        // It is remembered, and the next call sets it.
+        fake.start()
+        let _ = app.user()?
+        assert fake.activity() == .Some(activity.clone())
+        app.subscribe(.ActivityJoin)?
+        let session = app.authenticate(discord.Token.new("secret-token"))?
+        assert session.user.username == "user500" && session.scopes == ["identify", "rpc"]
+        assert app.next_event(0)? is .Some(.Connected(user)) && user.username == "user500"
+        // Discord restarts while the program only waits.
+        fake.quit()
+        assert app.next_event(2000)? is .Some(.Disconnected { .. })
+        assert fake.activity() is .None && !fake.emit("ACTIVITY_JOIN", "{\"secret\":\"s\"}")
+        fake.start()
+        assert app.next_event(5000)? is .Some(.Connected(_))
+        assert fake.activity() == .Some(activity.clone())
+        assert fake.emit("ACTIVITY_JOIN", "{\"secret\":\"s\"}")
+        assert app.next_event(2000)? == .Some(.ActivityJoin { secret: "s" })
+        let logins = fake.sent().count({ s => s.command == "AUTHENTICATE" && s.args.contains("secret-token") })
+        assert logins == 2
+        // It restarts between two calls. The program doesn't notice.
+        fake.quit()
+        fake.start()
+        app.set_activity(.{ details: "Level 4" })?
+        assert fake.activity() is .Some(a) && a.details == "Level 4"
+        // What was removed doesn't come back.
+        app.clear_activity()?
+        app.unsubscribe(.ActivityJoin)?
+        fake.quit()
+        fake.start()
+        let _ = app.user()?
+        assert fake.activity() is .None && !fake.emit("ACTIVITY_JOIN", "{\"secret\":\"s\"}")
+    }
+}
+
+test "a login that Discord doesn't take any more is reported once" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.authenticate(discord.Token.new("secret-token"))?
+        fake.reply("AUTHENTICATE", .Refused { code: 4009, message: "Invalid token" })
+        fake.quit()
+        fake.start()
+        app.set_activity(.{ details: "Level 3" })?
+        let events: Vec<discord.rpc.Event> = []
+        while app.next_event(0)? is .Some(event) { events.push(event) }
+        assert events.len() == 4 && events[1] is .Disconnected { .. } && events[2] is .Connected(_)
+        assert events[3] == .LoggedOut { reason: "Invalid token" }
+        fake.quit()
+        fake.start()
+        let _ = app.user()?
+        assert fake.sent().count({ s => s.command == "AUTHENTICATE" }) == 2
+        assert fake.activity() is .Some(_)
+    }
+}
+
+test "an application id that doesn't exist is final" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        fake.refuse(4000, "Invalid Client ID")
+        let app = fake.client()
+        defer app.close()
+        let refused = discord.rpc.Error.Refused { code: 4000, message: "Invalid Client ID" }
+        assert (try app.set_activity(.{ details: "Level 3" })) == .Err(refused.clone())
+        let start = std.sys.Clock.now()
+        assert (try app.next_event()) == .Err(refused.clone()) && (try app.run()) == .Err(refused.clone())
+        assert std.sys.Clock.now() - start < 500_000_000
+        // Another reason can go away.
+        let second = discord.rpc.Fake.new()
+        defer second.close()
+        second.refuse(4002, "Rate limited")
+        let other = second.client()
+        defer other.close()
+        assert (try other.set_activity(.{ details: "Level 3" })) is .Err(.Refused { code: 4002, .. })
+        assert other.next_event(0)? is .None
+    }
+}
+
+test "commands bring what Discord answers, or its reason" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let scopes: Vec<str> = ["identify", "rpc"]
+        assert app.authorize(scopes, code_challenge: "abc", skip_if_allowed: true)? == "a-code"
+        assert fake.sent()[0].args == "{\"client_id\":\"1\",\"scopes\":[\"identify\",\"rpc\"],"
+            .concat("\"code_challenge\":\"abc\",\"code_challenge_method\":\"S256\",\"prompt\":\"none\"}")
+        fake.reply("AUTHORIZE", .Refused { code: 5000, message: "OAuth2 Error: access_denied" })
+        assert (try app.authorize(scopes)) == .Err(
+            .Command { command: "AUTHORIZE", code: 5000, message: "OAuth2 Error: access_denied" },
+        )
+        fake.reply("GET_GUILDS", .Json(r#"{"guilds":[{"id":"7","name":"Test","icon_url":null,"new":1}]}"#))
+        let guild = discord.GuildId.new(7)
+        assert app.get_guilds()? == [discord.rpc.Guild { id: guild, name: "Test" }]
+        fake.reply("GET_GUILD", .Json(r#"{"id":"7","name":"Test","icon_url":"https://x","members":[]}"#))
+        assert app.get_guild(guild)?.icon_url == .Some("https://x")
+        let channel = discord.ChannelId.new(8)
+        fake.reply("GET_CHANNELS", .Json(r#"{"channels":[{"id":"8","name":"talk","type":2}]}"#))
+        assert app.get_channels(guild)? == [discord.rpc.Channel { id: channel, name: .Some("talk"), kind: 2 }]
+        fake.reply("GET_CHANNEL", .Json(r#"{"id":"8","guild_id":"7","type":2,"voice_states":[]}"#))
+        assert app.get_channel(channel)?.guild_id == .Some(guild)
+        assert app.get_selected_voice_channel()? is .None
+        fake.reply("GET_SELECTED_VOICE_CHANNEL", .Json(r#"{"id":"8","type":2}"#))
+        assert app.get_selected_voice_channel()? is .Some(c) && c.id == channel
+        app.select_voice_channel(.Some(channel), force: true, navigate: true)?
+        app.select_voice_channel(.None)?
+        app.select_text_channel(.Some(channel))?
+        let settings = r#"{"mute":true,"input":{"device_id":"a","volume":50.5,"available_devices":[]},"mode":{}}"#
+        fake.reply("GET_VOICE_SETTINGS", .Json(settings))
+        let voice = app.get_voice_settings()?
+        assert voice.mute && !voice.deaf && voice.input == discord.rpc.Device { device_id: "a", volume: 50.5 }
+        app.edit_voice_settings(.{ mute: .Some(false), noise_suppression: .Some(true) })?
+        app.edit_voice_settings(.{ input: .Some(.{ device_id: .Some("b") }), output: .Some(.{ volume: .Some(80.5) }) })?
+        app.edit_user_voice_settings(discord.UserId.new(9), .{ volume: .Some(150) })?
+        assert (try app.edit_user_voice_settings(discord.UserId.new(9), .{ volume: .Some(201) })) is .Err(.Invalid(_))
+        app.accept_join_request(discord.UserId.new(9))?
+        app.reject_join_request(discord.UserId.new(9))?
+        let told = [s.args.clone() for s in fake.sent()]
+        for args in [
+            r#"{"channel_id":"8","force":true,"navigate":true}"#, r#"{"channel_id":null}"#, r#"{"channel_id":"8"}"#,
+            r#"{"mute":false,"noise_suppression":true}"#, r#"{"input":{"device_id":"b"},"output":{"volume":80.5}}"#,
+            r#"{"user_id":"9","volume":150}"#, r#"{"user_id":"9"}"#,
+        ] { assert told.contains(args) }
+        fake.reply("GET_GUILDS", .Json("{\"guilds\":5}"))
+        assert (try app.get_guilds()) is .Err(.Decode { command: "GET_GUILDS", .. })
+        assert app.call("SET_CERTIFIED_DEVICES", "{\"devices\":[]}")? == "null"
+    }
+}
+
+test "every subscription goes out with its arguments, and events come back as their types" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let (guild, channel, user) = (discord.GuildId.new(7), discord.ChannelId.new(8), discord.UserId.new(9))
+        let topics: Vec<discord.rpc.Topic> = [
+            .ActivityJoin, .ActivitySpectate, .ActivityJoinRequest, .ActivityInvite, .CurrentUserUpdate,
+            .RelationshipUpdate, .GuildStatus(guild), .GuildCreate, .ChannelCreate, .VoiceChannelSelect,
+            .VoiceStateCreate(channel), .VoiceStateUpdate(channel), .VoiceStateDelete(channel), .VoiceSettingsUpdate,
+            .VoiceConnectionStatus, .SpeakingStart(channel), .SpeakingStop(channel), .MessageCreate(channel),
+            .MessageUpdate(channel), .MessageDelete(channel), .NotificationCreate, .EntitlementCreate,
+            .EntitlementDelete,
+        ]
+        for t in topics { app.subscribe(t)? }
+        let all = fake.sent()
+        for i in 0..all.len() {
+            let sent = all[i].clone()
+            // `VoiceStateCreate` is `VOICE_STATE_CREATE`.
+            let name = std.text.lower(sent.event.replace("_", ""))
+            assert sent.command == "SUBSCRIBE" && std.text.lower(std.text.show(topics[i])).contains(".$name")
+            let expected = match topics[i] {
+                .GuildStatus(_) => "{\"guild_id\":\"7\"}",
+                .VoiceStateCreate(_) | .VoiceStateUpdate(_) | .VoiceStateDelete(_) | .SpeakingStart(_)
+                | .SpeakingStop(_) | .MessageCreate(_) | .MessageUpdate(_)
+                | .MessageDelete(_) => "{\"channel_id\":\"8\"}",
+                _ => "{}",
+            }
+            assert sent.args == expected
+        }
+        let _ = app.next_event(0)?
+        for (name, json) in [
+            ("ACTIVITY_JOIN", r#"{"secret":"a"}"#), ("ACTIVITY_SPECTATE", r#"{"secret":"b"}"#),
+            ("VOICE_CHANNEL_SELECT", r#"{"channel_id":"8","guild_id":"7"}"#),
+            ("VOICE_CHANNEL_SELECT", r#"{"channel_id":null}"#),
+            ("SPEAKING_START", r#"{"user_id":"9","channel_id":"8"}"#),
+            ("SPEAKING_STOP", r#"{"user_id":"9"}"#), ("GUILD_CREATE", r#"{"id":"7","name":"x"}"#),
+            // Not as documented.
+            ("ACTIVITY_JOIN", r#"{"secret":5}"#),
+        ] { assert fake.emit(name, json) }
+        let expected: Vec<discord.rpc.Event> = [
+            .ActivityJoin { secret: "a" }, .ActivitySpectate { secret: "b" },
+            .VoiceChannelSelect { guild: .Some(guild), channel: .Some(channel) },
+            .VoiceChannelSelect { guild: .None, channel: .None }, .SpeakingStart { channel: .Some(channel), user },
+            .SpeakingStop { channel: .None, user }, .Other { name: "GUILD_CREATE", json: r#"{"id":"7","name":"x"}"# },
+            .Other { name: "ACTIVITY_JOIN", json: r#"{"secret":5}"# },
+        ]
+        for e in expected { assert app.next_event(1000)? is .Some(got) && got == e }
+        let person = r#"{"id":"9","username":"ann","discriminator":"0","avatar":null}"#
+        assert fake.emit("ACTIVITY_JOIN_REQUEST", "{\"user\":$person}") && fake.emit("CURRENT_USER_UPDATE", person)
+        assert fake.emit("VOICE_SETTINGS_UPDATE", r#"{"mute":true}"#)
+        assert app.next_event(1000)? is .Some(.ActivityJoinRequest(u)) && u.username == "ann"
+        assert app.next_event(1000)? is .Some(.CurrentUserUpdate(u)) && u.id == user
+        assert app.next_event(1000)? is .Some(.VoiceSettingsUpdate(v)) && v.mute
+        app.unsubscribe(.ActivityJoin)?
+        assert !fake.emit("ACTIVITY_JOIN", "{}")
+    }
+}
+
+test "a command that isn't answered ends in time, and its late answer disturbs nobody" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        fake.reply("GET_GUILDS", .Silence)
+        let start = std.sys.Clock.now()
+        assert (try app.call("GET_GUILDS", "{}", 200)) is .Err(.TooLate { command: "GET_GUILDS" })
+        let took = std.sys.Clock.now() - start
+        assert took >= 200_000_000 && took < 2_000_000_000
+        app.set_activity(.{ details: "Level 3" })?
+    }
+}
+
+fn climb(app: discord.rpc.Client) needs { discord.rpc.Io } {
+    for level in 0..10 { app.set_activity(.{ details: "Level $level" }) ?? () }
+}
+
+test "one task can wait for events while others send commands, and a stop ends the waiting" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        app.subscribe(.ActivityJoin)?
+        let joined = std.sync.Atomic.new(0u64)
+        let took = std.sync.Atomic.new(0u64)
+        scope {
+            let events = fork {
+                while (app.next_event() ?? .None) is .Some(event) {
+                    if event is .ActivityJoin { .. } { let _ = joined.fetch_add(1, .SeqCst) }
+                }
+            }
+            nap(50)
+            let start = std.sys.Clock.now()
+            scope {
+                let first = fork { climb(app) }
+                let second = fork { climb(app) }
+                let third = fork { climb(app) }
+                climb(app)
+                first.join_ok()
+                second.join_ok()
+                third.join_ok()
+            }
+            took.store(std.sys.Clock.now() - start, .SeqCst)
+            for _ in 0..3 { let _ = fake.emit("ACTIVITY_JOIN", "{\"secret\":\"s\"}") }
+            for _ in 0..200 { if joined.load(.SeqCst) < 3 { nap(10) } }
+            let before = std.sys.Clock.now()
+            app.stop()
+            events.join_ok()
+            assert std.sys.Clock.now() - before < 1_000_000_000
+        }
+        assert joined.load(.SeqCst) == 3 && fake.sent().len() == 41
+        // Nobody waited for the one who waits for events.
+        assert took.load(.SeqCst) < 2_000_000_000
+        assert app.next_event()? is .None
+    }
+}
+
+test "a call that waits hears at once that Discord was closed, and an activity gets there all the same" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        fake.reply("GET_GUILDS", .Silence)
+        fake.reply("SET_ACTIVITY", .Silence)
+        scope {
+            let guilds = fork { try app.get_guilds() }
+            nap(100)
+            let start = std.sys.Clock.now()
+            fake.quit()
+            assert guilds.join_ok() is .Err(.Lost { .. })
+            assert std.sys.Clock.now() - start < 2_000_000_000
+        }
+        fake.start()
+        scope {
+            let shown = fork { try app.set_activity(.{ details: "Level 3" }) }
+            // Discord restarts before it has answered.
+            for _ in 0..200 { if !fake.sent().any({ s => s.command == "SET_ACTIVITY" }) { nap(5) } }
+            fake.reply("SET_ACTIVITY", .Json("null"))
+            fake.quit()
+            fake.start()
+            assert shown.join_ok() is .Ok(_)
+        }
+        assert fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}
+
+test "events that nobody fetches don't pile up" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        app.subscribe(.ActivityJoin)?
+        for i in 0..1500 { let _ = fake.emit("ACTIVITY_JOIN", "{\"secret\":\"$i\"}") }
+        let first = app.next_event(1000)?
+        assert first is .Some(.ActivityJoin { secret }) && secret == "500"
+    }
+}

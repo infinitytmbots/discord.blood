@@ -1,0 +1,192 @@
+/// Lets the processes of a bot talk to each other.
+///
+/// - [[forward]] passes the events of the gateway on, and [[work]] handles them in other processes.
+/// - [[publish]] and [[subscribe]] do the same with messages of your own.
+/// - [[ask]] and [[ask_all]] put a question to other processes, and [[answer]] answers it.
+///
+/// A broker carries it all: `discord.redis.Broker` for Redis, or [[Memory]] for tests. Provide one in `main`, next to
+/// the rest:
+///
+/// ```blood
+/// provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+/// ```
+namespace discord.brokers
+
+/// Settings of a broker. All processes of a bot need the same, apart from `group`.
+@derive(Eq)
+pub struct Options {
+    /// Where the server is, such as `redis://localhost:6379`.
+    pub url: str,
+    /// What the names on the server start with. Give each bot its own if several share a server.
+    pub prefix: str = "discord",
+    /// Each group gets every event and message, and one process of the group handles it. Another program that also
+    /// wants to see them, such as one that counts events, takes another group. A new
+    /// group also gets what the server still has.
+    pub group: str = "workers",
+    /// How often a message is handed out before it is dropped, so that one that crashes every worker doesn't come back
+    /// forever. The observer hears of it, as `discord.Notice.GaveUp`. When a process crashes, this counts for
+    /// everything that it was working on. From 1 to 20.
+    pub max_tries: u64 = 3,
+    /// How long a message rests after your function failed. In Redis, also how long until another process gets the
+    /// messages of one that crashed, so it must be longer than your slowest function takes.
+    pub retry_after_ms: u64 = 30_000,
+    /// About how many messages a topic keeps. If the workers fall further behind, they miss the oldest.
+    pub max_length: u64 = 10_000,
+}
+
+/// Fails if a broker can't work with these names. The brokers do this themselves.
+pub fn Options.check(o: Options) fails { discord.Error } {
+    if o.prefix.is_empty() || o.prefix.len() > 100 || o.prefix.starts_with("amq.") {
+        fail .Config("`prefix` has 1 to 100 bytes and doesn't start with `amq.`, which belongs to RabbitMQ: `${o.prefix}`")
+    }
+    // With a colon, two groups could get the same queue.
+    if o.group.is_empty() || o.group.len() > 100 || o.group.contains(":") {
+        fail .Config("`group` has 1 to 100 bytes and no colon: `${o.group}`")
+    }
+}
+
+/// Something to send. Only a message that is an event has a `name`, such as `MESSAGE_CREATE`.
+@derive(Eq, Show)
+pub struct Message {
+    pub name: str = "",
+    /// The event or message itself.
+    pub json: str,
+}
+
+/// A message that has arrived.
+@derive(Eq)
+pub struct Delivery {
+    /// Where it was sent to.
+    pub topic: str,
+    /// How the broker calls it.
+    pub id: str,
+    /// Discord's name for the event, or empty.
+    pub name: str = "",
+    /// The event or message itself.
+    pub json: str,
+    /// How often it was handed out, this time included. More than 1 means that a process had it before, and may have
+    /// done some or all of it.
+    pub tries: u64 = 1,
+    /// How long ago it was sent, if that is known. Only interactions need it, because Discord waits 3 seconds.
+    pub age_ms: Option<u64> = .None,
+}
+
+impl std.Show for Delivery { fn show(d: Self, mut out: str) { out.push("${d.topic} ${d.id} ${d.name}") } }
+
+/// A question from another process.
+@derive(Eq)
+pub struct Question {
+    /// Where it was asked.
+    pub topic: str,
+    /// What the answer is for.
+    pub id: str,
+    /// The question itself.
+    pub json: str,
+}
+
+impl std.Show for Question { fn show(q: Self, mut out: str) { out.push("${q.topic} ${q.id}") } }
+
+/// What came back for a question, as JSON.
+@derive(Eq)
+pub struct Replies {
+    /// In no particular order.
+    pub answers: Vec<str> = [],
+    /// How many processes were asked and didn't answer in time, or failed.
+    pub missing: u64 = 0,
+}
+
+/// What a broker has to do. Bots use the functions of this package instead, and only tests and brokers of your own need
+/// this.
+///
+/// Failures are `discord.Error.Network`, after which the caller tries again, or `discord.Error.Config` for what trying
+/// again can't fix, such as an address that isn't one.
+pub shareable service Broker {
+    /// Adds messages to a topic, in their order. Returns when the broker has all of them. If it fails, it may have
+    /// some.
+    fn publish(topic: str, messages: Vec<Message>) fails { discord.Error }
+    /// Waits up to `wait_ms` for a message. This process works on up to `at_once` at the same time, and no more may be
+    /// handed out to it.
+    fn next(topic: str, at_once: u64, wait_ms: u64) -> Option<Delivery> fails { discord.Error }
+    /// Says that a message is done.
+    fn ack(d: Delivery) fails { discord.Error }
+    /// Says that it isn't done. It comes again after [[Options.retry_after_ms]], unless this was the last try.
+    fn retry(d: Delivery) fails { discord.Error }
+    /// Asks one process, or all of them, and collects what they answer. Returns at once if nobody is there to answer.
+    fn ask(topic: str, json: str, everyone: bool, timeout_ms: u64) -> Replies fails { discord.Error }
+    /// Waits up to `wait_ms` for a question. Whoever gets it is the only one, and never gets it again.
+    fn next_question(topic: str, at_once: u64, wait_ms: u64) -> Option<Question> fails { discord.Error }
+    /// Answers a question. `.None` says that there is no answer, so that nobody waits for it.
+    fn reply(q: Question, json: Option<str>) fails { discord.Error }
+    /// This process takes no more messages and questions from the topic. What it hasn't started goes to others.
+    fn leave(topic: str)
+    /// Looks after the connection for `wait_ms` while everybody may be busy.
+    fn keep_alive(wait_ms: u64)
+}
+
+/// The topic for events from the gateway.
+pub const EVENTS: str = "events"
+
+/// How long a loop waits before it looks whether the client has stopped.
+priv const LOOK_MS: u64 = 1000
+
+/// How long a loop rests when the broker fails.
+priv const REST_NS: u64 = 1_000_000_000
+
+/// Fails unless a bot can use this topic for its own messages. Every broker takes such a name as it is.
+priv fn check_topic(topic: str) fails { discord.Error } {
+    let bytes: [u8] = topic
+    let is_fine = bytes.len() > 0 && bytes.len() <= 100
+    for b in bytes { if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { is_fine = false } }
+    if topic == EVENTS { fail .Config("the topic `$topic` is for events, which `discord.brokers.work` handles") }
+    if !is_fine { fail .Config("a topic has up to 100 letters, digits, dots, dashes and underscores: `$topic`") }
+}
+
+/// The reason alone, for the observer.
+priv fn reason_of(e: discord.Error) -> discord.store.Error {
+    discord.store.Error { reason: match e { .Network { reason, .. } | .Config(reason) => reason.clone(), _ => "$e" } }
+}
+
+/// Looks after the connection until the client stops, while the others may all be busy.
+priv fn look_after(client: discord.Client) needs { Broker } {
+    while !client.is_stopping() { Broker.keep_alive(LOOK_MS) }
+}
+
+/// What the tasks of a loop share.
+priv struct Watch {
+    /// What stopped them, if it wasn't `discord.Client.stop`.
+    wrong: std.sync.Mutex<Option<discord.Error>>,
+    /// When the observer last heard that the broker fails, or 0.
+    told: std.sync.Atomic<u64>,
+}
+
+priv fn new_watch() -> Watch { Watch { wrong: std.sync.Mutex.new(.None), told: std.sync.Atomic.new(0u64) } }
+
+/// How often the observer hears of it while the broker goes on failing.
+priv const NOTICE_NS: u64 = 60_000_000_000
+
+/// What a loop does after each step. If the broker fails, it rests. If the settings can't work, everything stops.
+priv fn go_on(client: discord.Client, watch: Watch, step: Result<(), discord.Error>) needs { discord.Io } {
+    match step {
+        .Ok(_) => (),
+        .Err(.Config(why)) => {
+            watch.wrong.with { mut w => if w is .None { w = .Some(.Config(why.clone())) } }
+            client.stop()
+        },
+        .Err(e) => {
+            let now = std.num.max(std.sys.Clock.now(), 1)
+            let told = watch.told.load(.Acquire)
+            if told == 0 || now.saturating_sub(told) >= NOTICE_NS {
+                // Of several tasks that get here at once, one tells it.
+                let (_, is_first) = watch.told.compare_exchange(told, now, .AcqRel, .Acquire)
+                if is_first { discord.Observer.observe(.BrokerFailed { reason: reason_of(e).reason }) }
+            }
+            std.sys.Clock.sleep(std.time.nanos(REST_NS))
+        },
+    }
+}
+
+/// Fails with what stopped the loop, if it wasn't `discord.Client.stop`.
+priv fn settle(move watch: Watch) fails { discord.Error } {
+    let Watch { wrong, .. } = move watch
+    if std.sync.Mutex.into_inner(move wrong) is .Some(e) { fail e.clone() }
+}

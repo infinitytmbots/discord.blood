@@ -158,9 +158,8 @@ test "the cache keeps what was chosen, if the bot has the intents for it" {
         assert [id.get() for id in client.guild_ids()] == [200]
         assert client.member(guild, user)?.nick == .Some("Ada 2")
         assert client.voice_state(guild, user)?.channel_id.is_some()
-        // A deleted message isn't taken for one that is there, and can still be read, so that a bot can log it.
+        // A deleted message isn't taken for one that is there.
         let (channel, message) = (discord.ChannelId.new(100), discord.MessageId.new(1))
-        assert client.deleted_message(channel, message) is .Some(m) && m.content == "new"
         fake.api().reply("GET /channels/100/messages/1", .Status { status: 404, json: r#"{"code":10008,"message":"Unknown Message"}"# })
         assert (try client.message(channel, message)) is .Err(e) && e.code() == .Some(10008)
         assert fake.sent().len() == 2

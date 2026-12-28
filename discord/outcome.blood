@@ -3,8 +3,8 @@ namespace discord
 
 /// What became of an event that [[Client.handle]] was given. `E` is the error type of the bot's function.
 ///
-/// The library says nothing to the person in any of these cases. To answer when a rule doesn't hold or
-/// a button is too old, put `Blocked(discord.Blocked)` or `Invalid(discord.Invalid)` into the bot's enum.
+/// The library says nothing to the person in any of these cases. To answer when something can't
+/// be read, put `Invalid(discord.Invalid)` into the bot's enum.
 @derive(Eq, Show)
 pub enum Outcome<E> {
     /// The bot's function ran and didn't fail. Saying nothing is fine. Also a click or form that
@@ -17,31 +17,8 @@ pub enum Outcome<E> {
     Unknown,
     /// It can't be read as the bot's types.
     Invalid(Invalid),
-    /// A rule of the command, button or form doesn't hold.
-    Blocked(Blocked),
     /// The bot's function failed with `error`. `answer` is what Discord had been told by then.
     Failed { error: E, answer: Answer },
-}
-
-/// A rule that doesn't hold, so the bot's function isn't called with the command, click or form. The bot
-/// checks what Discord can't: the permissions for a subcommand, button or form. Those for a whole command are
-/// Discord's to check, because a server's admins can change them.
-///
-/// With a variant such as `Blocked(discord.Blocked)` in the bot's enum, the bot gets this instead, with
-/// the same context:
-///
-/// ```blood
-/// .Blocked(.MissingPermissions(list)) => ctx.reply("You need ${list.len()} more permissions.", ephemeral: true)?,
-/// .Blocked(_) => (),
-/// ```
-@derive(Eq, Show)
-pub enum Blocked {
-    /// The command only works in a server, and was used in direct messages.
-    GuildOnly,
-    /// The command only works in direct messages, and was used in a server.
-    DmOnly,
-    /// The person lacks these permissions.
-    MissingPermissions(Vec<Permission>),
 }
 
 /// Why a command, click or form can't be read as the bot's types. With a variant such as
@@ -96,7 +73,8 @@ pub enum Unresharded {
 @derive(Eq, Show)
 pub enum Notice {
     /// An event that wasn't [[Outcome.Handled]] or [[Outcome.Ignored]]. `event` names it, such as `/ban`
-    /// or `click on vote`, without the state in an id. A failure is shown as text.
+    /// or `click on vote`. Of an id it only has what comes before the first `:`, because the rest may be about a
+    /// person. A failure is shown as text.
     Dispatched { event: str, outcome: Outcome<str> },
     /// An event waited this long for a handler, because all were busy. Only waits of a second or more are
     /// told.
@@ -105,8 +83,8 @@ pub enum Notice {
     /// worry about, and one after the other means that the bot is offline. `code` is Discord's, if it sent one.
     Disconnected { shard: u64, code: Option<u64>, reason: str },
     /// A call lost its connection to the voice server. If `is_over`, the bot has left the voice channel, and it was
-    /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This comes
-    /// from the package `discord.voice`.
+    /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This
+    /// comes from the package `discord.voice`.
     VoiceLost { guild: GuildId, code: Option<u64>, reason: str, is_over: bool },
     /// A gateway command that was accepted, and then couldn't be sent.
     Dropped { command: str, reason: NotSent },
@@ -138,6 +116,9 @@ pub enum Notice {
     /// doesn't know the requests of its other processes. What the cache couldn't be told stays as it was until it
     /// expires. Events that go through the store wait, or come again. You hear of this once a minute at most.
     StoreFailed(discord.store.Error),
+    /// The broker of `discord.brokers` failed while this process read from it. It is tried again until it works, and
+    /// what waits there comes later. You hear of this once a minute at most.
+    BrokerFailed { reason: str },
 }
 
 /// Writes what it hears to standard error, as lines for the bot's developer.
@@ -154,7 +135,6 @@ priv fn log_line(notice: Notice) -> str {
         .Dispatched { event, outcome } => match outcome {
             .Unknown => "$event: this bot doesn't have it",
             .Invalid(why) => "$event can't be read: ${invalid_text(why)}",
-            .Blocked(why) => "$event was blocked: ${blocked_text(why)}",
             .Failed { error, .. } => "$event failed: $error",
             .Handled | .Ignored => "$event: done",
         },
@@ -191,8 +171,9 @@ priv fn log_line(notice: Notice) -> str {
             "$event came again (try $tries), and isn't handled again: another worker took it, and may not have answered"
         },
         .GaveUp { event, tries } => "$event is dropped: no worker finished it in $tries tries",
-        .NotPublished { event, error } => "$event is lost: $error",
+        .NotPublished { event, error } => "$event is lost: ${error.reason}",
         .StoreFailed(e) => "$e. The bot goes on without it",
+        .BrokerFailed { reason } => "the broker failed: $reason. It is tried again",
     }
 }
 
@@ -214,17 +195,6 @@ priv fn invalid_text(why: Invalid) -> str {
         .Malformed(reason) => "it isn't as Discord documents it: $reason",
     }
 }
-
-priv fn blocked_text(why: Blocked) -> str {
-    match why {
-        .GuildOnly => "it only works in a server",
-        .DmOnly => "it only works in direct messages",
-        .MissingPermissions(list) => "the person lacks ${std.text.join([permission_name(p) for p in list], ", ")}",
-    }
-}
-
-/// `BanMembers`, without the name of the enum.
-priv fn permission_name(p: Permission) -> str { std.text.show(p).replace("Permission.", "") }
 
 /// Only waits this long or longer are told.
 priv const SLOW_QUEUE_MS: u64 = 1000

@@ -157,8 +157,8 @@ pub fn Collector.close(move k: Collector) {
 ///
 /// In a handler this works too, but the handler keeps one of the [[Options.concurrency]] places while it waits.
 /// When as many people as there are places are being asked something, the bot handles nothing else until one
-/// of them answers. For questions to many people, describe the buttons with [[Components]] instead: their ids
-/// remember what they are about, so nothing has to wait.
+/// of them answers. For questions to many people, put what the click is about into the id of the button instead,
+/// and take the click as an event, so that nothing has to wait.
 pub fn Client.wait_for(c: Client, timeout_ms: u64, filter: discord.Event -> bool) -> Option<discord.Event>
     needs { std.sys.Clock } {
     let k = c.collector()

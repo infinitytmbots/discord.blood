@@ -12,8 +12,8 @@ namespace discord
 /// assert fake.reply().content == "Pong!"
 /// ```
 ///
-/// [[Fake.run]] types the command instead, and goes the whole way: it reads the options, checks the rules, and calls
-/// your function.
+/// [[Fake.run]] types the command instead, and goes the whole way: it checks what Discord would, reads the
+/// options, and calls your function.
 ///
 /// Rate limits, retries and reconnects run the same code as in production. `api` and `gateway` make
 /// things go wrong, and `sent` has every request.
@@ -108,8 +108,8 @@ pub fn Fake.command(f: Fake, name: str, options: str = "[]") -> discord.Event {
     f.interaction(2, "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$options}")
 }
 
-/// The event of that person clicking a button, or picking `values` in a menu. The button is an enum with
-/// [[Components]], or an id.
+/// The event of that person clicking a button, or picking `values` in a menu. The button is its
+/// id, or a type of yours with [[CustomId]].
 pub fn Fake.click<I: CustomId>(f: Fake, button: I, values: Vec<str> = []) -> Event {
     f.interaction(
         3,
@@ -215,7 +215,10 @@ pub fn Fake.run<A: Events, E: std.Show>(f: Fake, typed: str, on: (Context, A) ->
     needs { Io } fails { Error } {
     // What was said before belongs to another command, also if this one can't be typed.
     discord.internal.next_run(f.api)
-    let data = typed_command(check_bot<A>(f.client.options)?, typed, Permissions { bits: f.permissions.load(.Acquire) })?
+    let data = typed_command(
+        check_bot<A>(f.client.options)?, typed, Permissions { bits: f.permissions.load(.Acquire) },
+        f.alone.load(.Acquire),
+    )?
     f.client.handle(f.interaction(2, data), on)
 }
 
@@ -330,8 +333,9 @@ priv fn command_json(path: Vec<str>, options: str, resolved: str) -> str {
     "{\"id\":\"1\",\"name\":${std.json.encode(name)},\"type\":1,\"options\":$inner,\"resolved\":$resolved}"
 }
 
-/// `/ban who:500 reason:he spams` as Discord would send it for someone with these permissions.
-priv fn typed_command(commands: Vec<Command>, typed: str, has: Permissions) -> str fails { Error } {
+/// `/ban who:500 reason:he spams` as Discord would send it for someone with these permissions. In direct messages
+/// if `is_alone`.
+priv fn typed_command(commands: Vec<Command>, typed: str, has: Permissions, is_alone: bool) -> str fails { Error } {
     if !typed.starts_with("/") { fail wont_send("it starts with a slash") }
     let line = typed[1..].clone()
     let words = line.split(" ")
@@ -341,6 +345,9 @@ priv fn typed_command(commands: Vec<Command>, typed: str, has: Permissions) -> s
         Option<Command>.None
     }
     let command = found ?? fail wont_send("there is no `/${words[0]}`")
+    if command.contexts is .Some(places) && !places.contains(if is_alone { .BotDm } else { .Guild }) {
+        fail wont_send("it isn't shown ${if is_alone { "in direct messages" } else { "in a server. Call `fake.leave_server()` first" }}")
+    }
     let missing = has.missing(command.default_member_permissions ?? Permissions {})
     if !missing.is_empty() {
         let names = std.text.join([".${permission_name(p)}" for p in missing], ", ")
@@ -449,3 +456,6 @@ priv fn resolved_json(users: Vec<str>, roles: Vec<str>, channels: Vec<str>, file
     ]
     "{${std.text.join([part.clone() for part in list], ",")}}"
 }
+
+/// `BanMembers`, without the name of the enum.
+priv fn permission_name(p: Permission) -> str { std.text.show(p).replace("Permission.", "") }

@@ -145,10 +145,7 @@ priv fn check_events<A: Events>() -> Vec<Command> fails { Error } {
     check_commands(list)?
     let seen: Set<str> = Set.new()
     for id in A.ids() {
-        // `click cancel/0`: the number is how many values the id holds.
-        if !seen.insert(id.clone()) {
-            fail .Config("two buttons, menus or forms are called `${id.split(" ")[1].split("/")[0]}`: rename one, or give it another `name`")
-        }
+        if !seen.insert(id.clone()) { fail .Config("two variants take $id: give one another name") }
     }
     if !A.completes() {
         for c in list {

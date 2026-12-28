@@ -1,198 +1,31 @@
-/// Buttons, menus and forms described by enums, with state in their ids.
+/// Clicks, forms and suggestions, besides the commands.
 namespace discord
 
-/// What `@discord.Components(..)` can say about a variant. See [[SlashCommandAttrs]] for the rules.
-pub struct ComponentsAttrs {
-    /// What the id starts with, if it isn't the variant's name in lower case. Keep the old name here
-    /// when you rename a variant, so that buttons in old messages still work.
-    pub name: str = "",
-    pub permission: Permission = .Administrator,
-    pub permissions: str = "",
-    pub guild_only: bool = false,
-    pub dm_only: bool = false,
-}
-
-/// Makes an enum the bot's buttons and menus. Each variant is one, and its fields are kept in the
-/// `custom_id`, so that a click still means something after a restart, or in another process:
-///
-/// ```blood
-/// @derive(discord.Components)
-/// enum Click {
-///     ConfirmBan { who: discord.UserId },
-///     Cancel,
-///     PickRoles { picked: Vec<discord.Role> },
-/// }
-///
-/// discord.Button.new(.Danger, Click.ConfirmBan { who }, "Ban")
-/// ```
-///
-/// A field can be a `str`, `i64`, `u64`, `bool`, an id such as [[UserId]], an enum with [[Choices]], or
-/// an `Option` of these. An id has room for 100 characters. A `Vec` isn't kept: it is what people
-/// picked in a menu.
-///
-/// **Whoever sees a button can click it**, and what is in the id can be read by anyone. Check who
-/// clicked, with `permission` or in your code, and don't put secrets there.
-@deriver(
-    discord.internal.derive_components,
-    attrs: ComponentsAttrs,
-    outputs: ["default", "impl discord.CustomId for {T}", "impl discord.Events for {T}"],
-    uses: [
-        Rules, Events, CustomId, InCustomId, std.Vec, std.NotFound,
-        discord.internal.rules, discord.internal.no_commands, discord.internal.read_component,
-        discord.internal.id_parts, discord.internal.id_name,
-        discord.internal.id_add, discord.internal.id_part, discord.internal.picked,
-    ],
-)
-pub trait Components {
-    /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with [[Invalid]] if it is,
-    /// but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
-    fn read(data: ComponentData) -> Self fails { std.NotFound, Invalid };
-    fn rules(x: Self) -> Rules;
-}
-
-/// What a button or menu can have as its id: a text, or an enum with [[Components]].
+/// What a button or menu can have as its id: a text, or a type of your own that knows its id. Discord keeps up to
+/// 100 characters with the button, and sends them back with each click. What they mean is up to the bot.
 pub trait CustomId { fn custom_id(x: Self) -> str; }
 
 impl CustomId for str { fn custom_id(x: Self) -> str { x.clone() } }
 
-/// The id for a button or menu, for the places that take a text:
-///
-/// ```blood
-/// discord.StringSelect { custom_id: discord.custom_id(Click.PickColor { picked: [] }), options: [..] }
-/// ```
-pub fn custom_id<I: CustomId>(x: I) -> str { I.custom_id(x) }
+/// What can be opened as a form: a [[Modal]], or a type of your own that can be made into one.
+pub trait IntoModal { fn into_modal(x: Self) -> Modal; }
 
-/// A type that can be kept in a `custom_id`.
-pub trait InCustomId {
-    /// Without a `:`, which separates the parts.
-    fn to_part(x: Self) -> str;
-    /// `.None` if `to_part` can't have written this.
-    fn from_part(move text: str) -> Option<Self>;
-}
+impl IntoModal for Modal { fn into_modal(x: Self) -> Modal { x.clone() } }
 
-impl InCustomId for str {
-    fn to_part(x: Self) -> str { x.replace("%", "%25").replace(":", "%3A") }
-    fn from_part(move text: str) -> Option<Self> { .Some(text.replace("%3A", ":").replace("%25", "%")) }
-}
-
-impl InCustomId for bool {
-    fn to_part(x: Self) -> str { if x { "1" } else { "0" } }
-    fn from_part(move text: str) -> Option<Self> { match text { "1" => .Some(true), "0" => .Some(false), _ => .None } }
-}
-
-/// Only what `$n` writes is read, so that two texts never mean the same.
-impl InCustomId for i64 {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> {
-        let n = std.num.parse_i64(text) catch { std.Malformed { .. } | std.Overflow {} => return .None }
-        if "$n" == text { .Some(n) } else { .None }
+/// A click on a button or a pick in a menu that no variant before it has taken, as in
+/// `Click(discord.ComponentData)`. Its `custom_id` says which one it was.
+impl Events for ComponentData {
+    fn read(event: Event) -> Option<Self> fails { Invalid } {
+        if event is .InteractionCreate(i) && i.data is .Component(data) { .Some(data.clone()) } else { .None }
     }
 }
 
-impl InCustomId for u64 {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { exact(text) }
-}
-
-priv fn exact(text: str) -> Option<u64> {
-    let n = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow {} => return .None }
-    if "$n" == text { .Some(n) } else { .None }
-}
-
-impl InCustomId for Snowflake {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(Snowflake.new(exact(text) ?? return .None)) }
-}
-impl InCustomId for UserId {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(UserId.new(exact(text) ?? return .None)) }
-}
-impl InCustomId for RoleId {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(RoleId.new(exact(text) ?? return .None)) }
-}
-impl InCustomId for ChannelId {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(ChannelId.new(exact(text) ?? return .None)) }
-}
-impl InCustomId for MessageId {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(MessageId.new(exact(text) ?? return .None)) }
-}
-impl InCustomId for GuildId {
-    fn to_part(x: Self) -> str { "$x" }
-    fn from_part(move text: str) -> Option<Self> { .Some(GuildId.new(exact(text) ?? return .None)) }
-}
-
-impl<T: InCustomId> InCustomId for Option<T> {
-    fn to_part(x: Self) -> str { if x is .Some(inner) { "+${T.to_part(inner)}" } else { "" } }
-    fn from_part(move text: str) -> Option<Self> {
-        if text.is_empty() { return .Some(.None) }
-        if !text.starts_with("+") { return .None }
-        .Some(.Some(T.from_part(text[1..].clone()) ?? return .None))
+/// A form that somebody has sent and no variant before it has taken, as in `Form(discord.ModalData)`. Its
+/// `custom_id` says which one it was.
+impl Events for ModalData {
+    fn read(event: Event) -> Option<Self> fails { Invalid } {
+        if event is .InteractionCreate(i) && i.data is .ModalSubmit(data) { .Some(data.clone()) } else { .None }
     }
-}
-
-/// What people can pick in a menu of a message.
-pub trait Picked {
-    /// What `values` stand for. `name` is the menu's, for [[Invalid.Outdated]].
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> from {} fails { Invalid };
-}
-
-impl Picked for str {
-    fn picked(_name: str, values: Vec<str>, _resolved: Resolved) -> Vec<Self> fails { Invalid } { values.clone() }
-}
-impl Picked for User {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        looked_up(name, values, resolved.users)?
-    }
-}
-impl Picked for Role {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        looked_up(name, values, resolved.roles)?
-    }
-}
-impl Picked for Channel {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        looked_up(name, values, resolved.channels)?
-    }
-}
-impl Picked for Attachment {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        looked_up(name, values, resolved.attachments)?
-    }
-}
-
-/// Fails if one of the users isn't in the server. Take a [[User]] to allow everyone.
-impl Picked for Member {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        let out: Vec<Member> = []
-        for user in looked_up(name, values, resolved.users)? {
-            let member = resolved.members.lookup("${user.id}") ?? fail .NotAMember(user.id)
-            out.push(Member { user: .Some(user.clone()), ..member })
-        }
-        out
-    }
-}
-
-impl Picked for Mentionable {
-    fn picked(name: str, values: Vec<str>, resolved: Resolved) -> Vec<Self> fails { Invalid } {
-        let out: Vec<Mentionable> = []
-        for id in values {
-            if resolved.users.lookup(id) is .Some(u) {
-                out.push(.User(u))
-            } else {
-                out.push(.Role(resolved.roles.lookup(id) ?? fail outdated(name)))
-            }
-        }
-        out
-    }
-}
-
-priv fn looked_up<T: std.Clone>(name: str, ids: Vec<str>, from: Map<str, T>) -> Vec<T> fails { Invalid } {
-    let out: Vec<T> = []
-    for id in ids { out.push(from.lookup(id) ?? fail outdated(name)) }
-    out
 }
 
 /// Someone is typing in an option with `autocomplete`. Put it into your enum of [[Events]] and
@@ -210,8 +43,6 @@ pub struct Autocomplete {
 }
 
 impl Events for Autocomplete {
-    fn commands() -> Vec<Command> { [] }
-    fn ids() -> Vec<str> { [] }
     fn completes() -> bool { true }
     fn read(event: Event) -> Option<Self> fails { Invalid } {
         let .InteractionCreate(i) = event else { return .None }
@@ -220,8 +51,6 @@ impl Events for Autocomplete {
         let text = match at.value { .String(s) => s.clone(), .Integer(n) => "$n", .Number(n) => "$n", _ => "" }
         .Some(Autocomplete { command: command_path(data), option: at.name.clone(), text, data: data.clone() })
     }
-    fn autocomplete_rules(_data: CommandData, _level: u64) -> Option<Rules> { .None }
-    fn rules(_x: Self) -> Rules { Rules {} }
 }
 
 /// A command as people type it, without the slash.
@@ -230,33 +59,4 @@ pub fn command_path(data: CommandData) -> str {
     if data.subcommand_group is .Some(name) { out.push(" $name") }
     if data.subcommand is .Some(name) { out.push(" $name") }
     out
-}
-
-// What the code written by the derives calls.
-
-pub fn discord.internal.no_commands() -> Vec<Command> { [] }
-
-pub fn discord.internal.read_component<T: Components>(event: Event) -> Option<T> fails { Invalid } {
-    let .InteractionCreate(i) = event else { return .None }
-    let .Component(data) = i.data else { return .None }
-    .Some(T.read(data) catch { std.NotFound {} => return .None, _ => ? })
-}
-
-pub fn discord.internal.id_add<T: InCustomId>(mut id: str, x: T) {
-    id.push(":")
-    id.push(T.to_part(x))
-}
-
-pub fn discord.internal.id_parts(custom_id: str) -> Vec<str> { custom_id.split(":") }
-
-/// The name in front, with the number of parts after it, so that an id with too many or too few isn't
-/// taken for another.
-pub fn discord.internal.id_name(parts: Vec<str>) -> str { "${parts[0]}/${parts.len() - 1}" }
-
-pub fn discord.internal.id_part<T: InCustomId>(parts: Vec<str>, at: u64) -> T fails { Invalid } {
-    T.from_part(parts[at].clone()) ?? fail outdated(parts[0])
-}
-
-pub fn discord.internal.picked<T: Picked>(data: ComponentData) -> Vec<T> fails { Invalid } {
-    T.picked(data.custom_id.split(":")[0], data.values, data.resolved)?
 }
