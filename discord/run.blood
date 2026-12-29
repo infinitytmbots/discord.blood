@@ -32,7 +32,7 @@ priv fn run_crew<A: Events, E: std.Show>(c: Client, crew: Crew, on: (Context, A)
         let (first, shards, set) = (plan.first, plan.count, 0u64)
         let helpers = std.num.max(c.options.concurrency, 1)
         loop {
-            // Shards and helpers start in one loop, because Blood 0.0.25 doesn't let two of them share `on`.
+            // Shards and helpers start in one loop, because Blood doesn't let two of them share `on`.
             for i in 0..shards + helpers {
                 let (is_helper, id) = (i >= shards, first + i)
                 tasks.push_linear(move fork {

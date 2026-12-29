@@ -9,6 +9,12 @@ redirect_from: /migrating.html
 
 # Moving from older versions
 
+## From 0.6.0 to 0.6.1
+
+Nothing in the library changes for your code. Install Blood 0.0.26 as in [Set up](setup.html), write `v0.6.1` as the `tag` in `package.blood`, and run `blood pkg lock`.
+
+If Blood now refuses something of your own, see its [release notes](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+
 ## From 0.5.1 to 0.6.0
 
 Write `v0.6.0` as the `tag` in `package.blood`, also for the other packages of the library.

@@ -187,17 +187,17 @@ priv fn read_quoted_whole(bytes: [u8], mut at: u64) -> u64 fails { discord.inter
 }
 
 /// All of `json` as a `T`, if the quick way can read it.
-pub fn discord.internal.quick_read<T: discord.internal.Quick>(json: [u8]) -> Option<T> {
-    let x = T.blank()
+pub fn discord.internal.quick_read<T: discord.internal.Quick + std.Storable>(json: [u8]) -> Option<T> {
+    let x = discord.internal.Quick.blank<T>()
     quick(mut x, json) catch { discord.internal.Odd {} => return .None }
     .Some(x)
 }
 
 /// Reads all of `json` into `x`, which is blank.
 @inline(always)
-priv fn quick<T: discord.internal.Quick>(mut x: T, json: [u8]) fails { discord.internal.Odd } {
+priv fn quick<T: discord.internal.Quick + std.Storable>(mut x: T, json: [u8]) fails { discord.internal.Odd } {
     let at: u64 = 0
-    T.fill(mut x, json, mut at, 0)?
+    discord.internal.Quick.fill<T>(mut x, json, mut at, 0)?
     if std.json.skip_ws(json, at) < json.len { fail discord.internal.Odd {} }
 }
 
@@ -229,18 +229,18 @@ impl discord.internal.Quick for Snowflake {
     }
 }
 
-impl<T: discord.internal.Quick> discord.internal.Quick for Option<T> {
+impl<T: discord.internal.Quick + std.Storable> discord.internal.Quick for Option<T> {
     fn blank() -> Self { .None }
     @inline
     fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
         if discord.internal.skip_null(bytes, mut at) { return }
-        let value = T.blank()
-        T.fill(mut value, bytes, mut at, depth)?
+        let value = discord.internal.Quick.blank<T>()
+        discord.internal.Quick.fill<T>(mut value, bytes, mut at, depth)?
         x = .Some(value)
     }
 }
 
-impl<T: discord.internal.Quick> discord.internal.Quick for Vec<T> {
+impl<T: discord.internal.Quick + std.Storable> discord.internal.Quick for Vec<T> {
     fn blank() -> Self { [] }
     fn fill(mut x: Self, bytes: [u8], mut at: u64, depth: u64) fails { discord.internal.Odd } {
         if solid(bytes, mut at) != '[' || depth >= DEEPEST { fail discord.internal.Odd {} }
@@ -255,8 +255,8 @@ impl<T: discord.internal.Quick> discord.internal.Quick for Vec<T> {
             let _ = solid(bytes, mut at)
             // A `null` in a list counts as missing, too.
             if !discord.internal.skip_null(bytes, mut at) {
-                let value = T.blank()
-                T.fill(mut value, bytes, mut at, depth + 1)?
+                let value = discord.internal.Quick.blank<T>()
+                discord.internal.Quick.fill<T>(mut value, bytes, mut at, depth + 1)?
                 x.push(value)
             }
             match solid(bytes, mut at) {

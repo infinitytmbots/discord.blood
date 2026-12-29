@@ -2,6 +2,10 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.6.1
+
+For Blood 0.0.26, which refuses to compile 0.6.0. Nothing else changed, and code for 0.6.0 works as before.
+
 ## 0.6.0
 
 For Blood 0.0.25. A bot can be split over several processes with Redis, and programs can show Rich Presence. What a button means and who may click it is now up to the bot, so bots with buttons, forms or subcommand permissions have to change some code: see [the migration guide](docs/guides/migrating.md).
