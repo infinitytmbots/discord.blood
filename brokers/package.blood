@@ -2,7 +2,7 @@
 /// `discord.redis`.
 Package {
     name: "discord.brokers"
-    version: "0.6.0"
+    version: "0.6.1"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

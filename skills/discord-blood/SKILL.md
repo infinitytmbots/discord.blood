@@ -44,7 +44,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]
@@ -163,7 +163,7 @@ Add it to `deps`:
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```

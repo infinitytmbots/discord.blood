@@ -15,7 +15,7 @@ Build a Discord bot with https://github.com/infinitytmbots/discord.blood and rea
 [Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Benchmarks](#benchmarks) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
 
 > [!WARNING]
-> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.25. Use a test bot.
+> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.26. Use a test bot.
 >
 > Each release is tried on the real Discord before it comes out, with commands, buttons, menus, forms, replies, voice and the REST API. More than 850 tests run without it. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
 
@@ -50,7 +50,7 @@ pub fn main() -> u8 {
 
 ## Run it
 
-You need Blood 0.0.25. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
+You need Blood 0.0.26. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Then replace `mybot/package.blood` with this:
 
@@ -61,7 +61,7 @@ Package {
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
     ]

@@ -30,7 +30,7 @@ Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project)
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.0", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```

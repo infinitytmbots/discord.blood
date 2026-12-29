@@ -79,7 +79,8 @@ const INSTEAD: [str; 28] = [
 
 /// The quick way reads what is as described, and never says anything else than the usual way: not with a `null` in any
 /// place, a key that is missing, one that nobody knows, another kind of value, or spaces.
-fn check_quick<T: std.Json + std.Eq + std.Show + discord.internal.Quick>(json: str) fails { std.json.Bad, std.Malformed } {
+fn check_quick<T: std.Json + std.Eq + std.Show + discord.internal.Quick + std.Storable>(json: str)
+    fails { std.json.Bad, std.Malformed } {
     assert discord.internal.quick_read<T>(std.bytes.of_str(json)) == .Some(read<T>(json)?)
     let others: Vec<str> = [std.json.format_pretty(json)?, "{\"zz\":[{\"a\":\"]\\\"}\"},null,-1.5e3,true],\"z\":\"\\n\"${if json == "{}" { "" } else { "," }}${json[1..]}"]
     for one in others { assert discord.internal.quick_read<T>(std.bytes.of_str(one)) == .Some(read<T>(one)?) }

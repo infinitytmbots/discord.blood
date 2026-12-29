@@ -146,6 +146,12 @@ fn gateway_heard(f: discord.Fake) -> Vec<discord.ChannelId> {
     out
 }
 
+/// Whether the last thing that the bot asked for was to leave. This reads the list once, because it can grow meanwhile.
+fn asked_to_leave(f: discord.Fake) -> bool {
+    let heard = gateway_heard(f)
+    !heard.is_empty() && heard[heard.len() - 1].get() == 0
+}
+
 /// Waits until something holds, but not for ever.
 fn until(holds: () -> bool) -> bool needs { std.sys.Clock } {
     for _ in 0..3000 {
@@ -452,10 +458,10 @@ test "joining fails if the voice server can't be reached, and the bot leaves" {
             on_air(f, ear) { client =>
                 let e = try join(client, GUILD, CHANNEL, timeout_ms: 1500)
                 failed.store(e is .Err(.Network { .. }) && status(GUILD).is_none(), .Release)
-                let _ = until() { !gateway_heard(f).is_empty() && gateway_heard(f)[gateway_heard(f).len() - 1].get() == 0 }
+                let _ = until() { asked_to_leave(f) }
             }
         }
-        assert failed.load(.Acquire) && gateway_heard(f)[gateway_heard(f).len() - 1].get() == 0
+        assert failed.load(.Acquire) && asked_to_leave(f)
     }
 }
 

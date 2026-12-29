@@ -133,7 +133,7 @@ priv fn with_book<T: std.Portable>(change: (mut Book) -> T from {}) -> T needs {
 }
 
 /// Changes the call in a server. `.None` if there is none, or if the bot is about to leave.
-priv fn with_call<T: std.Portable>(guild: discord.GuildId, change: (mut Call) -> T from {}) -> Option<T>
+priv fn with_call<T: std.Portable + std.Storable>(guild: discord.GuildId, change: (mut Call) -> T from {}) -> Option<T>
     needs { Calls } {
     let out: Option<T> = .None
     with_book { mut b =>
