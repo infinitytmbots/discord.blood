@@ -39,12 +39,12 @@ test "one request goes out until its limit is known, then as many as remain" {
     // Another channel has a limit of its own.
     assert admit(mut l, route_of(.Post, "/channels/2/messages"), 0) == .Go
     let first = "${r.key}|1"
-    finish(mut l, r, first, seen(5, 2, SECOND), true, 0)
+    finish(mut l, r, first, seen(5, 2, SECOND), .Answered, 0)
     assert bucket_key(l, r) == "abcd|1"
     assert admit(mut l, r, 1) == .Go && admit(mut l, r, 1) == .Go
     assert admit(mut l, r, 1) == .WaitForOthers
-    finish(mut l, r, "abcd|1", seen(5, 1, SECOND - 1), true, 1)
-    finish(mut l, r, "abcd|1", seen(5, 0, SECOND - 1), true, 1)
+    finish(mut l, r, "abcd|1", seen(5, 1, SECOND - 1), .Answered, 1)
+    finish(mut l, r, "abcd|1", seen(5, 0, SECOND - 1), .Answered, 1)
     assert admit(mut l, r, 1) == .Wait(SECOND - 1)
     // A new window: all five again.
     for _ in 0..5 { assert admit(mut l, r, SECOND) == .Go }
@@ -55,11 +55,11 @@ test "answers that overtake each other don't give requests back" {
     let l = Limiter {}
     let r = route_of(.Post, "/channels/1/messages")
     let _ = admit(mut l, r, 0)
-    finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), true, 0)
+    finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), .Answered, 0)
     let _ = admit(mut l, r, 0)
     let _ = admit(mut l, r, 0)
-    finish(mut l, r, "abcd|1", seen(5, 2, SECOND), true, 0)
-    finish(mut l, r, "abcd|1", seen(5, 3, SECOND), true, 0)
+    finish(mut l, r, "abcd|1", seen(5, 2, SECOND), .Answered, 0)
+    finish(mut l, r, "abcd|1", seen(5, 3, SECOND), .Answered, 0)
     assert admit(mut l, r, 0) == .Go && admit(mut l, r, 0) == .Go && !(admit(mut l, r, 0) is .Go)
 }
 
@@ -67,7 +67,7 @@ test "a route without a limit isn't held back" {
     let l = Limiter {}
     let r = route_of(.Get, "/gateway/bot")
     let _ = admit(mut l, r, 0)
-    finish(mut l, r, bucket_key(l, r), .None, true, 0)
+    finish(mut l, r, bucket_key(l, r), .None, .Answered, 0)
     for _ in 0..50 { assert admit(mut l, r, 0) == .Go }
 }
 
@@ -75,7 +75,7 @@ test "a request without an answer frees its place, and teaches nothing" {
     let l = Limiter {}
     let r = route_of(.Get, "/users/1")
     let _ = admit(mut l, r, 0)
-    finish(mut l, r, bucket_key(l, r), .None, false, 0)
+    finish(mut l, r, bucket_key(l, r), .None, .NotSent, 0)
     assert admit(mut l, r, 0) == .Go && admit(mut l, r, 0) == .WaitForOthers
 }
 
@@ -98,7 +98,7 @@ test "idle limits are forgotten" {
     for i in 0..10_000 {
         let r = route_of(.Get, "/channels/$i")
         let _ = admit(mut l, r, i * SECOND)
-        finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), true, i * SECOND)
+        finish(mut l, r, bucket_key(l, r), seen(5, 4, SECOND), .Answered, i * SECOND)
     }
     assert l.buckets.len() <= MAX_BUCKETS
 }
@@ -134,9 +134,9 @@ test "a late answer from another limit doesn't hide that one is used up" {
     let r = route_of(.Delete, "/channels/1/messages/2")
     let was = bucket_key(l, r)
     let _ = admit(mut l, r, 0)
-    finish(mut l, r, was, seen(5, 0, SECOND), true, 0)
+    finish(mut l, r, was, seen(5, 0, SECOND), .Answered, 0)
     assert admit(mut l, r, 0) is .Wait(_)
-    finish(mut l, r, was, .Some(Seen { bucket: "other", limit: 5, remaining: 4, reset_after_ns: SECOND }), true, 0)
+    finish(mut l, r, was, .Some(Seen { bucket: "other", limit: 5, remaining: 4, reset_after_ns: SECOND }), .Answered, 0)
     assert admit(mut l, r, 0) is .Wait(_)
     assert admit(mut l, r, 2 * SECOND) == .Go
 }

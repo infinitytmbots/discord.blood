@@ -1,0 +1,194 @@
+/// Model check of the rate limiter: every order in which requests are sent, arrive, and are answered or lost, while
+/// time passes. The state space is explored completely, not sampled.
+namespace discord.rest
+
+/// Requests per window, and the window in seconds.
+priv const ALLOWED: u64 = 2
+priv const WINDOW: u64 = 2
+
+/// The clock is fixed and other times are relative to it, which keeps the number of states finite.
+priv const NOW: u64 = 1_000 * SECOND
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Flight {
+    Going,
+    /// Discord has counted it, and the answer is on its way.
+    Taken { remaining: u64, reset_in: u64 },
+}
+
+/// `was` is the bucket key at the time of sending.
+@derive(Eq, Ord, Hash, Show)
+priv struct Sent { route: u64, was: str, flight: Flight }
+
+/// A bucket of the limiter, with times relative to now.
+@derive(Eq, Ord, Hash, Show)
+priv struct Known { key: str, limit: Option<u64>, remaining: u64, reset_in: u64, in_flight: u64, unlimited: bool, lost: u64 }
+
+@derive(Eq, Hash, Show)
+priv struct World {
+    /// Unsent requests per route.
+    waiting: Vec<u64>,
+    sent: Vec<Sent>,
+    names: Vec<str>,
+    known: Vec<Known>,
+    /// Discord's side.
+    used: u64,
+    reset_in: u64,
+    refused: u64,
+    lost: u64,
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Happens { Send(u64), Arrive(u64), Answer(u64), LoseAnswer(u64), SecondPasses }
+
+/// `routes` share one limit. At most `losses` answers are lost, because no limiter is correct if all of them are.
+@derive(Copy)
+priv struct LimitModel {
+    routes: u64,
+    requests: u64,
+    losses: u64 = 0,
+    /// Refused requests that are allowed.
+    refusals: u64 = 0,
+    /// Plants a bug that the check must find.
+    forgets_losses: bool = false,
+}
+
+priv fn route_no(n: u64) -> Route { route_of(if n == 0 { .Post } else { .Get }, "/channels/1/messages") }
+
+priv fn to_limiter(w: World) -> Limiter {
+    let l = Limiter {}
+    for name in w.names { l.names.insert(name.clone(), "shared") }
+    for k in w.known {
+        let reset_at = if k.reset_in == 0 { 0 } else { NOW + k.reset_in * SECOND }
+        l.buckets.insert(
+            k.key.clone(),
+            Bucket { limit: k.limit, remaining: k.remaining, reset_at, in_flight: k.in_flight, unlimited: k.unlimited, lost: k.lost },
+        )
+    }
+    l
+}
+
+priv fn keep(mut w: World, l: Limiter) {
+    let names = l.names.keys()
+    names.sort()
+    w.names = names
+    let known: Vec<Known> = []
+    for key in l.buckets.keys() {
+        let b = l.buckets.lookup(key) ?? continue
+        known.push(Known {
+            key: key.clone(), limit: b.limit, remaining: b.remaining, reset_in: b.reset_at.saturating_sub(NOW) / SECOND,
+            in_flight: b.in_flight, unlimited: b.unlimited, lost: b.lost,
+        })
+    }
+    known.sort()
+    w.known = known
+}
+
+impl verify.Model<World, Happens> for LimitModel {
+    fn init(m: Self, mut out: Vec<World>) {
+        out.push(World {
+            waiting: Vec.filled(m.routes, m.requests), sent: [], names: [], known: [], used: 0, reset_in: 0,
+            refused: 0, lost: 0,
+        })
+    }
+
+    fn actions(m: Self, w: World, mut out: Vec<Happens>) {
+        for r in 0..m.routes { if w.waiting[r] > 0 { out.push(.Send(r)) } }
+        for i in 0..w.sent.len() {
+            match w.sent[i].flight {
+                .Going => out.push(.Arrive(i)),
+                .Taken { .. } => {
+                    out.push(.Answer(i))
+                    if w.lost < m.losses { out.push(.LoseAnswer(i)) }
+                },
+            }
+        }
+        out.push(.SecondPasses)
+    }
+
+    fn step(m: Self, before: World, a: Happens) -> Option<World> {
+        let w = before.clone()
+        match a {
+            .Send(r) => {
+                let l = to_limiter(w)
+                if !(admit(mut l, route_no(r), NOW) is .Go) { return .None }
+                let was = bucket_key(l, route_no(r))
+                keep(mut w, l)
+                w.waiting[r] -= 1
+                w.sent.push(Sent { route: r, was, flight: .Going })
+            },
+            .Arrive(i) => {
+                if w.reset_in == 0 {
+                    w.used = 0
+                    w.reset_in = WINDOW
+                }
+                if w.used == ALLOWED {
+                    w.refused = std.num.min(w.refused + 1, 3)
+                } else {
+                    w.used += 1
+                }
+                w.sent[i].flight = .Taken { remaining: ALLOWED - w.used, reset_in: w.reset_in }
+            },
+            .Answer(i) => {
+                let one = w.sent.swap_remove(i) ?? return .None
+                let .Taken { remaining, reset_in } = one.flight else { return .None }
+                let l = to_limiter(w)
+                let r = route_no(one.route)
+                let told = Seen {
+                    bucket: "shared", limit: ALLOWED, remaining: remaining,
+                    reset_after_ns: reset_in * SECOND,
+                }
+                finish(mut l, r, one.was, .Some(told), .Answered, NOW)
+                keep(mut w, l)
+            },
+            .LoseAnswer(i) => {
+                let one = w.sent.swap_remove(i) ?? return .None
+                let l = to_limiter(w)
+                finish(mut l, route_no(one.route), one.was, .None, if m.forgets_losses { .NotSent } else { .Lost }, NOW)
+                w.lost += 1
+                keep(mut w, l)
+            },
+            .SecondPasses => {
+                w.reset_in = w.reset_in.saturating_sub(1)
+                if w.reset_in == 0 { w.used = 0 }
+                for k in mut w.known { k.reset_in = k.reset_in.saturating_sub(1) }
+            },
+        }
+        w.sent.sort()
+        .Some(w)
+    }
+
+    fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
+        if w.refused > m.refusals { broken.push(rule("Discord refused a request")) }
+        // `WaitForOthers` needs another request in flight.
+        if w.sent.is_empty() {
+            for r in 0..m.routes {
+                if admit(mut to_limiter(w), route_no(r), NOW) is .WaitForOthers { broken.push(rule("a request waits forever")) }
+            }
+        }
+    }
+}
+
+priv fn rule(what: str) -> verify.FailureId { verify.FailureId.invariant("limits", verify.FailureKind.Custom(what.clone())) }
+
+priv fn spec_of(m: LimitModel) -> verify.Spec<LimitModel, World, Happens, verify.Exact<LimitModel, World>> {
+    verify.spec<LimitModel, World, Happens>(LimitModel { ..m })
+}
+
+test "Discord never has to refuse a request, in whatever order answers come" {
+    let _ = spec_of(LimitModel { routes: 1, requests: 6 }).explore(.{ name: "one route" })
+}
+
+test "one lost answer doesn't lead to a refused request" {
+    let _ = spec_of(LimitModel { routes: 1, requests: 6, losses: 1 }).explore(.{ name: "a lost answer" })
+}
+
+/// The limiter learns from the first answer that two routes share a limit.
+test "two routes that share a limit cost at most one refused request" {
+    let _ = spec_of(LimitModel { routes: 2, requests: 5, refusals: 1 }).explore(.{ name: "a shared limit" })
+}
+
+test "the check notices a limiter that forgets lost requests" {
+    let proof = spec_of(LimitModel { routes: 1, requests: 5, losses: 1, forgets_losses: true }).try_explore(.{}).verdict
+    verify.breaks("forgets lost requests", proof, .{}).assert_caught()
+}
