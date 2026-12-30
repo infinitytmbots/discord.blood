@@ -89,3 +89,60 @@ test "the last release of each older version needs its reference, from 0.4.0 on"
 test "only a fix leaves the reference of the version before it out" {
     assert is_patch("0.4.0", "0.4.1") && !is_patch("0.4.9", "0.5.0") && !is_patch("0.9.0", "1.0.0")
 }
+
+test "a guide reads on its own in llms-full.txt" {
+    let url = "https://a.b/guides/setup.html"
+    let page = """
+
+        # Set up
+
+        See [forms](forms.html#one), [below](#two), [all](../docs/discord.html), [home](../) and [Blood](https://c.d/).
+
+        {% include chart.html %}
+
+        ## Two
+
+        It took a day. Measured on {{ site.data.measured | date: "%Y" }}.
+        {% for one in site.data.tables %}
+        <td>{{ one }}</td>
+        {% endfor %}
+
+        ```rust
+        let a = b[0](forms.html) // {{ this }} stays
+        ```
+        """
+    let want = """
+        # Set up
+
+        See [forms](https://a.b/guides/forms.html#one), [below](https://a.b/guides/setup.html#two), [all](https://a.b/docs/discord.html), [home](https://a.b/) and [Blood](https://c.d/).
+
+        ## Two
+
+        It took a day.
+        The tables are on the page: https://a.b/guides/setup.html
+
+        ```rust
+        let a = b[0](forms.html) // {{ this }} stays
+        ```
+        """
+    assert plain_page(page, url)? == want.trim()
+    assert plain_page("[a](setup.html)", "https://a.b/guides/")? == "[a](https://a.b/guides/setup.html)"
+    assert (try plain_page("{% if a %}b{% endif %}", url)) is .Err(_)
+    assert (try plain_page("```sh\nls", url)) is .Err(_)
+}
+
+test "llms-full.txt has every guide with its code, and llms.txt leads to it" {
+    provide { std.sys.Host } {
+        let root = "../.."
+        let files = for_agents(root, Map.new())?
+        assert files.map({ file => file.path.clone() }) == [SHORT, FULL]
+        assert files[0].text.contains("/llms-full.txt\n")
+        let code = pattern(r"^```.*?^```$")?
+        for path in files_in(root, "docs/guides", ".md")? {
+            let page = read(root, path)?
+            let name = file_name(path).replace("index.md", "").replace(".md", ".html")
+            assert files[1].text.contains("/guides/$name\n")
+            for block in all_matches(code, page) { assert files[1].text.contains(block[0]) }
+        }
+    }
+}

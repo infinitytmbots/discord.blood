@@ -1,7 +1,10 @@
-/// The file for AI tools: `llms.txt` lists the pages.
+/// Writes `llms.txt`, a list of the pages, and `llms-full.txt`, all guides in one file.
 namespace api
 
 const SHORT: str = "docs/llms.txt"
+
+/// All guides, without the reference: it is three times as long, and `symbols.txt` lists the signatures.
+const FULL: str = "docs/llms-full.txt"
 
 /// Every public item, one on each line, for AI tools to search.
 const SYMBOLS: str = "docs/symbols.txt"
@@ -16,6 +19,7 @@ struct Guide {
     title: str
     url: str
     about: str
+    body: str
 }
 
 /// The value of `key: value` at the start of a line, without quotes.
@@ -30,7 +34,7 @@ fn setting(text: str, key: str) -> Option<str> {
 }
 
 /// From the guides and the given pages of the reference.
-fn for_agents(root: str, pages: Map<str, str>) -> File needs { std.sys.Fs } fails { Trouble } {
+fn for_agents(root: str, pages: Map<str, str>) -> Vec<File> needs { std.sys.Fs } fails { Trouble } {
     let config = read(root, "docs/_config.yml")?
     let site = "${setting(config, "url") ?? ""}${setting(config, "baseurl") ?? ""}"
     let page = pattern(r"\A---\n(.*?)\n---\n")?
@@ -40,9 +44,59 @@ fn for_agents(root: str, pages: Map<str, str>) -> File needs { std.sys.Fs } fail
     found.sort_by_key { one => (one.is_reference, one.parent.clone(), one.position, one.name.clone()) }
     let source = setting(config, "repository_url") ?? ""
     let intro = "# ${setting(config, "title") ?? ""}\n\n> ${setting(config, "description") ?? ""}\n\nSource, examples and the skill for agents: $source\n"
+    let all = "\nAll guides in one file: $site/llms-full.txt\n"
     let index = "- [Every public item]($site/symbols.txt): one line each, with its page and what it is for"
     let reference = "${links(found, true)}\n\n## Optional\n\n$index"
-    File { path: SHORT, text: "$intro\n## Guides\n\n${links(found, false)}\n\n## Reference\n\n$reference\n" }
+    let full = "$intro\nThe reference isn't in here. Its pages are listed in $site/llms.txt, and every public item in $site/symbols.txt.\n"
+    for one in found {
+        if one.is_reference || one.url == "$site/" { continue }
+        full.push("\n---\n\nSource: ${one.url}\n\n${plain_page(one.body, one.url)?}\n")
+    }
+    [
+        File { path: SHORT, text: "$intro$all\n## Guides\n\n${links(found, false)}\n\n## Reference\n\n$reference\n" },
+        File { path: FULL, text: full },
+    ]
+}
+
+/// A guide as plain Markdown, with absolute links and without Liquid tags.
+fn plain_page(body: str, url: str) -> str fails { Trouble } {
+    let loops = pattern(r"^\{% for .*?^\{% endfor %\}$")?
+    let includes = pattern(r"^\{% include [^\n]*%\}\n\n?")?
+    let sentences = pattern(r" ?[^.\n]*\{\{[^}\n]*\}\}[^.\n]*\.")?
+    let link = pattern(r"\]\(([^)\s]+)\)")?
+    let out: Vec<str> = []
+    // Every second part is a code block.
+    for part in body.split("```") {
+        if out.len() % 2 == 1 {
+            out.push(part.clone())
+            continue
+        }
+        let text = replaced(loops, part, { _ => "The tables are on the page: $url" })
+        text = replaced(includes, text, { _ => "" })
+        text = replaced(sentences, text, { _ => "" })
+        if text.contains("{%") || text.contains("{{") { fail Trouble { text: "$url has Liquid that $FULL can't show" } }
+        out.push(replaced(link, text, { found => "](${whole_address(found[1], url)})" }))
+    }
+    if out.len() % 2 == 0 { fail Trouble { text: "$url has a code block without an end" } }
+    std.text.join(out, "```").trim()
+}
+
+/// Resolves a link on the page `url`.
+priv fn whole_address(link: str, url: str) -> str {
+    if link.starts_with("https:") || link.starts_with("http:") { return link.clone() }
+    if link.starts_with("#") { return "$url$link" }
+    let folder = above(url)
+    let rest = link.clone()
+    while rest.starts_with("../") {
+        rest = drop_start(rest, "../")
+        folder = above(folder)
+    }
+    "$folder/$rest"
+}
+
+priv fn above(address: str) -> str {
+    let parts = address.split("/")
+    std.text.join(parts.slice(0, parts.len() - 1), "/")
 }
 
 priv fn links(found: Vec<Guide>, is_reference: bool) -> str {
@@ -65,6 +119,7 @@ priv fn guide_of(page: regex.PcreMatcher, site: str, name: str, text: str) -> Gu
         title: setting(head, "title") ?? "",
         url: "$site/${name.replace("index.md", "").replace(".md", ".html")}",
         about: setting(head, "description") ?? "",
+        body: text[parts[0].len()..].clone(),
     }
 }
 

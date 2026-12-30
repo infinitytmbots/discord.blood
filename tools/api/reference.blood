@@ -548,7 +548,7 @@ fn reference(root: str, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
     for path in files_in(root, REFERENCE, ".md")? {
         if !pages.contains(file_name(path)) { std.sys.Fs.remove(std.path.join(root, path))? }
     }
-    write(root, agents.path, agents.text)?
+    for file in agents { write(root, file.path, file.text)? }
     write(root, symbols.path, symbols.text)?
     std.sys.Stdio.write_out("wrote ${pages.len()} pages\n")?
     for line in dead { std.sys.Stdio.write_out("$line leads nowhere\n")? }
@@ -616,7 +616,7 @@ priv fn site(root: str, pages: Map<str, str>) -> Map<str, str> needs { std.sys.F
     out
 }
 
-priv fn reference_problems(root: str, pages: Map<str, str>, agents: File) -> Vec<str>
+priv fn reference_problems(root: str, pages: Map<str, str>, agents: Vec<File>) -> Vec<str>
     needs { std.sys.Fs } fails { Trouble } {
     let problems: Vec<str> = []
     let names = files_in(root, REFERENCE, ".md")?.map { path => file_name(path) }
@@ -629,8 +629,8 @@ priv fn reference_problems(root: str, pages: Map<str, str>, agents: File) -> Vec
             problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api")
         }
     }
-    if !is_current(root, agents) {
-        problems.push("${agents.path} is out of date: run `blood run -- reference` in tools/api")
+    for file in agents {
+        if !is_current(root, file) { problems.push("${file.path} is out of date: run `blood run -- reference` in tools/api") }
     }
     let current = setting(read(root, "docs/_config.yml")?, "version") ?? ""
     for old in older_releases(read(root, "CHANGELOG.md")?, current) {
