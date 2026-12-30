@@ -24,7 +24,7 @@ fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error }
 }
 ```
 
-`main` needs only `provide { discord.rest.Live }` for this. A bot can make webhooks itself: `ctx.api().create_webhook(channel, .{ name: "Build" })`.
+`main` needs only `provide { discord.rest.Live, tls.awslc.Sys, tls.awslc.Live }` for this. A bot can make webhooks itself: `ctx.api().create_webhook(channel, .{ name: "Build" })`.
 
 ## Only the HTTP API
 

@@ -63,7 +63,7 @@ fn close_report(ctx: discord.Context) needs { discord.Io } fails { discord.Error
 }
 ```
 
-Without the kit, look at the `permissions` in `ctx.interaction()?.member`. If a bot has many such checks, let one function [answer for all of them](kit.html#say-why).
+Buttons from an enum [say who may click them](components.html#buttons-that-remember-something), so they need no such line. Without the kit, look at the `permissions` in `ctx.interaction()?.member`. If a bot has many such checks, let one function [answer for all of them](kit.html#say-why).
 
 ## When something can't be read
 

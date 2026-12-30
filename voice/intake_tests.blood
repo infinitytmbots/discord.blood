@@ -1,0 +1,145 @@
+/// Users, order and loss of received packets.
+namespace discord.voice
+
+const NOW: u64 = 1000 * SECOND
+
+fn arrived(ssrc: u32, sequence: u64) -> Arrived { Arrived { ssrc, sequence, payload: [1, 0xf8, (sequence % 256).to_u8()] } }
+
+/// Delivered packets as `user:packet`, with `+n` for n lost before it.
+fn words_of(packets: Vec<Packet>) -> Vec<str> {
+    ["${p.user}:${p.opus[1]}${if p.lost > 0 { "+${p.lost}" } else { "" }}" for p in packets]
+}
+
+/// An encryption session with these users and key 1.
+fn a_room(users: Vec<u64>) -> DaveSession needs { Dave } fails { discord.Error } {
+    let s = Dave.open(discord.UserId.new(1))?
+    for one in users { Dave.set_present(s, discord.UserId.new(one), true) }
+    let _ = Dave.commit(s, [1u8])
+    Dave.hear(s, .Encrypted)
+    s
+}
+
+fn names(pairs: Vec<(u32, u64)>) -> Map<u32, u64> {
+    let out: Map<u32, u64> = Map.new()
+    for (ssrc, user) in pairs { out.insert(ssrc, user) }
+    out
+}
+
+fn sent_in(mut i: Intake, sequences: Vec<u64>, s: DaveSession) -> Vec<str> needs { Dave } {
+    for n in sequences { intake_take(mut i, arrived(50, n), NOW) }
+    words_of(intake_give(mut i, names([(50, 5)]), s, NOW))
+}
+
+test "packets come out in order, once, and say how many are missing" {
+    provide { Dave.Pretend } {
+        let s = a_room([5])?
+        let i = Intake {}
+        assert sent_in(mut i, [7, 8, 9], s) == ["5:7", "5:8", "5:9"]
+        // 10 and 11 are lost, 10 arrives too late, and 12 is a duplicate.
+        assert sent_in(mut i, [12], s) == ["5:12+2"] && sent_in(mut i, [10, 12, 13], s) == ["5:13"]
+        // Two late packets in a row aren't a restart.
+        assert sent_in(mut i, [10, 11], s).is_empty()
+        // Undecryptable packets count as lost.
+        intake_take(mut i, Arrived { ssrc: 50, sequence: 14, payload: [9, 0xf8, 14] }, NOW)
+        assert sent_in(mut i, [15], s) == ["5:15+1"]
+        intake_take(mut i, Arrived { ssrc: 50, sequence: 16, payload: [9, 0xf8, 16] }, NOW)
+        assert sent_in(mut i, [], s).is_empty()
+        assert sent_in(mut i, [15, 17], s) == ["5:17+1"]
+        intake_take(mut i, Arrived { ssrc: 50, sequence: 18, payload: SILENCE[..].to_vec() }, NOW)
+        let out = intake_give(mut i, names([(50, 5)]), s, NOW)
+        assert out.len() == 1 && out[0].is_silence() && out[0].lost == 0 && out[0].at_ms == NOW / MS
+    }
+}
+
+test "the numbers of packets start again at 0 after 65,535, and somebody can start anywhere" {
+    provide { Dave.Pretend } {
+        let s = a_room([5])?
+        let i = Intake {}
+        assert sent_in(mut i, [65_534, 65_535, 0, 2], s) == ["5:254", "5:255", "5:0", "5:2+1"]
+        assert sent_in(mut i, [65_535], s).is_empty()
+        // After a large jump, the next packet in line confirms a restart.
+        assert sent_in(mut i, [30_000], s).is_empty() && sent_in(mut i, [3], s) == ["5:3"]
+        assert sent_in(mut i, [30_000, 30_001, 30_002], s) == ["5:49", "5:50"]
+    }
+}
+
+test "several people don't get in each other's way" {
+    provide { Dave.Pretend } {
+        let s = a_room([5, 6])?
+        let i = Intake {}
+        for (ssrc, n) in [(50u32, 1u64), (60, 9), (50, 2), (60, 11), (50, 3)] { intake_take(mut i, arrived(ssrc, n), NOW) }
+        assert words_of(intake_give(mut i, names([(50, 5), (60, 6)]), s, NOW)) == ["5:1", "6:9", "5:2", "6:11+1", "5:3"]
+        // The SSRC has a new user, with unrelated sequence numbers.
+        intake_rename(mut i, names([(50, 6), (60, 6)]))
+        intake_take(mut i, arrived(50, 2), NOW)
+        intake_take(mut i, arrived(60, 11), NOW)
+        assert words_of(intake_give(mut i, names([(50, 6), (60, 6)]), s, NOW)) == ["6:2"]
+        intake_rename(mut i, names([]))
+        assert i.tracks.is_empty() && i.missing.is_empty()
+    }
+}
+
+test "a voice without a name waits a moment for it" {
+    provide { Dave.Pretend } {
+        let s = a_room([5, 6])?
+        let i = Intake {}
+        for n in 1u64..4 { intake_take(mut i, arrived(50, n), NOW + n) }
+        intake_take(mut i, arrived(60, 1), NOW)
+        // Other users aren't delayed.
+        assert words_of(intake_give(mut i, names([(60, 6)]), s, NOW)) == ["6:1"]
+        assert words_of(intake_give(mut i, names([(50, 5)]), s, NOW + NAME_NS)) == ["5:1", "5:2", "5:3"]
+        intake_take(mut i, arrived(70, 1), NOW)
+        intake_take(mut i, arrived(70, 2), NOW + NAME_NS)
+        assert intake_give(mut i, names([]), s, NOW + NAME_NS + 1).is_empty()
+        assert words_of(intake_give(mut i, names([(70, 5)]), s, NOW + NAME_NS + 1)) == ["5:2+1"]
+        // Packets from the SSRC's previous user don't count as the new user's loss.
+        intake_take(mut i, arrived(80, 9), NOW)
+        assert intake_give(mut i, names([]), s, NOW + NAME_NS + 1).is_empty() && !i.tracks.contains(80)
+        intake_take(mut i, Arrived { ssrc: 80, sequence: 9, payload: [9, 0xf8, 9] }, NOW)
+        assert intake_give(mut i, names([(80, 5)]), s, NOW).is_empty()
+        intake_take(mut i, arrived(80, 8), NOW)
+        assert words_of(intake_give(mut i, names([(80, 5)]), s, NOW)) == ["5:8"]
+        // Packets without a user are limited.
+        for n in 0u64..1000 { intake_take(mut i, arrived((100 + n).to_u32(), n), NOW) }
+        assert i.held.len() == MOST_HELD
+    }
+}
+
+test "nothing stays of the voices that nobody ever named" {
+    provide { Dave.Pretend } {
+        let s = a_room([5])?
+        let i = Intake {}
+        for n in 0u64..1000 { intake_take(mut i, arrived((100 + n).to_u32(), n), NOW) }
+        assert i.tracks.len() == MOST_HELD && i.missing.is_empty()
+        assert intake_give(mut i, names([]), s, NOW + NAME_NS + 1).is_empty()
+        assert i.tracks.is_empty() && i.missing.is_empty()
+        // One voice that fills the queue alone still knows how much was dropped.
+        for n in 0..MOST_HELD + 10 { intake_take(mut i, arrived(50, n), NOW) }
+        let out = intake_give(mut i, names([(50, 5)]), s, NOW)
+        assert out.len() == MOST_HELD && out[0].lost == 10
+    }
+}
+
+fn a_packet(user: u64, n: u64) -> Packet { Packet { user: discord.UserId.new(user), opus: numbered((n % 256).to_u8()), lost: 0, at_ms: n } }
+
+test "a bot that reads too slowly loses the oldest packets, and hears how many" {
+    let e = Ears { number: 1, began_ms: 0 }
+    for n in 0..MOST_WAITING { assert !ears_push(mut e, a_packet(5 + n % 2, n)) }
+    // Only the first drop is reported.
+    assert ears_push(mut e, a_packet(5, 2000)) && !ears_push(mut e, a_packet(5, 2001)) && !ears_push(mut e, a_packet(5, 2002))
+    assert e.waiting.len() == MOST_WAITING
+    let third = ears_pop(mut e) ?? a_packet(0, 0)
+    let fourth = ears_pop(mut e) ?? a_packet(0, 0)
+    assert third.at_ms == 3 && third.user.get() == 6 && third.lost == 1
+    assert fourth.at_ms == 4 && fourth.user.get() == 5 && fourth.lost == 2
+    assert ears_pop(mut e) is .Some(p) && p.lost == 0
+    // The loss before a dropped packet carries over to the next.
+    let gap = Ears { number: 1, began_ms: 0 }
+    let _ = ears_push(mut gap, Packet { lost: 3, ..a_packet(5, 0) })
+    for n in 0..MOST_WAITING { let _ = ears_push(mut gap, a_packet(5, n)) }
+    assert ears_pop(mut gap) is .Some(p) && p.lost == 4
+    // Reported again after catching up.
+    while e.waiting.len() > 10 { let _ = ears_pop(mut e) }
+    for n in 0..MOST_WAITING - 10 { assert !ears_push(mut e, a_packet(5, n)) }
+    assert ears_push(mut e, a_packet(5, 1))
+}

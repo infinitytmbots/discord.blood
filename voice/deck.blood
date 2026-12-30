@@ -43,7 +43,7 @@ priv struct Deck {
 }
 
 @derive(Eq, Show)
-priv struct Packet { opus: Vec<u8>, samples: u64 }
+priv struct Piece { opus: Vec<u8>, samples: u64 }
 
 /// How many samples a [[Stream]] may be ahead.
 priv const MOST_AHEAD: u64 = SAMPLE_RATE
@@ -77,7 +77,7 @@ priv fn deck_ending(d: Deck, number: u64) -> Option<Ended> {
 }
 
 /// The packet to send now, or `.None` if there is nothing to say.
-priv fn deck_next(mut d: Deck) -> Option<Packet> {
+priv fn deck_next(mut d: Deck) -> Option<Piece> {
     if !d.is_paused {
         let (packet, is_over) = take_packet(mut d.source)
         if is_over { let _ = deck_end(mut d, .Finished) }
@@ -85,12 +85,12 @@ priv fn deck_next(mut d: Deck) -> Option<Packet> {
             let samples = samples_of(opus.view_of()) ?? 960
             d.played += samples
             d.silence = SILENT_PACKETS
-            return .Some(Packet { opus: opus.clone(), samples })
+            return .Some(Piece { opus: opus.clone(), samples })
         }
     }
     if d.silence == 0 { return .None }
     d.silence -= 1
-    .Some(Packet { opus: SILENCE[..].to_vec(), samples: 960 })
+    .Some(Piece { opus: SILENCE[..].to_vec(), samples: 960 })
 }
 
 /// The next packet of a source, and whether that was the last.

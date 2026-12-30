@@ -88,7 +88,7 @@ fn on_action(ctx: discord.Context, action: Action, b: Board) needs { discord.Io 
 }
 
 test "a slow command doesn't hold up the next one" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let b = new_board()
@@ -122,7 +122,7 @@ fn messages(concurrency: u64) -> (u64, Vec<u64>) needs { discord.Io } fails { di
 }
 
 test "no more run at once than allowed, and with one they keep their order" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let (most, all) = messages(4)?
         assert most == 4 && all.len() == 40
         let (one, order) = messages(1)?
@@ -131,7 +131,7 @@ test "no more run at once than allowed, and with one they keep their order" {
 }
 
 test "what is wrong with the token or the options ends the bot at once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { concurrency: 100, shards: .Count(200) })?
         defer f.close()
         assert (try f.client().run { _, _command: Slash => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(_))
@@ -166,7 +166,7 @@ impl discord.Events for Cancel {
 enum Buttons { Yes(Cancel), No(Cancel) }
 
 test "two buttons with one name are refused, because a click would go to the wrong one" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().run { _, _c: Buttons => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("clicks on `cancel`")
@@ -174,7 +174,7 @@ test "two buttons with one name are refused, because a click would go to the wro
 }
 
 test "an enum that can't work is refused before anything is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().run { _, _c: Typing => Result<(), discord.Error>.Ok(()) }) is .Err(.Config(why)) && why.contains("discord.Autocomplete")
@@ -183,7 +183,7 @@ test "an enum that can't work is refused before anything is sent" {
 }
 
 test "commands are registered at the start if asked" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { register: .Guild(discord.GuildId.new(8)) })?
         defer f.close()
         f.api().reply("GET /applications/1/guilds/8/commands", .Json("[]"))
@@ -235,7 +235,7 @@ enum In9 { Next(In8) }
 enum DeepGroup { Deep(In9), MessageCreate(discord.Message) }
 
 test "of two that take the same event, the first one gets it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let hits = std.sync.Atomic.new(0u64)

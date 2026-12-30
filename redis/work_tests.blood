@@ -32,10 +32,10 @@ fn used(id: u64, name: str) -> str {
 }
 
 test "commands go from the gateway through Redis to workers, and each is answered once" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:work:${std.sys.Clock.now()}"
-        provide { discord.Host, discord.redis.Live(url) } {
+        provide { discord.Host, tls.Disabled, discord.redis.Live(url) } {
             defer discord.store.Store.delete(stream) ?? ()
             let base = std.sys.Clock.now()
             let front = discord.Fake.new(discord.Options { raw: true })?
@@ -76,7 +76,7 @@ test "commands go from the gateway through Redis to workers, and each is answere
 }
 
 test "only a client that passes events on unread can be forwarded" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let out = discord.redis.Publisher.new("redis://localhost:1")
@@ -86,10 +86,10 @@ test "only a client that passes events on unread can be forwarded" {
 }
 
 test "Redis: after a crash, a message is handled again and a command isn't, and the observer hears of both" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:crash:${std.sys.Clock.now()}"
-        provide { discord.Host, discord.redis.Live(url), Heard.Memory } {
+        provide { discord.Host, tls.Disabled, discord.redis.Live(url), Heard.Memory } {
             defer discord.store.Store.delete(stream) ?? ()
             let base = std.sys.Clock.now()
             let out = discord.redis.Publisher.new(url, stream)
@@ -154,6 +154,7 @@ layer Claims.Memory: Claims {
 /// A store that is there, except for claims.
 layer NoClaims: discord.store.Store needs { Claims } {
     fn get(_key: str) -> Option<str> { .None }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) {}
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } {
@@ -166,10 +167,10 @@ layer NoClaims: discord.store.Store needs { Claims } {
 }
 
 test "Redis: a worker that can't claim slows down, and leaves the events for later" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:claims:${std.sys.Clock.now()}"
-        provide { discord.Host, Claims.Memory } {
+        provide { discord.Host, tls.Disabled, Claims.Memory } {
             provide { NoClaims, discord.Observer.Quiet } {
                 let out = discord.redis.Publisher.new(url, stream)
                 defer out.close()
@@ -192,10 +193,10 @@ test "Redis: a worker that can't claim slows down, and leaves the events for lat
 }
 
 test "Redis: the three seconds for an answer count from when the event was published" {
-    provide { std.sys.Host, Heard.Memory } {
+    provide { std.sys.Host, tls.Disabled, Heard.Memory } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:late:${std.sys.Clock.now()}"
-        provide { discord.Host, discord.redis.Live(url) } {
+        provide { discord.Host, tls.Disabled, discord.redis.Live(url) } {
             provide { Listening } {
                 let out = discord.redis.Publisher.new(url, stream)
                 defer out.close()

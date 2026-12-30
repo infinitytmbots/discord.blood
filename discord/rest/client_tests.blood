@@ -44,6 +44,45 @@ test "a broken connection: what is safe to repeat is repeated with the same nonc
     }
 }
 
+/// With two requests allowed, how many seconds the third waits after the second ended like this.
+priv fn waits_after(ending: discord.rest.FakeReply) -> u64 needs { discord.rest.Io } fails { discord.Error } {
+    let api = discord.rest.FakeApi.new()
+    defer api.close()
+    let client = api.client()?
+    defer client.close()
+    let route = "POST /guilds/1/channels"
+    api.reply(route, .Limited { json: "{}", bucket: "c", limit: 2, remaining: 1, reset_after_ms: 30_000 })
+    let _ = client.request(.Post, "/guilds/1/channels", "{}")?
+    api.reply(route, ending)
+    let _ = try client.request(.Post, "/guilds/1/channels", "{}")
+    let from = std.sys.Clock.now()
+    let _ = client.request(.Post, "/guilds/1/channels", "{}")?
+    (std.sys.Clock.now() - from) / 1_000_000_000
+}
+
+test "a request that may have arrived counts towards the limit" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
+        assert waits_after(.Disconnect)? >= 29
+    }
+}
+
+test "a request that surely didn't arrive doesn't count towards the limit" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client()?
+        defer client.close()
+        let route = "POST /guilds/1/channels"
+        api.reply(route, .Limited { json: "{}", bucket: "c", limit: 3, remaining: 1, reset_after_ms: 30_000 })
+        let _ = client.request(.Post, "/guilds/1/channels", "{}")?
+        let from = std.sys.Clock.now()
+        api.reply(route, .Unreachable)
+        // The first attempt can't connect, and the retry uses the last request that is allowed.
+        let _ = client.request(.Post, "/guilds/1/channels", "{}")?
+        assert std.sys.Clock.now() - from < 20_000_000_000
+    }
+}
+
 test "a broken connection: other requests are repeated only if they surely didn't arrive" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
         let api = discord.rest.FakeApi.new()
@@ -200,6 +239,10 @@ test "a token of a webhook or interaction never reaches the shared store" {
 /// A store that refuses to hold a token.
 layer Watched: discord.store.Store {
     fn get(key: str) -> Option<str> fails { discord.store.Error } { let _ = refuse(key)?; .None }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } {
+        for key in keys { let _ = refuse(key)? }
+        []
+    }
     fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } { let _ = refuse("$key$value$ttl_ms")? }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { discord.store.Error } {
         refuse("$key$value$ttl_ms")?
@@ -655,6 +698,7 @@ pub layer Counted: discord.store.Store {
     fn get(key: str) -> Option<str> {
         if key == "calls" { .Some("${calls.load(.Acquire)}") } else { let _ = calls.fetch_add(1, .AcqRel); .None }
     }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { let _ = calls.fetch_add(1, .AcqRel); [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) { let _ = calls.fetch_add(1, .AcqRel) }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool { let _ = calls.fetch_add(1, .AcqRel); true }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) { let _ = calls.fetch_add(1, .AcqRel) }
@@ -710,5 +754,30 @@ test "the wait for rate limits has its own limit, and a limit for the whole call
         defer none.close()
         assert (try none.get_user(discord.UserId.new(7))) is .Err(.TooLate { sent: false, .. })
         assert api.sent().len() == 3
+    }
+}
+
+/// Takes 200 ms for the first count, like a database that is far away.
+layer SlowOnce: discord.store.Store needs { discord.store.Store, std.sys.Clock } {
+    let counts: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn increment(key: str, ttl_ms: u64, used: u64) -> u64 fails { discord.store.Error } {
+        if counts.fetch_add(1, .AcqRel) == 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        discord.store.Store.increment(key, ttl_ms, used)?
+    }
+    ..
+}
+
+test "a request that runs out of time before it is sent doesn't hold up its route" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
+        provide { SlowOnce } {
+            let api = discord.rest.FakeApi.new()
+            defer api.close()
+            let client = api.client(discord.rest.Config { timeout_total_ms: .Some(100) })?
+            defer client.close()
+            api.reply("GET /users/5", .Json(r#"{"id":"5","username":"ada"}"#))
+            let user = discord.UserId.new(5)
+            assert failure(try client.get_user(user)) is .TooLate { sent: false, .. }
+            assert client.get_user(user)?.username == "ada"
+        }
     }
 }

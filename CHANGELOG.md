@@ -2,6 +2,46 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.7.0
+
+For Blood 0.0.28. **Every bot needs a small change,** because since Blood 0.0.27 the app chooses who does TLS: see [the migration guide](docs/guides/migrating.md).
+
+### Added
+
+- **`discord.voice.listen`** receives audio from a voice channel. `read` returns Opus packets with the speaker's id, the number of packets lost before each one and its arrival time. Decoding, mixing and recording are up to the bot. Join with `self_deaf: false` first. See [the guide](docs/guides/voice.md#listen).
+- **`client.channels(guild)`** returns all channels of a server, from the cache or else from Discord. **`client.voice_states(guild)`** returns everyone in voice, from the cache only, and `.None` if the cache doesn't know. See [the guide](docs/guides/scaling.md#the-cache).
+- **Buttons say who may click them.** Each variant of a `discord.kit.Components` enum needs `permission: .BanMembers`, for example, or `everyone`. The bot gets a `discord.kit.Clicked<Click>`, and only its `check(ctx)?` gives out the click. See [the guide](docs/guides/components.md#buttons-that-remember-something).
+- `discord.gateway.Fault.NeverGreet` and `.IgnoreLogin`, for tests.
+- The skill for agents says what the compiler's messages mean, and what the names from other libraries are called here.
+- `discord.voice.fake_speech` simulates speech in tests.
+- `discord.Notice.VoiceBehind`: the bot reads received audio too slowly, so the oldest packets are dropped.
+- Model checks of the rate limiter, a gateway session and the cache. See [what has been tested](docs/guides/security-and-limits.md#what-has-been-tested).
+- [examples/echo](examples/echo), a bot that repeats what someone says.
+- All guides in [one file for AI tools](https://discord.bloodpkgs.org/llms-full.txt).
+
+### Changed
+
+- **`discord.Live` and `discord.Host` need a TLS layer next to them:** `tls.awslc.Sys, tls.awslc.Live` in `main`, and `tls.Disabled` in tests. `discord.Io` includes `tls.Tls`.
+- The guides and examples use [AWS-LC](docs/guides/security-and-limits.md#tls), Amazon's TLS library, instead of Blood's own TLS. It needs about 1 MB more memory for each shard and voice call, so the choice is yours. We suggest it until Blood's own TLS has been audited.
+- `discord.voice.join` with another `self_deaf` or `self_mute` now updates them if the bot is already in the channel. Before, it did nothing.
+- `discord.Fake` and `blood run -- try` keep to Discord's three seconds: a first answer after that fails with `.TooLate`. Before, a bot that forgot `ctx.defer_reply()?` passed its tests. `fake.context()` needs `std.sys.Clock`, which `discord.Io` has.
+- `package.blood` in the guides names the version of Blood, so that another one doesn't refuse the library.
+- `discord.store.Store` has `get_many`, so that a list of channels takes two questions to Redis, however long it is. A store of your own needs it, too. See [the migration guide](docs/guides/migrating.md).
+- A custom `discord.voice.Dave` needs two more functions, `hear` and `decrypt`. See [the migration guide](docs/guides/migrating.md).
+- The fake gateway no longer names a new voice server if the bot joins the channel that it is already in, like Discord.
+- The cache keeps voice states for 30 days instead of one. It no longer keeps archived threads, because Discord only lists active ones.
+- With `discord.redis`, upgrade the client and workers together. With `resume_after_restart`, the lists of channels and voice users are complete only after the next new login.
+
+### Fixed
+
+- A shard could stay offline until a restart: if Discord never answered its login, if the address for resuming accepted connections and stayed silent, or if a session could never be resumed. It now tries again after a minute without an event, goes back to the usual address, and gives up a session after five connections that were of no use.
+- Threads of a deleted channel stayed in the cache, and so did threads that were missing from Discord's list of active ones.
+- Cached channels missed changes to their last pin, and cached threads missed changes to their member count.
+- After a lost answer, the client could send one request more than the rate limit allows.
+- A request that ran out of time while it waited for its turn could hold up its route until a restart.
+- `client.channel` cached archived threads, which nothing keeps up to date, and kept a thread whose channel was deleted.
+- After a move with other options, a call that lost its session rejoined with the options of the first `join`.
+
 ## 0.6.1
 
 For Blood 0.0.26, which refuses to compile 0.6.0. Nothing else changed, and code for 0.6.0 works as before.

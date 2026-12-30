@@ -28,13 +28,15 @@ What a bot that runs in several processes needs in Redis.
 <h2 id="broker">Broker</h2>
 
 ```rust
-pub layer Broker(options: discord.brokers.Options): discord.brokers.Broker needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, discord.Observer, }
+pub layer Broker(options: discord.brokers.Options): discord.brokers.Broker needs { Io, discord.Observer }
 ```
 
 Carries the messages of `discord.brokers` through the Redis server at `url`, which can be the one of [`Live`](#live).
 
 ```rust
-provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+provide {
+    discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }),
+} { .. }
 ```
 
 Each topic is a stream, called `discord:reminders` for the topic `reminders`. Questions go through lists, and need
@@ -105,7 +107,7 @@ of an event that is given up, as `discord.Notice.NotPublished`.
 <h3 id="publisher-close">Publisher.close</h3>
 
 ```rust
-pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll }
+pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, tls.Tls, std.sys.Poll }
 ```
 
 Closes the connection.
@@ -180,7 +182,7 @@ group, and best stays the same after a restart. It connects when it is first use
 <h3 id="subscriber-close">Subscriber.close</h3>
 
 ```rust
-pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, std.sys.Poll }
+pub fn Subscriber.close(move s: Subscriber) needs { std.sys.Net, tls.Tls, std.sys.Poll }
 ```
 
 Closes the connections. Events that weren't acknowledged go to other workers later.
@@ -230,7 +232,7 @@ Leave the event pending for another attempt, including by this same worker.
 <h2 id="live">Live</h2>
 
 ```rust
-pub layer Live(url: str): discord.store.Store needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+pub layer Live(url: str): discord.store.Store needs { Io }
 ```
 
 Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`, or
@@ -239,7 +241,7 @@ Keeps everything in the Redis server at `url`, such as `redis://localhost:6379`,
 Provide it instead of the store in memory, in every process of the bot:
 
 ```rust
-provide { discord.Host, discord.redis.Live(url) } { .. }
+provide { discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url) } { .. }
 ```
 
 It connects when it is first used, and again after a broken connection. The server must be one
@@ -248,9 +250,9 @@ that only your bot can reach: whoever can write to it can hold them up.
 <h2 id="io">Io</h2>
 
 ```rust
-pub bundle Io = { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+pub bundle Io = { std.sys.Net, tls.Tls, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 ```
 
-What this package needs. `discord.Host` has all of it.
+What this package needs. `discord.Host` has all of it but `tls.Tls`.
 
 {% endraw %}

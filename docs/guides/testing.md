@@ -16,7 +16,7 @@ Put this into a new file `main_tests.blood`, next to `main.blood`. It tests the 
 namespace mybot
 
 test "/since answers with a date" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
@@ -25,7 +25,7 @@ test "/since answers with a date" {
 }
 
 test "/since fails when Discord refuses the answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let refused = r#"{"code":50035,"message":"Invalid Form Body"}"#
@@ -36,11 +36,13 @@ test "/since fails when Discord refuses the answer" {
 ```
 
 - `discord.Fake` is a fake Discord client. Users, roles, channels and files are referenced by id, and any id exists.
+- `tls.Disabled` refuses every encrypted connection. The fake needs none.
 - `fake.run` executes a command. `is .Handled` means that the handler ran without an error. Always assert it: a failing handler doesn't fail the test.
+- As on Discord, the first answer must come within three seconds. After slow work without `ctx.defer_reply()?`, it fails with `.TooLate`. `blood run -- try` says so, too.
 - `fake.reply()` is what the bot said last, with its `content`, `embeds`, `components`, `files` and `ephemeral`.
 - The second test lets Discord refuse the answer. `r#"..."#` is a text in which quotation marks need no `\`.
 
-If your bot has an enum `Bot`, write `{ ctx, event => try on_event(ctx, event) }` after `fake.run(..)`. A service of yours goes into `provide { discord.Live, Points.Memory }`.
+If your bot has an enum `Bot`, write `{ ctx, event => try on_event(ctx, event) }` after `fake.run(..)`. A service of yours goes into `provide { discord.Live, tls.Disabled, Points.Memory }`.
 
 ## Permissions
 
@@ -59,7 +61,7 @@ fake.leave_server()   // from here on, in direct messages
 Make the event, and let the bot handle it:
 
 ```rust
-fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }
+assert fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) } is .Handled
 ```
 
 | | |
@@ -80,7 +82,7 @@ Requests that read data, such as old messages, need a stubbed response, or they 
 
 ```rust
 test "a missing channel is reported" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.api().reply(

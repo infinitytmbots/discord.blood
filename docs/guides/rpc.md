@@ -21,14 +21,15 @@ Add these to `deps` in your `package.blood`, and run `blood pkg lock`. You also 
 ```rust
 Dep {
     name: "discord"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "discord" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep {
     name: "discord.rpc"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "rpc" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "rpc" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
 ```
 
 ## Show what the user is doing

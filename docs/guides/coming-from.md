@@ -35,6 +35,8 @@ A command is a struct with its options, and a function that answers. One enum li
 | `channel.edit({ topic: "y" })`, `{ topic: null }` | `ctx.api().edit_channel(id, .{ topic: .Set("y") })?`, `.Clear` |
 | `new Client({ intents: [..] })` | nothing: the library asks for what `Bot` needs. Or `intents: .Only([..])` in the options |
 | `client.channels.cache.get(id)` | `ctx.client.channel(id)?`, which asks Discord unless you turn on [the cache](scaling.html#the-cache) |
+| `guild.channels.cache` | `ctx.client.channels(guild)?`, without threads |
+| `voiceChannel.members` | `ctx.client.voice_states(guild)`, with everybody in voice in the server: see [the cache](scaling.html#who-is-in-voice) |
 | `guild.members.fetch()` | `ctx.client.fetch_members(guild)?`, which needs the `GuildMembers` [intent](events.html#intents) |
 | `client.on(Events.MessageUpdate, (old, now) => ..)` | `MessageUpdate(discord.Message)`, and [`ctx.before()`](events.html#the-state-before-a-change) for the old one |
 | `awaitMessages(..)`, `awaitMessageComponent(..)` | [`ctx.client.wait_for(..)`](events.html#wait-for-an-answer) |

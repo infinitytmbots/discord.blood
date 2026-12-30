@@ -26,7 +26,7 @@ priv fn clean_up(url: str, name: str) needs { discord.redis.Io } {
 }
 
 test "Redis: every event reaches one worker, and stays until it is done" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -61,7 +61,7 @@ test "Redis: every event reaches one worker, and stays until it is done" {
 }
 
 test "Redis: another worker takes over what a crashed one left, but not forever" {
-    provide { std.sys.Host, Heard.Memory } {
+    provide { std.sys.Host, tls.Disabled, Heard.Memory } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -92,7 +92,7 @@ test "Redis: another worker takes over what a crashed one left, but not forever"
 }
 
 test "Redis: the backlog has a limit" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -107,7 +107,7 @@ test "Redis: the backlog has a limit" {
 }
 
 test "Redis: publishing without a server is an error, without the password" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let out = discord.redis.Publisher.new("redis://:pass-word@127.0.0.1:1")
         defer out.close()
         match (try out.publish("READY", "{}")) {
@@ -118,7 +118,7 @@ test "Redis: publishing without a server is an error, without the password" {
 }
 
 test "Redis: a subscriber goes on when the server has lost the stream" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -134,7 +134,7 @@ test "Redis: a subscriber goes on when the server has lost the stream" {
 }
 
 test "Redis: the same worker can release and reclaim after a page of open deliveries" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -160,7 +160,7 @@ test "Redis: the same worker can release and reclaim after a page of open delive
 fn pause(d: std.time.Duration) needs { std.sys.Clock } { std.sys.Clock.sleep(d) }
 
 test "Redis: one event that crashes every worker doesn't take others with it" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -188,7 +188,7 @@ test "Redis: one event that crashes every worker doesn't take others with it" {
 }
 
 test "Redis: a busy worker keeps what it will come to" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -212,7 +212,7 @@ test "Redis: a busy worker keeps what it will come to" {
 }
 
 test "Redis: all that a crashed worker left is taken over at once" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -236,7 +236,7 @@ test "Redis: all that a crashed worker left is taken over at once" {
 }
 
 test "Redis: a full worker waits, and a lost stream isn't an error" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -262,7 +262,7 @@ test "Redis: a full worker waits, and a lost stream isn't an error" {
 }
 
 test "stopping doesn't wait for a Redis that is gone" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { std.sys.Stdio.Capture, discord.Observer.Log } {
             let front = discord.Fake.new(discord.Options { raw: true })?
             defer front.close()
@@ -282,7 +282,7 @@ test "stopping doesn't wait for a Redis that is gone" {
 }
 
 test "Redis: new events don't wait for a backlog that a crashed worker left" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -304,7 +304,7 @@ test "Redis: new events don't wait for a backlog that a crashed worker left" {
 }
 
 test "Redis: many hands take and acknowledge at once, and each event goes to one of them" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -335,7 +335,7 @@ test "Redis: many hands take and acknowledge at once, and each event goes to one
 }
 
 test "Redis: nobody takes more events than may be open" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let url = server() ?? return
         let name = stream()
         defer clean_up(url, name)
@@ -359,7 +359,7 @@ test "Redis: nobody takes more events than may be open" {
 }
 
 test "Redis: the older functions and `discord.brokers` understand each other" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let url = server() ?? return
         let prefix = "discord-test-${std.sys.Clock.now()}"
         let name = "$prefix:events"

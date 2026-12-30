@@ -19,13 +19,13 @@ At the end of this page, your bot answers `/since` in your own server.
 ```sh
 xcode-select --install       # only on macOS
 sudo apt install clang curl  # only on Debian 13, Ubuntu 24.04 and newer
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.sh
-sh install.sh --version 0.0.26
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
+sh install.sh --version 0.0.28
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line should print `blood 0.0.26`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
+The last line should print `blood 0.0.28`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
 
 **Windows**: Blood has an experimental version. See [its instructions](https://github.com/anomalyco/blood#install).
 
@@ -55,7 +55,7 @@ fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discor
 }
 
 pub fn main() -> u8 {
-    provide { discord.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
     }
 }
@@ -67,23 +67,25 @@ pub fn main() -> u8 {
 Package {
     name: "mybot"
     entry: "mybot.main"
+    toolchain: "0.0.28"
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
     grants: [
-        Grant { via: ["discord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["discord", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["discord", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["discord", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["discord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["discord", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["discord", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
 
-`caps` and `grants` list what the library and the packages inside it may use, such as the network (`.Net`).
+`toolchain` is the version of Blood that this version of the library needs. `caps` and `grants` list what the library and the packages inside it may use, such as the network (`.Net`). `allow_ffi` lets `tls.awslc` use C.
 
 Now let Blood download the library. This also writes `package.lock`, which has the exact versions:
 
@@ -159,7 +161,7 @@ The bot runs until you press Ctrl+C.
 - The `///` comments are the descriptions that Discord shows. They are required: without them, the bot doesn't compile.
 - In `Since.run`, `c` holds the parsed options. `ctx`, the context, has the interaction and the methods to respond.
 - `needs { discord.Io }` says that the function talks to Discord. `fails { discord.Error }` says that this can go wrong. The `?` after `ctx.reply(..)` means: if it did, stop here and pass the error on.
-- `main` is where the program starts. `provide { discord.Live }` injects the real Discord client. [Tests](testing.html) use a fake one.
+- `main` is where the program starts. `provide { .. }` says what the bot really uses: `discord.Live` is the real Discord client, and `tls.awslc` encrypts its connections with [AWS-LC](security-and-limits.html#tls). [Tests](testing.html) use a fake Discord.
 - `discord.cli.run` calls what is in the last braces for every command. If the command fails, it prints the reason, and the bot goes on.
 - `register: .Global` registers the commands for all servers when the bot starts. Without it, the bot registers nothing.
 

@@ -1,7 +1,7 @@
 namespace club
 
 test "every file has its own commands" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/play song:Yesterday") { ctx, event => try on_event(ctx, event) }? is .Handled

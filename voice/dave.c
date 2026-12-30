@@ -3,8 +3,8 @@
  * The library is loaded when it is first needed, and not linked, so that a program without it still starts and can say
  * what is missing. Its functions are declared here, so that building needs none of its files.
  *
- * Two threads use one session: one talks to the voice server, and one sends the sound. Each has a lock of its own, so
- * that a big change of the group doesn't hold up the sound. */
+ * Up to three threads use one session: gateway, sender and receiver. Each has its own lock, so that a large group
+ * change doesn't delay audio. A thread that needs more than one takes session_lock first. */
 #if !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
@@ -58,6 +58,11 @@ typedef void (*log_fn)(int severity, const char *file, int line, const char *mes
     X(void, EncryptorSetPassthroughMode, (void *, bool))                                                               \
     X(void, EncryptorAssignSsrcToCodec, (void *, uint32_t, int))                                                       \
     X(int, EncryptorEncrypt, (void *, int, uint32_t, const uint8_t *, size_t, uint8_t *, size_t, size_t *))            \
+    X(void *, DecryptorCreate, (void))                                                                                 \
+    X(void, DecryptorDestroy, (void *))                                                                                \
+    X(void, DecryptorTransitionToKeyRatchet, (void *, void *))                                                         \
+    X(void, DecryptorTransitionToPassthroughMode, (void *, bool))                                                      \
+    X(int, DecryptorDecrypt, (void *, int, const uint8_t *, size_t, uint8_t *, size_t, size_t *))                      \
     X(void, SetLogSinkCallback, (log_fn))
 
 #define DECLARE(result, name, arguments) result(*name) arguments;
@@ -66,8 +71,17 @@ static struct { DAVE_FUNCTIONS(DECLARE) } dave;
 
 enum { OPUS = 1, AUDIO = 0, SLOTS = 1024 };
 
+/* What to decrypt: nothing, encrypted packets only, or unencrypted ones too. */
+enum { NOTHING = 0, ENCRYPTED = 1, EVERYTHING = 2 };
+
+/* Another member of the call. The decryptor exists only while the bot listens. */
+struct person {
+    uint64_t user;
+    void *decryptor;
+};
+
 struct slot {
-    pthread_mutex_t session_lock, encryptor_lock;
+    pthread_mutex_t session_lock, encryptor_lock, people_lock;
     /* Goes up when the slot is freed, so that an old number doesn't reach a new session. */
     uint32_t round;
     void *session, *encryptor;
@@ -77,6 +91,9 @@ struct slot {
     size_t answer_size;
     /* Why the group last failed. */
     char reason[200];
+    struct person *people;
+    size_t count, room;
+    uint32_t hearing;
 };
 
 static struct slot slots[SLOTS];
@@ -151,6 +168,7 @@ int32_t discord_voice_dave_load(void) {
                 for (int i = 0; i < SLOTS; i++) {
                     pthread_mutex_init(&slots[i].session_lock, NULL);
                     pthread_mutex_init(&slots[i].encryptor_lock, NULL);
+                    pthread_mutex_init(&slots[i].people_lock, NULL);
                 }
                 dave.SetLogSinkCallback(quiet);
                 is_loaded = true;
@@ -239,10 +257,21 @@ uint64_t discord_voice_dave_open(uint64_t user) {
     return number;
 }
 
+static void stop_hearing(struct person *p) {
+    if (p->decryptor) dave.DecryptorDestroy(p->decryptor);
+    p->decryptor = NULL;
+}
+
 void discord_voice_dave_close(uint64_t number) {
     struct slot *s = lock_session(number);
     if (!s) return;
     pthread_mutex_lock(&s->encryptor_lock);
+    pthread_mutex_lock(&s->people_lock);
+    for (size_t i = 0; i < s->count; i++) stop_hearing(&s->people[i]);
+    free(s->people);
+    s->people = NULL;
+    s->count = s->room = 0;
+    s->hearing = NOTHING;
     dave.EncryptorDestroy(s->encryptor);
     dave.SessionDestroy(s->session);
     if (s->answer) dave.Free(s->answer);
@@ -250,6 +279,7 @@ void discord_voice_dave_close(uint64_t number) {
     s->answer = NULL;
     s->answer_size = 0;
     s->round++;
+    pthread_mutex_unlock(&s->people_lock);
     pthread_mutex_unlock(&s->encryptor_lock);
     unlock_session(s);
 }
@@ -306,6 +336,56 @@ void discord_voice_dave_sender(uint64_t number, const uint8_t *data, size_t size
     unlock_session(s);
 }
 
+/* Gives a member's decryptor the current key. libdave accepts the previous keys for ten more seconds. */
+static void give_key(struct slot *s, struct person *p) {
+    char id[24];
+    snprintf(id, sizeof id, "%llu", (unsigned long long)p->user);
+    void *ratchet = p->decryptor ? dave.SessionGetKeyRatchet(s->session, id) : NULL;
+    if (!ratchet) return;
+    dave.DecryptorTransitionToKeyRatchet(p->decryptor, ratchet);
+    dave.KeyRatchetDestroy(ratchet);
+}
+
+/* Updates all decryptors after a key change. */
+static void give_keys(struct slot *s) {
+    pthread_mutex_lock(&s->people_lock);
+    if (s->hearing != NOTHING) for (size_t i = 0; i < s->count; i++) give_key(s, &s->people[i]);
+    pthread_mutex_unlock(&s->people_lock);
+}
+
+static void start_hearing(struct slot *s, struct person *p) {
+    if (!p->decryptor) p->decryptor = dave.DecryptorCreate();
+    if (p->decryptor) dave.DecryptorTransitionToPassthroughMode(p->decryptor, s->hearing == EVERYTHING);
+}
+
+static size_t place_of(struct slot *s, uint64_t user) {
+    size_t i = 0;
+    while (i < s->count && s->people[i].user != user) i++;
+    return i;
+}
+
+static void add_person(struct slot *s, uint64_t user) {
+    if (place_of(s, user) < s->count) return;
+    if (s->count == s->room) {
+        size_t room = s->room ? 2 * s->room : 8;
+        struct person *more = realloc(s->people, room * sizeof *more);
+        if (!more) return;
+        s->people = more;
+        s->room = room;
+    }
+    struct person *p = &s->people[s->count++];
+    *p = (struct person){user, NULL};
+    /* The key follows with the group change that adds them. */
+    if (s->hearing != NOTHING) start_hearing(s, p);
+}
+
+static void remove_person(struct slot *s, uint64_t user) {
+    size_t i = place_of(s, user);
+    if (i == s->count) return;
+    stop_hearing(&s->people[i]);
+    s->people[i] = s->people[--s->count];
+}
+
 void discord_voice_dave_user(uint64_t number, uint64_t user, uint32_t is_here) {
     struct slot *s = lock_session(number);
     if (!s) return;
@@ -313,6 +393,26 @@ void discord_voice_dave_user(uint64_t number, uint64_t user, uint32_t is_here) {
     snprintf(id, sizeof id, "%llu", (unsigned long long)user);
     if (is_here) dave.SessionAddRecognizedUser(s->session, id);
     else dave.SessionRemoveRecognizedUser(s->session, id);
+    pthread_mutex_lock(&s->people_lock);
+    if (is_here) add_person(s, user);
+    else remove_person(s, user);
+    pthread_mutex_unlock(&s->people_lock);
+    unlock_session(s);
+}
+
+void discord_voice_dave_hear(uint64_t number, uint32_t hearing) {
+    struct slot *s = lock_session(number);
+    if (!s) return;
+    pthread_mutex_lock(&s->people_lock);
+    bool is_new = s->hearing == NOTHING;
+    s->hearing = hearing;
+    for (size_t i = 0; i < s->count; i++) {
+        struct person *p = &s->people[i];
+        if (hearing == NOTHING) stop_hearing(p);
+        else start_hearing(s, p);
+        if (is_new) give_key(s, p);
+    }
+    pthread_mutex_unlock(&s->people_lock);
     unlock_session(s);
 }
 
@@ -335,6 +435,7 @@ int32_t discord_voice_dave_commit(uint64_t number, const uint8_t *data, size_t s
     void *result = dave.SessionProcessCommit(s->session, data, size);
     int32_t code = !result || dave.CommitResultIsFailed(result) ? -1 : dave.CommitResultIsIgnored(result) ? 1 : 0;
     if (result) dave.CommitResultDestroy(result);
+    if (code == 0) give_keys(s);
     unlock_session(s);
     return code;
 }
@@ -346,6 +447,7 @@ int32_t discord_voice_dave_welcome(uint64_t number, const uint8_t *data, size_t 
     void *result = dave.SessionProcessWelcome(s->session, data, size);
     int32_t code = result ? 0 : -1;
     if (result) dave.WelcomeResultDestroy(result);
+    if (code == 0) give_keys(s);
     unlock_session(s);
     return code;
 }
@@ -380,5 +482,23 @@ int64_t discord_voice_dave_encrypt(uint64_t number, uint32_t ssrc, const uint8_t
         written = code ? -code : (int64_t)n;
     }
     pthread_mutex_unlock(&s->encryptor_lock);
+    return written;
+}
+
+/* Decrypts a member's packet. Returns its size, or a negative number if it is invalid or a duplicate, or if the bot
+ * isn't listening. */
+int64_t discord_voice_dave_decrypt(uint64_t number, uint64_t user, const uint8_t *frame, size_t size, uint8_t *out,
+                                   size_t room) {
+    struct slot *s = size ? slot_of(number) : NULL;
+    if (!s) return -100;
+    int64_t written = -100;
+    pthread_mutex_lock(&s->people_lock);
+    size_t i = place_of(s, user);
+    if (s->round == (uint32_t)(number >> 32) && i < s->count && s->people[i].decryptor) {
+        size_t n = 0;
+        int code = dave.DecryptorDecrypt(s->people[i].decryptor, AUDIO, frame, size, out, room, &n);
+        written = code ? -code : (int64_t)n;
+    }
+    pthread_mutex_unlock(&s->people_lock);
     return written;
 }

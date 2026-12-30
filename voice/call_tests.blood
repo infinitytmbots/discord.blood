@@ -6,7 +6,7 @@ const CHANNEL: discord.ChannelId = discord.ChannelId.new(200)
 const OTHER: discord.ChannelId = discord.ChannelId.new(201)
 
 /// The same as [[Calls.Live]], with a script instead of Discord.
-layer Calls.Scripted(script: Script): Calls {
+layer Calls.Scripted(script: Script): Calls needs { std.sys.Net } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     defer close_jobs(move jobs)
@@ -31,10 +31,15 @@ layer Notes.Kept: Notes, discord.Observer {
 }
 
 /// Everything but the calls, which need a script.
-bundle Quiet = { http.Client.Host, discord.store.Memory, discord.CacheFilter.KeepAll, Dave.Pretend, Steady, Notes.Kept }
+bundle Quiet = { http.Client.Host, tls.Disabled, discord.store.Memory, discord.CacheFilter.KeepAll, Dave.Pretend, Steady, Notes.Kept }
 
-/// Where the sound arrives.
-struct Ear { socket: std.os.Fd, port: u64, heard: std.sync.Mutex<Vec<Sound>>, is_done: std.sync.Atomic<bool> }
+struct Ear {
+    socket: std.os.Fd,
+    port: u64,
+    heard: std.sync.Mutex<Vec<Sound>>,
+    bot: std.sync.Mutex<Option<std.sys.SocketAddr>>,
+    is_done: std.sync.Atomic<bool>,
+}
 
 /// One packet, and when it came.
 struct Sound { at: u64, data: Vec<u8> }
@@ -43,13 +48,17 @@ fn new_ear() -> Ear needs { std.sys.Net } fails { std.sys.IoError } {
     let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
     let port = std.sys.Net.local_port(socket) ?? 0
     std.sys.Net.set_nonblocking(socket, true) ?? ()
-    Ear { socket, port: port.to_u64(), heard: std.sync.Mutex.new([]), is_done: std.sync.Atomic.new(false) }
+    Ear {
+        socket, port: port.to_u64(), heard: std.sync.Mutex.new([]), bot: std.sync.Mutex.new(.None),
+        is_done: std.sync.Atomic.new(false),
+    }
 }
 
 fn close_ear(move ear: Ear) needs { std.sys.Net } {
-    let Ear { socket, heard, .. } = move ear
+    let Ear { socket, heard, bot, .. } = move ear
     std.sys.Net.close_quiet(move socket)
     let _ = std.sync.Mutex.into_inner(move heard)
+    let _ = std.sync.Mutex.into_inner(move bot)
 }
 
 /// Answers questions for the address, and keeps everything else.
@@ -65,6 +74,7 @@ fn hear(ear: Ear) needs { std.sys.Net, std.sys.Clock } {
                     let ip = std.bytes.of_str("198.51.100.7")
                     for i in 0..ip.len() { answer[8 + i] = ip[i] }
                     answer[72] = 1
+                    ear.bot.with { mut b => b = .Some(info.addr) }
                     let _ = try std.sys.Net.send_to(ear.socket, info.addr, answer.view_of())
                 } else {
                     ear.heard.with { mut h => h.push(Sound { at: std.sys.Clock.now(), data: bytes.clone() }) }
@@ -667,5 +677,30 @@ test "joining has worked only once the bot can be heard" {
             }
         }
         assert std.sync.Mutex.into_inner(move seen) == [true, true]
+    }
+}
+
+test "a call that has to join again looks as it did after the last move" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        with_script(script) { mut x => x.others = [5] }
+        let flags = std.sync.Mutex.new<Vec<bool>>([])
+        provide { Calls.Scripted(script) } {
+            with_listener(ear, script) { client, f =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let _ = try join(client, GUILD, OTHER, self_deaf: false, self_mute: true)
+                with_script(script) { mut x =>
+                    x.outgoing.push_back(.Closed { code: .Some(4015), reason: "crashed" })
+                    x.refuse_with = .Some(4006)
+                }
+                let _ = until() { gateway_heard(f).len() >= 4 }
+                let joined = [t.clone() for t in f.gateway().sent() if t.starts_with("{\"op\":4,") && !t.contains("\"channel_id\":null")]
+                flags.with { mut x => x.append_move([t.contains("\"self_mute\":true,\"self_deaf\":false") for t in joined]) }
+            }
+        }
+        assert std.sync.Mutex.into_inner(move flags) == [false, true, true]
     }
 }

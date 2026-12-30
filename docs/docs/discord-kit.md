@@ -16,7 +16,7 @@ Guide: [Ready-made parts](../guides/kit.html)
 
 Ready-made parts: buttons and forms from an enum, cooldowns, questions, role checks, pages, a /help, and answers to errors.
 
-**Contents:** [`ask`](#fn-ask), [`once`](#fn-once), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Per`](#per), [`Cooldown`](#cooldown), [`cooldown`](#fn-cooldown), [`Error`](#error), [`tell`](#fn-tell), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`help`](#fn-help), [`Page`](#page), [`show`](#fn-show), [`check_permission`](#fn-check_permission), [`check_rank`](#fn-check_rank), [`check_role`](#fn-check_role)
+**Contents:** [`ask`](#fn-ask), [`once`](#fn-once), [`ComponentsAttrs`](#componentsattrs), [`Components`](#components), [`Clicked`](#clicked), [`InCustomId`](#incustomid), [`Picked`](#picked), [`Per`](#per), [`Cooldown`](#cooldown), [`cooldown`](#fn-cooldown), [`Error`](#error), [`tell`](#fn-tell), [`ModalsAttrs`](#modalsattrs), [`Modals`](#modals), [`InputOptions`](#inputoptions), [`FormInput`](#forminput), [`help`](#fn-help), [`Page`](#page), [`show`](#fn-show), [`check_permission`](#fn-check_permission), [`check_rank`](#fn-check_rank), [`check_role`](#fn-check_role)
 {: .contents }
 
 <h2 id="fn-ask">ask</h2>
@@ -61,13 +61,17 @@ This is the first answer to the click, so you have 15 minutes for the rest. End 
 
 ```rust
 pub struct ComponentsAttrs {
+    /// Who may click it: those who have this permission in the channel.
+    pub permission: discord.Permission = .Administrator,
+    /// Anyone who sees it may click it. Say this too if your function decides, for example by comparing users.
+    pub everyone: bool = false,
     /// What the id starts with, if it isn't the variant's name in lower case. Keep the old name here
     /// when you rename a variant, so that buttons in old messages still work.
     pub name: str = "",
 }
 ```
 
-What `@discord.kit.Components(..)` can say about a variant.
+What `@discord.kit.Components(..)` can say about a variant. Each needs `permission` or `everyone`.
 
 <h2 id="components">Components</h2>
 
@@ -75,7 +79,12 @@ What `@discord.kit.Components(..)` can say about a variant.
 pub trait Components {
     /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with discord.Invalid if it
     /// is, but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
+    /// This checks nobody: see Clicked.
     fn read(data: discord.ComponentData) -> Self fails { std.NotFound, discord.Invalid };
+    /// The permission that a click on it needs, or `.None` if everyone may.
+    fn permission(x: Self) -> Option<discord.Permission>;
+    /// What the variants take, for discord.Events.ids.
+    fn ids() -> Vec<str>;
 }
 ```
 
@@ -85,15 +94,22 @@ Makes an enum the bot's buttons and menus. Each variant is one, and its fields a
 ```rust
 @derive(discord.kit.Components)
 enum Click {
+    @discord.kit.Components(permission: .BanMembers)
     ConfirmBan { who: discord.UserId },
+    @discord.kit.Components(everyone)
     Cancel,
+    @discord.kit.Components(everyone)
     PickRoles { picked: Vec<discord.Role> },
 }
 
 discord.Button.new(.Danger, Click.ConfirmBan { who }, "Ban")
 ```
 
-Put it into your enum of `discord.Events`, as in `Click(Click)`. Where a text is wanted, such as in a
+**Whoever sees a button can click it,** and Discord checks nothing. So each variant says who may, and the compiler
+refuses one that doesn't. Your enum of `discord.Events` holds a [`Clicked`](#clicked), as in
+`Click(discord.kit.Clicked<Click>)`, which checks it before it gives you the click.
+
+Where a text is wanted, such as in a
 `discord.StringSelect`, write `Click.PickRoles { picked: [] }.custom_id()`.
 
 A field can be a `str`, `i64`, `u64`, `bool`, an id such as `discord.UserId`, an enum with
@@ -103,8 +119,32 @@ three. A `Vec` isn't kept: it is what people picked in a menu.
 The id has the fields in their order, as in `confirm_ban:81`. Buttons in old messages keep theirs, so add a
 variant instead of giving a field another place or meaning.
 
-**Whoever sees a button can click it**, and what is in the id can be read by anyone. Check who
-clicked, for example with [`check_permission`](#fn-check_permission), and don't put secrets there.
+Anyone can read what is in the id, so don't put secrets there.
+
+<h2 id="clicked">Clicked</h2>
+
+```rust
+pub struct Clicked<T> {}  // private fields
+```
+
+A click that isn't checked yet. It goes into your enum of `discord.Events`, and [`Clicked.check`](#clicked-check) gives out
+the click if the person may do that:
+
+```rust
+@derive(discord.Events)
+enum Bot { Ban(Ban), Click(discord.kit.Clicked<Click>) }
+
+.Click(c) => c.check(ctx)?.run(ctx)?,
+```
+
+<h3 id="clicked-check">Clicked.check</h3>
+
+```rust
+pub fn Clicked.check<T: Components + std.Clone>(c: Clicked<T>, ctx: discord.Context) -> T fails { Error }
+```
+
+The click. Fails with `Error.MissingPermission` if the person doesn't have the permission that its variant needs:
+see [`Components`](#components) and [`check_permission`](#fn-check_permission).
 
 <h2 id="incustomid">InCustomId</h2>
 

@@ -20,7 +20,7 @@ pub struct VoiceServer {
 pub struct VoiceOptions {
     /// Shows the bot as muted.
     pub self_mute: bool = false,
-    /// Shows the bot as deafened, so that people see that it doesn't listen.
+    /// Shows the bot as deafened. `discord.voice.listen` needs `false`.
     pub self_deaf: bool = true,
     /// How long to wait for Discord.
     pub timeout_ms: u64 = 15_000,
@@ -99,6 +99,17 @@ pub fn discord.internal.VoiceLine.ask(
     options: VoiceOptions,
 ) {
     std.sync.Shared.with_mutex(line.desk) { mut d => ask_for(mut d, guild, channel, options) }
+}
+
+/// Changes the bot's mute and deaf state without leaving the channel.
+pub fn discord.internal.VoiceLine.show(
+    line: discord.internal.VoiceLine,
+    guild: GuildId,
+    channel: ChannelId,
+    options: VoiceOptions,
+) {
+    let command = voice_command(guild, .Some(channel), options)
+    std.sync.Shared.with_mutex(line.desk) { mut d => d.outbox.push_back((guild, command.clone())) }
 }
 
 /// Takes the bot out of the voice channel of a server.

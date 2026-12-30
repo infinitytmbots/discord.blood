@@ -36,7 +36,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Points } fails
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { discord.Live, Points.Stored("points.db") } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, Points.Stored("points.db") } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     } catch { e => discord.cli.exit_code(.Err(e)) }
 }

@@ -4,7 +4,9 @@ namespace discord.redis
 /// Carries the messages of `discord.brokers` through the Redis server at `url`, which can be the one of [[Live]].
 ///
 /// ```blood
-/// provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+/// provide {
+///     discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }),
+/// } { .. }
 /// ```
 ///
 /// Each topic is a stream, called `discord:reminders` for the topic `reminders`. Questions go through lists, and need
@@ -14,9 +16,7 @@ namespace discord.redis
 /// Redis answers before a message is on disk. If the server itself crashes, it can lose the last ones, depending on its
 /// `appendfsync` setting.
 pub layer Broker(options: discord.brokers.Options): discord.brokers.Broker
-    needs {
-        std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, discord.Observer,
-    } {
+    needs { Io, discord.Observer } {
     let hub: Hub = new_hub(options)
     defer close_hub(move hub)
     fn publish(topic: str, messages: Vec<discord.brokers.Message>) fails { discord.Error } {
@@ -121,11 +121,11 @@ priv fn close_hub(move hub: Hub) needs { Io } {
     std.Vec.drain_with(std.sync.Mutex.into_inner(move spare)) { move line => hang_up(move line) }
 }
 
-priv fn release_desk(move desk: std.sync.Shared<Subscriber>) needs { std.sys.Net, std.sys.Poll } {
+priv fn release_desk(move desk: std.sync.Shared<Subscriber>) needs { std.sys.Net, tls.Tls, std.sys.Poll } {
     std.sync.Shared.release_with(move desk) { move s => s.close() }
 }
 
-priv fn release_ear(move ear: std.sync.Shared<std.sync.Mutex<Ear>>) needs { std.sys.Net, std.sys.Poll } {
+priv fn release_ear(move ear: std.sync.Shared<std.sync.Mutex<Ear>>) needs { std.sys.Net, tls.Tls, std.sys.Poll } {
     std.sync.Shared.release_mutex_with(move ear) { move e =>
         let Ear { line, .. } = move e
         let Line { client, .. } = move line
@@ -349,7 +349,7 @@ priv fn lend_line(hub: Hub) -> std.sync.Mutex<Line> {
 /// How many connections stay open for the next question.
 priv const MAX_SPARE: u64 = 8
 
-priv fn return_line(hub: Hub, move used: std.sync.Mutex<Line>) needs { std.sys.Net, std.sys.Poll } {
+priv fn return_line(hub: Hub, move used: std.sync.Mutex<Line>) needs { std.sys.Net, tls.Tls, std.sys.Poll } {
     let left: Option<std.sync.Mutex<Line>> = hub.spare.with { mut all =>
         if all.len() < MAX_SPARE {
             all.push_linear(move used)

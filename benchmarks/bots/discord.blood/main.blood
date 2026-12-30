@@ -64,7 +64,7 @@ pub fn main() -> u8 needs { std.sys.Env } {
     // The store's own limit would drop most of 90,000 servers.
     let room = discord.store.Config { max_entries: 20_000_000, max_bytes: 64_000_000_000 }
     provide {
-        discord.Host, discord.store.Bounded(room), Seen.Memory
+        discord.Host, tls.Unaudited, discord.store.Bounded(room), Seen.Memory
     } {
         discord.cli.run(options) { ctx, event => try on_event(ctx, event) }
     }

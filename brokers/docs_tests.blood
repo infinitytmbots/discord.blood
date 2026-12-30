@@ -46,7 +46,7 @@ fn Servers.run(_: Servers, ctx: discord.Context) needs { discord.Io, discord.bro
 }
 
 test "an order in the shop becomes a message on Discord" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
         sell("a teapot")?
@@ -64,7 +64,7 @@ test "an order in the shop becomes a message on Discord" {
 }
 
 test "/servers adds up what the processes say" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let front = discord.Fake.new(discord.Options { raw: true, intents: .Only([.Guilds]) })?
         defer front.close()
         let fake = discord.Fake.new()?

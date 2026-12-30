@@ -1,8 +1,12 @@
 /// Buttons and menus described by an enum, with state in their ids.
 namespace discord.kit
 
-/// What `@discord.kit.Components(..)` can say about a variant.
+/// What `@discord.kit.Components(..)` can say about a variant. Each needs `permission` or `everyone`.
 pub struct ComponentsAttrs {
+    /// Who may click it: those who have this permission in the channel.
+    pub permission: discord.Permission = .Administrator,
+    /// Anyone who sees it may click it. Say this too if your function decides, for example by comparing users.
+    pub everyone: bool = false,
     /// What the id starts with, if it isn't the variant's name in lower case. Keep the old name here
     /// when you rename a variant, so that buttons in old messages still work.
     pub name: str = "",
@@ -14,15 +18,22 @@ pub struct ComponentsAttrs {
 /// ```blood
 /// @derive(discord.kit.Components)
 /// enum Click {
+///     @discord.kit.Components(permission: .BanMembers)
 ///     ConfirmBan { who: discord.UserId },
+///     @discord.kit.Components(everyone)
 ///     Cancel,
+///     @discord.kit.Components(everyone)
 ///     PickRoles { picked: Vec<discord.Role> },
 /// }
 ///
 /// discord.Button.new(.Danger, Click.ConfirmBan { who }, "Ban")
 /// ```
 ///
-/// Put it into your enum of [[discord.Events]], as in `Click(Click)`. Where a text is wanted, such as in a
+/// **Whoever sees a button can click it,** and Discord checks nothing. So each variant says who may, and the compiler
+/// refuses one that doesn't. Your enum of [[discord.Events]] holds a [[Clicked]], as in
+/// `Click(discord.kit.Clicked<Click>)`, which checks it before it gives you the click.
+///
+/// Where a text is wanted, such as in a
 /// [[discord.StringSelect]], write `Click.PickRoles { picked: [] }.custom_id()`.
 ///
 /// A field can be a `str`, `i64`, `u64`, `bool`, an id such as [[discord.UserId]], an enum with
@@ -32,15 +43,13 @@ pub struct ComponentsAttrs {
 /// The id has the fields in their order, as in `confirm_ban:81`. Buttons in old messages keep theirs, so add a
 /// variant instead of giving a field another place or meaning.
 ///
-/// **Whoever sees a button can click it**, and what is in the id can be read by anyone. Check who
-/// clicked, for example with [[check_permission]], and don't put secrets there.
+/// Anyone can read what is in the id, so don't put secrets there.
 @deriver(
     discord.kit.internal.derive_components,
     attrs: ComponentsAttrs,
-    outputs: ["default", "impl discord.CustomId for {T}", "impl discord.Events for {T}"],
+    outputs: ["default", "impl discord.CustomId for {T}"],
     uses: [
-        InCustomId, Picked, std.Vec, std.NotFound, discord.Events, discord.CustomId,
-        discord.kit.internal.read_component,
+        InCustomId, Picked, std.Vec, std.NotFound, std.Option, discord.CustomId, discord.Permission,
         discord.kit.internal.id_parts, discord.kit.internal.id_name,
         discord.kit.internal.id_add, discord.kit.internal.id_add_choice, discord.kit.internal.id_add_choice_or_none,
         discord.kit.internal.id_part, discord.kit.internal.id_choice, discord.kit.internal.id_choice_or_none,
@@ -50,7 +59,41 @@ pub struct ComponentsAttrs {
 pub trait Components {
     /// The click. Fails with `std.NotFound` if its id isn't one of the enum's, and with [[discord.Invalid]] if it
     /// is, but the rest of the id or what was picked can't be read, as with a button of an older version of the bot.
+    /// This checks nobody: see [[Clicked]].
     fn read(data: discord.ComponentData) -> Self fails { std.NotFound, discord.Invalid };
+    /// The permission that a click on it needs, or `.None` if everyone may.
+    fn permission(x: Self) -> Option<discord.Permission>;
+    /// What the variants take, for [[discord.Events.ids]].
+    fn ids() -> Vec<str>;
+}
+
+/// A click that isn't checked yet. It goes into your enum of [[discord.Events]], and [[Clicked.check]] gives out
+/// the click if the person may do that:
+///
+/// ```blood
+/// @derive(discord.Events)
+/// enum Bot { Ban(Ban), Click(discord.kit.Clicked<Click>) }
+///
+/// .Click(c) => c.check(ctx)?.run(ctx)?,
+/// ```
+@derive(Copy, Eq, Show)
+pub struct Clicked<T> { priv click: T }
+
+/// The click. Fails with [[Error.MissingPermission]] if the person doesn't have the permission that its variant needs:
+/// see [[Components]] and [[check_permission]].
+pub fn Clicked.check<T: Components + std.Clone>(c: Clicked<T>, ctx: discord.Context) -> T fails { Error } {
+    if Components.permission<T>(c.click) is .Some(needed) { check_permission(ctx, needed)? }
+    c.click.clone()
+}
+
+impl<T: Components> discord.Events for Clicked<T> {
+    fn ids() -> Vec<str> { T.ids() }
+    fn read(event: discord.Event) -> Option<Self> fails { discord.Invalid } {
+        match discord.kit.internal.read_component<T>(event)? {
+            .Some(click) => .Some(Clicked { click }),
+            .None => .None,
+        }
+    }
 }
 
 /// A type that can be kept in a `custom_id`.

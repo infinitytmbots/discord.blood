@@ -1,0 +1,370 @@
+/// Model check of a gateway session: every order of dropped connections, expired sessions, silence and reconnect
+/// requests.
+///
+/// The model sends real frames to `session_receive`, `session_tick` and `session_closed`. It replaces the I/O of
+/// [[Shard]], such as sending Identify or Resume after Hello.
+///
+/// A second, smaller model checks that a shard always gets back online, even if Discord never accepts a resume and never
+/// says that the session is over.
+namespace discord.gateway
+
+priv const NOW: u64 = 1_000_000 * SECOND
+
+/// A frame that the shard hasn't read yet.
+@derive(Copy, Eq, Hash, Show)
+priv enum Frame { Hello, Ready { session: u64 }, Event { seq: u64 }, Resumed { seq: u64 }, Invalid { may_resume: bool }, Renew, Ack }
+
+/// Unread frames, oldest first. They are part of the state and not a `Vec`: the check keeps every state that it has
+/// seen, and with `--guard` Linux has no room for that many allocations.
+@derive(Copy, Eq, Hash, Show)
+priv struct Frames {
+    /// The rest is always `.Hello`, so that equal queues are equal states.
+    items: [Frame; 16] = [.Hello; 16],
+    count: u64 = 0,
+}
+
+/// More than 16 stop the test.
+priv fn Frames.push(mut q: Frames, frame: Frame) {
+    q.items[q.count] = frame
+    q.count += 1
+}
+
+priv fn Frames.take_first(mut q: Frames) -> Option<Frame> {
+    if q.count == 0 { return .None }
+    let first = q.items[0]
+    q.count -= 1
+    for i in 0..q.count { q.items[i] = q.items[i + 1] }
+    q.items[q.count] = .Hello
+    .Some(first)
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv struct Line {
+    is_open: bool = false,
+    /// Identify or Resume was accepted.
+    is_known: bool = false,
+    /// Discord stopped answering without closing the connection.
+    is_dead: bool = false,
+    frames: Frames = Frames {},
+}
+
+@derive(Eq, Hash, Show)
+priv struct Gate {
+    line: Line = Line {},
+    // From the shard's `Session`.
+    /// The session's number and its last sequence number.
+    saved: Option<(u64, u64)> = .None,
+    is_greeted: bool = false,
+    awaits_ack: bool = false,
+    got_events: bool = false,
+    failed_resumes: u64 = 0,
+    /// A session was given up after five connections in a row that were of no use.
+    gave_up: bool = false,
+    // Discord's side.
+    session: u64 = 0,
+    is_alive: bool = false,
+    last: u64 = 0,
+    seen: u64 = 0,
+    problem: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Turn {
+    Connect,
+    Read,
+    BeatIsDue,
+    /// An event occurs, whether the shard is connected or not.
+    News,
+    Break,
+    GoSilent,
+    AskToRenew,
+    CallInvalid,
+    /// The session expires. A connected shard gets close code 4009.
+    EndSession,
+}
+
+/// Limits the model to `sessions`, with `events` in each.
+@derive(Copy)
+priv struct GateModel {
+    sessions: u64,
+    events: u64,
+    /// Plants a bug that the check must find.
+    forgets_to_count: bool = false,
+}
+
+priv fn text_of(f: Frame) -> str {
+    match f {
+        .Hello => r#"{"op":10,"d":{"heartbeat_interval":41250}}"#,
+        .Ready { session } => "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"v\":10,\"user\":{\"id\":\"1\",\"username\":\"b\"},\"guilds\":[],\"session_id\":\"$session\",\"resume_gateway_url\":\"wss://a.discord.gg\",\"application\":{\"id\":\"1\"}}}",
+        .Event { seq } => "{\"op\":0,\"s\":$seq,\"t\":\"TYPING_START\",\"d\":{\"channel_id\":\"1\",\"user_id\":\"2\"}}",
+        .Resumed { seq } => "{\"op\":0,\"s\":$seq,\"t\":\"RESUMED\",\"d\":{}}",
+        .Invalid { may_resume } => "{\"op\":9,\"d\":$may_resume}",
+        .Renew => r#"{"op":7,"d":null}"#,
+        .Ack => r#"{"op":11}"#,
+    }
+}
+
+priv fn to_session(g: Gate) -> Session {
+    let s = Session { shard: 0, shards: 1, got_events: g.got_events, failed_resumes: g.failed_resumes }
+    if g.saved is .Some((id, seq)) { s.saved = .Some(Saved { id: "$id", seq, url: "" }) }
+    s.opened_at = .Some(NOW)
+    if g.is_greeted {
+        s.interval = 41 * SECOND
+        s.next_beat = NOW
+    }
+    if g.awaits_ack { s.beat_sent = .Some(NOW - 41 * SECOND) }
+    s
+}
+
+priv fn keep_session(mut g: Gate, s: Session) {
+    g.saved = match s.saved { .Some(x) => .Some((std.num.parse_u64(x.id) ?? 0, x.seq)), .None => .None }
+    g.is_greeted = s.interval > 0
+    g.awaits_ack = s.beat_sent.is_some()
+    g.got_events = s.got_events
+    g.failed_resumes = s.failed_resumes
+}
+
+priv fn hang_up(mut g: Gate) {
+    let s = to_session(g)
+    session_ended(mut s)
+    if g.saved.is_some() && s.saved.is_none() {
+        if g.failed_resumes < 4 { g.problem = .Some("a session is given up too early") }
+        g.gave_up = true
+    }
+    keep_session(mut g, s)
+    g.line = Line {}
+}
+
+impl verify.Model<Gate, Turn> for GateModel {
+    fn init(_m: Self, mut out: Vec<Gate>) { out.push(Gate {}) }
+
+    fn actions(m: Self, g: Gate, mut out: Vec<Turn>) {
+        if g.is_alive {
+            if g.last <= m.events { out.push(.News) }
+            out.push(.EndSession)
+        }
+        if !g.line.is_open {
+            if g.saved.is_some() || g.session < m.sessions { out.push(.Connect) }
+            return
+        }
+        if g.line.frames.count > 0 { out.push(.Read) }
+        if g.is_greeted { out.push(.BeatIsDue) }
+        out.push(.Break)
+        if !g.line.is_dead { out.push(.GoSilent) }
+        if g.line.is_known && !g.line.is_dead && g.line.frames.count < 3 {
+            out.push(.AskToRenew)
+            out.push(.CallInvalid)
+        }
+    }
+
+    fn step(m: Self, before: Gate, turn: Turn) -> Option<Gate> {
+        let g = before.clone()
+        match turn {
+            .Connect => {
+                let s = to_session(g)
+                session_opened(mut s)
+                keep_session(mut g, s)
+                g.line = Line { is_open: true }
+                g.line.frames.push(.Hello)
+            },
+            .News => {
+                g.last += 1
+                if g.line.is_known && !g.line.is_dead { g.line.frames.push(.Event { seq: g.last }) }
+            },
+            .Break => hang_up(mut g),
+            .GoSilent => g.line.is_dead = true,
+            .AskToRenew => g.line.frames.push(.Renew),
+            .CallInvalid => g.line.frames.push(.Invalid { may_resume: true }),
+            .EndSession => {
+                g.is_alive = false
+                if g.line.is_known && !g.line.is_dead {
+                    let s = to_session(g)
+                    if session_closed(mut s, .Some(4009)) is .Some(_) { g.problem = .Some("the shard gave up") }
+                    keep_session(mut g, s)
+                    hang_up(mut g)
+                }
+            },
+            .BeatIsDue => {
+                let s = to_session(g)
+                let step = session_tick(mut s, NOW)
+                keep_session(mut g, s)
+                match step {
+                    .Send(frame) => {
+                        let told = match g.saved { .Some((_, seq)) => "$seq", .None => "null" }
+                        if frame != "{\"op\":1,\"d\":$told}" { g.problem = .Some("a heartbeat with the wrong number") }
+                        if before.awaits_ack { g.problem = .Some("the shard doesn't notice that Discord is silent") }
+                        if !g.line.is_dead { g.line.frames.push(.Ack) }
+                    },
+                    .Reconnect { .. } => hang_up(mut g),
+                    _ => g.problem = .Some("no heartbeat"),
+                }
+            },
+            .Read => read_one(m, mut g),
+        }
+        .Some(g)
+    }
+
+    fn check(_m: Self, g: Gate, mut broken: Vec<verify.FailureId>) {
+        if g.problem is .Some(what) { broken.push(verify.FailureId.invariant("session", verify.FailureKind.Custom(what.clone()))) }
+        // The saved sequence number matches the last event that the bot got.
+        if g.saved is .Some((id, seq)) && id == g.session && seq != g.seen {
+            broken.push(verify.FailureId.invariant("session", verify.FailureKind.Custom("the count is off")))
+        }
+    }
+}
+
+priv fn read_one(m: GateModel, mut g: Gate) {
+    let frame = g.line.frames.take_first() ?? return
+    let s = to_session(g)
+    let step = session_receive(mut s, text_of(frame), NOW, 0)
+    if m.forgets_to_count && frame is .Event { .. } { s.saved = to_session(g).saved }
+    keep_session(mut g, s)
+    match step {
+        .Reconnect { .. } => return hang_up(mut g),
+        .Event(event) => match (event.view(), frame) {
+            (.Ready(_), .Ready { .. }) => g.seen = 1,
+            (.TypingStart(_), .Event { seq }) => {
+                if seq != g.seen + 1 { g.problem = .Some("an event is lost or came twice") }
+                g.seen = seq
+            },
+            (.Resumed { .. }, .Resumed { seq }) => if g.seen != seq { g.problem = .Some("an event is lost after resuming") },
+            _ => g.problem = .Some("an event wasn't read"),
+        },
+        _ => (),
+    }
+    // The shard answers Hello with Resume or Identify.
+    if frame is .Hello && !g.line.is_dead {
+        if g.saved is .Some((id, seq)) {
+            if g.is_alive && id == g.session {
+                for n in seq + 1..g.last + 1 { g.line.frames.push(.Event { seq: n }) }
+                g.line.frames.push(.Resumed { seq: g.last })
+                g.line.is_known = true
+            } else {
+                g.line.frames.push(.Invalid { may_resume: false })
+            }
+        } else {
+            if g.is_alive && g.seen > 0 && !g.gave_up { g.problem = .Some("a session is thrown away that could go on") }
+            g.session += 1
+            g.gave_up = false
+            g.is_alive = true
+            g.last = 1
+            g.seen = 0
+            g.line.is_known = true
+            g.line.frames.push(.Ready { session: g.session })
+        }
+    }
+}
+
+test "the bot gets every event once, however often connections break and sessions end" {
+    let spec = verify.spec<GateModel, Gate, Turn>(GateModel { sessions: 2, events: 3 })
+    let _ = spec.explore(.{ name: "a session" })
+}
+
+test "the check notices a session that doesn't count its events" {
+    let spec = verify.spec<GateModel, Gate, Turn>(GateModel { sessions: 2, events: 2, forgets_to_count: true })
+    verify.breaks("doesn't count events", spec.try_explore(.{}).verdict, .{}).assert_caught()
+}
+
+/// Whether the shard is online, and what it would do next.
+@derive(Copy, Eq, Hash, Show)
+priv struct Way { has_session: bool = false, failed_resumes: u64 = 0, place: Place = .Offline }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Place { Offline, Waiting, Online }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Move {
+    Connect,
+    AcceptLogin,
+    AcceptResume,
+    /// Discord says that the session can be resumed, and doesn't resume it.
+    CallInvalid,
+    /// Discord says nothing, or the connection breaks.
+    GetNowhere,
+    Break,
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Goal { Online }
+
+/// What can be relied on. Nothing says that a resume ever works.
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Promise { ConnectionsOpen, LoginsWork }
+
+@derive(Copy)
+priv struct WayModel {
+    /// Plants a bug that the check must find.
+    never_gives_up: bool = false,
+}
+
+priv fn on_the_way(w: Way) -> Session {
+    let s = Session { shard: 0, shards: 1, failed_resumes: w.failed_resumes, opened_at: .Some(NOW) }
+    if w.has_session { s.saved = .Some(Saved { id: "1", seq: 1, url: "" }) }
+    s
+}
+
+impl verify.Model<Way, Move> for WayModel {
+    fn init(_m: Self, mut out: Vec<Way>) { out.push(Way {}) }
+
+    fn actions(_m: Self, w: Way, mut out: Vec<Move>) {
+        match w.place {
+            .Offline => out.push(.Connect),
+            .Waiting => {
+                out.push(if w.has_session { .AcceptResume } else { .AcceptLogin })
+                if w.has_session { out.push(.CallInvalid) }
+                out.push(.GetNowhere)
+            },
+            .Online => out.push(.Break),
+        }
+    }
+
+    fn step(m: Self, before: Way, move_: Move) -> Option<Way> {
+        let w = before
+        if move_ is .Connect {
+            w.place = .Waiting
+            return .Some(w)
+        }
+        let s = on_the_way(w)
+        match move_ {
+            .AcceptLogin | .AcceptResume => {
+                let frame = text_of(if move_ is .AcceptLogin { .Ready { session: 1 } } else { .Resumed { seq: 2 } })
+                let _ = session_receive(mut s, frame, NOW, 0)
+                w.place = .Online
+                w.has_session = s.saved.is_some()
+                return .Some(w)
+            },
+            .CallInvalid => { let _ = session_receive(mut s, text_of(.Invalid { may_resume: true }), NOW, 0) },
+            .Break => s.got_events = true,
+            _ => (),
+        }
+        session_ended(mut s)
+        if m.never_gives_up { s = on_the_way(before) }
+        .Some(Way { has_session: s.saved.is_some(), failed_resumes: s.failed_resumes, place: .Offline })
+    }
+
+    fn check(_m: Self, _w: Way, mut _broken: Vec<verify.FailureId>) {}
+}
+
+impl verify.Temporal<Way, Move, Goal, Promise> for WayModel {
+    fn law(_m: Self, move_: Move) -> Option<Promise> {
+        match move_ { .Connect => .Some(.ConnectionsOpen), .AcceptLogin => .Some(.LoginsWork), _ => .None }
+    }
+    fn law_bit(_m: Self, promise: Promise) -> u8 { if promise is .ConnectionsOpen { 0 } else { 1 } }
+    fn holds(_m: Self, _goal: Goal, w: Way) -> bool { w.place is .Online }
+    fn properties(_m: Self, mut goals: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<Promise>>) {
+        goals.push(.AlwaysEventually { pred: .Online })
+        fair.push(.Strong { law: .ConnectionsOpen })
+        fair.push(.Strong { law: .LoginsWork })
+    }
+}
+
+test "a shard always gets back online, even if Discord never resumes a session" {
+    let spec = verify.spec<WayModel, Way, Move>(WayModel {})
+    spec.liveness(spec.explore(.{ name: "getting back" }), .{ name: "getting back" })
+}
+
+test "the check notices a shard that never gives up a session" {
+    let spec = verify.spec<WayModel, Way, Move>(WayModel { never_gives_up: true })
+    let space = spec.explore(.{ name: "getting back" })
+    verify.breaks("never gives up", spec.try_liveness(space, .{}), .{}).assert_caught()
+}

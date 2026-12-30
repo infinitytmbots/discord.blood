@@ -211,3 +211,69 @@ test "the address of a voice server, as Discord sends it and as it documents it"
     // Anything that could lead somewhere else, or change what is asked.
     for odd in ["", "/x", "a@b:443", "host:443?v=3", "host:443/x#y", "ho st", "https://host"] { assert server_url(odd) is .None }
 }
+
+test "who speaks with which number" {
+    provide { Dave.Pretend } {
+        let s = established(1, "\"5\",\"6\"")?
+        assert session_text(mut s, r#"{"op":5,"d":{"user_id":"5","ssrc":50,"speaking":1},"seq":9}"#, 0, 0).is_empty()
+        let _ = session_text(mut s, r#"{"op":5,"d":{"user_id":"6","ssrc":60,"speaking":0,"delay":0}}"#, 0, 0)
+        assert s.voices.get_cloned(50) == .Some(5) && s.voices.get_cloned(60) == .Some(6) && s.voice_changes == 2
+        let _ = session_text(mut s, r#"{"op":5,"d":{"user_id":"5","ssrc":50,"speaking":0}}"#, 0, 0)
+        assert s.voice_changes == 2
+        // One user gets a new SSRC, and another leaves. Unknown users are ignored.
+        let _ = session_text(mut s, r#"{"op":5,"d":{"user_id":"5","ssrc":51,"speaking":1}}"#, 0, 0)
+        let _ = session_text(mut s, r#"{"op":13,"d":{"user_id":"6"}}"#, 0, 0)
+        for odd in [r#"{"op":5,"d":{"ssrc":70,"speaking":1}}"#, r#"{"op":5,"d":{"user_id":"5"}}"#, r#"{"op":5,"d":null}"#] {
+            assert session_text(mut s, odd, 0, 0).is_empty()
+        }
+        assert s.voices.len() == 1 && s.voices.get_cloned(51) == .Some(5) && s.voice_changes == 4
+    }
+}
+
+const ALL: str = r#"{"op":15,"d":{"any":100}}"#
+const NONE: str = r#"{"op":15,"d":{"any":0}}"#
+
+test "Discord sends what the others say only while the bot listens" {
+    provide { Dave.Pretend } {
+        let s = opened_session()?
+        assert session_hear(mut s, true).is_empty()
+        let t = established(1, "\"5\"")?
+        assert session_hear(mut t, false).is_empty()
+        assert session_hear(mut t, true) == [.Send(ALL)] && session_hear(mut t, true).is_empty()
+        let _ = session_opened(mut t, 5)
+        let _ = session_text(mut t, r#"{"op":9,"d":null}"#, 6, 0)
+        assert session_hear(mut t, true) == [.Send(ALL)]
+        assert session_hear(mut t, false) == [.Send(NONE)] && session_hear(mut t, false).is_empty()
+    }
+}
+
+/// Whether an unencrypted packet is accepted.
+fn takes_plain(mut s: Session) -> bool needs { Dave } {
+    let _ = session_hear(mut s, true)
+    Dave.decrypt(s.dave, discord.UserId.new(5), [77u8, 1]) is .Some(_)
+}
+
+test "sound without encryption counts only while Discord has turned it off" {
+    provide { Dave.Pretend } {
+        let stage = established(0, "\"5\"")?
+        assert takes_plain(mut stage)
+        let s = established(1, "\"5\"")?
+        assert !takes_plain(mut s)
+        let _ = session_binary(mut s, [0u8, 1, 29, 0, 0, 11])
+        assert !takes_plain(mut s)
+        // Others may switch before the bot hears of it.
+        let _ = session_text(mut s, r#"{"op":21,"d":{"transition_id":2,"protocol_version":0}}"#, 0, 0)
+        assert takes_plain(mut s)
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":2}}"#, 0, 0)
+        assert takes_plain(mut s)
+        // Unencrypted until the new group has a key.
+        let _ = session_text(mut s, r#"{"op":24,"d":{"transition_id":3,"epoch":1,"protocol_version":1}}"#, 0, 0)
+        assert takes_plain(mut s)
+        let _ = session_binary(mut s, [0u8, 2, 29, 0, 3, 12])
+        assert takes_plain(mut s)
+        let _ = session_text(mut s, r#"{"op":22,"d":{"transition_id":3}}"#, 0, 0)
+        assert !takes_plain(mut s)
+        let _ = session_hear(mut s, false)
+        assert Dave.decrypt(s.dave, discord.UserId.new(5), [12u8, 1]) is .None
+    }
+}

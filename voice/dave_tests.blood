@@ -1,5 +1,5 @@
-/// libdave itself. These run if `DISCORD_TEST_LIBDAVE` is set, and the library is in one of its places. The rest of the
-/// group's life needs Discord, and is tested against [[Dave.Pretend]].
+/// Tests with the real libdave. They run if `DISCORD_TEST_LIBDAVE` is set, and need the library and the command
+/// `openssl`, which signs messages in place of Discord's voice server.
 namespace discord.voice
 
 test "libdave loads, and has sessions that don't get mixed up" {
@@ -31,5 +31,248 @@ test "libdave loads, and has sessions that don't get mixed up" {
         assert Dave.begin(c, 1, discord.ChannelId.new(5)).len() > 100
         Dave.close(b)
         Dave.close(c)
+    }
+}
+
+/// Discord's part in an MLS group: it proposes members, and relays commits and welcomes.
+struct GroupHost { folder: str, public: Vec<u8>, epoch: u64 }
+
+const ROOM: discord.ChannelId = discord.ChannelId.new(77)
+
+/// Runs `openssl` in a folder, and returns the file `out` that it writes.
+fn openssl(folder: str, arguments: Vec<str>) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let command = std.sys.command("openssl")
+    command.cwd = folder.clone()
+    for one in arguments { command.args.push(one.clone()) }
+    let _ = std.sys.Process.run(command)?
+    std.sys.Fs.read("$folder/out")?
+}
+
+fn new_host(folder: str) -> GroupHost needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let key = openssl(folder, ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "out"])?
+    std.sys.Fs.write("$folder/key.pem", key)?
+    let public = openssl(folder, ["ec", "-in", "key.pem", "-pubout", "-outform", "DER", "-out", "out"])?
+    GroupHost { folder: folder.clone(), public: public.slice(public.len() - 65, public.len()), epoch: 0 }
+}
+
+/// An MLS byte vector, prefixed with its length.
+fn sized(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if bytes.len() < 64 { out.push(bytes.len().to_u8()) } else { out.push_u16_be((bytes.len() | 0x4000).to_u16()) }
+    out.push_bytes(bytes)
+    out
+}
+
+/// Opcode 25: the external sender's key and credential.
+fn sender_of(h: GroupHost) -> Vec<u8> {
+    let out = sized(h.public)
+    out.push_bytes([0u8, 1])
+    out.push_bytes(sized([9u8, 9]))
+    out
+}
+
+/// Opcode 27: signed proposals.
+fn proposals_of(h: GroupHost, changes: Vec<Vec<u8>>) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let all: Vec<u8> = []
+    for change in changes {
+        let message: Vec<u8> = [0, 1, 0, 1]
+        let room: Vec<u8> = []
+        room.push_u64_be(ROOM.get())
+        message.push_bytes(sized(room))
+        message.push_u64_be(h.epoch)
+        // Sender type external, sender index 0, content type proposal.
+        message.push_bytes([2u8, 0, 0, 0, 0, 0, 2])
+        message.push_bytes(change)
+        let signed = sized(std.bytes.of_str("MLS 1.0 FramedContentTBS"))
+        signed.push_bytes(sized(message))
+        std.sys.Fs.write("${h.folder}/message", signed)?
+        message.push_bytes(sized(openssl(h.folder, ["dgst", "-sha256", "-sign", "key.pem", "-out", "out", "message"])?))
+        all.append_move(message)
+    }
+    let out: Vec<u8> = [0]
+    out.push_bytes(sized(all))
+    out
+}
+
+fn adding(package: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = [0, 1]
+    out.push_bytes(package)
+    out
+}
+
+fn removing(leaf: u8) -> Vec<u8> { [0, 3, 0, 0, 0, leaf] }
+
+/// The end of a length-prefixed vector.
+fn past(bytes: [u8], at: u64) -> u64 {
+    match bytes[at] >> 6 {
+        0 => at + 1 + bytes[at].to_u64(),
+        1 => at + 2 + (be16(bytes, at) & 0x3fff),
+        _ => at + 4 + ((be16(bytes, at) & 0x3fff) << 16 | be16(bytes, at + 2)),
+    }
+}
+
+fn past_all(bytes: [u8], at: u64, count: u64) -> u64 {
+    let out = at
+    for _ in 0..count { out = past(bytes, out) }
+    out
+}
+
+/// Splits a member's message into the commit for current members and the welcome for new ones.
+fn split(both: [u8]) -> (Vec<u8>, Vec<u8>) {
+    // Version, wire format, group id, epoch, sender, authenticated data, content type and proposals.
+    let at = past(both, past(both, past(both, 4) + 8 + 5) + 1)
+    if both[at] == 1 {
+        // The update path's leaf: two keys, credential, capabilities, source and signature.
+        at = past_all(both, at + 1, 2) + 2
+        at = past_all(both, past_all(both, at, 6) + 1, 3)
+        at = past(both, at)
+    } else {
+        at += 1
+    }
+    let end = past_all(both, at, 3)
+    (both[0..end].to_vec(), both[end..].to_vec())
+}
+
+fn someone(h: GroupHost, me: u64, others: Vec<u64>) -> DaveSession needs { Dave } fails { discord.Error } {
+    let s = Dave.open(discord.UserId.new(me))?
+    Dave.set_sender(s, sender_of(h))
+    for one in others { Dave.set_present(s, discord.UserId.new(one), true) }
+    s
+}
+
+/// Whether `to` can decrypt a packet from `from`.
+fn reaches(from: DaveSession, user: u64, to: DaveSession, sound: u8) -> bool needs { Dave } {
+    let opus = numbered(sound)
+    let frame = Dave.encrypt(from, 7, opus) ?? return false
+    frame != opus && Dave.decrypt(to, discord.UserId.new(user), frame) == .Some(opus)
+}
+
+test "libdave: people hear each other, also while somebody comes and somebody goes" {
+    provide { std.sys.Host, DaveLibrary, Dave.Libdave } {
+        let _ = std.sys.Env.var("DISCORD_TEST_LIBDAVE") ?? return
+        let _ = Dave.version()?
+        let folder = std.r#test.TempDir.with_prefix("dave")?
+        defer folder.close_quiet()
+        let h = new_host(folder.path())?
+        let a = someone(h, 1, [2, 3])?
+        let b = someone(h, 2, [1, 3])?
+        let c = someone(h, 3, [1, 2])?
+        for s in [a, b, c] { Dave.hear(s, .Encrypted) }
+        let _ = Dave.begin(a, 1, ROOM)
+        let packages = [Dave.begin(b, 1, ROOM), Dave.begin(c, 1, ROOM)]
+        let (first, welcome) = split(Dave.propose(a, proposals_of(h, [adding(packages[0].clone()), adding(packages[1].clone())])?))
+        assert Dave.commit(a, first) is .Done && Dave.welcome(b, welcome) is .Done && Dave.welcome(c, welcome) is .Done
+        for s in [a, b, c] { assert Dave.use_key(s, 7) }
+        assert reaches(a, 1, b, 10) && reaches(a, 1, c, 11) && reaches(b, 2, a, 12) && reaches(b, 2, c, 13) && reaches(c, 3, a, 14)
+        // Keys are per member, so a packet can't be read as someone else's.
+        assert !reaches(a, 2, b, 15) && !reaches(a, 9, b, 16)
+        // Duplicates and modified packets are rejected. Late ones aren't.
+        let frames = [Dave.encrypt(a, 7, numbered(i)) ?? [] for i in 20u8..23]
+        let from_a = discord.UserId.new(1)
+        for (i, is_new) in [(0u64, true), (2, true), (1, true), (1, false), (0, false)] {
+            let expected: Option<Vec<u8>> = if is_new { .Some(numbered(20 + i.to_u8())) } else { .None }
+            assert Dave.decrypt(b, from_a, frames[i]) == expected
+        }
+        let broken = Dave.encrypt(a, 7, numbered(23)) ?? []
+        broken[0] = broken[0] ^ 1
+        assert Dave.decrypt(b, from_a, broken) is .None
+
+        // A member joins. Both keys work until Discord activates the new one.
+        h.epoch = 1
+        let d = someone(h, 4, [1, 2, 3])?
+        Dave.hear(d, .Encrypted)
+        for s in [a, b, c] { Dave.set_present(s, discord.UserId.new(4), true) }
+        let more = proposals_of(h, [adding(Dave.begin(d, 1, ROOM))])?
+        let _ = Dave.propose(a, more)
+        let _ = Dave.propose(c, more)
+        let (second, hello) = split(Dave.propose(b, more))
+        for s in [a, b, c] { assert Dave.commit(s, second) is .Done }
+        assert Dave.welcome(d, hello) is .Done
+        assert reaches(a, 1, b, 30) && reaches(c, 3, a, 31) && !reaches(a, 1, d, 32)
+        for s in [a, b, c, d] { assert Dave.use_key(s, 7) }
+        assert reaches(a, 1, b, 33) && reaches(a, 1, d, 34) && reaches(d, 4, c, 35)
+        // Packets with the old key can still arrive.
+        let late = Dave.encrypt(a, 7, numbered(36)) ?? []
+
+        // A member leaves, and can't decrypt what follows.
+        h.epoch = 2
+        for s in [a, b, d] { Dave.set_present(s, discord.UserId.new(3), false) }
+        let fewer = proposals_of(h, [removing(2)])?
+        let _ = Dave.propose(b, fewer)
+        let _ = Dave.propose(d, fewer)
+        let (third, nobody) = split(Dave.propose(a, fewer))
+        assert nobody.is_empty()
+        for s in [a, b, d] { assert Dave.commit(s, third) is .Done && Dave.use_key(s, 7) }
+        assert Dave.decrypt(b, from_a, late) == .Some(numbered(36))
+        assert reaches(a, 1, b, 40) && reaches(b, 2, d, 41) && !reaches(a, 1, c, 42) && !reaches(c, 3, a, 43)
+        for s in [a, b, c, d] { Dave.close(s) }
+    }
+}
+
+test "libdave: silence and what isn't encrypted" {
+    provide { std.sys.Host, DaveLibrary, Dave.Libdave } {
+        let _ = std.sys.Env.var("DISCORD_TEST_LIBDAVE") ?? return
+        let _ = Dave.version()?
+        let s = Dave.open(discord.UserId.new(1))?
+        let (friend, stranger) = (discord.UserId.new(2), discord.UserId.new(3))
+        Dave.set_present(s, friend, true)
+        let empty: Vec<u8> = []
+        assert Dave.decrypt(s, friend, SILENCE) is .None
+        Dave.hear(s, .Encrypted)
+        assert Dave.decrypt(s, friend, SILENCE) == .Some(SILENCE[..].to_vec()) && Dave.decrypt(s, stranger, SILENCE) is .None
+        assert Dave.decrypt(s, friend, numbered(1)) is .None && Dave.decrypt(s, friend, empty) is .None
+        // Stage channels aren't encrypted end to end.
+        Dave.hear(s, .Everything)
+        assert Dave.decrypt(s, friend, numbered(1)) == .Some(numbered(1)) && Dave.decrypt(s, friend, empty) is .None
+        Dave.set_present(s, stranger, true)
+        assert Dave.decrypt(s, stranger, numbered(2)) == .Some(numbered(2))
+        // Unencrypted packets in flight are accepted for a short time.
+        Dave.hear(s, .Encrypted)
+        assert Dave.decrypt(s, friend, numbered(3)) == .Some(numbered(3))
+        Dave.set_present(s, friend, false)
+        assert Dave.decrypt(s, friend, SILENCE) is .None
+        // Malformed input.
+        let junk: Vec<Vec<u8>> = [[0xfa, 0xfa], [1, 0xfa, 0xfa], [0, 0, 12, 0xfa, 0xfa], [0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0xfa, 0xfa]]
+        for bad in junk { let _ = Dave.decrypt(s, stranger, bad) }
+        for size in [1u64, 11, 12, 13, 200] { let _ = Dave.decrypt(s, stranger, Vec.filled(size, 0xfau8)) }
+        Dave.hear(s, .Nothing)
+        assert Dave.decrypt(s, stranger, SILENCE) is .None
+        Dave.hear(s, .Encrypted)
+        Dave.close(s)
+        assert Dave.decrypt(s, stranger, SILENCE) is .None
+        let next = Dave.open(discord.UserId.new(1))?
+        Dave.set_present(next, stranger, true)
+        Dave.hear(next, .Encrypted)
+        assert Dave.decrypt(next, stranger, SILENCE) is .Some(_) && Dave.decrypt(s, stranger, SILENCE) is .None
+        Dave.close(next)
+    }
+}
+
+test "libdave: a bot can begin to listen after the group was made, whoever made it" {
+    provide { std.sys.Host, DaveLibrary, Dave.Libdave } {
+        let _ = std.sys.Env.var("DISCORD_TEST_LIBDAVE") ?? return
+        let _ = Dave.version()?
+        let folder = std.r#test.TempDir.with_prefix("dave")?
+        defer folder.close_quiet()
+        let h = new_host(folder.path())?
+        let a = someone(h, 1, [2])?
+        let b = someone(h, 2, [1])?
+        let _ = Dave.begin(a, 1, ROOM)
+        let package = Dave.begin(b, 1, ROOM)
+        let (commit, welcome) = split(Dave.propose(a, proposals_of(h, [adding(package)])?))
+        assert Dave.commit(a, commit) is .Done && Dave.welcome(b, welcome) is .Done
+        for s in [a, b] { assert Dave.use_key(s, 7) }
+        // One of them made the group, and the other was let in. Some packets go by before anybody listens.
+        for i in 1u8..5 { let _ = Dave.encrypt(a, 7, numbered(i)) }
+        for s in [a, b] { Dave.hear(s, .Encrypted) }
+        assert reaches(b, 2, a, 10) && reaches(a, 1, b, 11)
+        // Again after a pause without listening.
+        for s in [a, b] { Dave.hear(s, .Nothing) }
+        for i in 1u8..5 { let _ = Dave.encrypt(a, 7, numbered(i)) }
+        for s in [a, b] { Dave.hear(s, .Encrypted) }
+        assert reaches(b, 2, a, 12) && reaches(a, 1, b, 13)
+        for s in [a, b] { Dave.close(s) }
     }
 }

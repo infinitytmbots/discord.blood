@@ -1,7 +1,7 @@
 namespace mybot
 
 test "/since answers with a date" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
@@ -10,7 +10,7 @@ test "/since answers with a date" {
 }
 
 test "/since fails when Discord refuses the answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let refused = r#"{"code":50035,"message":"Invalid Form Body"}"#

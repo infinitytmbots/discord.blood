@@ -20,6 +20,7 @@ Sound in voice channels.
 - [`join`](#fn-join) and [`leave`](#fn-leave) take the bot into a voice channel and out of it.
 - [`play`](#fn-play) plays an [`Audio`](#audio), and [`stream`](#fn-stream) takes packets one after the other.
 - [`pause`](#fn-pause), [`resume`](#fn-resume), [`stop`](#fn-stop), [`wait`](#fn-wait) and [`status`](#fn-status) are about what plays.
+- [`listen`](#fn-listen) receives what others say.
 
 A bot has one call in each server, so the server's id says which one is meant:
 
@@ -28,9 +29,9 @@ discord.voice.join(ctx.client, guild, channel)?
 discord.voice.play(guild, discord.voice.Audio.open("song.opus")?)?
 ```
 
-The package plays Opus audio. It doesn't receive or encode any, and has no video.
+Audio is sent and received as Opus. The package doesn't encode or decode it, and has no video.
 
-**Contents:** [`Audio`](#audio), [`DaveSession`](#davesession), [`DaveChange`](#davechange), [`Dave`](#dave), [`Ended`](#ended), [`Playback`](#playback), [`OggReader`](#oggreader), [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Calls`](#calls), [`run`](#fn-run), [`join`](#fn-join), [`leave`](#fn-leave), [`play`](#fn-play), [`pause`](#fn-pause), [`resume`](#fn-resume), [`stop`](#fn-stop), [`wait`](#fn-wait), [`Status`](#status), [`status`](#fn-status), [`Stream`](#stream), [`stream`](#fn-stream)
+**Contents:** [`Audio`](#audio), [`DaveSession`](#davesession), [`DaveChange`](#davechange), [`DaveHearing`](#davehearing), [`Dave`](#dave), [`Ended`](#ended), [`Playback`](#playback), [`Packet`](#packet), [`Heard`](#heard), [`ReadOptions`](#readoptions), [`Listener`](#listener), [`listen`](#fn-listen), [`fake_speech`](#fn-fake_speech), [`OggReader`](#oggreader), [`Io`](#io), [`Live`](#live), [`Host`](#host), [`Calls`](#calls), [`run`](#fn-run), [`join`](#fn-join), [`leave`](#fn-leave), [`play`](#fn-play), [`pause`](#fn-pause), [`resume`](#fn-resume), [`stop`](#fn-stop), [`wait`](#fn-wait), [`Status`](#status), [`status`](#fn-status), [`Stream`](#stream), [`stream`](#fn-stream)
 {: .contents }
 
 <h2 id="audio">Audio</h2>
@@ -104,6 +105,20 @@ pub enum DaveChange {
 
 What became of a change to the group of people who can hear each other.
 
+<h2 id="davehearing">DaveHearing</h2>
+
+```rust
+pub enum DaveHearing {
+    Nothing,
+    /// Only packets that are encrypted for the group.
+    Encrypted,
+    /// Also unencrypted packets, as on a stage.
+    Everything,
+}
+```
+
+Which received packets `Dave.hear` lets through.
+
 <h2 id="dave">Dave</h2>
 
 ```rust
@@ -127,6 +142,12 @@ pub shareable service Dave {
     fn use_key(session: DaveSession, ssrc: u32) -> bool
     /// One Opus packet, encrypted for the group. `.None` if that isn't possible.
     fn encrypt(session: DaveSession, ssrc: u32, opus: [u8]) -> Option<Vec<u8>>
+    /// Sets what to decrypt, which is nothing at first. Old keys stay valid for ten seconds after the group changes,
+    /// and so do unencrypted packets after `.Everything`.
+    fn hear(session: DaveSession, what: DaveHearing)
+    /// Decrypts a packet from `user`. `.None` if it isn't theirs, can't be decrypted or is a duplicate. Silence packets
+    /// are never encrypted, and are returned unchanged.
+    fn decrypt(session: DaveSession, user: discord.UserId, packet: [u8]) -> Option<Vec<u8>>
     /// Why a change last failed, for the log.
     fn reason(session: DaveSession) -> str
 }
@@ -138,10 +159,11 @@ agrees on keys, and Discord only passes the messages on.
 [`Dave.Libdave`](#dave-libdave) uses Discord's own library. Another implementation can take its place:
 
 ```rust
-provide { discord.Live, discord.voice.Host, MyDave } { .. }
+provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Host, MyDave } { .. }
 ```
 
-Two tasks use one session at the same time: one calls `encrypt`, and one everything else.
+Up to three tasks use a session at once: one calls `encrypt`, one `decrypt`, and one everything else. `decrypt`
+can be called shortly after `close`, and must return `.None` then.
 
 <h3 id="dave-libdave">Dave.Libdave</h3>
 
@@ -162,6 +184,8 @@ pub layer Dave.Pretend: Dave
 
 Stands in for the encryption in tests of this package, and of others that talk to a voice server. It protects
 nothing: a packet gets the number of its key in front, so that a test can see which one was used.
+
+Decrypting only checks that the packet starts with the current or the previous key.
 
 The group is as simple: a commit or welcome that ends with a byte makes that the key, one that ends with 0 is
 for somebody else, and one that ends with 255 is broken.
@@ -194,6 +218,123 @@ pub enum Playback { Nothing, Playing, Paused }
 ```
 
 What a call does with sound.
+
+<h2 id="packet">Packet</h2>
+
+```rust
+pub struct Packet {
+    /// Who spoke.
+    pub user: discord.UserId,
+    /// An Opus packet, usually 20 ms. This package doesn't decode it.
+    pub opus: Vec<u8>,
+    /// Packets of this user that are missing right before this one: lost, late, undecryptable, or dropped because the
+    /// bot reads too slowly. A decoder can conceal the gap.
+    pub lost: u64,
+    /// Arrival time in milliseconds since listen. Use it to find pauses and to align speakers.
+    pub at_ms: u64,
+}
+```
+
+A received audio packet.
+
+<h3 id="packet-is_silence">Packet.is_silence</h3>
+
+```rust
+pub fn Packet.is_silence(p: Packet) -> bool
+```
+
+Whether this is a silence packet. Discord's apps send a few when a user stops speaking, and nothing after that.
+
+<h2 id="heard">Heard</h2>
+
+```rust
+pub enum Heard {
+    Packet(Packet),
+    /// Nobody spoke within the timeout.
+    Nothing,
+    /// The listener has ended: the bot left, listen was called again, or the bot joined with `self_deaf: true`.
+    Over,
+}
+```
+
+What [`Listener.read`](#listener-read) returns.
+
+<h2 id="readoptions">ReadOptions</h2>
+
+```rust
+pub struct ReadOptions { pub timeout_ms: u64 = 1000 }
+```
+
+Options of [`Listener.read`](#listener-read).
+
+<h2 id="listener">Listener</h2>
+
+```rust
+pub struct Listener {}  // private fields
+```
+
+Receives the audio of a call. See [`listen`](#fn-listen).
+
+<h3 id="listener-read">Listener.read</h3>
+
+```rust
+pub fn Listener.read(l: Listener, options: ReadOptions = ReadOptions {}) -> Heard needs { Calls, std.sys.Clock }
+```
+
+Waits for the next packet of any user, for up to a second by default. Packets of one user are in order.
+
+Up to 1,000 unread packets are kept. Then the oldest are dropped: `Packet.lost` counts them, and the
+`discord.Observer` gets a `VoiceBehind`.
+
+<h3 id="listener-close">Listener.close</h3>
+
+```rust
+pub fn Listener.close(l: Listener) needs { Calls }
+```
+
+Stops listening. The bot stays in the channel.
+
+<h2 id="fn-listen">listen</h2>
+
+```rust
+pub fn listen(guild: discord.GuildId) -> Listener needs { Calls, std.sys.Clock } fails { discord.Error }
+```
+
+Receives audio from everyone in the server's voice channel, until [`Listener.close`](#listener-close):
+
+```rust
+discord.voice.join(ctx.client, guild, channel, self_deaf: false)?
+let ears = discord.voice.listen(guild)?
+defer ears.close()
+loop {
+    match ears.read(timeout_ms: 1000) {
+        .Packet(p) => save(p.user, p.opus),
+        .Nothing => (),
+        .Over => break,
+    }
+}
+```
+
+Listening continues when the bot moves to another channel or reconnects. Each server has one listener, so a second
+call ends the first. It uses one additional thread.
+
+Fails with `Error.Missing` if the bot isn't in a voice channel of that server, and with `Error.Config` if it is
+deafened, which is the default of [`join`](#fn-join).
+
+<h2 id="fn-fake_speech">fake_speech</h2>
+
+```rust
+pub fn fake_speech(guild: discord.GuildId, user: discord.UserId, packets: Vec<Vec<u8>>) needs { Calls } fails { discord.Error }
+```
+
+Simulates speech in a test with [`Calls.Fake`](#calls-fake), as Opus packets of 20 ms. Speech from before [`listen`](#fn-listen) is kept.
+When everything is read, [`Listener.read`](#listener-read) returns `.Over`.
+
+```rust
+discord.voice.fake_speech(guild, discord.UserId.new(500), [[0xf8, 1], [0xf8, 2], [0xf8, 0xff, 0xfe]])?
+```
+
+Fails with `Error.Config` outside of tests.
 
 <h2 id="oggreader">OggReader</h2>
 
@@ -268,7 +409,7 @@ Tests provide [`Calls.Fake`](#calls-fake).
 <h3 id="calls-live">Calls.Live</h3>
 
 ```rust
-pub layer Calls.Live: Calls needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+pub layer Calls.Live: Calls needs { http.HostLookup, std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 ```
 
 The real thing.
@@ -276,14 +417,14 @@ The real thing.
 <h3 id="calls-fake">Calls.Fake</h3>
 
 ```rust
-pub layer Calls.Fake: Calls
+pub layer Calls.Fake: Calls needs { std.sys.Net }
 ```
 
 For tests of a bot: joining always works, and what is played is over as soon as somebody waits for it. Nothing is
 sent, and [`run`](#fn-run) isn't needed.
 
 ```rust
-provide { discord.Live, discord.voice.Calls.Fake } {
+provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
     let fake = discord.Fake.new()?
     defer fake.close()
     assert fake.run("/play") { ctx, event => try on_event(ctx, event) }? is .Handled
@@ -301,7 +442,7 @@ Keeps the calls of the bot while `body` runs, which is the bot:
 
 ```rust
 pub fn main() -> u8 {
-    provide { discord.Live, discord.voice.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Live } {
         discord.voice.run() {
             discord.cli.run(discord.Options { cache: [.VoiceStates] }) { ctx, c: Play => try c.run(ctx) }
         }
@@ -309,8 +450,9 @@ pub fn main() -> u8 {
 }
 ```
 
-The bot needs the `GuildVoiceStates` intent, which `cache: [.VoiceStates]` adds. Each call takes two threads, next to
-those of the shards and of `discord.Options.concurrency`. Blood gives a process about 256 in all.
+The bot needs the `GuildVoiceStates` intent, which `cache: [.VoiceStates]` adds. Each call takes two threads, next
+to those of the shards and of `discord.Options.concurrency`, and a third while the bot listens. Blood gives a
+process about 256 in all.
 
 All calls end when `body` returns.
 
@@ -322,6 +464,9 @@ pub fn join(client: discord.Client, guild: discord.GuildId, channel: discord.Cha
 
 Takes the bot into a voice channel, or moves it there from another one in the same server, where what plays goes on.
 It returns once sound can be sent, and at once if the bot is there already.
+
+The bot joins deafened by default. To [`listen`](#fn-listen), join with `self_deaf: false`. Joining the same channel again with
+other options updates the mute and deaf state.
 
 The bot needs the permissions `Connect` and `Speak`. Discord doesn't say why it lets a bot in or not: if the channel
 is full, or the bot may not connect, this fails with `Error.Network` after `timeout_ms`.

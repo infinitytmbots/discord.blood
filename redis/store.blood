@@ -13,13 +13,13 @@ namespace discord.redis
 /// Provide it instead of the store in memory, in every process of the bot:
 ///
 /// ```blood
-/// provide { discord.Host, discord.redis.Live(url) } { .. }
+/// provide { discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url) } { .. }
 /// ```
 ///
 /// It connects when it is first used, and again after a broken connection. The server must be one
 /// that only your bot can reach: whoever can write to it can hold them up.
 pub layer Live(url: str): discord.store.Store
-    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    needs { Io } {
     let line: std.sync.Mutex<Line> = new_line(url)
     defer hang_up(move line)
     let batches: std.sync.Mutex<Line> = new_line(url)
@@ -29,6 +29,10 @@ pub layer Live(url: str): discord.store.Store
     }
     fn get(key: str) -> Option<str> fails { discord.store.Error } {
         match ask(line, .Get(key.clone()))? { .Text(value) => .Some(value), _ => .None }
+    }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } {
+        if keys.is_empty() { return [] }
+        match ask(batches, .GetMany(keys.clone()))? { .Texts(values) => values, _ => [] }
     }
     fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } {
         let _ = ask(line, .Set { key: key.clone(), value: value.clone(), ttl_ms, only_new: false })?
@@ -68,6 +72,7 @@ priv fn new_line(url: str) -> std.sync.Mutex<Line> { std.sync.Mutex.new(Line { u
 
 priv enum Question {
     Get(str),
+    GetMany(Vec<str>),
     Set { key: str, value: str, ttl_ms: u64, only_new: bool },
     SetMany { entries: Vec<(str, str)>, ttl_ms: u64 },
     Increment { key: str, ttl_ms: u64, used: u64 },
@@ -79,7 +84,7 @@ priv enum Question {
     AddMany { stream: str, max_length: u64, messages: Vec<discord.brokers.Message> },
 }
 
-priv enum Reply { Nothing, Text(str), Count(u64), Value(redis.Value) }
+priv enum Reply { Nothing, Text(str), Texts(Vec<Option<str>>), Count(u64), Value(redis.Value) }
 
 /// Counts and sets the time limit in one step, so that a crash in between can't leave a count that
 /// never ends.
@@ -88,20 +93,20 @@ priv const INCREMENT: str = "local k = KEYS[1] local floor = tonumber(ARGV[2]) l
 /// How long Redis may take for one answer.
 priv const TIMEOUT_MS: u64 = 5000
 
-priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Net, std.sys.Poll } {
+priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Net, tls.Tls, std.sys.Poll } {
     let Line { client, .. } = std.sync.Mutex.into_inner(move line)
     close_client(move client)
 }
 
-priv fn close_client(move client: Option<redis.Client>) needs { std.sys.Net, std.sys.Poll } {
+priv fn close_client(move client: Option<redis.Client>) needs { std.sys.Net, tls.Tls, std.sys.Poll } {
     match move client {
         .Some(c) => c.close(),
         .None => (),
     }
 }
 
-/// What this package needs. `discord.Host` has all of it.
-pub bundle Io = { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+/// What this package needs. `discord.Host` has all of it but `tls.Tls`.
+pub bundle Io = { std.sys.Net, tls.Tls, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
 
 priv fn ask(line: std.sync.Mutex<Line>, q: Question) -> Reply needs { Io } fails { discord.store.Error } {
     let answer: Result<Reply, redis.Error> = line.with { mut l => ask_twice(mut l, q) }
@@ -149,9 +154,10 @@ priv fn open(url: str) -> redis.Client needs { Io } fails { redis.Error } {
 }
 
 priv fn put_question(mut c: redis.Client, q: Question) -> Reply
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { redis.Error } {
+    needs { std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock } fails { redis.Error } {
     match q {
         .Get(key) => match c.get_str(key)? { .Some(value) => .Text(value), .None => .Nothing },
+        .GetMany(keys) => .Texts(c.mget_str(keys)?),
         .Set { key, value, ttl_ms, only_new } => {
             let done = c.set_with(
                 key, std.bytes.of_str(value),

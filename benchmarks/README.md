@@ -37,6 +37,7 @@ The bot and the fake have four processor cores each, and don't share them. The n
 - **Even at its peak, such a bot gets about 350 events per second, not 100,000.** Any of these libraries keeps up. Memory is what decides the size of the server.
 - **Start-up isn't compared**, because Discord sets the pace: it lets a bot of this size open one connection every five seconds.
 - **discord.blood runs with `MALLOC_TRIM_THRESHOLD_=131072`**, as our hosting guide says. This setting of glibc gives memory back that is no longer needed. The others run as they are.
+- **discord.blood runs with `tls.Unaudited`**, Blood's own TLS. The guides use AWS-LC, which needs about 1 MB more for each shard: see [Security and limits](../docs/guides/security-and-limits.md#tls).
 - Compression is off. Discord.Net asks for it, and the fake doesn't compress.
 - discord.js doesn't report a change of a member it knows if nothing has changed. The made-up traffic has a few, so it handles up to 0.6% fewer of those, and these runs count all the same.
 - With its usual settings, D++ only reports an update of a member that it already remembers. It reported 4 to 13% of them, and so handled 11 to 12% fewer of the events that count. The runs count all the same.

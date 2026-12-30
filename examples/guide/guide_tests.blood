@@ -2,7 +2,7 @@
 namespace guide
 
 test "options" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.run("/since who:5") { ctx, event => try guide.options.on_event(ctx, event) }? is .Handled
@@ -18,7 +18,7 @@ test "options" {
 }
 
 test "replies" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/profile who:5") { ctx, event => try guide.replies.on_event(ctx, event) }?
@@ -31,7 +31,7 @@ test "replies" {
 }
 
 test "a ticket is a channel that only the person and the bot see" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply("GET /users/@me", .Json(r#"{"id":"1","username":"mybot","bot":true}"#))
@@ -44,7 +44,7 @@ test "a ticket is a channel that only the person and the bot see" {
 }
 
 test "buttons and menus" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/lamp") { ctx, event => try guide.buttons.on_event(ctx, event) }?
@@ -61,7 +61,7 @@ test "buttons and menus" {
 }
 
 test "a button that remembers whom it is about" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let yes = guide.confirm.Click.Unban { who: discord.UserId.new(5) }
@@ -77,7 +77,7 @@ test "a button that remembers whom it is about" {
 }
 
 test "forms" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/feedback") { ctx, event => try guide.forms.on_event(ctx, event) }?
@@ -93,7 +93,7 @@ test "forms" {
 }
 
 test "a form from an enum" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/feedback topic:food") { ctx, event => try guide.form_enum.on_event(ctx, event) }?
@@ -105,7 +105,7 @@ test "a form from an enum" {
 }
 
 test "checks and errors" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.handle(f.click("close")) { ctx, event => try guide.checks.on_event(ctx, event) }
@@ -147,7 +147,7 @@ test "checks and errors" {
 }
 
 test "messages and commands share a function" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/hello name:Ada") { ctx, event => try guide.events.on_event(ctx, event) }?
@@ -163,7 +163,7 @@ fn joined() -> discord.Event {
 }
 
 test "new members are greeted, and other bots get no answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.handle(joined()) { ctx, event => try guide.events.on_event(ctx, event) } is .Handled
@@ -190,7 +190,7 @@ fn answer_until_heard(f: discord.Fake) needs { std.sys.Clock } {
 }
 
 test "a quiz waits for the answer of the person who started it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.gateway().emit("MESSAGE_CREATE", wrote(1, "!quiz"))
@@ -205,7 +205,7 @@ test "a quiz waits for the answer of the person who started it" {
 }
 
 test "an edit is compared with what the message said before" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { std.sys.Stdio.Capture } {
             let f = discord.Fake.new(discord.Options { cache: [.Messages], concurrency: 1 })?
             defer f.close()
@@ -223,7 +223,7 @@ test "an edit is compared with what the message said before" {
 }
 
 test "an observer of the bot's own hears why a command failed" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { std.sys.Stdio.Capture, guide.errors.Noted } {
             let f = discord.Fake.new()?
             defer f.close()

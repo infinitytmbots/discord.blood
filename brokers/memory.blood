@@ -5,7 +5,7 @@ namespace discord.brokers
 /// when the program ends.
 ///
 /// ```blood
-/// provide { discord.Live, discord.brokers.Memory } {
+/// provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
 ///     discord.brokers.publish("reminders", Reminder { user, text: "Tea" })?
 ///     assert discord.brokers.Broker.next("reminders", 1, 0)? is .Some(d) && d.json.contains("Tea")
 /// }

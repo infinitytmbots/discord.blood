@@ -67,7 +67,7 @@ fn try_out(typed: str) -> u8 needs { discord.Io } { discord.cli.try_out(discord.
 fn clear_list(f: discord.Fake) -> discord.Event { f.command("list", r#"[{"name":"clear","type":1}]"#) }
 
 test "a server's admins decide who uses a command, and the library doesn't check it again" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -78,7 +78,7 @@ test "a server's admins decide who uses a command, and the library doesn't check
 }
 
 test "the fake doesn't let people type a command that Discord hides from them" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -96,7 +96,7 @@ test "the fake doesn't let people type a command that Discord hides from them" {
 }
 
 test "direct dispatch tells each outcome apart" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -113,7 +113,7 @@ test "direct dispatch tells each outcome apart" {
 }
 
 test "the fake tells the same outcomes" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -129,7 +129,7 @@ test "the fake tells the same outcomes" {
 }
 
 test "try exits with 1 unless the command was handled" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { std.sys.Stdio.Capture } {
             assert try_out("/quiet") == 0
             assert std.sys.Stdio.Capture.stderr_text()?.ends_with("The bot said nothing.\n")
@@ -171,7 +171,7 @@ fn on_polite(ctx: discord.Context, event: Polite) needs { discord.Io } fails { d
 }
 
 test "a bot can answer what can't be read, with the same context" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -218,7 +218,7 @@ fn on_strict(ctx: discord.Context, event: Strict) needs { discord.Io } fails { d
 }
 
 test "a bot can tell why something can't be read, without reading a text of the library" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.Observer.Quiet } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -237,7 +237,7 @@ test "a bot can tell why something can't be read, without reading a text of the 
 fn broken(name: str) -> discord.Event { discord.Event.from_json(name, std.bytes.of_str(r#"{"id":"x"}"#)) }
 
 test "an event that can't be read is told, if the bot wants it" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -257,7 +257,7 @@ test "an event that can't be read is told, if the bot wants it" {
 }
 
 test "the observer hears what wasn't handled, and nobody else does" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -277,7 +277,7 @@ test "the observer hears what wasn't handled, and nobody else does" {
 }
 
 test "the log names a button and a form without what their ids remember" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -293,7 +293,7 @@ test "the log names a button and a form without what their ids remember" {
 }
 
 test "the log tells the bot's developer, in a line each" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         // The log writes where the `provide` that has it says, here into the capture.
         provide { std.sys.Stdio.Capture } { provide { discord.Observer.Log } {
             let f = discord.Fake.new()?
@@ -308,7 +308,7 @@ test "the log tells the bot's developer, in a line each" {
 
 
 test "a bot that waits for events that its intents leave out is told which" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new(discord.Options { register: .No, intents: .Only([]) })?
             defer f.close()
@@ -326,7 +326,7 @@ test "a bot that waits for events that its intents leave out is told which" {
 enum Watching { MessageCreate(discord.Message) }
 
 test "the observer hears what is sent again, and what waits for its rate limit" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -342,7 +342,7 @@ test "the observer hears what is sent again, and what waits for its rate limit" 
 }
 
 test "the observer hears about an event that waited long for a handler" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new(discord.Options { register: .No, concurrency: 1 })?
             defer f.close()
@@ -363,6 +363,7 @@ test "the observer hears about an event that waited long for a handler" {
 /// A store that can be read, but takes no changes any more.
 layer ReadOnly: discord.store.Store {
     fn get(_key: str) -> Option<str> { .None }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { fail refused() }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { fail refused() }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool { true }
@@ -374,7 +375,7 @@ layer ReadOnly: discord.store.Store {
 fn refused() -> discord.store.Error { discord.store.Error { reason: "read only" } }
 
 test "the observer hears that the store fails, and not again for each event" {
-    provide { discord.Host, discord.heard.Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.heard.Heard.Memory } {
         provide { ReadOnly, discord.heard.Listening } {
             let f = discord.Fake.new(discord.Options { cache: [.Channels] })?
             defer f.close()
@@ -391,7 +392,7 @@ test "the observer hears that the store fails, and not again for each event" {
 }
 
 test "a store that goes on failing is told once a minute, also by requests" {
-    provide { discord.Host, discord.heard.Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.heard.Heard.Memory } {
         provide { ReadOnly, std.sys.Clock.Test, discord.heard.Listening } {
             let f = discord.Fake.new(discord.Options { cache: [.Channels] })?
             defer f.close()
@@ -413,7 +414,7 @@ fn says(text: str) -> str {
 }
 
 test "the observer hears of each connection that is lost, with Discord's code" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -438,7 +439,7 @@ test "the observer hears of each connection that is lost, with Discord's code" {
 fn work_for_ms(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
 
 test "with one at a time, events are handled in their order, however long each takes" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { concurrency: 1 })?
         defer f.close()
         for text in ["slow", "quick", "stop"] {
@@ -458,7 +459,7 @@ test "with one at a time, events are handled in their order, however long each t
 }
 
 test "an answer that Discord took counts, also if what it returns can't be read" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply("POST /interactions/8999/token-8999/callback", .Json(r#"{"resource":{"message":{"id":"1"}}}"#))
@@ -477,7 +478,7 @@ test "an answer that Discord took counts, also if what it returns can't be read"
 }
 
 test "an update after a deferred one has changed the message" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let click = f.click("next")
@@ -493,7 +494,7 @@ test "an update after a deferred one has changed the message" {
 enum OnlyMessages { MessageCreate(discord.Message) }
 
 test "a bot that wants only messages gets only messages, and nobody is answered for it" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = discord.Fake.new(discord.Options { register: .No })?
             defer f.close()
@@ -516,7 +517,7 @@ test "a bot that wants only messages gets only messages, and nobody is answered 
 }
 
 test "a bot that wants only messages can still join a voice channel" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options {
             register: .No, intents: .Only([.Guilds, .GuildMessages, .DirectMessages, .GuildVoiceStates]),
         })?

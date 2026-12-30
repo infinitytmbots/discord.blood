@@ -186,17 +186,28 @@ priv fn interaction_json(id: u64, kind: u64, data: str, permissions: u64, bot_pe
 
 /// A context to call your own function with, as if that person had just used a command. It knows about
 /// [[Fake.leave_server]], but not about [[Fake.allow]]: [[Fake.run]] does.
-pub fn Fake.context(f: Fake) -> Context from { f } {
+///
+/// Discord's three seconds for the first answer count from this call.
+pub fn Fake.context(f: Fake) -> Context from { f } needs { std.sys.Clock } {
     discord.internal.forget_answer(f.api, "token-$BLANK")
     discord.internal.next_run(f.api)
-    if f.alone.load(.Acquire) { f.client.context(f.blank_direct) } else { f.client.context(f.blank) }
+    let now = arrival()
+    if f.alone.load(.Acquire) {
+        context_since(f.client, f.blank_direct, now)
+    } else {
+        context_since(f.client, f.blank, now)
+    }
 }
 
-/// Lets the bot handle an event, as [[Client.handle]] does, and returns what became of it.
+/// When an event of the fake arrives, which is now. 0 would mean that nobody knows.
+priv fn arrival() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.now(), 1) }
+
+/// Lets the bot handle an event, as [[Client.handle]] does, and returns what became of it. As on Discord, the first
+/// answer to a command, click or form comes too late after three seconds.
 pub fn Fake.handle<A: Events, E: std.Show>(f: Fake, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E>
     needs { Io } {
     discord.internal.next_run(f.api)
-    f.client.handle(event, on)
+    discord.internal.handle_arrived(f.client, event, arrival(), on)
 }
 
 /// Types a command and lets the bot handle it, from reading its options to the answer:
@@ -219,7 +230,7 @@ pub fn Fake.run<A: Events, E: std.Show>(f: Fake, typed: str, on: (Context, A) ->
         check_bot<A>(f.client.options)?, typed, Permissions { bits: f.permissions.load(.Acquire) },
         f.alone.load(.Acquire),
     )?
-    f.client.handle(f.interaction(2, data), on)
+    discord.internal.handle_arrived(f.client, f.interaction(2, data), arrival(), on)
 }
 
 /// The event of that person typing in the last option of a command, for [[Autocomplete]].

@@ -41,7 +41,7 @@ priv fn app_with(flags: Vec<discord.ApplicationFlag>) -> str {
 }
 
 test "a variant that is named after an event takes only that event" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try discord.Events.read<Named>(f.message("hello"))) is .Ok(.Some(.MessageCreate(m))) && m.content == "hello"
@@ -66,7 +66,7 @@ enum Joins { GuildMemberAdd(discord.Member) }
 enum Grouped { Messages(Messages), MessageCreate(discord.Message), Joins(Joins) }
 
 test "whoever comes first gets the event, also in an enum of its own" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try discord.Events.read<Grouped>(f.message("a"))) is .Ok(.Some(.Messages(.MessageCreate(_))))
@@ -78,7 +78,7 @@ test "whoever comes first gets the event, also in an enum of its own" {
 }
 
 test "the intents are those of the events and of the cache" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let on = app_with([.GatewayGuildMembersLimited, .GatewayMessageContent])
         assert asked<Named>(discord.Options {}, on)? == [
             .Guilds, .GuildMembers, .GuildMessages, .DirectMessages, .MessageContent,
@@ -92,7 +92,7 @@ test "the intents are those of the events and of the cache" {
 }
 
 test "only ask for guild expressions when the cache keeps emojis or stickers" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         assert asked<Tool>(discord.Options { cache: [.Guilds] }, "")? == [.Guilds, .GuildExpressions]
         assert asked<Tool>(discord.Options { cache: [.Guilds], cache_rules: [.Guilds { only: [.Name] }] }, "")? == [.Guilds]
         assert asked<Tool>(
@@ -109,7 +109,7 @@ test "only ask for guild expressions when the cache keeps emojis or stickers" {
 }
 
 test "a bot that takes every event gets those that nobody has to turn on" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let got = asked<Everything>(discord.Options {}, app_with([]))?
         assert got == [i for i in std.Variants.values<discord.Intent>() if !i.is_privileged()]
         // The text of messages is worth having if it is turned on. It brings no more events.
@@ -120,14 +120,14 @@ test "a bot that takes every event gets those that nobody has to turn on" {
 }
 
 test "a chosen list is taken as it is" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         assert asked<Named>(discord.Options { intents: .Only([.GuildInvites]) }, "")? == [.GuildInvites]
         assert asked<Named>(discord.Options { intents: .Only([]) }, "")?.is_empty()
     }
 }
 
 test "an intent that has to be turned on is named" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         let off = try asked<Named>(discord.Options {}, app_with([.GatewayMessageContent]))
         assert off is .Err(.IntentOff { intent: .GuildMembers, needed_by }) && needed_by.contains("GuildMemberAdd")
         let cached = try asked<Tool>(discord.Options { cache: [.Presences] }, app_with([]))
@@ -144,7 +144,7 @@ test "an intent that has to be turned on is named" {
 }
 
 test "a bot that can't find out what is turned on doesn't start without the text of messages" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { register: .No, rest: discord.rest.Config { max_retries: 0 } })?
         defer f.close()
         f.api().reply("GET /applications/@me", .Status { status: 503, json: "" })

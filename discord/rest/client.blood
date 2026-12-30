@@ -10,12 +10,13 @@ namespace discord.rest
 pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Random, discord.Observer }
 
 /// The real thing, for `provide` in `main`. State is kept in memory, and the log goes to standard error.
+/// It needs a TLS layer next to it, such as `tls.awslc.Sys, tls.awslc.Live`.
 pub bundle Live = { http.Client.Host, discord.store.Memory, discord.Observer.Log }
 
 /// What it takes to share limits with other processes. The observer hears if the store fails.
 priv bundle Sharing = { discord.store.Store, std.sys.Clock, discord.Observer }
 
-priv const VERSION: str = "0.6.1"
+priv const VERSION: str = "0.7.0"
 priv const MS: u64 = 1_000_000
 
 /// How a [[Client]] behaves.
@@ -223,13 +224,15 @@ priv fn client_send(c: Client, r: Route, p: Payload = Payload {}) -> Answer need
         let key = c.wait_turn(r, deadline) catch { e => fail if may_have_worked { after_lost(e) } else { e } }
         let remaining_ms = end_by.saturating_sub(std.sys.Clock.now()) / MS
         if remaining_ms == 0 {
+            // Give the place back, or the route would wait for this request forever.
+            c.limits.with { mut l => finish(mut l, r, key, .None, .NotSent, std.sys.Clock.now()) }
             fail .TooLate { route: r.shown.clone(), sent: may_have_worked }
         }
         let sent = try c.transmit(r, p, std.num.min(c.config.timeout_ms, remaining_ms))
         let now = std.sys.Clock.now()
         let a = match move sent {
             .Err(e) => {
-                c.limits.with { mut l => finish(mut l, r, key, .None, false, now) }
+                c.limits.with { mut l => finish(mut l, r, key, .None, if e.sent { .Lost } else { .NotSent }, now) }
                 may_have_worked = may_have_worked || e.sent
                 if (repeats || !e.sent) && lost < c.config.max_retries {
                     if !pause_before_retry(lost, end_by) {
@@ -243,7 +246,7 @@ priv fn client_send(c: Client, r: Route, p: Payload = Payload {}) -> Answer need
             },
             .Ok(a) => a,
         }
-        c.limits.with { mut l => finish(mut l, r, key, a.seen, true, now) }
+        c.limits.with { mut l => finish(mut l, r, key, a.seen, .Answered, now) }
         if !r.exempt && a.seen is .Some(seen) && seen.remaining == 0 && seen.reset_after_ns > 0 {
             c.tell_others(c.shared_key(r), seen.reset_after_ns)
         }
@@ -371,7 +374,7 @@ priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io }
                 let held = if others == 0 && !r.answers { c.count_request() } else { others }
                 if held == 0 { return key }
                 // Give the place back.
-                c.limits.with { mut l => finish(mut l, r, key, .None, false, now) }
+                c.limits.with { mut l => finish(mut l, r, key, .None, .NotSent, now) }
                 held
             },
             .Wait(ns) => ns,
@@ -732,7 +735,9 @@ priv fn encoded(text: str) -> str {
 /// What to provide in `main` instead of [[Live]] for a proxy with a plain `http://` address:
 ///
 /// ```blood
-/// provide { discord.rest.ProxyHost, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory } { .. }
+/// provide {
+///     discord.rest.ProxyHost, tls.Disabled, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory,
+/// } { .. }
 /// ```
 pub bundle ProxyHost = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup }
 

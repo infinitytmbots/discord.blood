@@ -6,12 +6,16 @@ enum Color { Red, DarkBlue }
 
 @derive(discord.kit.Components, Eq, Show)
 enum Click {
+    @discord.kit.Components(everyone)
     Cancel,
+    @discord.kit.Components(permission: .BanMembers)
     ConfirmBan { who: discord.UserId, reason: Option<str>, silent: bool },
     /// Values are what was picked.
+    @discord.kit.Components(everyone)
     Paint { shade: Color, count: i64, picked: Vec<Color> },
-    @discord.kit.Components(name: "w")
+    @discord.kit.Components(name: "w", everyone)
     Whom { note: str, users: Vec<discord.User> },
+    @discord.kit.Components(everyone)
     Words { picked: Vec<str> },
 }
 
@@ -62,7 +66,7 @@ struct City {
 enum Slash { City(City) }
 
 @derive(discord.Events)
-enum Action { Command(Slash), Click(Click), Form(Form), Autocomplete(discord.Autocomplete), Event(discord.Event) }
+enum Action { Command(Slash), Click(discord.kit.Clicked<Click>), Form(Form), Autocomplete(discord.Autocomplete), Event(discord.Event) }
 
 fn interaction(kind: u64, data: str) -> discord.Event fails { std.json.Bad } {
     .InteractionCreate(discord.Interaction.from_json(std.bytes.of_str("{\"id\":\"1\",\"application_id\":\"2\",\"type\":$kind,\"token\":\"t\",\"user\":{\"id\":\"5\"},\"data\":$data}"))?)
@@ -75,12 +79,12 @@ fn click(id: str, more: str = "") -> discord.Event fails { std.json.Bad } {
 test "state goes into the id of a button and comes back" {
     let sent = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some("50% off: spam"), silent: true }
     assert sent.custom_id() == "confirm_ban:81:+50%25 off%3A spam:1"
-    assert discord.Events.read<Click>(click(sent.custom_id())?)? == .Some(sent)
+    assert discord.kit.internal.read_component<Click>(click(sent.custom_id())?)? == .Some(sent)
     let none = Click.ConfirmBan { who: discord.UserId.new(81), reason: .None, silent: false }
-    assert none.custom_id() == "confirm_ban:81::0" && discord.Events.read<Click>(click(none.custom_id())?)? == .Some(none)
+    assert none.custom_id() == "confirm_ban:81::0" && discord.kit.internal.read_component<Click>(click(none.custom_id())?)? == .Some(none)
     let empty = Click.ConfirmBan { who: discord.UserId.new(81), reason: .Some(""), silent: false }
-    assert discord.Events.read<Click>(click(empty.custom_id())?)? == .Some(empty)
-    assert Click.Cancel.custom_id() == "cancel" && discord.Events.read<Click>(click("cancel")?)? == .Some(.Cancel)
+    assert discord.kit.internal.read_component<Click>(click(empty.custom_id())?)? == .Some(empty)
+    assert Click.Cancel.custom_id() == "cancel" && discord.kit.internal.read_component<Click>(click("cancel")?)? == .Some(.Cancel)
 }
 
 test "buttons take the enum or a text" {
@@ -90,32 +94,32 @@ test "buttons take the enum or a text" {
 
 test "an id of something else isn't read, and one of ours that can't be read is invalid" {
     for id in ["", "confirm_ban", "confirm_ban:81", "confirm_ban:81::0:9", "Cancel", "cancel:", "other"] {
-        assert discord.Events.read<Click>(click(id)?)? is .None
+        assert discord.kit.internal.read_component<Click>(click(id)?)? is .None
     }
     // As with a button of an older version of the bot.
     for id in ["confirm_ban:x::0", "confirm_ban:81:oops:0", "confirm_ban:81::2", "confirm_ban:081::0", "paint:gold:1", "paint:red:+1"] {
-        assert (try discord.Events.read<Click>(click(id)?)) is .Err(.Outdated(name)) && name == id.split(":")[0]
+        assert (try discord.kit.internal.read_component<Click>(click(id)?)) is .Err(.Outdated(name)) && name == id.split(":")[0]
     }
 }
 
 test "menus say what was picked" {
     let id = Click.Paint { shade: .DarkBlue, count: -3, picked: [] }.custom_id()
     assert id == "paint:dark_blue:-3"
-    assert discord.Events.read<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint {
+    assert discord.kit.internal.read_component<Click>(click(id, r#","values":["red","dark_blue"]"#)?)? == .Some(.Paint {
         shade: .DarkBlue, count: -3, picked: [.Red, .DarkBlue],
     })
-    let whom = discord.Events.read<Click>(click(
+    let whom = discord.kit.internal.read_component<Click>(click(
         "w:a", r#","values":["9"],"resolved":{"users":{"9":{"id":"9","username":"eve"}}}"#,
     )?)?
     assert whom is .Some(.Whom { note, users }) && note == "a" && users.len() == 1 && users[0].username == "eve"
-    assert discord.Events.read<Click>(click("words", r#","values":["a"]"#)?)? == .Some(.Words { picked: ["a"] })
+    assert discord.kit.internal.read_component<Click>(click("words", r#","values":["a"]"#)?)? == .Some(.Words { picked: ["a"] })
 }
 
 test "a pick that the bot doesn't have any more is invalid, and not left out" {
     let menu = click("paint:red:1", r#","values":["red","gold"]"#)?
-    assert (try discord.Events.read<Click>(menu)) is .Err(.Outdated("paint"))
+    assert (try discord.kit.internal.read_component<Click>(menu)) is .Err(.Outdated("paint"))
     // Discord sends what it knows about each user with the click.
-    assert (try discord.Events.read<Click>(click("w:a", r#","values":["9"]"#)?)) is .Err(.Outdated("w"))
+    assert (try discord.kit.internal.read_component<Click>(click("w:a", r#","values":["9"]"#)?)) is .Err(.Outdated("w"))
     let form = "{\"custom_id\":\"other\",\"components\":[${field("color", r#""type":3,"values":["red"]"#)},${field("more", r#""type":3,"values":["gold"]"#)}]}"
     assert (try discord.Events.read<Form>(interaction(5, form)?)) is .Err(.Outdated("more"))
     let empty = r#"{"custom_id":"other","components":[]}"#
@@ -123,11 +127,11 @@ test "a pick that the bot doesn't have any more is invalid, and not left out" {
 }
 
 @derive(discord.kit.Components)
-enum Invite { People { picked: Vec<discord.Member> } }
+enum Invite { @discord.kit.Components(everyone) People { picked: Vec<discord.Member> } }
 
 test "a member who was picked, and isn't in the server, is named" {
     let picked = r#","values":["8","9"],"resolved":{"users":{"8":{"id":"8"},"9":{"id":"9"}},"members":{"8":{"roles":[]}}}"#
-    assert (try discord.Events.read<Invite>(click("people", picked)?)) is .Err(.NotAMember(user)) && user == discord.UserId.new(9)
+    assert (try discord.kit.internal.read_component<Invite>(click("people", picked)?)) is .Err(.NotAMember(user)) && user == discord.UserId.new(9)
 }
 
 test "a form is made from the enum" {
@@ -200,7 +204,7 @@ test "what was picked or uploaded in a form is looked up" {
 test "one enum holds commands, clicks, forms and suggestions" {
     assert [c.name.clone() for c in discord.commands<Action>()] == ["city"]
     assert discord.Events.completes<Action>() && !discord.Events.completes<Slash>()
-    assert discord.Events.read<Action>(click("cancel")?)? is .Some(.Click(.Cancel))
+    assert discord.Events.read<Action>(click("cancel")?)? is .Some(.Click(_))
     assert discord.Events.read<Action>(interaction(
         2, r#"{"id":"1","name":"city","type":1,"options":[{"name":"name","type":3,"value":"Bern"}]}"#,
     )?)? is .Some(.Command(.City(City { name }))) && name == "Bern"
@@ -220,36 +224,36 @@ enum Time { @discord.Choices(value: "7:30") Early, @discord.Choices(value: "100%
 enum Sale { @discord.Choices(value: "50%") Half, @discord.Choices(value: "50%25") Strange }
 
 @derive(discord.kit.Components, Copy, Eq, Show)
-enum Shop { Buy { sale: Sale, next: Option<Sale> } }
+enum Shop { @discord.kit.Components(everyone) Buy { sale: Sale, next: Option<Sale> } }
 
 test "a choice in a button of version 0.5.1 is still the same one" {
     // Written as they were, without a word about `%`.
     for (id, sale) in [("50%", Sale.Half), ("50%25", Sale.Strange)] {
         let expected = Shop.Buy { sale, next: .Some(sale) }
-        assert discord.Events.read<Shop>(click("buy:$id:+$id")?)? == .Some(expected)
+        assert discord.kit.internal.read_component<Shop>(click("buy:$id:+$id")?)? == .Some(expected)
         assert expected.custom_id() == "buy:$id:+$id"
     }
 }
 
 @derive(discord.kit.Components, Copy, Eq, Show)
-enum Alarm { Set { at: Time, again: Option<Time> } }
+enum Alarm { @discord.kit.Components(everyone) Set { at: Time, again: Option<Time> } }
 
 test "a choice can have any value, and can be left out" {
     let sent = Alarm.Set { at: .Early, again: .Some(.Odd) }
     assert sent.custom_id() == "set:7%3A30:+100%3A"
-    assert discord.Events.read<Alarm>(click(sent.custom_id())?)? == .Some(sent)
+    assert discord.kit.internal.read_component<Alarm>(click(sent.custom_id())?)? == .Some(sent)
     let once = Alarm.Set { at: .Odd, again: .None }
-    assert once.custom_id() == "set:100%3A:" && discord.Events.read<Alarm>(click(once.custom_id())?)? == .Some(once)
+    assert once.custom_id() == "set:100%3A:" && discord.kit.internal.read_component<Alarm>(click(once.custom_id())?)? == .Some(once)
     for id in ["set:8%3A00:", "set:7%3A30:+8", "set:7%3A30:7%3A30"] {
-        assert (try discord.Events.read<Alarm>(click(id)?)) is .Err(.Outdated("set"))
+        assert (try discord.kit.internal.read_component<Alarm>(click(id)?)) is .Err(.Outdated("set"))
     }
 }
 
 @derive(discord.kit.Components, Copy)
-enum Yes { Cancel, Go { id: u64 } }
+enum Yes { @discord.kit.Components(everyone) Cancel, @discord.kit.Components(everyone) Go { id: u64 } }
 
 @derive(discord.kit.Components, Copy)
-enum No { Cancel, Go }
+enum No { @discord.kit.Components(everyone) Cancel, @discord.kit.Components(everyone) Go }
 
 @derive(discord.kit.Modals)
 enum Ask {
@@ -262,20 +266,20 @@ enum Ask {
 
 /// `Go` isn't among those that clash: one of them has a value, and one is a form.
 @derive(discord.Events)
-enum Clash { Yes(Yes), No(No), Ask(Ask) }
+enum Clash { Yes(discord.kit.Clicked<Yes>), No(discord.kit.Clicked<No>), Ask(Ask) }
 
 @derive(discord.Events)
-enum NoClash { Yes(Yes), Ask(Ask) }
+enum NoClash { Yes(discord.kit.Clicked<Yes>), Ask(Ask) }
 
 /// `go` here has no value, and the one of `Yes` has one.
 @derive(discord.kit.Components, Copy)
-enum Later { Go }
+enum Later { @discord.kit.Components(everyone) Go }
 
 @derive(discord.Events, Copy)
-enum OtherCount { Yes(Yes), Later(Later) }
+enum OtherCount { Yes(discord.kit.Clicked<Yes>), Later(discord.kit.Clicked<Later>) }
 
 test "two buttons with one name are refused at the start, because a click would go to the wrong one" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().prepare<Clash>()) is .Err(.Config(why)) && why.contains("`cancel`")
@@ -285,7 +289,7 @@ test "two buttons with one name are refused at the start, because a click would 
 }
 
 test "an id that a text makes longer than 100 characters is refused when it is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let channel = discord.ChannelId.new(1)
@@ -359,5 +363,35 @@ fn chosen(m: discord.Modal, n: u64) -> Vec<(u64, discord.DefaultValueType)> {
         [(d.id.get(), d.kind.clone()) for d in e.default_values]
     } else {
         []
+    }
+}
+
+/// What a person with these permissions gets for a click, or the permission that they lack.
+fn checked(f: discord.Fake, click: Click) -> Option<discord.Permission> needs { discord.Io } fails { discord.Error } {
+    let event = f.click(click)
+    let ctx = f.client().context(event)
+    let .Some(.Click(c)) = discord.Events.read<Action>(event) catch { _ => fail .Config("unreadable") } else {
+        fail .Config("not a click")
+    }
+    let got = c.check(ctx) catch {
+        discord.kit.Error.MissingPermission(p) => return .Some(p),
+        _ => fail .Config("another error"),
+    }
+    assert got == click
+    .None
+}
+
+test "a click is given out only to who may click" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ban = Click.ConfirmBan { who: discord.UserId.new(81), reason: .None, silent: false }
+        assert checked(f, .Cancel)? == .None && checked(f, ban)? == .Some(.BanMembers)
+        f.allow([.KickMembers])
+        assert checked(f, ban)? == .Some(.BanMembers)
+        f.allow([.BanMembers])
+        assert checked(f, ban)? == .None
+        f.leave_server()
+        assert checked(f, .Cancel)? == .None && checked(f, ban)? == .Some(.BanMembers)
     }
 }

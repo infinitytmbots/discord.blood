@@ -28,7 +28,7 @@ fn set_ranks(f: discord.Fake, bot: str = "\"22\"") {
 }
 
 test "a ban is asked about, and done after a click" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         f.allow([.BanMembers])
@@ -48,7 +48,7 @@ test "a ban is asked about, and done after a click" {
 }
 
 test "a bot whose role is too low says so" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         f.allow([.BanMembers])
@@ -59,7 +59,7 @@ test "a bot whose role is too low says so" {
 }
 
 test "nobody is banned by someone who may not" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         // Not even with a button that they found somewhere.
@@ -80,7 +80,7 @@ test "nobody is banned by someone who may not" {
 }
 
 test "someone who has left can be banned" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         f.allow([.BanMembers])
@@ -90,7 +90,7 @@ test "someone who has left can be banned" {
 }
 
 test "warnings add up" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         f.allow([.ModerateMembers])
@@ -109,7 +109,7 @@ test "warnings add up" {
 }
 
 test "a report goes to the moderators" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         let said = answer(
@@ -124,7 +124,7 @@ test "a report goes to the moderators" {
 }
 
 test "people report someone else's message, and not one after the other" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert answer(f, report_on(1, 500)).content == "You can't report yourself."
@@ -145,7 +145,7 @@ fn report_on(id: u64, author: u64) -> discord.Event {
 }
 
 test "/help lists the commands" {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.Disabled, Warnings.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         let said = typed(f, "/help")?

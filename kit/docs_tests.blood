@@ -57,13 +57,14 @@ fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { dis
 
 @derive(discord.kit.Components, Copy)
 enum Click {
+    @discord.kit.Components(permission: .BanMembers)
     Ban { who: discord.UserId },
+    @discord.kit.Components(everyone)
     Help { page: u64 },
 }
 
 /// Someone clicked on "Ban".
 fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
-    discord.kit.check_permission(ctx, .BanMembers)?
     discord.kit.once(ctx)?
     discord.kit.check_rank(ctx, who)?
     ctx.api().ban_member(ctx.guild_id()?, who)?
@@ -71,7 +72,7 @@ fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { d
 }
 
 @derive(discord.Events)
-enum Bot { Daily(Daily), Ban(Ban), Give(Give), Help(Help), Click(Click) }
+enum Bot { Daily(Daily), Ban(Ban), Give(Give), Help(Help), Click(discord.kit.Clicked<Click>) }
 
 fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
     match event {
@@ -79,8 +80,10 @@ fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord
         .Ban(c) => c.run(ctx)?,
         .Give(c) => c.run(ctx)?,
         .Help(_) => show_help(ctx, 1)?,
-        .Click(.Ban { who }) => ban(ctx, who)?,
-        .Click(.Help { page }) => show_help(ctx, page)?,
+        .Click(c) => match c.check(ctx)? {
+            .Ban { who } => ban(ctx, who)?,
+            .Help { page } => show_help(ctx, page)?,
+        },
     }
 }
 
@@ -104,7 +107,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
 }
 
 test "/daily works once a day" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/daily") { ctx, event => try on_event(ctx, event) }? is .Handled
@@ -115,7 +118,7 @@ test "/daily works once a day" {
 }
 
 test "/ban asks, and a click bans" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         // Nobody bans with a button that they found somewhere.
@@ -144,7 +147,7 @@ fn set_roles(fake: discord.Fake) {
 }
 
 test "/give gives a role that is low enough, three times a day" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.allow([.ManageRoles])
@@ -165,7 +168,7 @@ test "/give gives a role that is low enough, three times a day" {
 }
 
 test "/help lists the commands, and an unexpected error is told and logged" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/help") { ctx, event => try on_event(ctx, event) }? is .Handled

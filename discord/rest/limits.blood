@@ -22,6 +22,17 @@ priv struct Bucket {
     in_flight: u64 = 0,
     /// True if Discord answered without naming a limit.
     unlimited: bool = false,
+    /// Requests whose answer was lost. Discord may have counted them.
+    lost: u64 = 0,
+}
+
+@derive(Copy, Eq, Show)
+priv enum Ended {
+    Answered,
+    /// The request may have reached Discord.
+    Lost,
+    /// The request never reached Discord.
+    NotSent,
 }
 
 /// What to do with a request.
@@ -85,6 +96,11 @@ priv fn admit(mut l: Limiter, r: Route, now: u64) -> Verdict {
     if l.buckets.len() >= MAX_BUCKETS { l.forget_idle(now) }
     let key = bucket_key(l, r)
     let b = l.buckets.lookup(key) ?? Bucket {}
+    if b.lost > 0 && b.in_flight == 0 && now >= b.reset_at {
+        // A lost request may have started the next window, so learn the limit again with a single request.
+        b.limit = .None
+        b.lost = 0
+    }
     if b.limit is .Some(limit) {
         if b.in_flight == 0 && now >= b.reset_at { b.remaining = std.num.max(limit, 1) }
         if b.in_flight >= b.remaining {
@@ -97,14 +113,18 @@ priv fn admit(mut l: Limiter, r: Route, now: u64) -> Verdict {
     .Go
 }
 
-/// Reports that a request `admit` let through was answered, or failed if there is nothing to tell.
+/// Reports how a request that `admit` let through ended, and the limit in its answer.
 /// `was` is the key it went out under.
-priv fn finish(mut l: Limiter, r: Route, was: str, seen: Option<Seen>, answered: bool, now: u64) {
+priv fn finish(mut l: Limiter, r: Route, was: str, seen: Option<Seen>, ended: Ended, now: u64) {
     if r.exempt { return }
     let b = l.buckets.lookup(was) ?? Bucket { in_flight: 1 }
     b.in_flight = b.in_flight.saturating_sub(1)
     let .Some(s) = seen else {
-        if answered && b.limit is .None { b.unlimited = true }
+        if ended is .Answered && b.limit is .None { b.unlimited = true }
+        if ended is .Lost && b.limit.is_some() {
+            b.remaining = b.remaining.saturating_sub(1)
+            b.lost += 1
+        }
         l.buckets.insert(was.clone(), b)
         return
     }
@@ -123,7 +143,9 @@ priv fn finish(mut l: Limiter, r: Route, was: str, seen: Option<Seen>, answered:
     let reset_at = now.saturating_add(std.num.min(s.reset_after_ns, MAX_WAIT_NS))
     // Answers can overtake each other. Within a window the lowest count is the latest.
     let same_window = b.limit.is_some() && now < b.reset_at
-    b.remaining = if same_window { std.num.min(b.remaining, s.remaining) } else { s.remaining }
+    // This answer may not include the lost requests yet.
+    let left = s.remaining.saturating_sub(b.lost)
+    b.remaining = if same_window { std.num.min(b.remaining, left) } else { left }
     b.reset_at = if same_window { std.num.max(b.reset_at, reset_at) } else { reset_at }
     b.limit = .Some(s.limit)
     b.unlimited = false

@@ -66,7 +66,7 @@ fn is_open(ctx: discord.Context, name: str) -> bool fails { discord.Error } {
 }
 
 pub fn main() -> u8 {
-    provide { discord.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     }
 }

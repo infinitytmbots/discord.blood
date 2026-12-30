@@ -30,6 +30,14 @@ priv struct Session {
     has_key: bool = false,
     /// Since when somebody is here without us having a key.
     waiting_since: Option<u64> = .None,
+    /// Users by SSRC, and a counter of changes.
+    voices: Map<u32, u64> = Map.new(),
+    voice_changes: u64 = 0,
+    /// Whether Discord was asked to send audio.
+    hears: bool = false,
+    hearing: DaveHearing = .Nothing,
+    /// Whether the call is currently unencrypted.
+    is_plain: bool = false,
 }
 
 /// What follows from a message or from time passing.
@@ -104,6 +112,9 @@ priv struct WireDescription { mode: str, secret_key: Vec<u8>, dave_protocol_vers
 priv struct WirePeople { user_ids: Vec<discord.UserId> = [], user_id: Option<discord.UserId> = .None }
 
 @derive(Copy, std.Json)
+priv struct WireVoice { user_id: Option<discord.UserId> = .None, ssrc: Option<u32> = .None }
+
+@derive(Copy, std.Json)
 priv struct WireChange { transition_id: u64 = 0, protocol_version: u64 = 0, epoch: u64 = 0 }
 
 priv fn new_session(server: discord.VoiceServer, dave: DaveSession, best_version: u64) -> Session {
@@ -145,10 +156,16 @@ priv fn session_text(mut s: Session, text: str, now: u64, jitter: u64) -> Vec<St
             }
             s.established_at = .Some(now)
             s.version = d.dave_protocol_version ?? 0
-            // This package doesn't listen, so Discord needn't send what the others say.
+            s.is_plain = s.version == 0
+            // Don't receive audio before the bot listens.
             let out: Vec<Step> = [.Send("{\"op\":15,\"d\":{\"any\":0}}"), .Start { key: d.secret_key.clone() }]
             if s.version > 0 { begin_group(mut s, mut out) }
             out
+        },
+        5 => {
+            let voice = std.json.decode<WireVoice>(f.d) catch { std.json.Bad { .. } => return [] }
+            if voice.user_id is .Some(user) && voice.ssrc is .Some(ssrc) { set_voice(mut s, user.get(), .Some(ssrc)) }
+            []
         },
         6 => {
             s.beat_sent = .None
@@ -161,7 +178,11 @@ priv fn session_text(mut s: Session, text: str, now: u64, jitter: u64) -> Vec<St
             s.next_beat = now + jitter % s.interval
             []
         },
-        9 => [.Resumed],
+        9 => {
+            // Discord may have lost this state.
+            s.hears = false
+            [.Resumed]
+        },
         11 => {
             for user in (std.json.decode<WirePeople>(f.d) catch { std.json.Bad { .. } => return [] }).user_ids {
                 if user == s.server.user { continue }
@@ -174,6 +195,7 @@ priv fn session_text(mut s: Session, text: str, now: u64, jitter: u64) -> Vec<St
             let who = std.json.decode<WirePeople>(f.d) catch { std.json.Bad { .. } => return [] }
             if who.user_id is .Some(user) {
                 let _ = s.others.remove(user.get())
+                set_voice(mut s, user.get(), .None)
                 Dave.set_present(s.dave, user, false)
             }
             []
@@ -199,6 +221,31 @@ priv fn session_text(mut s: Session, text: str, now: u64, jitter: u64) -> Vec<St
         },
         _ => [],
     }
+}
+
+/// Assigns an SSRC to a user, or removes the user's.
+priv fn set_voice(mut s: Session, user: u64, ssrc: Option<u32>) {
+    if ssrc is .Some(n) && s.voices.get_cloned(n) == .Some(user) { return }
+    let before = s.voices.len()
+    for old in s.voices.keys() { if s.voices.get_cloned(old) == .Some(user) { let _ = s.voices.remove(old) } }
+    if ssrc is .Some(n) { s.voices.insert(n, user) } else if s.voices.len() == before { return }
+    s.voice_changes += 1
+}
+
+/// Tells Discord and libdave whether the bot listens, if that has changed.
+priv fn session_hear(mut s: Session, is_listening: bool) -> Vec<Step> needs { Dave } {
+    if s.established_at.is_none() { return [] }
+    // While a switch to no encryption is prepared, some clients already send unencrypted packets.
+    let is_plain = s.is_plain || s.pending.values().contains(0)
+    let hearing: DaveHearing = if !is_listening { .Nothing } else if is_plain { .Everything } else { .Encrypted }
+    if hearing != s.hearing {
+        s.hearing = hearing
+        Dave.hear(s.dave, hearing)
+    }
+    if is_listening == s.hears { return [] }
+    s.hears = is_listening
+    let any: u64 = if is_listening { 100 } else { 0 }
+    [.Send("{\"op\":15,\"d\":{\"any\":$any}}")]
 }
 
 priv fn broken(name: str, bad: std.json.Bad) -> Step {
@@ -266,6 +313,7 @@ priv fn prepared(mut s: Session, id: u64, version: u64) -> Vec<Step> needs { Dav
 
 priv fn execute(mut s: Session, id: u64) needs { Dave } {
     s.version = s.pending.remove(id) ?? return
+    s.is_plain = s.version == 0
     s.has_key = s.version > 0 && Dave.use_key(s.dave, s.ssrc)
 }
 

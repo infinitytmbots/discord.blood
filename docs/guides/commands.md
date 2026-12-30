@@ -63,7 +63,7 @@ Then let `main` call `on_event`:
 
 ```rust
 pub fn main() -> u8 {
-    provide { discord.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     }
 }

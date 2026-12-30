@@ -15,7 +15,7 @@ Build a Discord bot with https://github.com/infinitytmbots/discord.blood and rea
 [Guide](https://discord.bloodpkgs.org/guides/) · [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html) · [Benchmarks](#benchmarks) · [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html) · [Docs](https://discord.bloodpkgs.org/docs/) · [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
 
 > [!WARNING]
-> **Not for production yet.** Nobody has audited the TLS and cryptography of Blood 0.0.26. Use a test bot.
+> **Not for production yet.** Blood is early pre-alpha, and nobody has audited its cryptography, nor its bindings to AWS-LC, which encrypts the connection to Discord. Use a test bot.
 >
 > Each release is tried on the real Discord before it comes out, with commands, buttons, menus, forms, replies, voice and the REST API. More than 850 tests run without it. See [what has been tested](https://discord.bloodpkgs.org/guides/security-and-limits.html#limits).
 
@@ -40,7 +40,7 @@ fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discor
 }
 
 pub fn main() -> u8 {
-    provide { discord.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
     }
 }
@@ -50,7 +50,7 @@ pub fn main() -> u8 {
 
 ## Run it
 
-You need Blood 0.0.26. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
+You need Blood 0.0.28. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Then replace `mybot/package.blood` with this:
 
@@ -58,18 +58,20 @@ You need Blood 0.0.26. The [setup guide](https://discord.bloodpkgs.org/guides/se
 Package {
     name: "mybot"
     entry: "mybot.main"
+    toolchain: "0.0.28"
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
     grants: [
-        Grant { via: ["discord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["discord", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["discord", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["discord", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["discord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["discord", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["discord", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
@@ -132,7 +134,7 @@ The JavaScript bots used one core. The others could use four. Libraries differ i
 | [Buttons and menus](https://discord.bloodpkgs.org/guides/components.html), [forms](https://discord.bloodpkgs.org/guides/forms.html) | Interactive messages and modals |
 | [Permissions and errors](https://discord.bloodpkgs.org/guides/errors.html) | Who may do what, and what happens when something fails |
 | [Messages and other events](https://discord.bloodpkgs.org/guides/events.html) | React to more than commands |
-| [Voice](https://discord.bloodpkgs.org/guides/voice.html) | Play audio in voice channels |
+| [Voice](https://discord.bloodpkgs.org/guides/voice.html) | Play and receive audio in voice channels |
 | [A database](https://discord.bloodpkgs.org/guides/database.html), [tests](https://discord.bloodpkgs.org/guides/testing.html), [a server](https://discord.bloodpkgs.org/guides/hosting.html) | Remember things, and stay online |
 
 The [examples](examples) folder has whole bots, such as one for [moderation](https://discord.bloodpkgs.org/guides/examples.html).
@@ -145,7 +147,7 @@ For games and desktop programs, `discord.rpc` shows on the user's profile what t
 
 ## About
 
-The library plays audio in voice channels, but can't record any. Discord requires end-to-end encryption for calls (DAVE), and `discord.voice` does it with [libdave](https://github.com/discord/libdave), Discord's official library. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html) says what it checks for you and what has been tested. Vulnerabilities are [reported privately](SECURITY.md).
+The library plays and receives audio in voice channels, as Opus packets. Decoding them is up to the bot. Discord requires end-to-end encryption for calls (DAVE), and `discord.voice` does it with [libdave](https://github.com/discord/libdave), Discord's official library. Its keys come from [MLS](https://www.rfc-editor.org/rfc/rfc9420), an open standard, and [Trail of Bits audited](https://discord.bloodpkgs.org/guides/security-and-limits.html#voice) its design and code in 2024. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html) says what it checks for you and what has been tested. Vulnerabilities are [reported privately](SECURITY.md).
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 

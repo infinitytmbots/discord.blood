@@ -186,7 +186,22 @@ priv fn id_name_of(v: std.meta.Variant, mut seen: Set<str>) -> str fails { std.m
     name
 }
 
-priv struct ClickSpec { variant: str, name: str, state: Vec<Item>, picked: Option<Item> }
+/// `needs` is the name of a permission, if a click needs one.
+priv struct ClickSpec { variant: str, name: str, state: Vec<Item>, picked: Option<Item>, needs: Option<str> }
+
+/// The permission that a click needs, or `.None` if everyone may click.
+priv fn who_may(v: std.meta.Variant) -> Option<str> fails { std.meta.Refused } {
+    let needed = std.meta.attr_variant(v.attrs, "permission")?
+    let everyone = std.meta.attr_bool(v.attrs, "everyone")?
+    if needed.is_some() && everyone { fail refuse(v.name, "`permission` and `everyone` exclude each other") }
+    if needed.is_none() && !everyone {
+        fail refuse(
+            v.name,
+            "Discord lets everyone click who sees it, so say who may: `@discord.kit.Components(permission: .BanMembers)`, for example, or `@discord.kit.Components(everyone)`",
+        )
+    }
+    needed
+}
 
 @budget(max_steps: 200000000)
 pub fn discord.kit.internal.derive_components(s: std.meta.Schema) -> std.meta.DerivePlan {
@@ -199,9 +214,10 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
     let specs: Vec<ClickSpec> = []
     let seen: Set<str> = Set.new()
     for v in variants_of(s, COMPONENTS_HOW)? {
-        only_allows(v.name, v.attrs, "name", "a button or menu")?
+        only_allows(v.name, v.attrs, "name permission everyone", "a button or menu")?
         if v.positional { fail refuse(v.name, "give the fields names, as in `${v.name} { who: discord.UserId }`") }
         let name = id_name_of(v, mut seen)?
+        let needs = who_may(v)?
         let length = characters(name)
         let state: Vec<Item> = []
         let picked: Option<Item> = .None
@@ -214,12 +230,13 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
                 picked = .Some(Item { field: f.name.clone(), ty: item, is_choice, is_optional: false })
             } else { state.push(state_spec(s, at, f, mut length)?) }
         }
-        specs.push(ClickSpec { variant: v.name.clone(), name, state, picked })
+        specs.push(ClickSpec { variant: v.name.clone(), name, state, picked, needs })
     }
     let b = std.meta.builder(s)
     let own = std.meta.named_ty(mut b, s.target)
     let read: Vec<ReadArm> = []
     let ids: Vec<std.meta.MatchArm> = []
+    let needs: Vec<std.meta.MatchArm> = []
     for c in specs {
         let inits = state_inits(mut b, s, c.state)?
         if c.picked is .Some(p) {
@@ -232,20 +249,31 @@ priv fn components_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
         }
         read.push(ReadArm { key: "${c.name}/${c.state.len()}", variant: c.variant.clone(), inits })
         ids.push(id_arm(mut b, s, c.variant, c.name, c.state)?)
+        needs.push(needs_arm(mut b, s, c)?)
     }
     let this = s.trait_def
     let read_body = read_by_id(mut b, s, read)?
     let x = std.meta.param(mut b, 0)
     let id_body = std.meta.match_expr(mut b, x, ids)
     let ids_list = key_list(mut b, ["clicks on `${c.name}` (${c.state.len()} values)" for c in specs])
-    let read_component = std.meta.declared_use(s, "discord.kit.internal.read_component")?
-    let i = std.meta.param(mut b, 0)
-    let from: std.meta.Expr = quote { $read_component::<$own>($i)? }
+    let y = std.meta.param(mut b, 0)
+    let needs_body = std.meta.match_expr(mut b, y, needs)
     std.meta.items(b, [
-        implement(this, own, [("read", read_body)]),
+        implement(this, own, [("read", read_body), ("permission", needs_body), ("ids", ids_list)]),
         implement(std.meta.declared_use(s, "discord.CustomId")?, own, [("custom_id", id_body)]),
-        implement(std.meta.declared_use(s, "discord.Events")?, own, [("ids", ids_list), ("read", from)]),
     ])
+}
+
+/// `.Ban { .. } => .Some(.BanMembers)`, or `.None`
+priv fn needs_arm(mut b: std.meta.Builder, s: std.meta.Schema, c: ClickSpec) -> std.meta.MatchArm
+    fails { std.meta.Refused } {
+    let pat = std.meta.push_pat(
+        mut b, std.meta.PatNode.Variant { ty: s.target, variant: c.variant.clone(), fields: [] },
+    )
+    let none: std.meta.Expr = quote { std.Option.None }
+    let .Some(name) = c.needs else { return std.meta.arm(mut b, pat, none) }
+    let permission = std.meta.declared_use(s, "discord.Permission")?
+    std.meta.arm(mut b, pat, quote { std.Option.Some { value: $permission.$name {} } })
 }
 
 /// What the variants take, for [[discord.Events.ids]].

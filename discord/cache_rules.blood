@@ -16,8 +16,8 @@ namespace discord
 ///
 /// - `without` leaves these fields out, and `only` leaves out all others. What is left out reads as if
 ///   Discord hadn't sent it: `client.guild(id)?.emojis` is empty. What a thing is and where it belongs is always kept.
-/// - `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages
-///   and a day for the rest.
+/// - `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages,
+///   30 days for voice states, and a day for the rest. The voice states of a server are one entry.
 @derive(Eq, Show)
 pub enum CacheRule {
     Guilds { without: Vec<GuildField> = [], only: Vec<GuildField> = [], keep_ms: Option<u64> = .None },
@@ -52,7 +52,8 @@ pub enum CacheItem {
 /// }
 /// ```
 ///
-/// Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
+/// Provide it inside `discord.Live`:
+/// `provide { discord.Live, .. } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
 /// Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
 /// The client asks Discord for what the cache doesn't have.
 pub shareable service CacheFilter { fn keeps(item: CacheItem) -> bool }
@@ -120,7 +121,7 @@ priv const MAX_TTL_MS: u64 = 315_360_000_000
 
 /// How long the longest-lived entry stays.
 priv fn longest(options: Options) -> u64 {
-    let keep = CACHE_TTL_MS
+    let keep = if caches(options, .Channels) { LIST_TTL_MS } else { CACHE_TTL_MS }
     for kind in options.cache { keep = std.num.max(keep, lifetime(options, kind)) }
     keep
 }
@@ -131,7 +132,11 @@ priv fn lifetime(options: Options, kind: Cached) -> u64 {
         let s = shape_of(rule)
         if s.kind == kind && s.keep_ms is .Some(ms) { return std.num.min(ms, MAX_TTL_MS) }
     }
-    if kind is .Messages { MESSAGE_TTL_MS } else { CACHE_TTL_MS }
+    match kind {
+        .Messages => MESSAGE_TTL_MS,
+        .VoiceStates => LIST_TTL_MS,
+        _ => CACHE_TTL_MS,
+    }
 }
 
 /// The entry without what its rule leaves out.

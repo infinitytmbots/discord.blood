@@ -2,7 +2,7 @@
 /// desktop programs on macOS and Linux, not for bots.
 Package {
     name: "discord.rpc"
-    version: "0.6.1"
+    version: "0.7.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

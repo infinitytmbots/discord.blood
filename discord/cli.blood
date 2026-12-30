@@ -7,7 +7,7 @@ namespace discord
 ///
 /// ```blood
 /// pub fn main() -> u8 {
-///     provide { discord.Live } {
+///     provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
 ///         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
 ///     }
 /// }
@@ -102,7 +102,6 @@ priv fn hint(e: Error) -> str {
             4010 | 4011 => "Leave `shards` at `.Auto`, or give every process the same `total`.",
             _ => "",
         },
-        .TooLate { .. } => LATE,
         .Api(a) => match a.code {
             10062 => LATE,
             40060 => "Only the first answer can be `defer_reply`, `defer_update` or `show_modal`. If this was the first, the bot is running twice.",

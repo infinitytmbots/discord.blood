@@ -12,6 +12,8 @@ namespace discord.store
 /// made with `set_if_absent` and `increment` must stay until then.
 pub shareable service Store {
     fn get(key: str) -> Option<str> fails { Error }
+    /// Like `get` for each, in the same order. They may be asked for at once, and don't have to be of the same moment.
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { Error }
     fn set(key: str, value: str, ttl_ms: u64) fails { Error }
     /// Writes independent cache entries with one lifetime. They may be pipelined.
     fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { Error }
@@ -64,6 +66,10 @@ priv fn new_cache<V>(config: cache.Config) -> cache.Cache<str, V> {
 pub layer Memory: Store needs { std.sys.Clock } {
     let shelves: std.sync.Mutex<Shelves> = new_shelves(Config {})
     fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> {
+        let now = std.sys.Clock.now()
+        [shelf_get(shelves, key, now) for key in keys]
+    }
     fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool {
         shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now())
@@ -86,6 +92,10 @@ pub layer Memory: Store needs { std.sys.Clock } {
 pub layer Bounded(config: Config): Store needs { std.sys.Clock } {
     let shelves: std.sync.Mutex<Shelves> = new_shelves(config)
     fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> {
+        let now = std.sys.Clock.now()
+        [shelf_get(shelves, key, now) for key in keys]
+    }
     fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool {
         shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now())

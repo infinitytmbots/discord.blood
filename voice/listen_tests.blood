@@ -1,0 +1,503 @@
+/// Full calls with several speakers over a real UDP socket.
+namespace discord.voice
+
+struct Mouth { user: u64, sealer: Sealer }
+
+fn a_mouth(user: u64, ssrc: u32) -> Mouth {
+    let key = [i.to_u8() for i in 0..32]
+    // Sequence numbers start at 1.
+    Mouth { user, sealer: new_sealer(AES, key, ssrc, 1) ?? Sealer { cipher: .XChaCha([0u8; 32]), ssrc, sequence: 0, timestamp: 0 } }
+}
+
+fn introduce(script: Script, m: Mouth) {
+    with_script(script) { mut x => say_text(mut x, 5, "{\"user_id\":\"${m.user}\",\"ssrc\":${m.sealer.ssrc},\"speaking\":1}") }
+}
+
+/// Announces a speaker, and waits until the bot knows them.
+fn meet(script: Script, m: Mouth) needs { Calls, std.sys.Clock } {
+    introduce(script, m)
+    let _ = until() { with_call(GUILD) { mut call => call.voices.get_cloned(m.sealer.ssrc) ?? 0 } == .Some(m.user) }
+}
+
+/// Received packets, including dropped ones.
+fn taken() -> u64 needs { Calls } {
+    let count = with_call(GUILD) { mut call =>
+        let .Some(ears) = call.ears else { return 0u64 }
+        let sum = ears.waiting.len()
+        for one in ears.dropped.values() { sum += one }
+        sum
+    }
+    count ?? 0
+}
+
+/// Sends a packet encrypted with this group key, or unencrypted if it is 0.
+fn say(ear: Ear, mut m: Mouth, sound: u8, key: u8 = 1) needs { std.sys.Net } {
+    let inside: Vec<u8> = if key == 0 { [] } else { [key] }
+    inside.push_bytes(numbered(sound))
+    send_to_bot(ear, seal_packet(mut m.sealer, inside, 960) ?? [])
+}
+
+fn fall_silent(ear: Ear, mut m: Mouth) needs { std.sys.Net } {
+    for _ in 0..5 { send_to_bot(ear, seal_packet(mut m.sealer, SILENCE, 960) ?? []) }
+}
+
+fn send_to_bot(ear: Ear, packet: Vec<u8>) needs { std.sys.Net } { send_to(ear, ear.bot.with({ mut b => b }), packet) }
+
+fn send_to(ear: Ear, place: Option<std.sys.SocketAddr>, packet: Vec<u8>) needs { std.sys.Net } {
+    if place is .Some(bot) { let _ = try std.sys.Net.send_to(ear.socket, bot, packet) }
+}
+
+fn has_ear() -> bool needs { Calls } { with_call(GUILD) { mut call => call.ear.is_some() } ?? false }
+
+/// The next packets as `user:packet`, with `+n` for n lost before it and `-` for silence. Ends early with `nothing` or
+/// `over`.
+fn listened(l: Listener, count: u64) -> Vec<str> needs { Calls, std.sys.Clock } {
+    let out: Vec<str> = []
+    for _ in 0..count {
+        match l.read(timeout_ms: 1500) {
+            .Packet(p) => out.push("${p.user}:${if p.is_silence() { "-" } else { "${p.opus[1]}" }}${if p.lost > 0 { "+${p.lost}" } else { "" }}"),
+            .Nothing => {
+                out.push("nothing")
+                return out
+            },
+            .Over => {
+                out.push("over")
+                return out
+            },
+        }
+    }
+    out
+}
+
+/// How often the bot started and stopped receiving.
+fn asked_for_sound(script: Script) -> (u64, u64) {
+    let all = with_script(script) { mut x => x.heard.clone() }
+    ([t.clone() for t in all if t == ALL].len(), [t.clone() for t in all if t == NONE].len())
+}
+
+fn start_listening(client: discord.Client, script: Script, channel: discord.ChannelId) -> Option<Listener> needs { Test } {
+    let before = asked_for_sound(script).0
+    if (try join(client, GUILD, channel, self_deaf: false)) is .Err(_) { return .None }
+    let ears = (try listen(GUILD)).ok() ?? return .None
+    let _ = until() { asked_for_sound(script).0 > before }
+    .Some(ears)
+}
+
+/// Runs a call with these users, and returns the notes of `go`.
+fn a_call(ear: Ear, script: Script, others: Vec<u64>, go: (discord.Client, discord.Fake, mut Vec<str>) -> ()) -> Vec<str>
+    needs { Test } {
+    with_script(script) { mut x => x.others = others.clone() }
+    let notes = std.sync.Mutex.new<Vec<str>>([])
+    with_listener(ear, script) { client, f =>
+        let mine: Vec<str> = []
+        go(client, f, mut mine)
+        notes.with { mut n => n.append_cloned(mine) }
+    }
+    std.sync.Mutex.into_inner(move notes)
+}
+
+test "a bot hears who speaks, what they say, and when they stop" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5, 6]) { client, _f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let (a, b) = (a_mouth(5, 50), a_mouth(6, 60))
+                meet(script, a)
+                meet(script, b)
+                say(ear, mut a, 1)
+                say(ear, mut b, 101)
+                say(ear, mut a, 2)
+                fall_silent(ear, mut a)
+                say(ear, mut b, 102)
+                notes.append_move(listened(ears, 9))
+                // One lost, one duplicate and one late packet.
+                let lost = seal_packet(mut b.sealer, [1u8, 0xf8, 103], 960) ?? []
+                let twice = seal_packet(mut b.sealer, [1u8, 0xf8, 104], 960) ?? []
+                for packet in [twice.clone(), twice, lost] { send_to_bot(ear, packet) }
+                say(ear, mut b, 105)
+                // A wrong key, and no encryption.
+                say(ear, mut b, 106, 9)
+                say(ear, mut b, 107, 0)
+                say(ear, mut b, 108)
+                notes.append_move(listened(ears, 4))
+                ears.close()
+                let _ = until() { asked_for_sound(script).1 == 2 }
+                notes.append_move(listened(ears, 1))
+                notes.push("${asked_for_sound(script)} ${status(GUILD).is_some()} ${until() { !has_ear() }}")
+            }
+        }
+        assert notes[0..9].to_vec() == ["5:1", "6:101", "5:2", "5:-", "5:-", "5:-", "5:-", "5:-", "6:102"]
+        assert notes[9..].to_vec() == ["6:104+1", "6:105", "6:108+2", "nothing", "over", "(1, 2) true true"]
+        assert Notes.all().is_empty()
+    }
+}
+
+test "people come and go while others speak, and the key changes without a gap" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let (a, b) = (a_mouth(5, 50), a_mouth(6, 60))
+                meet(script, a)
+                say(ear, mut a, 1, 1)
+                notes.append_move(listened(ears, 1))
+                // A user joins. The others keep using the old key until the change is complete.
+                with_script(script) { mut x => arrive(mut x, 6) }
+                let _ = until() { [t.clone() for t in told(script) if t == "23"].len() == 1 }
+                say(ear, mut a, 2, 1)
+                say(ear, mut a, 3, 2)
+                meet(script, b)
+                say(ear, mut b, 101, 2)
+                notes.append_move(listened(ears, 3))
+                // The user leaves, and the others get the next key.
+                with_script(script) { mut x => depart(mut x, 6) }
+                let _ = until() { [t.clone() for t in told(script) if t == "23"].len() == 2 }
+                say(ear, mut b, 102, 2)
+                say(ear, mut a, 4, 2)
+                say(ear, mut a, 5, 3)
+                notes.append_move(listened(ears, 3))
+                // The user returns with a new SSRC, and someone else has the old one.
+                with_script(script) { mut x => arrive(mut x, 6) }
+                let _ = until() { [t.clone() for t in told(script) if t == "23"].len() == 3 }
+                let (again, other) = (a_mouth(6, 61), a_mouth(5, 60))
+                meet(script, again)
+                say(ear, mut again, 103, 4)
+                notes.append_move(listened(ears, 1))
+                meet(script, other)
+                say(ear, mut other, 6, 4)
+                notes.append_move(listened(ears, 1))
+            }
+        }
+        assert notes == ["5:1", "5:2", "5:3", "6:101", "5:4", "5:5", "nothing", "6:103", "5:6"]
+    }
+}
+
+test "the first words aren't lost if Discord says a moment later whose they are" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                // The announcement can arrive too late under load, so try a few times.
+                for ssrc in 50u32..60 {
+                    let a = a_mouth(5, ssrc)
+                    for i in 1u8..4 { say(ear, mut a, i) }
+                    nap(30)
+                    introduce(script, a)
+                    let heard = listened(ears, 3)
+                    if heard == ["5:1", "5:2", "5:3"] || ssrc == 59 { return notes.append_cloned(heard) }
+                    while ears.read(timeout_ms: 300) is .Packet(_) {}
+                }
+            }
+        }
+        assert notes == ["5:1", "5:2", "5:3"]
+    }
+}
+
+test "a bot that is deafened can't listen, and one that is deafened later stops" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, f, mut notes =>
+                notes.push("${(try listen(GUILD)) is .Err(.Missing(_))}")
+                let _ = try join(client, GUILD, CHANNEL)
+                notes.push("${(try listen(GUILD)) is .Err(.Config(_))}")
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                say(ear, mut a, 1)
+                notes.append_move(listened(ears, 1))
+                notes.push("${(try join(client, GUILD, CHANNEL)).is_ok()}")
+                notes.append_move(listened(ears, 1))
+                let _ = until() { gateway_heard(f).len() >= 3 && asked_for_sound(script).1 == 2 }
+                nap(200)
+                notes.push("${gateway_heard(f)} ${[t.clone() for t in told(script) if t == "0"].len()}")
+                let flags = [t.contains("\"self_deaf\":true") for t in f.gateway().sent() if t.starts_with("{\"op\":4,")]
+                notes.push("$flags")
+            }
+        }
+        assert notes[0..6].to_vec() == ["true", "true", "5:1", "true", "over", "[200, 200, 200] 1"]
+        assert notes[6] == "[true, false, true]"
+    }
+}
+
+test "listening goes on through a broken connection, a new session and a move" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                say(ear, mut a, 1)
+                notes.append_move(listened(ears, 1))
+                // The gateway connection breaks, and UDP continues.
+                with_script(script) { mut x => x.outgoing.push_back(.Closed { code: .None, reason: "the cable" }) }
+                say(ear, mut a, 2)
+                notes.append_move(listened(ears, 1))
+                let _ = until() { asked_for_sound(script).0 == 2 }
+                say(ear, mut a, 3)
+                notes.append_move(listened(ears, 1))
+                // A new session: new socket, group and SSRCs.
+                let old_place = ear.bot.with { mut b => b }
+                with_script(script) { mut x =>
+                    x.outgoing.push_back(.Closed { code: .Some(4015), reason: "crashed" })
+                    x.refuse_with = .Some(4006)
+                }
+                let _ = until() { asked_for_sound(script).0 == 3 }
+                let again = a_mouth(5, 70)
+                meet(script, again)
+                say(ear, mut again, 4, 2)
+                notes.append_move(listened(ears, 1))
+                send_to(ear, old_place, seal_packet(mut again.sealer, [1u8, 0xf8, 99], 960) ?? [])
+                nap(100)
+                notes.push("${(try join(client, GUILD, OTHER, self_deaf: false)).is_ok()}")
+                let _ = until() { asked_for_sound(script).0 == 4 }
+                let there = a_mouth(5, 80)
+                meet(script, there)
+                say(ear, mut there, 5, 3)
+                notes.append_move(listened(ears, 1))
+                notes.push("${[t.clone() for t in f.gateway().sent() if t.contains("\"self_deaf\":true") && !t.contains("\"channel_id\":null")].len()}")
+                let _ = try join(client, GUILD, CHANNEL)
+                notes.append_move(listened(ears, 1))
+            }
+        }
+        assert notes == ["5:1", "5:2", "5:3", "5:4", "true", "5:5", "0", "over"]
+    }
+}
+
+test "a bot that reads too slowly loses the oldest packets, and the observer hears of it once" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                for i in 0u64..1200 {
+                    say(ear, mut a, (i % 256).to_u8())
+                    // Stay within the system's receive buffer.
+                    if i % 20 == 19 { let _ = until() { taken() > i } }
+                }
+                let (count, lost, first) = (0u64, 0u64, 0u64)
+                while ears.read(timeout_ms: 200) is .Packet(p) {
+                    if count == 0 { first = p.lost }
+                    count += 1
+                    lost += p.lost
+                }
+                // Every packet is received or counted as lost.
+                notes.push("$count ${count + lost} ${first >= 200}")
+            }
+        }
+        assert notes == ["1000 1200 true"]
+        assert [n.clone() for n in Notes.all() if n.contains("VoiceBehind")].len() == 1 && Notes.all().len() == 1
+    }
+}
+
+test "a new listener takes the place of the old one, and leaving ends it after what was said" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let old = start_listening(client, script, CHANNEL) ?? return
+                let new = (try listen(GUILD)).ok() ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                for i in 1u8..4 { say(ear, mut a, i) }
+                notes.append_move(listened(old, 1))
+                old.close()
+                notes.append_move(listened(new, 1))
+                nap(100)
+                let _ = leave(GUILD)
+                notes.append_move(listened(new, 3))
+                notes.push("${(try listen(GUILD)) is .Err(.Missing(_))}")
+                let next = start_listening(client, script, OTHER) ?? return
+                let b = a_mouth(5, 90)
+                meet(script, b)
+                say(ear, mut b, 9, 2)
+                notes.append_move(listened(next, 1))
+                notes.append_move(listened(new, 1))
+            }
+        }
+        assert notes == ["over", "5:1", "5:2", "5:3", "over", "true", "5:9", "over"]
+    }
+}
+
+test "what was said while the bot didn't listen isn't heard later" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let first = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                say(ear, mut a, 1)
+                notes.append_move(listened(first, 1))
+                first.close()
+                let _ = until() { !has_ear() }
+                // Packets can still be in flight.
+                for i in 2u8..5 { say(ear, mut a, i) }
+                nap(50)
+                let second = start_listening(client, script, CHANNEL) ?? return
+                say(ear, mut a, 5)
+                notes.append_move(listened(second, 1))
+            }
+        }
+        assert notes == ["5:1", "5:5"]
+    }
+}
+
+test "a bot can listen and play at the same time, and on a stage nothing is encrypted" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let audio = song(1, 20)?
+        let heard = std.sync.Mutex.new<Vec<str>>([])
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, []) { client, _f, mut notes =>
+                with_script(script) { mut x =>
+                    x.version = 0
+                    x.others = [5]
+                }
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                let _ = try play(GUILD, audio.clone())
+                for i in 1u8..11 {
+                    say(ear, mut a, i, 0)
+                    nap(20)
+                }
+                notes.append_move(listened(ears, 10))
+                let _ = wait(GUILD)
+                nap(150)
+                heard.with { mut h => h.append_move(heard_words(ear)) }
+            }
+        }
+        assert notes == ["5:$i" for i in 1u64..11]
+        assert std.sync.Mutex.into_inner(move heard)[0..20].to_vec() == ["clear:$i" for i in 1u64..21]
+    }
+}
+
+test "packets say when they came" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let ears = start_listening(client, script, CHANNEL) ?? return
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                say(ear, mut a, 1)
+                let first = ears.read()
+                nap(500)
+                say(ear, mut a, 2)
+                let second = ears.read()
+                if first is .Packet(x) && second is .Packet(y) {
+                    let pause = y.at_ms - x.at_ms
+                    notes.push("${x.at_ms < 5000} ${pause >= 490 && pause < 900}")
+                }
+                let began = std.sys.Clock.now()
+                let nothing = ears.read(timeout_ms: 300) is .Nothing
+                let took = (std.sys.Clock.now() - began) / MS
+                notes.push("$nothing ${took >= 300 && took < 700}")
+            }
+        }
+        assert notes == ["true true", "true true"]
+    }
+}
+
+test "a bot that only plays gets no sound from Discord, and no task for it" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let audio = song(1, 10)?
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5]) { client, _f, mut notes =>
+                let _ = try join(client, GUILD, CHANNEL)
+                let a = a_mouth(5, 50)
+                meet(script, a)
+                say(ear, mut a, 1)
+                let _ = try play(GUILD, audio.clone())
+                let _ = wait(GUILD)
+                notes.push("${asked_for_sound(script)} ${with_book { mut b => b.posted }} ${has_ear()}")
+            }
+        }
+        assert notes == ["(0, 1) 1 false"]
+    }
+}
+
+test "a new listener hears nothing from before it" {
+    provide { Quiet } {
+        let ear = new_ear()?
+        defer close_ear(move ear)
+        let script = new_script(ear.port)
+        defer close_script(move script)
+        let notes = provide { Calls.Scripted(script) } {
+            a_call(ear, script, [5, 6]) { client, _f, mut notes =>
+                let _ = start_listening(client, script, CHANNEL) ?? return
+                // These wait for Discord to say whose they are.
+                let (a, b) = (a_mouth(5, 50), a_mouth(6, 60))
+                for i in 1u8..4 { say(ear, mut a, i) }
+                // And one that can't be decrypted counts as missing.
+                meet(script, b)
+                say(ear, mut b, 100)
+                say(ear, mut b, 101, 9)
+                nap(30)
+                let new = (try listen(GUILD)).ok() ?? return
+                meet(script, a)
+                nap(50)
+                say(ear, mut a, 4)
+                notes.append_move(listened(new, 1))
+                say(ear, mut b, 102)
+                notes.append_move(listened(new, 1))
+            }
+        }
+        assert notes == ["5:4", "6:102"]
+    }
+}
+
+test "a closed listener is over, also if the bot has left and something is unread" {
+    provide { discord.Live, tls.Disabled, Calls.Fake } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        join(f.client(), GUILD, CHANNEL, self_deaf: false)?
+        let ears = listen(GUILD)?
+        fake_speech(GUILD, discord.UserId.new(5), [[0xf8, 1], [0xf8, 2]])?
+        let _ = leave(GUILD)
+        assert ears.read(timeout_ms: 0) is .Packet(_)
+        ears.close()
+        assert ears.read(timeout_ms: 0) == .Over
+    }
+}

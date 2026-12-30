@@ -132,16 +132,15 @@ fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discor
 
 @derive(discord.kit.Components, Copy)
 enum Click {
+    @discord.kit.Components(permission: .BanMembers)
     Unban { who: discord.UserId },
+    @discord.kit.Components(everyone)
     Cancel,
 }
 
 fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
     match c {
         .Unban { who } => {
-            discord.kit.check_permission(ctx, .BanMembers) catch {
-                _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)?,
-            }
             ctx.api().unban_member(ctx.guild_id()?, who)?
             ctx.update(done("${discord.user_mention(who)} may come back."))?
         },
@@ -155,11 +154,21 @@ fn done(text: str) -> discord.MessageEdit {
 }
 
 @derive(discord.Events)
-enum Bot { Unban(Unban), Click(Click) }
+enum Bot { Unban(Unban), Click(discord.kit.Clicked<Click>) }
 ```
 
 - `Click.Unban { who }` becomes the id `unban:81`, and a click on it comes back as the same variant.
-- Discord has checked who may use `/unban`, but it doesn't check who clicks. `check_permission` does: see [Permissions](errors.html#what-discord-doesnt-check).
+- Discord has checked who may use `/unban`, but [it doesn't check who clicks](errors.html#what-discord-doesnt-check). So each variant says who may: `permission: .BanMembers`, for example, or `everyone`. The compiler refuses one that says neither.
+- `discord.kit.Clicked<Click>` is a click that isn't checked yet. Only `check` gives you the click, and it fails if the person lacks the permission:
+
+```rust
+.Click(c) => {
+    let click = c.check(ctx) catch { _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)? }
+    click.run(ctx)?
+},
+```
+
+- If something else decides, such as who has asked, write `everyone` and compare in your function.
 - Fields can be strings, integers, `bool`s, ids such as `discord.UserId`, and enums with `discord.Choices`, or an `Option` of these. All of it together has up to 100 characters, and each `:` or `%` in a text takes three. Users can read it, so don't put secrets there.
 - For a menu, add a `Vec` with what was picked: `Guests { picked: Vec<discord.User> }`. Its id is `Click.Guests { picked: [] }.custom_id()`.
 

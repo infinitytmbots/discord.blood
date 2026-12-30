@@ -1,1 +1,7 @@
 * text=auto eol=lf
+# Linguist doesn't know Blood, so these would set the repository's language.
+/.github/** -linguist-detectable
+/benchmarks/** -linguist-detectable
+/docs/** -linguist-detectable
+/scripts/** -linguist-detectable
+*.c -linguist-detectable

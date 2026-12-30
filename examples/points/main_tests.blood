@@ -1,7 +1,7 @@
 namespace points
 
 test "thanks add up" {
-    provide { discord.Live, Points.Memory } {
+    provide { discord.Live, tls.Disabled, Points.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/thanks who:9") { ctx, event => try on_event(ctx, event) }? is .Handled

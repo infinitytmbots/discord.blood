@@ -137,6 +137,10 @@ pub enum Fault {
     SlowWrites(u64),
     /// The next voice channel doesn't let the bot in, as when it is full.
     RefuseVoice,
+    /// The next connection opens, and Discord never says anything on it.
+    NeverGreet,
+    /// The next login or resume gets no answer, while heartbeats still do.
+    IgnoreLogin,
 }
 ```
 
@@ -154,7 +158,8 @@ The largest frame Discord accepts.
 
 ```rust
 pub bundle Io = {
-    discord.store.Store, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    discord.store.Store, http.HostLookup, std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.TlsRoots,
 }
 ```
 

@@ -34,7 +34,7 @@ test "a small frame can't unpack into a huge one" {
 }
 
 test "a shard whose compression fails goes on without it" {
-    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
+    provide { std.sys.Clock.Test, std.sys.Net.Live, tls.Disabled, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
         let gateway = FakeGateway.new()
         defer gateway.close()
         let shard = gateway.shard(Config {})?

@@ -24,7 +24,9 @@ A broker carries it all: `discord.redis.Broker` for Redis, or [`Memory`](#memory
 the rest:
 
 ```rust
-provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+provide {
+    discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }),
+} { .. }
 ```
 
 **Contents:** [`Options`](#options), [`Message`](#message), [`Delivery`](#delivery), [`Question`](#question), [`Replies`](#replies), [`Broker`](#broker), [`EVENTS`](#events), [`forward`](#fn-forward), [`work`](#fn-work), [`Memory`](#memory), [`publish`](#fn-publish), [`HandleOptions`](#handleoptions), [`subscribe`](#fn-subscribe), [`AskOptions`](#askoptions), [`ask`](#fn-ask), [`Answers`](#answers), [`ask_all`](#fn-ask_all), [`answer`](#fn-answer)
@@ -219,7 +221,7 @@ Keeps everything in the memory of this process, for tests, and to try things out
 when the program ends.
 
 ```rust
-provide { discord.Live, discord.brokers.Memory } {
+provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
     discord.brokers.publish("reminders", Reminder { user, text: "Tea" })?
     assert discord.brokers.Broker.next("reminders", 1, 0)? is .Some(d) && d.json.contains("Tea")
 }

@@ -1,0 +1,250 @@
+/// Lists that the cache keeps for each server: its channels and threads, and who is in voice. Stores only support
+/// access by key, so each list is an entry of its own.
+namespace discord
+
+/// 30 days. Quiet servers produce no events that would renew an entry, and music bots stay in voice for weeks.
+priv const LIST_TTL_MS: u64 = 2_592_000_000
+
+/// The ids of a server's channels and threads.
+@derive(Eq, std.Json)
+priv struct Rooms {
+    /// False if the client has seen changes only, and not the whole server.
+    is_complete: bool = false,
+    channels: Vec<ChannelId> = [],
+    threads: Vec<ThreadIn> = [],
+}
+
+@derive(Copy, Eq, std.Json)
+priv struct ThreadIn { id: ChannelId, parent: ChannelId }
+
+/// Everyone in a server's voice channels. This is one entry, so that it can't be lost in part: Discord has no request
+/// for the missing states.
+@derive(std.Json)
+priv struct Voices {
+    /// As in [[Rooms]].
+    is_complete: bool = false,
+    states: Vec<InVoice> = [],
+}
+
+@derive(std.Json)
+priv struct InVoice {
+    user: UserId,
+    @std.Json(raw: true)
+    state: str,
+}
+
+priv fn rooms_key(c: Client, guild: GuildId) -> str { "${c.prefix}:rooms:$guild" }
+priv fn voices_key(c: Client, guild: GuildId) -> str { "${c.prefix}:voices:$guild" }
+
+priv fn list_record(guild: GuildId, move json: str) -> str needs { std.sys.Clock } {
+    std.json.encode(Record { guild: .Some(guild), at: std.sys.Clock.wall().ns, value: json })
+}
+
+priv fn read_list<T: std.Json>(c: Client, guild: GuildId, key: str) -> Option<T> needs { Reading } {
+    let .Some(json) = read_records(c, guild, [key.clone()])[0] else { return .None }
+    (try std.json.decode<T>(json)).ok()
+}
+
+// Channels and threads
+
+priv fn write_rooms(c: Client, guild: GuildId, rooms: Rooms) needs { Reading } {
+    let entry = list_record(guild, std.json.encode(rooms))
+    noted(c, try discord.store.Store.set(rooms_key(c, guild), entry, LIST_TTL_MS))
+}
+
+priv fn rooms_of(g: GuildCreate) -> Rooms {
+    Rooms {
+        is_complete: true,
+        channels: [ch.id for ch in g.channels],
+        threads: [ThreadIn { id: t.id, parent: t.parent_id ?? t.id } for t in g.threads],
+    }
+}
+
+priv fn learn_channel(c: Client, ch: Channel) needs { Keeping } {
+    if !caches(c.options, .Channels) { return }
+    put(c, .Channels, .Channel(ch.clone()))
+    let guild = ch.guild_id ?? return
+    let rooms = read_list<Rooms>(c, guild, rooms_key(c, guild)) ?? Rooms {}
+    if rooms.channels.contains(ch.id) { return }
+    rooms.channels.push(ch.id)
+    write_rooms(c, guild, rooms)
+}
+
+/// Also forgets its threads, because Discord doesn't document an event for each of them.
+priv fn forget_channel(c: Client, ch: Channel) needs { Reading } {
+    if !caches(c.options, .Channels) { return }
+    drop(c, .Channels, "${ch.id}")
+    let guild = ch.guild_id ?? return
+    let rooms = read_list<Rooms>(c, guild, rooms_key(c, guild)) ?? return
+    drop_channels(c, [t.id for t in rooms.threads if t.parent == ch.id])
+    rooms.channels.retain { id => id != ch.id }
+    rooms.threads.retain { t => t.parent != ch.id }
+    write_rooms(c, guild, rooms)
+}
+
+/// Archived threads are forgotten: Discord only lists active ones, so a cached copy could become stale.
+priv fn learn_thread(c: Client, t: Channel) needs { Keeping } {
+    if !caches(c.options, .Channels) { return }
+    if t.thread_metadata is .Some(m) && m.archived { return forget_thread(c, t) }
+    put(c, .Channels, .Channel(t.clone()))
+    let guild = t.guild_id ?? return
+    let rooms = read_list<Rooms>(c, guild, rooms_key(c, guild)) ?? Rooms {}
+    if rooms.threads.any({ known => known.id == t.id }) { return }
+    rooms.threads.push(ThreadIn { id: t.id, parent: t.parent_id ?? t.id })
+    write_rooms(c, guild, rooms)
+}
+
+priv fn forget_thread(c: Client, t: Channel) needs { Reading } {
+    if !caches(c.options, .Channels) { return }
+    drop(c, .Channels, "${t.id}")
+    let guild = t.guild_id ?? return
+    let rooms = read_list<Rooms>(c, guild, rooms_key(c, guild)) ?? return
+    if !rooms.threads.any({ known => known.id == t.id }) { return }
+    rooms.threads.retain { known => known.id != t.id }
+    write_rooms(c, guild, rooms)
+}
+
+/// Replaces the threads of the named channels, or of the whole server if none are named.
+priv fn sync_threads(c: Client, sync: ThreadListSync) needs { Keeping } {
+    if !caches(c.options, .Channels) { return }
+    let rooms = read_list<Rooms>(c, sync.guild_id, rooms_key(c, sync.guild_id)) ?? Rooms {}
+    let open = [ThreadIn { id: t.id, parent: t.parent_id ?? t.id } for t in sync.threads]
+    drop_channels(c, [t.id for t in rooms.threads if is_synced(sync, t) && !open.any({ o => o.id == t.id })])
+    rooms.threads = [t for t in rooms.threads if !is_synced(sync, t) && !open.any({ o => o.id == t.id })]
+    rooms.threads.append_move(open)
+    let batch = Batch {}
+    for t in sync.threads { add(c, mut batch, .Channel(Channel { guild_id: .Some(sync.guild_id), ..t.clone() })) }
+    flush(c, mut batch)
+    write_rooms(c, sync.guild_id, rooms)
+}
+
+priv fn is_synced(sync: ThreadListSync, t: ThreadIn) -> bool {
+    sync.channel_ids.is_empty() || sync.channel_ids.contains(t.parent)
+}
+
+priv fn drop_channels(c: Client, ids: Vec<ChannelId>) needs { Reading } {
+    if ids.is_empty() { return }
+    noted(c, try discord.store.Store.delete_many([place(c, .Channels, "$id") for id in ids]))
+}
+
+/// Keeps a channel or thread that Discord was asked for, as if an event had told of it.
+priv fn learn_asked(c: Client, ch: Channel) needs { Keeping } { if is_thread(ch) { learn_thread(c, ch) } else { learn_channel(c, ch) } }
+
+priv fn is_thread(ch: Channel) -> bool {
+    ch.thread_metadata.is_some() || ch.kind is .AnnouncementThread | .PublicThread | .PrivateThread
+}
+
+/// Replaces a server's channels with the whole list from Discord. Threads stay if their channel does.
+priv fn learn_channels(c: Client, guild: GuildId, found: Vec<Channel>, before: Option<Rooms>) needs { Keeping } {
+    let old = before ?? Rooms {}
+    let ids = [ch.id for ch in found]
+    let gone = [id for id in old.channels if !ids.contains(id)]
+    gone.append_move([t.id for t in old.threads if !ids.contains(t.parent)])
+    drop_channels(c, gone)
+    let batch = Batch {}
+    for ch in found { add(c, mut batch, .Channel(Channel { guild_id: .Some(guild), ..ch.clone() })) }
+    flush(c, mut batch)
+    let threads = [t for t in old.threads if ids.contains(t.parent)]
+    write_rooms(c, guild, Rooms { is_complete: true, channels: ids, threads })
+}
+
+/// `.None` unless every channel is in the cache.
+priv fn cached_channels(c: Client, guild: GuildId, rooms: Rooms) -> Option<Vec<Channel>> needs { Reading } {
+    if !rooms.is_complete { return .None }
+    let found: Vec<Channel> = []
+    for json in read_records(c, guild, [place(c, .Channels, "$id") for id in rooms.channels]) {
+        found.push((try std.json.decode<Channel>(json ?? return .None)).ok() ?? return .None)
+    }
+    .Some(found)
+}
+
+/// The channels of a server, from the cache or else from Discord, with the same parts either way. The order is
+/// undefined: sort by `position`. Threads aren't included: use `ctx.api().get_active_threads(guild)`.
+pub fn Client.channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error } {
+    if !caches(c.options, .Channels) { return c.api.get_channels(guild)? }
+    let before = read_list<Rooms>(c, guild, rooms_key(c, guild))
+    if before is .Some(rooms) && cached_channels(c, guild, rooms) is .Some(found) { return found }
+    let found = c.api.get_channels(guild)?
+    // If an event has changed the list meanwhile, the answer may be older than the event.
+    let now = read_list<Rooms>(c, guild, rooms_key(c, guild))
+    if now == before { learn_channels(c, guild, found, before) }
+    [as_kept(c, .Channels, ch.clone()) for ch in found]
+}
+
+// Voice
+
+priv fn write_voices(c: Client, guild: GuildId, voices: Voices) needs { Reading } {
+    let entry = list_record(guild, std.json.encode(voices))
+    noted(c, try discord.store.Store.set(voices_key(c, guild), entry, lifetime(c.options, .VoiceStates)))
+}
+
+/// `.None` if the user isn't in voice, or if the [[CacheFilter]] rejects them.
+priv fn in_voice(c: Client, guild: GuildId, v: VoiceState) -> Option<InVoice> needs { CacheFilter } {
+    if v.channel_id is .None { return .None }
+    let state = VoiceState { guild_id: .Some(guild), ..v.clone() }
+    if !CacheFilter.keeps(.VoiceState { guild, state: state.clone() }) { return .None }
+    .Some(InVoice { user: v.user_id, state: shaped(c.options, .VoiceStates, std.json.encode(state)) })
+}
+
+priv fn learn_voices(c: Client, guild: GuildId, states: Vec<VoiceState>) needs { Keeping } {
+    let voices = Voices { is_complete: true }
+    for v in states { if in_voice(c, guild, v) is .Some(x) { voices.states.push(x) } }
+    write_voices(c, guild, voices)
+}
+
+priv fn learn_voice(c: Client, guild: GuildId, v: VoiceState) needs { Keeping } {
+    if !caches(c.options, .VoiceStates) { return }
+    let voices = read_list<Voices>(c, guild, voices_key(c, guild)) ?? Voices {}
+    let before = voices.states.len()
+    voices.states.retain { x => x.user != v.user_id }
+    let now = in_voice(c, guild, v)
+    if now is .None && voices.states.len() == before { return }
+    if now is .Some(x) { voices.states.push(x) }
+    write_voices(c, guild, voices)
+}
+
+priv fn forget_voice(c: Client, guild: GuildId, user: UserId) needs { Reading } {
+    if !caches(c.options, .VoiceStates) { return }
+    let voices = read_list<Voices>(c, guild, voices_key(c, guild)) ?? return
+    if !voices.states.any({ x => x.user == user }) { return }
+    voices.states.retain { x => x.user != user }
+    write_voices(c, guild, voices)
+}
+
+/// Removes the users of a deleted channel, because Discord doesn't document an event for each of them.
+priv fn clear_voice(c: Client, ch: Channel) needs { Reading } {
+    if !caches(c.options, .VoiceStates) { return }
+    let guild = ch.guild_id ?? return
+    let voices = read_list<Voices>(c, guild, voices_key(c, guild)) ?? return
+    let before = voices.states.len()
+    voices.states.retain { x =>
+        match (try std.json.decode<VoiceState>(x.state)) { .Ok(state) => state.channel_id != .Some(ch.id), .Err(_) => true }
+    }
+    if voices.states.len() < before { write_voices(c, guild, voices) }
+}
+
+priv fn cached_voice(c: Client, guild: GuildId, user: UserId) -> Option<VoiceState> needs { Reading } {
+    if !caches(c.options, .VoiceStates) { return .None }
+    let voices = read_list<Voices>(c, guild, voices_key(c, guild)) ?? return .None
+    let found = voices.states.find({ x => x.user == user }) ?? return .None
+    (try std.json.decode<VoiceState>(found.state)).ok()
+}
+
+/// Everyone in the voice channels of a server. Only from the cache, because Discord has no request for this.
+///
+/// `.None` if the cache doesn't know: `.VoiceStates` isn't cached, the server hasn't arrived yet, or the store evicted
+/// the entry. An empty list means that nobody is in voice. Users that a [[CacheFilter]] rejects are missing.
+///
+/// ```blood
+/// if ctx.client.voice_states(guild) is .Some(all) {
+///     let here = all.filter { v => v.channel_id == .Some(channel) }
+/// }
+/// ```
+pub fn Client.voice_states(c: Client, guild: discord.GuildId) -> Option<Vec<discord.VoiceState>> needs { Io } {
+    if !caches(c.options, .VoiceStates) { return .None }
+    let voices = read_list<Voices>(c, guild, voices_key(c, guild)) ?? return .None
+    if !voices.is_complete { return .None }
+    let found: Vec<discord.VoiceState> = []
+    for x in voices.states { found.push((try std.json.decode<discord.VoiceState>(x.state)).ok() ?? return .None) }
+    .Some(found)
+}

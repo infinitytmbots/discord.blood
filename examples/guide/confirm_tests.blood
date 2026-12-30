@@ -1,11 +1,24 @@
 namespace guide.confirm
 
 test "cancelling takes the buttons away and lifts no ban" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
-        fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }
+        assert fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) } is .Handled
         assert fake.reply().content == "Nothing happened." && fake.reply().components.is_empty()
         assert ![s.route.clone() for s in fake.sent()].contains("DELETE /guilds/200/bans/5")
+    }
+}
+
+test "only someone who may ban can lift a ban with the button" {
+    provide { discord.Live, tls.Disabled } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let yes = Click.Unban { who: discord.UserId.new(5) }
+        assert fake.handle(fake.click(yes)) { ctx, event => try on_event(ctx, event) } is .Handled
+        assert fake.reply().content == "You need Ban Members for this." && fake.sent().len() == 1
+        fake.allow([.BanMembers])
+        assert fake.handle(fake.click(yes)) { ctx, event => try on_event(ctx, event) } is .Handled
+        assert fake.reply().content == "<@5> may come back."
     }
 }

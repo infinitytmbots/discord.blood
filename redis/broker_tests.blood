@@ -56,7 +56,7 @@ fn delete_all(options: discord.brokers.Options) needs { discord.redis.Io } fails
 }
 
 test "each group gets every message, in order, and one process of the group has it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         provide { discord.redis.Broker(options) } {
@@ -93,7 +93,7 @@ test "each group gets every message, in order, and one process of the group has 
 }
 
 test "two processes share the work" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         provide { discord.redis.Broker(options) } { for i in 0..40 { discord.brokers.publish("jobs", i)? } }
@@ -123,7 +123,7 @@ test "two processes share the work" {
 }
 
 test "a message whose function fails comes again after a rest, but not forever" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } {
             let options = settings() ?? return
             defer clean_up(options)
@@ -154,7 +154,7 @@ test "a message whose function fails comes again after a rest, but not forever" 
 }
 
 test "what a crashed process had goes to another one, and one that crashes them all is dropped" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } {
             let options = settings() ?? return
             defer clean_up(options)
@@ -192,7 +192,7 @@ test "what a crashed process had goes to another one, and one that crashes them 
 }
 
 test "a process gets no more messages than it handles at once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         let waiting = discord.brokers.Options { retry_after_ms: 60_000, ..options.clone() }
@@ -216,7 +216,7 @@ test "a process gets no more messages than it handles at once" {
 }
 
 test "a topic keeps the newest messages" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         provide { discord.redis.Broker(discord.brokers.Options { max_length: 100, ..options.clone() }) } {
@@ -229,7 +229,7 @@ test "a topic keeps the newest messages" {
 }
 
 test "a question goes to one process or to all of them" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         let client = a_client()?
@@ -277,7 +277,7 @@ test "a question goes to one process or to all of them" {
 }
 
 test "a question that nobody took in time isn't handled later" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         let client = a_client()?
@@ -312,7 +312,7 @@ test "a question that nobody took in time isn't handled later" {
 }
 
 test "many can ask at the same time, and each gets their own answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         let client = a_client()?
@@ -343,7 +343,7 @@ test "many can ask at the same time, and each gets their own answer" {
 }
 
 test "the age of a command is known" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let options = settings() ?? return
         defer clean_up(options)
         provide { discord.redis.Broker(options) } {
@@ -356,7 +356,7 @@ test "the age of a command is known" {
 }
 
 test "without a server, everything fails with a reason and without the password" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { discord.redis.Broker(.{ url: "redis://:pass-word@127.0.0.1:1" }) } {
             for result in [
                 try discord.brokers.publish("jobs", 1u64),

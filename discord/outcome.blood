@@ -86,6 +86,9 @@ pub enum Notice {
     /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This
     /// comes from the package `discord.voice`.
     VoiceLost { guild: GuildId, code: Option<u64>, reason: str, is_over: bool },
+    /// The bot reads too slowly from `discord.voice.listen`, so the oldest packets are dropped. Reported once, and
+    /// again if the bot catches up and falls behind another time.
+    VoiceBehind { guild: GuildId },
     /// A gateway command that was accepted, and then couldn't be sent.
     Dropped { command: str, reason: NotSent },
     /// [[Client.register]] has told Discord about the bot's commands, when it started.
@@ -147,6 +150,7 @@ priv fn log_line(notice: Notice) -> str {
             let number = if code is .Some(c) && !reason.contains("$c") { " (code $c)" } else { "" }
             "the call in server $guild ${if is_over { "is over" } else { "has no connection, and tries again" }}: $reason$number"
         },
+        .VoiceBehind { guild } => "the bot listens too slowly to the call in server $guild, so the oldest packets are dropped",
         .Dropped { command, reason } => "a gateway command was dropped ($reason): $command",
         .Registered(done) => registered_line(done),
         .Retried { route, attempt, status } => if status == 0 {

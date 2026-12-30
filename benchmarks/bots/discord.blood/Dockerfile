@@ -2,7 +2,7 @@
 FROM ubuntu:24.04 AS build
 RUN apt-get -qq update && apt-get -qq install -y clang lld curl ca-certificates git >/dev/null
 ARG TARGETARCH
-RUN v=0.0.26; case "$TARGETARCH" in arm64) a=linux-arm64;; *) a=linux-x86_64;; esac; cd /tmp \
+RUN v=0.0.28; case "$TARGETARCH" in arm64) a=linux-arm64;; *) a=linux-x86_64;; esac; cd /tmp \
  && curl -fsSLO https://github.com/anomalyco/blood/releases/download/v$v/blood-$v-$a.tar.gz \
  && curl -fsSLO https://github.com/anomalyco/blood/releases/download/v$v/SHA256SUMS.txt \
  && grep "  blood-$v-$a.tar.gz\$" SHA256SUMS.txt | sha256sum -c - && mkdir -p /opt/blood && tar -xzf blood-$v-$a.tar.gz -C /opt/blood

@@ -20,16 +20,15 @@ fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discor
 
 @derive(discord.kit.Components, Copy)
 enum Click {
+    @discord.kit.Components(permission: .BanMembers)
     Unban { who: discord.UserId },
+    @discord.kit.Components(everyone)
     Cancel,
 }
 
 fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
     match c {
         .Unban { who } => {
-            discord.kit.check_permission(ctx, .BanMembers) catch {
-                _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)?,
-            }
             ctx.api().unban_member(ctx.guild_id()?, who)?
             ctx.update(done("${discord.user_mention(who)} may come back."))?
         },
@@ -43,11 +42,14 @@ fn done(text: str) -> discord.MessageEdit {
 }
 
 @derive(discord.Events)
-enum Bot { Unban(Unban), Click(Click) }
+enum Bot { Unban(Unban), Click(discord.kit.Clicked<Click>) }
 
 fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
     match event {
         .Unban(c) => c.run(ctx)?,
-        .Click(c) => c.run(ctx)?,
+        .Click(c) => {
+            let click = c.check(ctx) catch { _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)? }
+            click.run(ctx)?
+        },
     }
 }

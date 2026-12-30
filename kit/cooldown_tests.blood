@@ -27,7 +27,7 @@ priv fn used_by(user: u64, channel: u64, guild: u64) -> discord.Event {
 }
 
 test "the second use has to wait, and hears until when" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert use_it(f.context(), "daily", .{ seconds: 60 })? is .None
@@ -38,7 +38,7 @@ test "the second use has to wait, and hears until when" {
 }
 
 test "a cooldown ends when it says" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         provide { std.sys.Clock.Test, discord.store.Memory } {
@@ -54,7 +54,7 @@ test "a cooldown ends when it says" {
 }
 
 test "a cooldown is per user, channel or server" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let first = used_by(1, 10, 100)
@@ -76,7 +76,7 @@ test "a cooldown is per user, channel or server" {
 }
 
 test "a cooldown per server doesn't work in direct messages" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let alone = used_by(1, 10, 0)
@@ -86,7 +86,7 @@ test "a cooldown per server doesn't work in direct messages" {
 }
 
 test "of many at once, one gets through" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let passed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
@@ -107,7 +107,7 @@ test "of many at once, one gets through" {
 }
 
 test "no time and more time than there is don't break it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert use_it(f.context(), "none", .{ seconds: 0 })? is .None
@@ -122,6 +122,7 @@ priv fn gone<T>() -> T fails { discord.store.Error } { fail discord.store.Error 
 /// A store that is gone.
 layer Broken: discord.store.Store {
     fn get(_key: str) -> Option<str> fails { discord.store.Error } { gone()? }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } { gone()? }
     fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { gone()? }
@@ -131,7 +132,7 @@ layer Broken: discord.store.Store {
 }
 
 test "without the store, a cooldown fails and lets nobody through" {
-    provide { discord.Host, Broken } {
+    provide { discord.Host, tls.Disabled, Broken } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try use_it(f.context(), "x", .{ seconds: 5 })) is .Err(.Store("gone"))
@@ -139,7 +140,7 @@ test "without the store, a cooldown fails and lets nobody through" {
 }
 
 test "several uses are allowed, and each counts for the whole time" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         provide { std.sys.Clock.Test, discord.store.Memory } {
@@ -161,7 +162,7 @@ test "several uses are allowed, and each counts for the whole time" {
 }
 
 test "of many at once, as many get through as are allowed" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let passed: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
@@ -176,7 +177,7 @@ test "of many at once, as many get through as are allowed" {
 }
 
 test "a cooldown can be for everyone together" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let c = discord.kit.Cooldown { seconds: 60, uses: 2, per: .Everyone }
@@ -189,7 +190,7 @@ test "a cooldown can be for everyone together" {
 }
 
 test "a number of uses that makes no sense is an error" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         for uses in [0u64, 101] {
@@ -207,6 +208,7 @@ layer Slipping: discord.store.Store {
         // Far in the future.
         if key.ends_with("/1") { .Some("9000000000000000000") } else { .None }
     }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) {}
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
     fn set_if_absent(key: str, _value: str, _ttl_ms: u64) -> bool {
@@ -218,7 +220,7 @@ layer Slipping: discord.store.Store {
 }
 
 test "a use that becomes free at the last moment is given out" {
-    provide { discord.Host, Slipping } {
+    provide { discord.Host, tls.Disabled, Slipping } {
         let f = discord.Fake.new()?
         defer f.close()
         assert use_it(f.context(), "x", .{ seconds: 60, uses: 2 })? is .None

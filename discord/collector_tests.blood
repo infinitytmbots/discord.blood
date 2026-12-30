@@ -13,7 +13,7 @@ priv fn is_click(event: discord.Event, button: str) -> bool {
 }
 
 test "a click that a handler waits for isn't unknown, and one that nobody takes is" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let fake = discord.Fake.new()?
             defer fake.close()
@@ -45,7 +45,7 @@ test "a click that a handler waits for isn't unknown, and one that nobody takes 
 }
 
 test "a collector that isn't looking doesn't hold up a handler for long" {
-    provide { discord.Live, discord.heard.Heard.Memory } {
+    provide { discord.Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let fake = discord.Fake.new(discord.Options { concurrency: 1 })?
             defer fake.close()

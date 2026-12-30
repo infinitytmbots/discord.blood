@@ -24,6 +24,8 @@ What a bot remembers, in memory.
 ```rust
 pub shareable service Store {
     fn get(key: str) -> Option<str> fails { Error }
+    /// Like `get` for each, in the same order. They may be asked for at once, and don't have to be of the same moment.
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { Error }
     fn set(key: str, value: str, ttl_ms: u64) fails { Error }
     /// Writes independent cache entries with one lifetime. They may be pipelined.
     fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { Error }

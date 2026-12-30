@@ -9,6 +9,52 @@ redirect_from: /migrating.html
 
 # Moving from older versions
 
+## From 0.6.1 to 0.7.0
+
+**Every bot needs these changes,** because since Blood 0.0.27 the app chooses who does TLS. Install Blood 0.0.28 as in [Set up](setup.html).
+
+**1. In `package.blood`,** write `v0.7.0` as the `tag`, add `toolchain: "0.0.28"` below `entry`, and two packages to `deps`:
+
+```rust
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+```
+
+Remove the grant for `["discord", "http", "tls"]`, and add `source: .Blood` to the other grants. [Set up](setup.html#2-make-a-project) shows the whole file. Then run `blood pkg lock`.
+
+**2. Next to `discord.Live`, `discord.Host` or `discord.rest.Live`,** provide TLS:
+
+| Where | Write |
+|---|---|
+| `main` | `provide { discord.Live, tls.awslc.Sys, tls.awslc.Live }` |
+| tests | `provide { discord.Live, tls.Disabled }` |
+
+[Security and limits](security-and-limits.html#tls) says what `tls.awslc` is, and what to use where it doesn't build.
+
+**3. If you have buttons with `discord.kit.Components`,** say who may click each. The compiler shows you the places:
+
+| 0.6.1 | 0.7.0 |
+|---|---|
+| `Ban { who: discord.UserId }` in the enum | `@discord.kit.Components(permission: .BanMembers)` above it, or `@discord.kit.Components(everyone)` |
+| `Click(Click)` in `Bot` | `Click(discord.kit.Clicked<Click>)` |
+| `.Click(c) => c.run(ctx)?` | `.Click(c) => c.check(ctx)?.run(ctx)?` |
+| `.Click(.Ban { who }) => ban(ctx, who)?` | `.Click(c) => match c.check(ctx)? { .Ban { who } => ban(ctx, who)?, .. }` |
+| `discord.kit.check_permission(ctx, .BanMembers)?` in the function for the click | nothing, because `check` has done it |
+
+The ids are the same as before, so buttons in old messages still work.
+
+**4. If a test takes more than three seconds** before the first answer, on the test's clock, it now gets `.TooLate`, as on Discord. Call `ctx.defer_reply()?` first.
+
+**5. If you use SQLite,** add `.Random` to the `caps` of `bsqlite`.
+
+Three rare cases need more:
+
+| 0.6.1 | 0.7.0 |
+|---|---|
+| a `match` over every `discord.Notice` | add `.VoiceBehind { .. }` |
+| a `discord.store.Store` of your own | add `get_many`, which is `get` for each key, in the same order |
+| a `discord.voice.Dave` of your own | add `hear` and `decrypt`, which [listening](voice.html#listen) needs. A bot that only plays can leave `hear` empty and return `.None` from `decrypt` |
+
 ## From 0.6.0 to 0.6.1
 
 Nothing in the library changes for your code. Install Blood 0.0.26 as in [Set up](setup.html), write `v0.6.1` as the `tag` in `package.blood`, and run `blood pkg lock`.

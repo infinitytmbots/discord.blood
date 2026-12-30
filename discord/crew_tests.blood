@@ -66,7 +66,7 @@ priv fn rush(shards: u64, concurrency: u64, each: u64, slow: u64) -> (Vec<u64>, 
 }
 
 test "many shards share few places, and every event is handled once" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let (done, most) = rush(16, 3, 60, 7)?
         done.sort()
         assert done == [i for i in 0..960] && most > 1 && most <= 3
@@ -77,14 +77,14 @@ test "many shards share few places, and every event is handled once" {
 }
 
 test "with one place, a shard's events keep their order even if some are slow" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let (done, most) = rush(1, 1, 400, 23)?
         assert done == [i for i in 0..400] && most == 1
     }
 }
 
 test "a slow function doesn't hold up its own shard, even after a quiet time" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let t = new_tally()
@@ -115,7 +115,7 @@ test "a slow function doesn't hold up its own shard, even after a quiet time" {
 }
 
 test "what has come in before the end is still handled, even if the queue was full" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { concurrency: 1 })?
         defer f.close()
         let t = new_tally()
@@ -140,7 +140,7 @@ test "what has come in before the end is still handled, even if the queue was fu
 }
 
 test "connections that break lose and repeat nothing" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { shards: .Count(4), concurrency: 3 })?
         defer f.close()
         f.api().reply(
@@ -172,7 +172,7 @@ test "connections that break lose and repeat nothing" {
 priv enum OnlyPins { ChannelPinsUpdate(ChannelPins) }
 
 test "who takes the events themselves gets all of them, also after `prepare`" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         f.client().prepare<OnlyPins>()?
@@ -188,7 +188,7 @@ test "who takes the events themselves gets all of them, also after `prepare`" {
 }
 
 test "stopping ends what the bot's functions wait for" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         for concurrency in [1u64, 32] {
             let f = Fake.new(Options { concurrency })?
             defer f.close()
@@ -235,7 +235,7 @@ priv fn with_pins(f: Fake, then: () -> ()) needs { Io } {
 }
 
 test "commands go out while events come in that the bot has no use for" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let went_out = std.sync.Atomic.new(false)
@@ -253,7 +253,7 @@ test "commands go out while events come in that the bot has no use for" {
 }
 
 test "the latency is known without a single event that the bot wants" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         // A heartbeat every second instead of every 41.
@@ -272,7 +272,7 @@ test "the latency is known without a single event that the bot wants" {
 }
 
 test "somebody who waits for a server hears whether it is new, also if the bot doesn't want servers" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let seen = std.sync.Mutex.new(Vec<(u64, bool)>.new())

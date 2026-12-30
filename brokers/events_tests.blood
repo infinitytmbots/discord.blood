@@ -21,7 +21,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
 fn raw() -> discord.Options { discord.Options { intents: .Only([.GuildMessages, .MessageContent]), raw: true } }
 
 test "events go through the broker to a worker, which answers" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let front = discord.Fake.new(raw())?
         defer front.close()
         let back = discord.Fake.new()?
@@ -45,7 +45,7 @@ test "events go through the broker to a worker, which answers" {
 }
 
 test "a batch keeps the order" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let front = discord.Fake.new(raw())?
         defer front.close()
         for i in 0..350 { front.gateway().emit("MESSAGE_CREATE", "$i") }
@@ -101,7 +101,7 @@ priv layer Broken(failures: u64, is_final: bool): discord.brokers.Broker needs {
 }
 
 test "a broker that is away for a moment costs no event, and work goes on when it is back" {
-    provide { discord.Live, Broken(3, false) } {
+    provide { discord.Live, tls.Disabled, Broken(3, false) } {
         let front = discord.Fake.new(raw())?
         defer front.close()
         let back = discord.Fake.new(discord.Options { concurrency: 1 })?
@@ -121,7 +121,7 @@ test "a broker that is away for a moment costs no event, and work goes on when i
 }
 
 test "settings that can't work stop everything, with the reason" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { Broken(0, true) } {
             let front = discord.Fake.new(raw())?
             defer front.close()
@@ -145,7 +145,7 @@ test "settings that can't work stop everything, with the reason" {
 }
 
 test "after a stop, events that can't be sent get one try each" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { Broken(1000, false) } {
             let front = discord.Fake.new(raw())?
             defer front.close()
@@ -164,7 +164,7 @@ test "after a stop, events that can't be sent get one try each" {
 }
 
 test "only a raw client can pass its events on" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try discord.brokers.forward(f.client())) is .Err(.Config(_))
@@ -172,7 +172,7 @@ test "only a raw client can pass its events on" {
 }
 
 test "a command is handled by the first process that takes it, and the observer hears of what comes again" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { discord.brokers.Memory } {
             let back = discord.Fake.new(discord.Options { concurrency: 1 })?
             defer back.close()
@@ -191,7 +191,7 @@ test "a command is handled by the first process that takes it, and the observer 
 }
 
 test "a process can answer questions while it passes events on, and both end together" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let front = discord.Fake.new(raw())?
         defer front.close()
         let client = front.client()
@@ -213,6 +213,7 @@ test "a process can answer questions while it passes events on, and both end tog
 /// A store that is away.
 priv layer NoStore: discord.store.Store {
     fn get(_key: str) -> Option<str> fails { discord.store.Error } { fail away() }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } { fail away() }
     fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { fail away() }
@@ -224,7 +225,7 @@ priv layer NoStore: discord.store.Store {
 priv fn away() -> discord.store.Error { discord.store.Error { reason: "it is away" } }
 
 test "without the store, a command waits for later, and the observer hears why" {
-    provide { discord.Host, NoStore, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, NoStore, Heard.Memory } {
         provide { Listening } { provide { discord.brokers.Memory } {
             let back = discord.Fake.new(discord.Options { concurrency: 1 })?
             defer back.close()
@@ -242,7 +243,7 @@ test "without the store, a command waits for later, and the observer hears why" 
 }
 
 test "the observer hears once that the broker fails" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { Broken(20, false) } {
             let back = discord.Fake.new(discord.Options { concurrency: 4 })?
             defer back.close()
@@ -260,7 +261,7 @@ test "the observer hears once that the broker fails" {
 }
 
 test "large events go out in smaller batches" {
-    provide { discord.Live, Sizes.Memory } { provide { Weighed } {
+    provide { discord.Live, tls.Disabled, Sizes.Memory } { provide { Weighed } {
         let front = discord.Fake.new(raw())?
         defer front.close()
         let half_a_megabyte = std.text.repeat("x", 500_000)
@@ -356,7 +357,7 @@ layer Watched: discord.brokers.Broker needs { discord.brokers.Broker, Told } {
 }
 
 test "a loop acknowledges what is done, looks after the connection, and leaves in the end" {
-    provide { discord.Live, Told.Memory, discord.brokers.Memory } { provide { Watched } {
+    provide { discord.Live, tls.Disabled, Told.Memory, discord.brokers.Memory } { provide { Watched } {
         let back = discord.Fake.new()?
         defer back.close()
         for _ in 0..3 { discord.brokers.Broker.publish("events", [.{ name: "MESSAGE_CREATE", json: PING }])? }
@@ -383,7 +384,7 @@ test "a loop acknowledges what is done, looks after the connection, and leaves i
 }
 
 test "the observer hears of an event that comes again and is handled again" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { discord.brokers.Memory } {
             let back = discord.Fake.new(discord.Options { concurrency: 1 })?
             defer back.close()
@@ -398,7 +399,7 @@ test "the observer hears of an event that comes again and is handled again" {
 }
 
 test "if Discord can't be reached, everything next to the gateway ends too" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let front = discord.Fake.new(discord.Options { raw: true, rest: discord.rest.Config { max_retries: 0 } })?
         defer front.close()
         front.api().reply("GET /gateway/bot", .Unreachable)

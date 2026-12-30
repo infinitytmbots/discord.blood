@@ -1,0 +1,458 @@
+/// The cached lists of a server: channels, threads and voice states.
+namespace discord.tests
+
+priv const HOUSE: str = r#"{"id":"200","name":"House",
+    "channels":[{"id":"100","type":0,"name":"general"},{"id":"101","type":2,"name":"Lounge"},{"id":"102","type":15,"name":"help"}],
+    "threads":[{"id":"300","type":11,"parent_id":"100","name":"one"},{"id":"301","type":11,"parent_id":"100","name":"two"},
+        {"id":"302","type":11,"parent_id":"102","name":"three"}],
+    "voice_states":[{"user_id":"5","channel_id":"101"},{"user_id":"6","channel_id":"101","self_mute":true}]}"#
+
+priv fn house() -> discord.GuildId { discord.GuildId.new(200) }
+
+priv fn channels_and_voice() -> discord.Options {
+    discord.Options { intents: .Only([.Guilds, .GuildVoiceStates]), cache: [.Guilds, .Channels, .VoiceStates] }
+}
+
+/// Waits until all events emitted so far are handled.
+priv fn catch_up(f: discord.Fake) needs { discord.Io } {
+    f.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+    while f.client().next_event() is .Some(event) { if event is .TypingStart(_) { return } }
+}
+
+/// The sorted ids of the server's channels, and the number of requests that took.
+priv fn listed(f: discord.Fake) -> (Vec<u64>, u64) needs { discord.Io } fails { discord.Error } {
+    let before = f.sent().len()
+    let ids = [ch.id.get() for ch in f.client().channels(house())?]
+    ids.sort()
+    (ids, f.sent().len() - before)
+}
+
+/// Sorted pairs of user and channel.
+priv fn in_voice(f: discord.Fake) -> Option<Vec<(u64, u64)>> needs { discord.Io } {
+    let states = f.client().voice_states(house()) ?? return .None
+    let found = [(s.user_id.get(), (s.channel_id ?? discord.ChannelId.new(0)).get()) for s in states]
+    found.sort()
+    .Some(found)
+}
+
+// Threads
+
+test "a deleted channel takes its threads along" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit("CHANNEL_DELETE", r#"{"id":"100","guild_id":"200","type":0}"#)
+        settle(f)?
+        assert !has_channel(f, 100) && !has_channel(f, 300) && !has_channel(f, 301)
+        assert has_channel(f, 302)
+    }
+}
+
+test "a thread sync for a channel replaces the threads of that channel" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit(
+            "THREAD_LIST_SYNC",
+            r#"{"guild_id":"200","channel_ids":["100"],"threads":[{"id":"301","type":11,"parent_id":"100"},{"id":"303","type":11,"parent_id":"100"}],"members":[]}"#,
+        )
+        settle(f)?
+        assert !has_channel(f, 300)
+        assert has_channel(f, 301) && has_channel(f, 303) && has_channel(f, 302)
+    }
+}
+
+test "a thread sync without channels replaces all threads of the server" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit("THREAD_LIST_SYNC", r#"{"guild_id":"200","threads":[{"id":"302","type":11,"parent_id":"102"}],"members":[]}"#)
+        settle(f)?
+        assert !has_channel(f, 300) && !has_channel(f, 301)
+        assert has_channel(f, 302) && has_channel(f, 100)
+    }
+}
+
+test "an archived thread is asked for again" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit(
+            "THREAD_UPDATE",
+            r#"{"id":"300","guild_id":"200","type":11,"parent_id":"100","thread_metadata":{"archived":true}}"#,
+        )
+        settle(f)?
+        assert !has_channel(f, 300) && has_channel(f, 301)
+    }
+}
+
+// Pins and member counts
+
+test "a cached channel knows its last pin" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            f.gateway().emit(
+                "CHANNEL_PINS_UPDATE", r#"{"guild_id":"200","channel_id":"100","last_pin_timestamp":"2026-12-30T00:00:00+00:00"}"#,
+            )
+            catch_up(f)
+            let sent = f.sent().len()
+            assert f.client().channel(discord.ChannelId.new(100))?.last_pin_timestamp == .Some("2026-12-30T00:00:00+00:00")
+            assert f.client().channel(discord.ChannelId.new(100))?.name == .Some("general") && f.sent().len() == sent
+            f.gateway().emit("CHANNEL_PINS_UPDATE", r#"{"guild_id":"200","channel_id":"100","last_pin_timestamp":null}"#)
+            catch_up(f)
+            assert f.client().channel(discord.ChannelId.new(100))?.last_pin_timestamp is .None
+        }
+    }
+}
+
+test "a cached thread knows how many members it has" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit("THREAD_MEMBERS_UPDATE", r#"{"id":"300","guild_id":"200","member_count":7}"#)
+        settle(f)?
+        let thread = f.client().channel(discord.ChannelId.new(300))?
+        assert thread.member_count == .Some(7) && thread.name == .Some("one")
+    }
+}
+
+// Channels
+
+test "the channels of a server come from the cache, without its threads" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            catch_up(f)
+            assert listed(f)? == ([100, 101, 102], 0)
+            assert (f.client().channels(house())?.find { ch => ch.id.get() == 101 }) is .Some(ch) && ch.name == .Some("Lounge")
+            f.gateway().emit("CHANNEL_CREATE", r#"{"id":"103","guild_id":"200","type":0}"#)
+            f.gateway().emit("CHANNEL_DELETE", r#"{"id":"101","guild_id":"200","type":2}"#)
+            f.gateway().emit("CHANNEL_UPDATE", r#"{"id":"100","guild_id":"200","type":0,"name":"new"}"#)
+            catch_up(f)
+            assert listed(f)? == ([100, 102, 103], 0)
+            assert (f.client().channels(house())?.find { ch => ch.id.get() == 100 }) is .Some(ch) && ch.name == .Some("new")
+        }
+    }
+}
+
+test "Discord is asked for a server's channels if the cache doesn't have them all" {
+    provide { discord.Live, tls.Disabled } {
+        let options = discord.Options { cache_rules: [.Channels { keep_ms: .Some(1) }], ..channels_and_voice() }
+        let f = discord.Fake.new(options)?
+        defer f.close()
+        f.api().reply("GET /guilds/200/channels", .Json(r#"[{"id":"100","type":0,"guild_id":"200"}]"#))
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        settle(f)?
+        outlive(20)
+        assert listed(f)? == ([100], 1)
+    }
+}
+
+test "Discord is asked for the channels of a server that the cache doesn't know" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.api().reply("GET /guilds/200/channels", .Json(r#"[{"id":"100","type":0,"guild_id":"200"}]"#))
+        // A single new channel doesn't make the list complete.
+        f.gateway().emit("CHANNEL_CREATE", r#"{"id":"103","guild_id":"200","type":0}"#)
+        settle(f)?
+        assert listed(f)? == ([100], 1)
+    }
+}
+
+test "the channels of a server have the same parts from the cache and from Discord" {
+    provide { discord.Live, tls.Disabled } {
+        let options = discord.Options { cache_rules: [.Channels { without: [.Topic] }], ..channels_and_voice() }
+        let f = discord.Fake.new(options)?
+        defer f.close()
+        f.api().reply("GET /guilds/200/channels", .Json(r#"[{"id":"100","type":0,"guild_id":"200","name":"n","topic":"t"}]"#))
+        let found = f.client().channels(house())?
+        assert found.len() == 1 && found[0].name == .Some("n") && found[0].topic is .None
+    }
+}
+
+// Voice states
+
+test "the cache knows who is in voice" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            catch_up(f)
+            let sent = f.sent().len()
+            assert in_voice(f) == .Some([(5, 101), (6, 101)])
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"7","channel_id":"101"}"#)
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"5","channel_id":"104"}"#)
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"6","channel_id":null}"#)
+            catch_up(f)
+            assert in_voice(f) == .Some([(5, 104), (7, 101)])
+            assert f.client().voice_state(house(), discord.UserId.new(7))?.channel_id == .Some(discord.ChannelId.new(101))
+            assert f.sent().len() == sent
+        }
+    }
+}
+
+test "nobody in voice isn't the same as not knowing" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            assert in_voice(f) is .None
+            // A single join doesn't make the list complete.
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"7","channel_id":"101"}"#)
+            catch_up(f)
+            assert in_voice(f) is .None
+            assert f.client().voice_state(house(), discord.UserId.new(7))?.channel_id == .Some(discord.ChannelId.new(101))
+            f.gateway().emit("GUILD_CREATE", r#"{"id":"200","name":"House"}"#)
+            catch_up(f)
+            assert in_voice(f) == .Some([])
+        }
+    }
+}
+
+test "without the cache nobody knows who is in voice" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildVoiceStates]) })?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        settle(f)?
+        assert in_voice(f) is .None
+    }
+}
+
+test "who leaves the server isn't in voice there any more" {
+    provide { discord.Live, tls.Disabled } {
+        let options = discord.Options { intents: .Only([.Guilds, .GuildVoiceStates, .GuildMembers]), cache: [.VoiceStates] }
+        let f = discord.Fake.new(options)?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit("GUILD_MEMBER_REMOVE", r#"{"guild_id":"200","user":{"id":"5"}}"#)
+        settle(f)?
+        assert in_voice(f) == .Some([(6, 101)])
+    }
+}
+
+test "nobody is in a voice channel that is gone, also if the bot doesn't keep channels" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildVoiceStates]), cache: [.VoiceStates] })?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"7","channel_id":"104"}"#)
+        f.gateway().emit("CHANNEL_DELETE", r#"{"id":"101","guild_id":"200","type":2}"#)
+        settle(f)?
+        assert in_voice(f) == .Some([(7, 104)])
+    }
+}
+
+test "a server that the bot has left is unknown, and one that comes back is new" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            f.api().reply("GET /guilds/200/channels", .Json("[]"))
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            f.gateway().emit("GUILD_DELETE", r#"{"id":"200"}"#)
+            catch_up(f)
+            assert in_voice(f) is .None && listed(f)? == ([], 1)
+            f.gateway().emit(
+                "GUILD_CREATE", r#"{"id":"200","name":"House","channels":[{"id":"100","type":0}],"voice_states":[{"user_id":"9","channel_id":"100"}]}"#,
+            )
+            catch_up(f)
+            assert in_voice(f) == .Some([(9, 100)]) && listed(f)? == ([100], 0)
+        }
+    }
+}
+
+layer OnlyHeard: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool { if item is .VoiceState { state, .. } { !state.self_mute } else { true } }
+}
+
+test "a filter also decides about who is in voice" {
+    provide { discord.Live, tls.Disabled } {
+        provide { OnlyHeard } {
+            let f = discord.Fake.new(channels_and_voice())?
+            defer f.close()
+            scope {
+                let shard = fork { let _ = try f.client().connect() }
+                defer std.tasks.Task.join_ok(move shard)
+                defer f.client().stop()
+                f.gateway().emit("GUILD_CREATE", HOUSE)
+                catch_up(f)
+                assert in_voice(f) == .Some([(5, 101)])
+                f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"5","channel_id":"101","self_mute":true}"#)
+                catch_up(f)
+                assert in_voice(f) == .Some([])
+            }
+        }
+    }
+}
+
+/// Records the lifetime of each entry with a voice state.
+layer NotingStore(kept: std.sync.Shared<std.sync.Mutex<Vec<u64>>>): discord.store.Store needs { discord.store.Store } {
+    fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } {
+        if value.contains("\"channel_id\":\"101\"") { std.sync.Shared.with_mutex(kept) { mut k => k.push(ttl_ms) } }
+        discord.store.Store.set(key, value, ttl_ms)?
+    }
+    fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) fails { discord.store.Error } {
+        for (_, value) in entries {
+            if value.contains("\"channel_id\":\"101\"") { std.sync.Shared.with_mutex(kept) { mut k => k.push(ttl_ms) } }
+        }
+        discord.store.Store.set_many(entries, ttl_ms)?
+    }
+    ..
+}
+
+test "somebody can stay in voice for longer than a day without being forgotten" {
+    let kept = std.sync.Shared.new_mutex<Vec<u64>>([])
+    defer std.sync.Shared.release_mutex(move kept)
+    provide { discord.Live, tls.Disabled } {
+        provide { NotingStore(kept) } {
+            let f = discord.Fake.new(channels_and_voice())?
+            defer f.close()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            settle(f)?
+        }
+    }
+    let times = std.sync.Shared.with_mutex(kept) { mut k => k.clone() }
+    assert !times.is_empty() && !times.any { ms => ms <= 7 * 86_400_000 }
+}
+
+test "what Discord says about a server's channels is what the cache lists from then on" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        settle(f)?
+        // One entry is evicted, one channel is new and one is gone, which the bot has missed.
+        discord.store.Store.delete("${f.client().prefix}:channel:100")?
+        f.api().reply(
+            "GET /guilds/200/channels",
+            .Json(r#"[{"id":"100","type":0,"guild_id":"200"},{"id":"102","type":15,"guild_id":"200"},{"id":"103","type":0,"guild_id":"200"}]"#),
+        )
+        assert listed(f)? == ([100, 102, 103], 1) && listed(f)? == ([100, 102, 103], 0)
+        assert !has_channel(f, 101) && has_channel(f, 300)
+    }
+}
+
+test "an archived thread that somebody asks for isn't cached" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.gateway().emit("GUILD_CREATE", HOUSE)
+        settle(f)?
+        f.api().reply(
+            "GET /channels/310",
+            .Json(r#"{"id":"310","guild_id":"200","type":11,"parent_id":"100","name":"old","thread_metadata":{"archived":true}}"#),
+        )
+        assert f.client().channel(discord.ChannelId.new(310))?.name == .Some("old") && !has_channel(f, 310)
+    }
+}
+
+test "a thread that Discord was asked for goes with its channel, too" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new(channels_and_voice())?
+        defer f.close()
+        f.api().reply(
+            "GET /channels/310",
+            .Json(r#"{"id":"310","guild_id":"200","type":11,"parent_id":"100","thread_metadata":{"archived":false}}"#),
+        )
+        scope {
+            let shard = fork { let _ = try f.client().connect() }
+            defer std.tasks.Task.join_ok(move shard)
+            defer f.client().stop()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            catch_up(f)
+            let _ = f.client().channel(discord.ChannelId.new(310))?
+            assert has_channel(f, 310)
+            f.gateway().emit("CHANNEL_DELETE", r#"{"id":"100","guild_id":"200","type":0}"#)
+            catch_up(f)
+            assert !has_channel(f, 310)
+        }
+    }
+}
+
+/// Counts the questions to the store.
+layer CountingStore(asked: std.sync.Shared<std.sync.Mutex<u64>>): discord.store.Store needs { discord.store.Store } {
+    fn get(key: str) -> Option<str> fails { discord.store.Error } {
+        std.sync.Shared.with_mutex(asked) { mut n => n += 1 }
+        discord.store.Store.get(key)?
+    }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } {
+        std.sync.Shared.with_mutex(asked) { mut n => n += 1 }
+        discord.store.Store.get_many(keys)?
+    }
+    ..
+}
+
+test "however many channels a server has, listing them asks the store twice" {
+    let asked = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { discord.Live, tls.Disabled } {
+        provide { CountingStore(asked) } {
+            let f = discord.Fake.new(channels_and_voice())?
+            defer f.close()
+            let all = std.text.join(["{\"id\":\"${1000 + i}\",\"type\":0}" for i in 0..250], ",")
+            f.gateway().emit("GUILD_CREATE", "{\"id\":\"200\",\"channels\":[$all]}")
+            settle(f)?
+            let before = std.sync.Shared.with_mutex(asked) { mut n => n }
+            assert f.client().channels(house())?.len() == 250
+            assert std.sync.Shared.with_mutex(asked, { mut n => n }) - before == 2
+        }
+    }
+}
+
+/// Changes a server's list whenever it is read, like a server where something happens all the time.
+layer Restless: discord.store.Store needs { discord.store.Store } {
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } {
+        let found = discord.store.Store.get_many(keys)?
+        if keys[0].contains(":rooms:") && found[0] is .Some(json) {
+            let n = 900 + reads.fetch_add(1, .AcqRel)
+            let changed = json.replace("\"threads\":[", "\"threads\":[{\"id\":\"$n\",\"parent\":\"100\"},")
+            discord.store.Store.set(keys[0], changed, 60_000)?
+        }
+        found
+    }
+    ..
+}
+
+test "an answer from Discord doesn't undo what an event said meanwhile" {
+    provide { discord.Live, tls.Disabled } {
+        provide { Restless } {
+            let f = discord.Fake.new(channels_and_voice())?
+            defer f.close()
+            f.gateway().emit("GUILD_CREATE", HOUSE)
+            settle(f)?
+            discord.store.Store.delete("${f.client().prefix}:channel:100")?
+            f.api().reply("GET /guilds/200/channels", .Json(r#"[{"id":"100","type":0,"guild_id":"200"}]"#))
+            f.api().reply("GET /guilds/200/channels", .Json(r#"[{"id":"100","type":0,"guild_id":"200"}]"#))
+            assert listed(f)? == ([100], 1) && listed(f)? == ([100], 1) && has_channel(f, 101)
+        }
+    }
+}
