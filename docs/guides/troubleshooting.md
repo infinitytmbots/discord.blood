@@ -17,7 +17,7 @@ Start with `blood run -- check`. It tests the token and the connection, and says
 - Without `register: .Global` in the [options](registering.html), the bot registers nothing. With it, a line such as `registered since` names new and changed commands at the start.
 - If it has a `permission`, Discord hides it from members without it.
 
-**"The application did not respond".**
+**"/roll failed: .. was too late"**, or **"The application did not respond"** on Discord.
 - Is the bot running? If your function fails or a check doesn't hold, it [prints why](errors.html#error-handling).
 - The first answer must come within three seconds. Before slow work, call `ctx.defer_reply()?`. See [Replies](messages.html#when-it-takes-longer).
 - Is it running twice, such as on your computer and on a server? Then either one may get the command.
@@ -71,9 +71,15 @@ Other lines:
 
 **"the default isn't between \`min\` and \`max\`"**: change the default or the limits. If the default only means that nothing was chosen, use an `Option`, such as `count: Option<u64>`.
 
+**"this call needs \`discord.CacheFilter\`"**, or another service that you have never heard of: write `needs { discord.Io }` on the function. That is all of them.
+
+**"no impl of \`discord.Events\` for .. Click"**: write `Click(discord.kit.Clicked<Click>)` in your enum `Bot`. See [Buttons that remember something](components.html#buttons-that-remember-something).
+
+**"Grant needs a field 'source'"**: your Blood is newer than the version of the library in `package.blood`. Add `toolchain: "0.0.26"` for version 0.6.1 of the library, or [move to a newer one](migrating.html).
+
 **"authority approval required"** from `blood pkg lock`: something is missing in `package.blood`. The message has the exact line to add, after `manifest:` or `grants:`.
 
-**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.26.
+**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.28.
 
 **"Git revision 'refs/tags/..' not found"**: the version in `package.blood` doesn't exist. See the [releases](https://github.com/infinitytmbots/discord.blood/releases).
 

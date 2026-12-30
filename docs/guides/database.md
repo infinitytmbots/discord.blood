@@ -15,7 +15,7 @@ At the end of this page, `/thanks` gives a user a point, persisted in a SQLite f
 Add this line to `deps` in **`package.blood`**, under the one for `discord`. Then run `blood pkg lock`.
 
 ```rust
-Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
 ```
 
 ## Store the points
@@ -125,7 +125,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Points } fails
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { discord.Live, Points.Stored("points.db") } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, Points.Stored("points.db") } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     } catch { e => discord.cli.exit_code(.Err(e)) }
 }

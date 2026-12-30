@@ -16,7 +16,7 @@ Most bots work well without these pages. Read the one you need. Your commands st
 - [Registering and translating](registering.html): a test server, removing commands, other languages
 - [Ready-made parts](kit.html): cooldowns, questions, pages, `/help`, and answers when something fails
 - [A moderation bot](examples.html): a longer example
-- [Voice](voice.html): play audio in a voice channel
+- [Voice](voice.html): play audio in a voice channel, and hear who speaks
 - [Scaling](scaling.html): many servers, the cache, several processes, Redis
 - [Messages between processes](brokers.html): through Redis, also from other programs
 - [Commands over HTTP](http-interactions.html): without a connection that stays open

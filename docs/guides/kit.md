@@ -17,7 +17,8 @@ The package `discord.kit` has parts that many bots need, and that the library le
 | a button or form that remembers what it is about | an enum with [`discord.kit.Components`](components.html#buttons-that-remember-something) or [`discord.kit.Modals`](forms.html#forms-from-an-enum) |
 | a cooldown, or a limit such as three times a day | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, and `uses: 3` |
 | to ask before doing something | `discord.kit.ask(..)?`, and `discord.kit.once(ctx)?` for the click |
-| to check a permission in a subcommand or for a click | `discord.kit.check_permission(ctx, .BanMembers)?` |
+| to say who may click a button | [`permission` in its enum](components.html#buttons-that-remember-something) |
+| to check a permission in a subcommand or form | `discord.kit.check_permission(ctx, .BanMembers)?` |
 | to compare roles before a ban, kick or timeout | `discord.kit.check_rank(ctx, who)?` |
 | to compare roles before giving or taking a role | `discord.kit.check_role(ctx, role)?` |
 | a long list with ◀ and ▶ | `discord.kit.Page.of(list, number)` and `discord.kit.show(ctx, ..)?` |
@@ -98,13 +99,14 @@ fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Er
 
 @derive(discord.kit.Components, Copy)
 enum Click {
+    @discord.kit.Components(permission: .BanMembers)
     Ban { who: discord.UserId },
+    @discord.kit.Components(everyone)
     Help { page: u64 },
 }
 
 /// Someone clicked on "Ban".
 fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
-    discord.kit.check_permission(ctx, .BanMembers)?
     discord.kit.once(ctx)?
     discord.kit.check_rank(ctx, who)?
     ctx.api().ban_member(ctx.guild_id()?, who)?
@@ -113,7 +115,7 @@ fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { d
 ```
 
 - Only the person who used the command sees the question. To cancel, they use Discord's "Dismiss message".
-- `check_permission` comes first, because [Discord doesn't check](errors.html#what-discord-doesnt-check) who clicks.
+- `permission` says who may click, because [Discord doesn't check](errors.html#what-discord-doesnt-check) that. `c.check(ctx)?` below checks it. In your enum `Bot`, write `Click(discord.kit.Clicked<Click>)`.
 - `once` takes the button away and lets only the first click through.
 - `check_rank` fails unless both the person and the bot have a higher role than the member. Discord checks this only for the bot. It asks Discord a few times, so answer first: `once` does that, and otherwise `ctx.defer_reply()?`.
 
@@ -161,8 +163,10 @@ Call it for the command and for the button:
 
 ```rust
 .Help(_) => show_help(ctx, 1)?,
-.Click(.Ban { who }) => ban(ctx, who)?,
-.Click(.Help { page }) => show_help(ctx, page)?,
+.Click(c) => match c.check(ctx)? {
+    .Ban { who } => ban(ctx, who)?,
+    .Help { page } => show_help(ctx, page)?,
+},
 ```
 
 - This works for any list. A page has ten items, or as many as you say: `Page.of(list, number, 5)`. `page.number` and `page.total` are there for a text such as "Page 2 of 7".

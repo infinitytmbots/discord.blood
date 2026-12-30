@@ -10,7 +10,7 @@ To build a bot *with* the library, read [skills/discord-blood/SKILL.md](skills/d
 | `redis/` | The package `discord.redis`, for bots in several processes |
 | `brokers/` | The package `discord.brokers`: events, messages and questions between processes. `redis/broker.blood` carries them |
 | `rpc/` | The package `discord.rpc`, which talks to the Discord app on the same computer. For desktop programs |
-| `voice/` | The package `discord.voice`, which plays audio. `dave.c` and `steady.c` are its C code |
+| `voice/` | The package `discord.voice`, which plays and receives audio. `dave.c` and `steady.c` are its C code |
 | `kit/` | The package `discord.kit`: ready-made parts for bots, such as buttons with state, permission checks, cooldowns, pages and a `/help` |
 | `scripts/` | What users run themselves, such as the script that gets libdave |
 | `tools/api/` | Writes everything in folders called `generated`, and the reference: see [its README](tools/api/README.md) |
@@ -34,7 +34,7 @@ bash .github/scripts/install.sh   # Builds a bot with each package as a user get
 - Tests that log in more than once give each login its own `discord.store.Memory`. Otherwise they wait five seconds for the next turn, as on Discord.
 - Tests of the broker need a server: `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis`.
 - Tests of `discord.rpc` never connect to the real Discord app, which would change the status of whoever runs them. Use `discord.rpc.Fake`.
-- Tests of voice need no libdave. `DISCORD_TEST_LIBDAVE=1 blood test voice` also runs those that do, after `sh scripts/install-libdave.sh`.
+- Tests of voice need no libdave. `DISCORD_TEST_LIBDAVE=1 blood test voice` also runs those that do, after `sh scripts/install-libdave.sh`. They need the command `openssl`.
 - Every public item has a comment, in plain words, that says what it is for. Code in a guide or in the skill must also be in a test or example.
 - `ctx` answers the person, and `ctx.api()` does everything else on Discord. There is one way to do a thing.
 - **The library owns how Discord works, and the bot owns what it does.** Before something goes into `discord/`, ask: does Discord define this, or does the bot decide it? What the bot decides stays out, even if every bot needs it: what the id of a button means, who may click it, what people are told, cooldowns, moderation steps, how long something is remembered. Core hands over what Discord sent as it is, checks only what Discord itself would refuse, and sends no text of its own. If most bots would write the same code, it can be a part of `discord.kit`, which is optional. If in doubt, leave it out and ask.

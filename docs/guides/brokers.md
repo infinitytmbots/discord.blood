@@ -22,7 +22,7 @@ A bot in one process with nothing next to it needs none of this.
 
 Add `discord.brokers` and `discord.redis` to your `package.blood`, with their grant, as in [Scaling](scaling.html#events-for-workers).
 
-In `main`, provide the broker next to the rest: `provide { discord.Live, discord.redis.Broker(.{ url }) } { .. }`.
+In `main`, provide the broker next to the rest: add `discord.redis.Broker(.{ url })` after `discord.Live`.
 
 `url` is an address such as `redis://localhost:6379`. With `rediss://`, the connection is encrypted. [`Options`](../docs/discord-brokers.html#options) has the other settings, such as how often a message is tried.
 
@@ -121,7 +121,7 @@ Whoever can write to the broker can give your bot commands. Let only your own pr
 
 ```rust
 test "/servers adds up what the processes say" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
 ```
 
 `discord.brokers.Broker.next("orders", 1, 0)?` gives you the next message of a topic, to see what your bot has published.

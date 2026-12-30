@@ -27,17 +27,34 @@ The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/e
 | `cache` | Read it with | Needs the intent |
 |---|---|---|
 | `.Guilds` | `client.guild(id)`, with roles, emojis and stickers | `Guilds`, and `GuildExpressions` for emojis and stickers |
-| `.Channels` | `client.channel(id)` | `Guilds` |
+| `.Channels` | `client.channel(id)`, and `client.channels(guild)` for all channels of a server | `Guilds` |
 | `.Members` | `client.member(guild, user)` | `GuildMembers` |
 | `.Messages` | `client.message(channel, id)` | those for the messages |
-| `.VoiceStates` | `client.voice_state(guild, user)` | `GuildVoiceStates` |
+| `.VoiceStates` | `client.voice_state(guild, user)`, and `client.voice_states(guild)` for everybody in voice | `GuildVoiceStates` |
 | `.Presences` | `client.presence(guild, user)` | `GuildPresences` |
 
 - The library asks for these intents, unless you [choose them yourself](events.html#all-events-or-your-own-choice).
-- What isn't in the cache comes from Discord, except for presences.
+- What isn't in the cache comes from Discord, except for presences and `voice_states`: Discord has no request for them.
 - [`ctx.before()`](events.html#the-state-before-a-change) also needs the cache.
-- Entries stay for a day after their last change, and messages for an hour.
+- Entries stay for a day after their last change, messages for an hour, and voice states for 30 days.
+- Archived threads aren't kept. `client.channel(id)` asks Discord for them.
+- `last_message_id` of a cached channel is from when Discord last sent the channel, because new messages don't change it. For the newest message, use `ctx.api().get_messages(channel, limit: 1)`.
 - The cache can be stale. Don't base authorization for destructive actions on it alone.
+
+### Who is in voice
+
+`voice_states` is `.None` if the cache doesn't know, for example before Discord has sent the server. An empty list means that nobody is in voice:
+
+```rust
+/// How many people are in a voice channel. `.None` if the cache doesn't know.
+fn count_in(ctx: discord.Context, guild: discord.GuildId, channel: discord.ChannelId) -> Option<u64>
+    needs { discord.Io } {
+    let all = ctx.client.voice_states(guild)?
+    .Some(all.filter({ v => v.channel_id == .Some(channel) }).len())
+}
+```
+
+For the channel that the bot itself is in, [`discord.voice.status(guild)`](voice.html) is enough.
 
 ### How much it takes
 
@@ -79,7 +96,7 @@ layer OnlyVoice: discord.CacheFilter {
 }
 ```
 
-Provide it in `main`, inside `provide { discord.Live } { .. }`:
+Provide it in `main`, inside the braces after `provide { discord.Live, .. }`:
 
 ```rust
 provide { OnlyVoice } {
@@ -105,7 +122,7 @@ layer Noted: discord.Observer needs { std.sys.Stdio } {
 }
 ```
 
-In `main`, put `provide { Noted } { .. }` inside `provide { discord.Live } { .. }`, around `discord.cli.run`. It then takes the place of the one that prints. [All notices](../docs/discord.html#notice)
+In `main`, put `provide { Noted } { .. }` inside the braces after `provide { discord.Live, .. }`, around `discord.cli.run`. It then takes the place of the one that prints. [All notices](../docs/discord.html#notice)
 
 ## Shards
 
@@ -139,7 +156,7 @@ fn part_two() -> discord.Options {
 ```
 
 - All processes have the same token and the same `total`, and each shard runs in exactly one of them.
-- They need a store that they share, to keep to Discord's limits together. With [`discord.redis`](../docs/discord-redis.html), write `provide { discord.Host, discord.redis.Live(url) }` in place of `provide { discord.Live }`. [Below](#events-for-workers) is what to add to `package.blood`.
+- They need a store that they share, to keep to Discord's limits together. With [`discord.redis`](../docs/discord-redis.html), write `discord.Host, discord.redis.Live(url)` in place of `discord.Live` in `main`. [Below](#events-for-workers) is what to add to `package.blood`.
 - Give all of them the same `cache` and `cache_rules`, and keep their clocks right.
 - Only one of them should [register the commands](registering.html).
 - They can't grow while they run. The log says when it is time. Then restart all with a larger `total`.
@@ -168,10 +185,10 @@ Dep {
 They need one more grant:
 
 ```rust
-Grant { via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
+Grant { source: .Blood, via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
 ```
 
-In `main`, both kinds of process get the same: `provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(options) } { .. }`, with `discord.brokers.Options { url: url.clone() }` as the options. `Live` is what they share, and `Broker` carries the events.
+In `main`, both kinds of process get the same layers in place of `discord.Live`: `discord.Host, discord.redis.Live(url), discord.redis.Broker(options)`, with `discord.brokers.Options { url: url.clone() }` as the options. `Live` is what they share, and `Broker` carries the events.
 
 ### Gateway process
 

@@ -29,6 +29,7 @@ Dep {
     source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.6.1", path: "rpc" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
 ```
 
 ## Show what the user is doing
