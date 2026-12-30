@@ -122,7 +122,10 @@ impl std.Show for Error {
             },
             .RateLimited { route, retry_after_ms, .. } => out.push("$route is rate limited for another $retry_after_ms ms"),
             .Network { reason, .. } => out.push("the connection failed: $reason"),
-            .TooLate { route, .. } => out.push("$route was too late"),
+            .TooLate { route, .. } => {
+                out.push("$route was too late")
+                if route.contains("/interactions/") { out.push(". Discord waits 3 seconds for the first answer, so call `ctx.defer_reply()?` before slow work") }
+            },
             .Decode { route, reason } => out.push("unexpected answer to $route: $reason"),
             .Closed { code, reason } => out.push("Discord closed the connection: $reason (code $code)"),
             .SessionLimit { reset_after_ms } => out.push("the bot has connected too often; it can connect again in ${reset_after_ms / 60_000} minutes"),

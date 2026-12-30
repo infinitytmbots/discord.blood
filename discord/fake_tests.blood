@@ -593,3 +593,31 @@ test "an edit that changes nothing is answered" {
         assert f.client().api().edit_channel(discord.ChannelId.new(5), .{})?.id == discord.ChannelId.new(5)
     }
 }
+
+/// Takes ten seconds
+@derive(discord.SlashCommand, Copy)
+struct Slow {
+    /// Whether to tell Discord first
+    defers: bool,
+}
+
+fn Slow.run(c: Slow, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    if c.defers { ctx.defer_reply()? }
+    std.sys.Clock.sleep(std.time.seconds(10))
+    ctx.reply("done")?
+}
+
+test "an answer after more than three seconds comes too late, as on Discord, unless it was deferred" {
+    provide { discord.Live, tls.Disabled } {
+        provide { std.sys.Clock.Test } {
+            let fake = discord.Fake.new()?
+            defer fake.close()
+            let late = fake.run("/slow defers:false") { ctx, c: Slow => try c.run(ctx) }?
+            assert late is .Failed { error: .TooLate { .. }, .. } && fake.reply() == discord.Said {}
+            assert fake.run("/slow defers:true") { ctx, c: Slow => try c.run(ctx) }? is .Handled
+            assert fake.reply().content == "done"
+            let ctx = fake.context()
+            assert (try Slow { defers: false }.run(ctx)) is .Err(.TooLate { .. })
+        }
+    }
+}
