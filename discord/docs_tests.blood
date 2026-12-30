@@ -17,6 +17,13 @@ struct Remind {
     channel: Option<discord.Channel>,
 }
 
+/// How many people are in a voice channel. `.None` if the cache doesn't know.
+fn count_in(ctx: discord.Context, guild: discord.GuildId, channel: discord.ChannelId) -> Option<u64>
+    needs { discord.Io } {
+    let all = ctx.client.voice_states(guild)?
+    .Some(all.filter({ v => v.channel_id == .Some(channel) }).len())
+}
+
 /// Shows the weather
 @derive(discord.SlashCommand)
 struct Weather {

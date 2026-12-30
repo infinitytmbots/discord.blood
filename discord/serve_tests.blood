@@ -151,6 +151,7 @@ test "a handler can wait for a click that comes over HTTP" {
 layer Forgetful: discord.store.Store {
     let kept: std.sync.Mutex<Map<str, str>> = std.sync.Mutex.new(Map.new())
     fn get(key: str) -> Option<str> { kept.with { mut m => m.lookup(key) } }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> { [kept.with({ mut m => m.lookup(key) }) for key in keys] }
     fn set(key: str, value: str, _ttl_ms: u64) { kept.with { mut m => m.insert(key.clone(), value.clone()) } }
     fn set_if_absent(key: str, value: str, _ttl_ms: u64) -> bool {
         kept.with { mut m => if !m.contains(key) { m.insert(key.clone(), value.clone()) } }

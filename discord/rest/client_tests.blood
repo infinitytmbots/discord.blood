@@ -239,6 +239,10 @@ test "a token of a webhook or interaction never reaches the shared store" {
 /// A store that refuses to hold a token.
 layer Watched: discord.store.Store {
     fn get(key: str) -> Option<str> fails { discord.store.Error } { let _ = refuse(key)?; .None }
+    fn get_many(keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } {
+        for key in keys { let _ = refuse(key)? }
+        []
+    }
     fn set(key: str, value: str, ttl_ms: u64) fails { discord.store.Error } { let _ = refuse("$key$value$ttl_ms")? }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool fails { discord.store.Error } {
         refuse("$key$value$ttl_ms")?
@@ -694,6 +698,7 @@ pub layer Counted: discord.store.Store {
     fn get(key: str) -> Option<str> {
         if key == "calls" { .Some("${calls.load(.Acquire)}") } else { let _ = calls.fetch_add(1, .AcqRel); .None }
     }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { let _ = calls.fetch_add(1, .AcqRel); [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) { let _ = calls.fetch_add(1, .AcqRel) }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool { let _ = calls.fetch_add(1, .AcqRel); true }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) { let _ = calls.fetch_add(1, .AcqRel) }

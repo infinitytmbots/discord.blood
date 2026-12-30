@@ -122,6 +122,7 @@ priv fn gone<T>() -> T fails { discord.store.Error } { fail discord.store.Error 
 /// A store that is gone.
 layer Broken: discord.store.Store {
     fn get(_key: str) -> Option<str> fails { discord.store.Error } { gone()? }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } { gone()? }
     fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { gone()? }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { gone()? }
@@ -207,6 +208,7 @@ layer Slipping: discord.store.Store {
         // Far in the future.
         if key.ends_with("/1") { .Some("9000000000000000000") } else { .None }
     }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) {}
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
     fn set_if_absent(key: str, _value: str, _ttl_ms: u64) -> bool {

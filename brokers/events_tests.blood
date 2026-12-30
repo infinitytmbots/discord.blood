@@ -213,6 +213,7 @@ test "a process can answer questions while it passes events on, and both end tog
 /// A store that is away.
 priv layer NoStore: discord.store.Store {
     fn get(_key: str) -> Option<str> fails { discord.store.Error } { fail away() }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> fails { discord.store.Error } { fail away() }
     fn set(_key: str, _value: str, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) fails { discord.store.Error } { fail away() }
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } { fail away() }

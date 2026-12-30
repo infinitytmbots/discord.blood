@@ -1,0 +1,251 @@
+/// Compares the cache with a model of a small server after every event, and after every answer that the bot asks for.
+namespace discord
+
+priv const GUILD: u64 = 200
+priv const THREADS: [(u64, u64); 3] = [(300, 100), (301, 100), (302, 101)]
+
+/// The server's real state. [[THREADS]] has the parent of each thread.
+@derive(Eq, Show)
+priv struct Truth {
+    is_member: bool,
+    channels: Vec<u64>,
+    threads: Vec<u64>,
+    /// Pairs of user and channel.
+    voice: Vec<(u64, u64)>,
+}
+
+priv fn at_first() -> Truth { Truth { is_member: true, channels: [100, 101], threads: [300, 302], voice: [(5, 101)] } }
+
+@derive(Copy, Show)
+priv enum Change {
+    MakeChannel(u64),
+    DeleteChannel(u64),
+    /// Creates or unarchives a thread.
+    OpenThread(u64),
+    ArchiveThread(u64),
+    DeleteThread(u64),
+    /// Leaves only the thread `keep` in the channel, or none if it is 0.
+    Sync { channel: u64, keep: u64 },
+    SyncAll { keep: u64 },
+    Voice { user: u64, channel: u64 },
+    RemoveMember(u64),
+    /// Sends the server again, as after an outage.
+    Return,
+    Leave,
+    /// The bot asks Discord for a thread, archived or not. Nothing changes on the server.
+    AskThread(u64),
+    /// The bot asks Discord for all channels.
+    AskChannels,
+}
+
+priv fn every_change() -> Vec<Change> {
+    let all: Vec<Change> = [.Return, .Leave, .AskChannels, .RemoveMember(5), .SyncAll { keep: 302 }, .SyncAll { keep: 0 }]
+    for c in [100u64, 101] { all.append_move([.MakeChannel(c), .DeleteChannel(c), .Sync { channel: c, keep: 0 }]) }
+    all.push(.Sync { channel: 100, keep: 301 })
+    for (t, _) in THREADS { all.append_move([.OpenThread(t), .ArchiveThread(t), .DeleteThread(t), .AskThread(t)]) }
+    for u in [5u64, 6] { for c in [0u64, 100, 101] { all.push(.Voice { user: u, channel: c }) } }
+    all
+}
+
+priv fn parent_of(thread: u64) -> u64 {
+    for (t, parent) in THREADS { if t == thread { return parent } }
+    0
+}
+
+priv fn thread_json(t: u64, is_archived: bool = false) -> str {
+    "{\"id\":\"$t\",\"guild_id\":\"$GUILD\",\"type\":11,\"parent_id\":\"${parent_of(t)}\",\"thread_metadata\":{\"archived\":$is_archived}}"
+}
+
+priv fn channel_json(c: u64) -> str { "{\"id\":\"$c\",\"guild_id\":\"$GUILD\",\"type\":0}" }
+
+priv fn voice_json(user: u64, channel: u64) -> str {
+    let place = if channel == 0 { "null" } else { "\"$channel\"" }
+    "{\"guild_id\":\"$GUILD\",\"user_id\":\"$user\",\"channel_id\":$place}"
+}
+
+priv fn server_json(t: Truth) -> str {
+    let channels = std.text.join([channel_json(c) for c in t.channels], ",")
+    let threads = std.text.join([thread_json(x) for x in t.threads], ",")
+    let voice = std.text.join([voice_json(u, c) for (u, c) in t.voice], ",")
+    "{\"id\":\"$GUILD\",\"channels\":[$channels],\"threads\":[$threads],\"voice_states\":[$voice]}"
+}
+
+/// Applies a change, and returns Discord's event for it, or its answer. `.None` if the change isn't possible.
+priv fn happen(mut t: Truth, change: Change) -> Option<(str, str)> {
+    if !t.is_member {
+        if !(change is .Return) { return .None }
+        t = at_first()
+        return .Some(("GUILD_CREATE", server_json(t)))
+    }
+    match change {
+        .Return => .Some(("GUILD_CREATE", server_json(t))),
+        .Leave => {
+            t = Truth { is_member: false, channels: [], threads: [], voice: [] }
+            .Some(("GUILD_DELETE", "{\"id\":\"$GUILD\"}"))
+        },
+        .AskThread(x) => {
+            if !t.channels.contains(parent_of(x)) { return .None }
+            .Some(("one channel", thread_json(x, !t.threads.contains(x))))
+        },
+        .AskChannels => .Some(("all channels", "[${std.text.join([channel_json(c) for c in t.channels], ",")}]")),
+        .MakeChannel(c) => {
+            if t.channels.contains(c) { return .None }
+            t.channels.push(c)
+            .Some(("CHANNEL_CREATE", channel_json(c)))
+        },
+        .DeleteChannel(c) => {
+            if !t.channels.contains(c) { return .None }
+            t.channels.retain { x => x != c }
+            t.threads.retain { x => parent_of(x) != c }
+            t.voice.retain { v => v.1 != c }
+            .Some(("CHANNEL_DELETE", channel_json(c)))
+        },
+        .OpenThread(x) => {
+            if t.threads.contains(x) || !t.channels.contains(parent_of(x)) { return .None }
+            t.threads.push(x)
+            .Some(("THREAD_CREATE", thread_json(x)))
+        },
+        .ArchiveThread(x) => {
+            if !t.threads.contains(x) { return .None }
+            t.threads.retain { y => y != x }
+            .Some(("THREAD_UPDATE", thread_json(x, true)))
+        },
+        .DeleteThread(x) => {
+            if !t.threads.contains(x) { return .None }
+            t.threads.retain { y => y != x }
+            .Some(("THREAD_DELETE", "{\"id\":\"$x\",\"guild_id\":\"$GUILD\",\"type\":11,\"parent_id\":\"${parent_of(x)}\"}"))
+        },
+        .Sync { channel, keep } => {
+            if !t.channels.contains(channel) || (keep != 0 && parent_of(keep) != channel) { return .None }
+            t.threads.retain { x => parent_of(x) != channel }
+            if keep != 0 { t.threads.push(keep) }
+            let left = if keep == 0 { "" } else { thread_json(keep) }
+            .Some(("THREAD_LIST_SYNC", "{\"guild_id\":\"$GUILD\",\"channel_ids\":[\"$channel\"],\"threads\":[$left],\"members\":[]}"))
+        },
+        .SyncAll { keep } => {
+            if keep != 0 && !t.channels.contains(parent_of(keep)) { return .None }
+            t.threads = if keep == 0 { [] } else { [keep] }
+            let left = if keep == 0 { "" } else { thread_json(keep) }
+            .Some(("THREAD_LIST_SYNC", "{\"guild_id\":\"$GUILD\",\"threads\":[$left],\"members\":[]}"))
+        },
+        .Voice { user, channel } => {
+            if channel != 0 && !t.channels.contains(channel) { return .None }
+            t.voice.retain { v => v.0 != user }
+            if channel != 0 { t.voice.push((user, channel)) }
+            .Some(("VOICE_STATE_UPDATE", voice_json(user, channel)))
+        },
+        .RemoveMember(user) => {
+            t.voice.retain { v => v.0 != user }
+            .Some(("GUILD_MEMBER_REMOVE", "{\"guild_id\":\"$GUILD\",\"user\":{\"id\":\"$user\"}}"))
+        },
+    }
+}
+
+priv fn cached_truth(c: Client) -> Truth needs { Io } {
+    let guild = GuildId.new(GUILD)
+    let channels = if read_list<Rooms>(c, guild, rooms_key(c, guild)) is .Some(rooms) {
+        cached_channels(c, guild, rooms)
+    } else {
+        Option<Vec<Channel>>.None
+    }
+    let voice = c.voice_states(guild)
+    let found = Truth {
+        is_member: channels.is_some() && voice.is_some(),
+        channels: [ch.id.get() for ch in channels ?? []],
+        threads: [t for (t, _) in THREADS if look_up<Channel>(c, .Channels, "$t").is_some()],
+        voice: [(v.user_id.get(), (v.channel_id ?? ChannelId.new(0)).get()) for v in voice ?? []],
+    }
+    in_order(found)
+}
+
+priv fn in_order(t: Truth) -> Truth {
+    let sorted = t.clone()
+    sorted.channels.sort()
+    sorted.threads.sort()
+    sorted.voice.sort()
+    sorted
+}
+
+priv fn hear(c: Client, event: (str, str)) needs { Io } {
+    let guild = GuildId.new(GUILD)
+    if event.0 == "one channel" {
+        if (try std.json.decode<Channel>(event.1)) is .Ok(ch) { learn_asked(c, ch) }
+    } else if event.0 == "all channels" {
+        let all = std.json.decode<Vec<Channel>>(event.1) catch { std.json.Bad { .. } => return }
+        learn_channels(c, guild, all, read_list<Rooms>(c, guild, rooms_key(c, guild)))
+    } else {
+        learn(c, Event.from_json(event.0, std.bytes.of_str(event.1)), 0)
+    }
+}
+
+/// Whether the internal thread list has no stale ids. Bots can't see them, but the list would keep growing.
+priv fn is_tidy(c: Client, t: Truth) -> bool needs { Io } {
+    let key = rooms_key(c, GuildId.new(GUILD))
+    if !t.is_member { return ask_store(c, key) is .None && ask_store(c, voices_key(c, GuildId.new(GUILD))) is .None }
+    let listed = [x.id.get() for x in (read_list<Rooms>(c, GuildId.new(GUILD), key) ?? Rooms {}).threads]
+    listed.sort()
+    listed == in_order(t).threads
+}
+
+/// Applies the possible `changes` in order. Returns the first difference between cache and server.
+priv fn differs(c: Client, changes: Vec<Change>) -> Option<str> needs { Io } {
+    let truth = at_first()
+    hear(c, ("GUILD_CREATE", server_json(truth)))
+    for change in changes {
+        let event = happen(mut truth, change) ?? continue
+        hear(c, event)
+        let has = cached_truth(c)
+        if has != in_order(truth) { return .Some("after $changes, at $change: the cache has $has, and Discord $truth") }
+        if !is_tidy(c, truth) { return .Some("after $changes, at $change: the cache keeps what is gone") }
+    }
+    .None
+}
+
+priv fn can_happen(changes: Vec<Change>) -> bool {
+    let truth = at_first()
+    for change in changes { if happen(mut truth, change) is .None { return false } }
+    true
+}
+
+priv fn client_with_cache() -> Client needs { Io } fails { Error } {
+    Client.new(std.Redacted.new("MQ.fake.token"), Options {
+        intents: .Only([.Guilds, .GuildVoiceStates, .GuildMembers]), cache: [.Guilds, .Channels, .VoiceStates],
+    })?
+}
+
+test "the cache is right after every possible sequence of three events" {
+    provide { Live, tls.Disabled } {
+        let c = client_with_cache()?
+        defer c.close()
+        let all = every_change()
+        for x in all { for y in all { for z in all {
+            // Skip sequences with impossible changes: they equal shorter ones.
+            if can_happen([x, y, z]) && differs(c, [x, y, z]) is .Some(what) { std.test.fail_msg(what) }
+        } } }
+    }
+}
+
+test "the cache is right after long random sequences of events" (seed: u64) {
+    provide { Live, tls.Disabled } {
+        let c = client_with_cache()?
+        defer c.close()
+        let all = every_change()
+        let random = std.rand.seeded(seed)
+        for _ in 0..20 {
+            let changes = [all[random.next() % all.len()] for _ in 0..200]
+            if differs(c, changes) is .Some(what) { std.test.fail_msg(what) }
+        }
+    }
+}
+
+test "a list from before a server was forgotten is over, also if the store still has it" {
+    provide { Live, tls.Disabled } {
+        let c = client_with_cache()?
+        defer c.close()
+        let guild = GuildId.new(GUILD)
+        write_rooms(c, guild, Rooms { is_complete: true })
+        assert read_list<Rooms>(c, guild, rooms_key(c, guild)).is_some()
+        outdate(c, guild, std.sys.Clock.wall().ns)
+        assert read_list<Rooms>(c, guild, rooms_key(c, guild)) is .None
+    }
+}

@@ -1,0 +1,33 @@
+/// The cache in Redis. Needs a server: see `store_tests.blood`.
+namespace discord.redis_cache_tests
+
+test "what one process learns about a server, another can list" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
+        provide { discord.redis.Live(url), discord.Host, tls.Disabled } {
+            let options = discord.Options {
+                intents: .Only([.Guilds, .GuildVoiceStates]), cache: [.Guilds, .Channels, .VoiceStates],
+            }
+            let f = discord.Fake.new(options)?
+            defer f.close()
+            f.gateway().emit(
+                "GUILD_CREATE",
+                r#"{"id":"200","channels":[{"id":"100","type":0},{"id":"101","type":2}],"voice_states":[{"user_id":"5","channel_id":"101"}]}"#,
+            )
+            f.gateway().emit("VOICE_STATE_UPDATE", r#"{"guild_id":"200","user_id":"7","channel_id":"101"}"#)
+            f.gateway().emit("CHANNEL_CREATE", r#"{"id":"102","type":0,"guild_id":"200"}"#)
+            f.gateway().emit("TYPING_START", r#"{"channel_id":"101","user_id":"5"}"#)
+            let c = f.client()
+            c.for_each_event { event => if event is .TypingStart(_) { c.stop() } }?
+            // A second process: it never connects, and shares only Redis.
+            let worker = discord.Client.new(std.Redacted.new("MQ.fake.token"), options)?
+            defer worker.close()
+            let guild = discord.GuildId.new(200)
+            let channels = [ch.id.get() for ch in worker.channels(guild)?]
+            channels.sort()
+            let voice = [v.user_id.get() for v in worker.voice_states(guild) ?? []]
+            voice.sort()
+            assert channels == [100, 101, 102] && voice == [5, 7]
+        }
+    }
+}

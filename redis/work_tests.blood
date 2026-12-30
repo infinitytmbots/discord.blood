@@ -154,6 +154,7 @@ layer Claims.Memory: Claims {
 /// A store that is there, except for claims.
 layer NoClaims: discord.store.Store needs { Claims } {
     fn get(_key: str) -> Option<str> { .None }
+    fn get_many(_keys: Vec<str>) -> Vec<Option<str>> { [] }
     fn set(_key: str, _value: str, _ttl_ms: u64) {}
     fn set_many(_entries: Vec<(str, str)>, _ttl_ms: u64) {}
     fn set_if_absent(_key: str, _value: str, _ttl_ms: u64) -> bool fails { discord.store.Error } {
