@@ -34,6 +34,10 @@ pub enum Fault {
     SlowWrites(u64),
     /// The next voice channel doesn't let the bot in, as when it is full.
     RefuseVoice,
+    /// The next connection opens, and Discord never says anything on it.
+    NeverGreet,
+    /// The next login or resume gets no answer, while heartbeats still do.
+    IgnoreLogin,
 }
 
 /// One shard's place at the fake.
@@ -47,6 +51,10 @@ priv struct Desk {
     session: str = "",
     silent: bool = false,
     refusals: u64 = 0,
+    /// How many of the next connections stay silent.
+    ungreeted: u64 = 0,
+    /// How many of the next logins get no answer.
+    unanswered: u64 = 0,
     /// The code that the next login is refused with.
     refuse_login: Option<u64> = .None,
     logged_in: bool = false,
@@ -115,6 +123,8 @@ pub fn FakeGateway.fail_with(f: FakeGateway, fault: Fault, shard: u64 = 0) {
             .AskToReconnect => d.outgoing.push(.Frame("{\"op\":7,\"d\":null}")),
             .SlowWrites(ms) => d.write_ms = ms,
             .RefuseVoice => d.refuse_voice = true,
+            .NeverGreet => d.ungreeted += 1,
+            .IgnoreLogin => d.unanswered += 1,
         }
     }
 }
@@ -170,7 +180,12 @@ priv fn dial_fake(script: Script, shard: u64) -> Wire fails { Unreached } {
         if refused { d.refusals -= 1 } else {
             d.silent = false
             d.logged_in = false
-            d.outgoing = [.Frame("{\"op\":10,\"d\":{\"heartbeat_interval\":${s.interval_ms}}}")]
+            d.outgoing = if d.ungreeted > 0 {
+                d.ungreeted -= 1
+                []
+            } else {
+                [.Frame("{\"op\":10,\"d\":{\"heartbeat_interval\":${s.interval_ms}}}")]
+            }
         }
         s.desks.insert(shard, d)
         refused
@@ -209,6 +224,7 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
     let login = std.json.decode<HeardLogin>(heard.d) catch { std.json.Bad { .. } => HeardLogin {} }
     match heard.op {
         1 => if !d.silent { d.outgoing.push(.Frame("{\"op\":11}")) },
+        2 | 6 if d.unanswered > 0 => d.unanswered -= 1,
         2 if d.refuse_login is .Some(_) => {
             d.outgoing.push(.Close(d.refuse_login ?? 4004))
             d.refuse_login = .None

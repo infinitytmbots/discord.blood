@@ -35,6 +35,12 @@ priv struct Session {
     wants_identify: bool = false,
     /// When the shard became ready, on this connection.
     ready_at: Option<u64> = .None,
+    /// While Discord hasn't answered the login or resume: when it was sent, or when the last event came since.
+    login_at: Option<u64> = .None,
+    /// Whether an event came on this connection.
+    got_events: bool = false,
+    /// How many connections in a row were of no use for resuming.
+    failed_resumes: u64 = 0,
     /// Commands to send when the limit allows.
     commands: std.VecDeque<str> = std.VecDeque.new(),
     /// When the recent frames went out.
@@ -59,6 +65,14 @@ priv const SECOND: u64 = 1_000_000_000
 
 /// How long a new connection may stay silent. Discord greets at once.
 priv const GREETING_NS: u64 = 20 * SECOND
+
+/// How long Discord may take to answer a login or resume, and between the events that it replays. Heartbeats don't
+/// count, because Discord can acknowledge them on a connection that never gets any events.
+priv const LOGIN_NS: u64 = 60 * SECOND
+
+/// After so many connections in a row, a session that can't be resumed is given up for a new one. Discord usually says
+/// when a session is over, but nothing guarantees it.
+priv const MAX_FAILED_RESUMES: u64 = 5
 
 /// Discord allows 120 frames a minute. The rest is for heartbeats and logging in.
 priv const COMMANDS_PER_MINUTE: u64 = 110
@@ -93,14 +107,50 @@ priv fn session_opened(mut s: Session) {
     s.beat_sent = .None
     s.wants_identify = false
     s.ready_at = .None
+    s.login_at = .None
+    s.got_events = false
     s.sent_at.clear()
     s.presence_at.clear()
+}
+
+/// Notes that a login or resume went out.
+priv fn session_login_sent(mut s: Session, now: u64) { s.login_at = .Some(now) }
+
+/// Learns from a connection that has ended. Call it before [[session_opened]].
+priv fn session_ended(mut s: Session) {
+    // One that never opened says nothing about the session: perhaps the computer is offline.
+    let .Some(saved) = s.saved else {
+        s.failed_resumes = 0
+        return
+    }
+    if s.opened_at is .None { return }
+    if s.got_events {
+        s.failed_resumes = 0
+        return
+    }
+    s.failed_resumes += 1
+    if s.failed_resumes < MAX_FAILED_RESUMES {
+        // The address for resuming may be what is broken.
+        s.saved = .Some(Saved { url: "", ..saved.clone() })
+    } else {
+        s.saved = .None
+        s.failed_resumes = 0
+    }
+}
+
+/// Notes that an event came.
+priv fn session_heard(mut s: Session, now: u64) {
+    s.got_events = true
+    if s.login_at is .Some(_) { s.login_at = .Some(now) }
 }
 
 /// Handles one frame. `jitter` is random, and spreads the first heartbeats of many bots.
 priv fn session_receive(mut s: Session, text: str, now: u64, jitter: u64) -> Step {
     // Nearly every frame is an event as Discord usually writes it. All others are read below.
-    if !s.raw && quick_dispatch(mut s, text) is .Some(event) { return .Event(event) }
+    if !s.raw && quick_dispatch(mut s, text) is .Some(event) {
+        session_heard(mut s, now)
+        return .Event(event)
+    }
     let f = std.json.decode<WireFrame>(text) catch {
         bad => return .Event(std.Box.new(discord.Event.Malformed { name: "", reason: bad.format() })),
     }
@@ -207,6 +257,7 @@ priv fn is_one_value(json: str) -> bool {
 }
 
 priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
+    session_heard(mut s, now)
     let name = f.t.clone() ?? ""
     if name == "READY" {
         let ready = std.json.decode<WireReady>(f.d) catch { bad =>
@@ -218,10 +269,14 @@ priv fn dispatch(mut s: Session, f: WireFrame, now: u64) -> Step {
         let resume_at = if is_gateway_url(url) { url } else { "" }
         s.saved = .Some(Saved { id: ready.session_id.clone(), seq: f.s ?? 0, url: resume_at })
         s.ready_at = .Some(now)
+        s.login_at = .None
     } else if f.s is .Some(seq) {
         count_event(mut s, seq)
     }
-    if name == "RESUMED" { s.ready_at = .Some(now) }
+    if name == "RESUMED" {
+        s.ready_at = .Some(now)
+        s.login_at = .None
+    }
     if is_ignored(s, name) { return .Nothing }
     if s.raw { return .Event(std.Box.new(discord.Event.Other { name, json: f.d.clone() })) }
     if name == "RESUMED" {
@@ -244,12 +299,18 @@ priv fn is_gateway_url(url: str) -> bool {
 priv fn session_tick(mut s: Session, now: u64, reading: bool = true) -> Step {
     // An ACK can be waiting unread during backpressure. Start watching again on
     // the first scheduled heartbeat after the receive loop resumes.
-    if !reading { s.beat_sent = .None }
+    if !reading {
+        s.beat_sent = .None
+        if s.login_at is .Some(_) { s.login_at = .Some(now) }
+    }
     if s.interval == 0 {
         if s.opened_at is .Some(at) && now.saturating_sub(at) >= GREETING_NS {
             return .Reconnect { reason: "Discord didn't greet", pause: true }
         }
         return .Nothing
+    }
+    if s.login_at is .Some(at) && now.saturating_sub(at) >= LOGIN_NS {
+        return .Reconnect { reason: "Discord didn't answer the login", pause: true }
     }
     if now < s.next_beat { return .Nothing }
     if s.beat_sent is .Some(_) { return .Reconnect { reason: "Discord stopped answering", pause: false } }

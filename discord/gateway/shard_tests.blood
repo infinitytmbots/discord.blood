@@ -419,3 +419,50 @@ test "a heartbeat that is due goes before the next command, also when sending is
         assert most <= 42 && beats >= 2
     }
 }
+
+test "a login that Discord never answers is tried again" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        gateway.fail_with(.IgnoreLogin)
+        let start = std.sys.Clock.now()
+        assert next(mut shard)? is .Disconnected { reason: "Discord didn't answer the login", .. }
+        assert std.sys.Clock.now() - start < 120_000_000_000
+        assert next(mut shard)? is .Ready(_)
+    }
+}
+
+test "after a resume that Discord never answers, the next one goes to the usual address and misses nothing" {
+    provide { std.sys.Clock.Test, Quiet } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        let _ = next(mut shard)?
+        gateway.fail_with(.Break)
+        gateway.fail_with(.IgnoreLogin)
+        assert next(mut shard)? is .Disconnected { reason: "the connection ended", .. }
+        gateway.emit("MESSAGE_CREATE", said("missed"))
+        assert next(mut shard)? is .Disconnected { reason: "Discord didn't answer the login", .. }
+        assert is_message(next(mut shard)?, "missed")
+        assert next(mut shard)? is .Resumed { .. }
+    }
+}
+
+test "a session that can never be resumed is given up for a new one" {
+    provide { std.sys.Clock.Test, Quiet } {
+        for fault in [discord.gateway.Fault.IgnoreLogin, .NeverGreet] {
+            let gateway = discord.gateway.FakeGateway.new()
+            defer gateway.close()
+            let shard = gateway.shard(discord.gateway.Config {})?
+            defer shard.close()
+            let _ = next(mut shard)?
+            gateway.fail_with(.Break)
+            for _ in 0..5 { gateway.fail_with(fault) }
+            for _ in 0..6 { assert next(mut shard)? is .Disconnected { .. } }
+            assert next(mut shard)? is .Ready(_)
+        }
+    }
+}

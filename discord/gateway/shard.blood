@@ -224,6 +224,7 @@ priv fn Shard.next_boxed(mut s: Shard, wait_ms: u64) -> Option<std.Box<discord.E
                 s.session, s.token, discord.intent_bits(s.config.intents), s.config.presence, s.config.large_threshold,
             )
             if !s.link.write(frame) { return .Some(s.lost("the connection broke", false)) }
+            session_login_sent(mut s.session, std.sys.Clock.now())
         }
         while session_command(mut s.session, now) is .Some(command) {
             if !s.link.write(command) {
@@ -239,7 +240,8 @@ priv fn Shard.next_boxed(mut s: Shard, wait_ms: u64) -> Option<std.Box<discord.E
         let wake = std.num.min(
             until,
             if s.session.interval > 0 {
-                s.session.next_beat
+                let answer_by = if s.session.login_at is .Some(at) { at + LOGIN_NS } else { std.u64.MAX }
+                std.num.min(s.session.next_beat, answer_by)
             } else {
                 (s.session.opened_at ?? until).saturating_add(GREETING_NS)
             },
@@ -256,6 +258,7 @@ priv fn Shard.next_boxed(mut s: Shard, wait_ms: u64) -> Option<std.Box<discord.E
                 if s.follow(move step) is .Some(event) { return .Some(event) }
                 if first && s.session.interval > 0 && s.session.saved is .Some(saved) {
                     if !s.link.write(resume(saved, s.token)) { return .Some(s.lost("the connection broke", false)) }
+                    session_login_sent(mut s.session, std.sys.Clock.now())
                 }
             },
             .Closed { code, reason } => {
@@ -437,6 +440,7 @@ priv fn Shard.lost(mut s: Shard, reason: str, pause: bool, code: Option<u64> = .
     let now = std.sys.Clock.now()
     s.last_frame = 0
     s.read_at = 0
+    session_ended(mut s.session)
     if s.config.resume_after_restart && s.session.saved.is_none() { s.forget_session() }
     let held = if s.session.ready_at is .Some(at) { now.saturating_sub(at) >= 60 * SECOND } else { false }
     s.hang_up(RESUMABLE)
