@@ -89,7 +89,7 @@ fn on_action(ctx: discord.Context, action: Action) needs { discord.Io } fails { 
 }
 
 test "a command is a value, so a test can hand it to the bot" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         Ping {}.run(f.context())?
@@ -100,7 +100,7 @@ test "a command is a value, so a test can hand it to the bot" {
 }
 
 test "or it types the command, and goes through everything a person would" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.run("/mute who:@500 time:5") { ctx, a => try on_action(ctx, a) }) is .Err(.Invalid(_)) && f.sent().is_empty()
@@ -115,7 +115,7 @@ test "or it types the command, and goes through everything a person would" {
 }
 
 test "what Discord wouldn't let through is an error in the test" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         for typed in ["/pong", "/ping loud:yes", "/mute who:5", "/mute who:x time:5", "/mute who:5 time:soon", "/mute who:5 time:5 unit:Days", "/tag", "/tag hide", "ping"] {
@@ -126,7 +126,7 @@ test "what Discord wouldn't let through is an error in the test" {
 }
 
 test "clicks, forms and suggestions" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.handle(f.click("undo 9", ["a", "b"])) { ctx, a => try on_action(ctx, a) }
@@ -143,7 +143,7 @@ test "clicks, forms and suggestions" {
 }
 
 test "in direct messages" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.leave_server()
@@ -168,7 +168,7 @@ fn answer(m: discord.MessageOptions) -> Result<(), discord.Error> needs { discor
 fn row(id: str) -> discord.Component { .buttons([discord.Button.new(.Primary, id, "Go")]) }
 
 test "a message that Discord would refuse is refused here, too" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let menu = discord.StringSelect {
             custom_id: "s", options: [discord.SelectOption { label: "A", value: "a" }], max_values: 0,
         }
@@ -212,7 +212,7 @@ test "a message that Discord would refuse is refused here, too" {
 }
 
 test "a message at Discord's limits is fine" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let preview = discord.Embed { kind: .Some("link"), description: .Some("x".repeat(4096)) }
         let good: Vec<discord.MessageOptions> = [
             discord.MessageOptions { content: "é".repeat(2000) },
@@ -238,7 +238,7 @@ test "a message at Discord's limits is fine" {
 }
 
 test "after a public defer, a poll and the texts of pictures aren't lost" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -269,7 +269,7 @@ struct Roll {
 enum Limits { Roll(Roll) }
 
 test "a typed command keeps to the limits of its options" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         for typed in ["/roll sides:1", "/roll sides:11", "/roll sides:2 why:x", "/roll sides:2 why:because"] {
@@ -281,7 +281,7 @@ test "a typed command keeps to the limits of its options" {
 }
 
 test "the fake knows what only one person sees, and where they are" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -307,7 +307,7 @@ fn welcome(ctx: discord.Context, event: Watching) needs { discord.Io } fails { d
 }
 
 test "a new member brings their server, and requests go through the context" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let joined = discord.Event.from_json(
@@ -319,7 +319,7 @@ test "a new member brings their server, and requests go through the context" {
 }
 
 test "suggestions that Discord would refuse fail in a test, too" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.client().context(f.typing("/tag show name:a"))
@@ -331,7 +331,7 @@ test "suggestions that Discord would refuse fail in a test, too" {
 }
 
 test "an answer can be for one person, in the short way and the long one" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.context().reply("Only for you", ephemeral: true)?
@@ -347,7 +347,7 @@ test "an answer can be for one person, in the short way and the long one" {
 }
 
 test "an interaction has one first answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let used = f.command("ping")
@@ -361,7 +361,7 @@ test "an interaction has one first answer" {
 }
 
 test "what a deferred answer can't be is said, not dropped" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -374,7 +374,7 @@ test "what a deferred answer can't be is said, not dropped" {
 }
 
 test "the fake returns what was made or changed" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let api = f.client().api()
@@ -393,7 +393,7 @@ test "the fake returns what was made or changed" {
 }
 
 test "what Discord refused isn't shown as what the bot said" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -410,7 +410,7 @@ test "what Discord refused isn't shown as what the bot said" {
 }
 
 test "an answer that Discord refuses as told by the test isn't shown either" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: r#"{"code":50035,"message":"Invalid Form Body"}"# })
@@ -420,7 +420,7 @@ test "an answer that Discord refuses as told by the test isn't shown either" {
 }
 
 test "a request that is sent again after a 500 counts once it is taken" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -434,7 +434,7 @@ test "a request that is sent again after a 500 counts once it is taken" {
 }
 
 test "a message whose connection broke may have arrived, and isn't shown" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -451,7 +451,7 @@ test "a message whose connection broke may have arrived, and isn't shown" {
 }
 
 test "each run has its own result" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.run("/ping") { ctx, action => try on_action(ctx, action) }? is .Handled
@@ -463,7 +463,7 @@ test "each run has its own result" {
 }
 
 test "an answer that Discord wouldn't take is refused before anything is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let public = f.context()
@@ -490,7 +490,7 @@ test "an answer that Discord wouldn't take is refused before anything is sent" {
 }
 
 test "the bit for only the person works as ephemeral, and other flags of a deferred answer are kept" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.context().reply(discord.MessageOptions { content: "psst", flags: 64 })?
@@ -511,7 +511,7 @@ test "the bit for only the person works as ephemeral, and other flags of a defer
 }
 
 test "the context knows which message it sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let ctx = f.context()
@@ -525,7 +525,7 @@ test "the context knows which message it sent" {
 }
 
 test "a change to a layout that keeps its text is refused, as Discord would" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let both = discord.MessageEdit { content: .Some("provided"), components: .Some([.TextDisplay("shown")]) }
@@ -538,7 +538,7 @@ test "a change to a layout that keeps its text is refused, as Discord would" {
 }
 
 test "an id with more than 100 characters is refused" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let api = f.client().api()
@@ -552,7 +552,7 @@ test "an id with more than 100 characters is refused" {
 }
 
 test "a command that can't be typed leaves no older reply behind" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.run("/ping") { ctx, a => try on_action(ctx, a) }? is .Handled && f.reply().content == "Pong!"
@@ -562,7 +562,7 @@ test "a command that can't be typed leaves no older reply behind" {
 }
 
 test "the fake refuses the options that a start would refuse" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let german: Map<str, str> = Map.new()
         german.insert("gone", "weg")
         let unknown = discord.Options { translations: [discord.Translation { locale: "de", commands: german }] }
@@ -575,7 +575,7 @@ test "the fake refuses the options that a start would refuse" {
 }
 
 test "a context is where the person is" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.context().guild_id()? == discord.GuildId.new(200)
@@ -587,7 +587,7 @@ test "a context is where the person is" {
 }
 
 test "an edit that changes nothing is answered" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.client().api().edit_channel(discord.ChannelId.new(5), .{})?.id == discord.ChannelId.new(5)

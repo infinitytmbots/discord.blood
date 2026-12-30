@@ -164,7 +164,7 @@ fn part_two() -> discord.Options {
 }
 
 test "a note can be read after it was written" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.run("/note write name:rules text:Be kind") { ctx, event => try on_event(ctx, event) }?
@@ -174,7 +174,7 @@ test "a note can be read after it was written" {
 }
 
 test "every other example answers" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
         for (typed, said) in [("/remind text:tea time:5 unit:Minutes", "In 5: tea"), ("/weather city:Bern", "It is sunny in Bern."), ("/colors", "Your colors?"), ("/note show name:x", "There is no note called x.")] {
@@ -199,7 +199,7 @@ test "every other example answers" {
 }
 
 test "one place for errors" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         provide { std.sys.Stdio.Capture } {
             let fake = discord.Fake.new()?
             defer fake.close()
@@ -261,7 +261,7 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
 }
 
 test "a missing channel is reported" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.api().reply(
@@ -273,7 +273,7 @@ test "a missing channel is reported" {
 }
 
 test "the guides' functions work" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(options())?
         defer fake.close()
         let client = fake.client()
@@ -344,7 +344,7 @@ layer OnlyVoice: discord.CacheFilter {
 }
 
 test "the options in the guides are accepted" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { OnlyVoice } {
             for options in [grow_early(), lean_cache()] { discord.Fake.new(options)?.close() }
             assert !discord.CacheFilter.keeps(.Channel(discord.Channel { id: discord.ChannelId.new(1), kind: .GuildText }))
@@ -458,7 +458,7 @@ fn in_german(german: str) -> discord.Options fails { std.json.Bad } {
 }
 
 test "the short pieces work" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.allow([.ManageMessages])

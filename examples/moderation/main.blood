@@ -173,7 +173,7 @@ fn ban(ctx: discord.Context, who: discord.UserId, delete: Option<Period>)
 }
 
 pub fn main() -> u8 {
-    provide { discord.Live, Warnings.Memory } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, Warnings.Memory } {
         let id = std.sys.Env.var("REPORTS_CHANNEL_ID") ?? ""
         let reports = discord.ChannelId.from_str(id) catch {
             std.Malformed { .. } => {

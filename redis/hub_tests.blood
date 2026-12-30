@@ -22,7 +22,7 @@ priv fn number(hub: Hub, words: Vec<str>) -> i64 needs { Io } {
 priv fn wait_for(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
 
 test "whoever shares a failed acknowledgement hears of it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let s = Subscriber.new("redis://127.0.0.1:1", "a")
         let failed = std.sync.Atomic.new(0u64)
         std.tasks.for_n_unordered(20, 20) { i =>
@@ -37,7 +37,7 @@ test "whoever shares a failed acknowledgement hears of it" {
 }
 
 test "Redis: a process that leaves is off the list, unless it leaves something undone" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         let stream = key(hub, "jobs")
@@ -68,7 +68,7 @@ test "Redis: a process that leaves is off the list, unless it leaves something u
 }
 
 test "Redis: a process says again and again that it answers" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         let ear = ear_for(hub, "servers")
@@ -86,7 +86,7 @@ test "Redis: a process says again and again that it answers" {
 }
 
 test "Redis: a process that is busy with a question still counts as one that answers" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         let ear = ear_for(hub, "servers")
@@ -110,7 +110,7 @@ test "Redis: a process that is busy with a question still counts as one that ans
 }
 
 test "Redis: looking after the connection keeps a busy process on the list" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         let list = answering_key(hub, "servers")
@@ -134,7 +134,7 @@ test "a reply that arrives twice counts once" {
 }
 
 test "names that would get in each other's way are refused" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let odd: Vec<(str, str)> = [("", "workers"), ("amq.bot", "workers"), ("discord", ""), ("discord", "a:later")]
         for (prefix, group) in odd {
             provide { Broker(.{ url: "redis://127.0.0.1:1", prefix: prefix.clone(), group: group.clone() }) } {
@@ -148,7 +148,7 @@ test "names that would get in each other's way are refused" {
 }
 
 test "Redis: a question goes out once, and stays as long as somebody waits for it" {
-    provide { std.sys.Host, discord.Observer.Quiet } {
+    provide { std.sys.Host, tls.Disabled, discord.Observer.Quiet } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         let (list, questions) = (answering_key(hub, "servers"), ask_key(hub, "servers"))
@@ -172,7 +172,7 @@ test "Redis: a question goes out once, and stays as long as somebody waits for i
 }
 
 test "Redis: a reply that nobody fetches goes away" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let hub = hub_here() ?? return
         defer close_hub(move hub)
         provide { Broker(hub.options) } {
@@ -185,7 +185,7 @@ test "Redis: a reply that nobody fetches goes away" {
 }
 
 test "only a few connections stay open for the next question" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let hub = new_hub(.{ url: "redis://127.0.0.1:1" })
         defer close_hub(move hub)
         for _ in 0..MAX_SPARE + 3 { return_line(hub, move new_line(hub.options.url)) }

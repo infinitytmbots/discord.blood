@@ -104,7 +104,7 @@ fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { disco
 }
 
 test "/daily works once a day" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/daily") { ctx, event => try on_event(ctx, event) }? is .Handled
@@ -115,7 +115,7 @@ test "/daily works once a day" {
 }
 
 test "/ban asks, and a click bans" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         // Nobody bans with a button that they found somewhere.
@@ -144,7 +144,7 @@ fn set_roles(fake: discord.Fake) {
 }
 
 test "/give gives a role that is low enough, three times a day" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.allow([.ManageRoles])
@@ -165,7 +165,7 @@ test "/give gives a role that is low enough, three times a day" {
 }
 
 test "/help lists the commands, and an unexpected error is told and logged" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         assert fake.run("/help") { ctx, event => try on_event(ctx, event) }? is .Handled

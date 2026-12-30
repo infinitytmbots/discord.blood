@@ -36,7 +36,7 @@ fn headers(body: str) -> str needs { std.sys.Clock } {
 }
 
 test "only what Discord signed is taken, and only once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let key = discord.Verifier.new(endpoint().public_key)?
@@ -59,7 +59,7 @@ test "only what Discord signed is taken, and only once" {
 }
 
 test "when too much waits, Discord hears so at once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let key = discord.Verifier.new(endpoint().public_key)?
@@ -81,7 +81,7 @@ test "when too much waits, Discord hears so at once" {
 }
 
 test "a whole bot over HTTP" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let port: u16 = 38771
@@ -128,7 +128,7 @@ fn send(port: u16, request: str) -> str needs { std.sys.Net } fails { std.sys.Io
 }
 
 test "a handler can wait for a click that comes over HTTP" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let c = f.client()
@@ -163,7 +163,7 @@ layer Forgetful: discord.store.Store {
 }
 
 test "a claim whose answer got lost still counts, but only for the one who made it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { Forgetful } {
             let f = discord.Fake.new()?
             defer f.close()
@@ -174,7 +174,7 @@ test "a claim whose answer got lost still counts, but only for the one who made 
 }
 
 test "an endpoint that can't work changes nothing on Discord" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         for bad in [discord.Endpoint { public_key: "" }, discord.Endpoint { path: "interactions", ..endpoint() }] {
             let f = discord.Fake.new(discord.Options { register: .Global, concurrency: 1 })?
             defer f.close()
@@ -185,7 +185,7 @@ test "an endpoint that can't work changes nothing on Discord" {
 }
 
 test "a collector gets only what was accepted, and once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let key = discord.Verifier.new(endpoint().public_key)?

@@ -27,7 +27,7 @@ priv fn comes(c: Client, mut v: Served, w: Crew, name: str) -> bool needs { Io }
 }
 
 test "the client knows how many shards there are" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { shards: .Range { first: 2, count: 2, total: 8 } })?
         defer f.close()
         let _ = get_ready(f.client())?
@@ -36,7 +36,7 @@ test "the client knows how many shards there are" {
 }
 
 test "a shard has one reader, and its place is free once it has ended" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let c = f.client()
@@ -61,7 +61,7 @@ test "a shard has one reader, and its place is free once it has ended" {
 }
 
 test "events that wait come first, and are counted until they are taken" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let c = f.client()
@@ -82,7 +82,7 @@ test "events that wait come first, and are counted until they are taken" {
 }
 
 test "the observer hears of a long wait wherever the event has waited" {
-    provide { Live, discord.heard.Heard.Memory } {
+    provide { Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = Fake.new(Options { concurrency: 1 })?
             defer f.close()
@@ -106,7 +106,7 @@ test "the observer hears of a long wait wherever the event has waited" {
 }
 
 test "while the bot is busy, a shard reads nothing, but sends heartbeats" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         std.sync.Shared.with_mutex(f.gateway().script.shared) { mut s => s.interval_ms = 1_000 }
@@ -135,7 +135,7 @@ test "while the bot is busy, a shard reads nothing, but sends heartbeats" {
 }
 
 test "nobody collects any more after the last collector and the last fetch" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let c = f.client()
@@ -156,7 +156,7 @@ test "nobody collects any more after the last collector and the last fetch" {
 }
 
 test "the observer hears once why a bot doesn't get more shards" {
-    provide { Live, discord.heard.Heard.Memory } {
+    provide { Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let part: Shards = .Range { first: 0, count: 1, total: 1 }
             let f = Fake.new(Options { shards: part, reshard: QUICK })?
@@ -179,7 +179,7 @@ test "the observer hears once why a bot doesn't get more shards" {
 }
 
 test "the bot's own voice channels are known also if events come as raw JSON" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { raw: true })?
         defer f.close()
         let c = f.client()

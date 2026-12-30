@@ -1,7 +1,7 @@
 namespace discord
 
 test "shutdown does not discard events checkpointed for resume" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let options = Options { resume_after_restart: true, cache: [] }
         let fake = Fake.new(options)?
         defer fake.close()
@@ -40,7 +40,7 @@ test "shutdown does not discard events checkpointed for resume" {
 }
 
 test "restart restores identity when Discord sends only RESUMED" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let options = Options { resume_after_restart: true }
         let fake = Fake.new(options)?
         defer fake.close()
@@ -69,7 +69,7 @@ test "restart restores identity when Discord sends only RESUMED" {
 }
 
 test "resuming an existing session works with zero identify quota" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let options = Options { resume_after_restart: true }
         let fake = Fake.new(options)?
         defer fake.close()
@@ -100,7 +100,7 @@ test "resuming an existing session works with zero identify quota" {
 }
 
 test "a fresh READY reconciles only that shard and a temporary outage keeps membership" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new(Options { intents: .Only([.Guilds]), cache: [.Channels] })?
         defer fake.close()
         let c = fake.client()
@@ -147,7 +147,7 @@ priv fn is_new(event: discord.Event) -> bool { event is .GuildCreate(g) && g.is_
 test "a server that the bot has joined is told from those it had at the start" {
     let ready = r#"{"user":{"id":"1"},"application":{"id":"1"},"guilds":[{"id":"200","unavailable":true}],"shard":[0,1]}"#
     for raw in [false, true] {
-        provide { Live } {
+        provide { Live, tls.Disabled } {
             let fake = Fake.new(Options { raw })?
             defer fake.close()
             let c = fake.client()
@@ -166,7 +166,7 @@ test "a server that the bot has joined is told from those it had at the start" {
 }
 
 test "client command queues reject nonlocal shards, invalid requests and overflow" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new()?
         defer fake.close()
         let c = fake.client()
@@ -181,7 +181,7 @@ test "client command queues reject nonlocal shards, invalid requests and overflo
 }
 
 test "fetch_members inside a handler can finish with less than one chunk of queue space" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new(Options { intents: .Only([.GuildMembers]), cache: [] })?
         defer fake.close()
         let c = fake.client()
@@ -243,7 +243,7 @@ priv fn pause(d: std.time.Duration) needs { std.sys.Clock } { std.sys.Clock.slee
 
 test "a login check recognizes resumed and raw sessions" {
     for raw in [false, true] {
-        provide { Live } {
+        provide { Live, tls.Disabled } {
             let options = Options { resume_after_restart: true, raw, register: .No }
             let fake = Fake.new(options)?
             defer fake.close()
@@ -272,7 +272,7 @@ test "a login check recognizes resumed and raw sessions" {
 }
 
 test "a standalone worker drains accepted events and stops without a gateway" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new(Options { concurrency: 1 })?
         defer fake.close()
         let c = fake.client()
@@ -299,7 +299,7 @@ test "a standalone worker drains accepted events and stops without a gateway" {
 }
 
 test "what vanished while the bot was away isn't in the cache any more" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options {
             intents: .Only([.Guilds, .GuildVoiceStates, .GuildPresences]), cache: [.Channels, .VoiceStates, .Presences],
         })?
@@ -329,7 +329,7 @@ test "what vanished while the bot was away isn't in the cache any more" {
 }
 
 test "the bot's status outlives its session" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { intents: .Only([]), cache: [] })?
         defer f.close()
         let c = f.client()
@@ -354,7 +354,7 @@ test "the bot's status outlives its session" {
 }
 
 test "the three seconds for the first answer count from when the event arrived" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let event = f.command("ping")
@@ -369,7 +369,7 @@ test "the three seconds for the first answer count from when the event arrived" 
 }
 
 test "an interaction over HTTP counts its size in the queue until it is taken" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new()?
         defer f.close()
         let seed = [9u8; 32]
@@ -387,7 +387,7 @@ test "an interaction over HTTP counts its size in the queue until it is taken" {
 }
 
 test "a shard reads what the bot, the cache or the client needs, and nothing else" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new(Options { cache: [.Channels] })?
         defer fake.close()
         let c = fake.client()
@@ -437,7 +437,7 @@ test "the client learns from the events on its list, and from no others" {
     let all: Vec<Cached> = [.Guilds, .Channels, .Members, .Messages, .VoiceStates, .Presences]
     let choices: Vec<Vec<Cached>> = [[], all.clone()]
     for kind in all { choices.push([kind]) }
-    provide { Host, discord.rest_tests.Counted } {
+    provide { Host, tls.Disabled, discord.rest_tests.Counted } {
         for cache in choices {
             let fake = Fake.new(Options { cache: cache.clone() })?
             defer fake.close()
@@ -462,7 +462,7 @@ test "the client learns from the events on its list, and from no others" {
 }
 
 test "the client knows its servers without reading all of them" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let fake = Fake.new()?
         defer fake.close()
         let c = fake.client()

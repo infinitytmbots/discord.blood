@@ -52,7 +52,8 @@ pub enum CacheItem {
 /// }
 /// ```
 ///
-/// Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
+/// Provide it inside `discord.Live`:
+/// `provide { discord.Live, .. } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
 /// Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
 /// The client asks Discord for what the cache doesn't have.
 pub shareable service CacheFilter { fn keeps(item: CacheItem) -> bool }

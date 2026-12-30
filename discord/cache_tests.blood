@@ -22,7 +22,7 @@ priv fn has_channel(f: discord.Fake, id: u64) -> bool needs { discord.Io } {
 }
 
 test "fields that are left out read as empty, also after a change" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options {
             intents: .Only([.Guilds]), cache: [.Guilds, .Channels],
             cache_rules: [.Guilds { without: [.Roles, .Emojis] }, .Channels { only: [.Name] }]
@@ -43,7 +43,7 @@ test "fields that are left out read as empty, also after a change" {
 }
 
 test "each kind is kept as long as its rule says" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options {
             intents: .Only([.Guilds]), cache: [.Guilds, .Channels], cache_rules: [.Channels { keep_ms: .Some(1) }],
         })?
@@ -69,7 +69,7 @@ layer VoiceAndNicknames: discord.CacheFilter {
 }
 
 test "a filter decides about each item, and what stops matching is forgotten" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { VoiceAndNicknames } {
             let f = discord.Fake.new(discord.Options { cache: [.Guilds, .Channels, .Members] })?
             defer f.close()
@@ -86,7 +86,7 @@ test "a filter decides about each item, and what stops matching is forgotten" {
         }
     }
     // The second time, the channel has changed while the bot was running, and the member when it wasn't.
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { VoiceAndNicknames } {
             let f = discord.Fake.new(discord.Options { cache: [.Channels, .Members] })?
             defer f.close()
@@ -102,7 +102,7 @@ test "a filter decides about each item, and what stops matching is forgotten" {
 }
 
 test "a long-lived channel stays forgotten after leaving its guild" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         provide { std.sys.Clock.Test, discord.store.Memory } {
             let f = discord.Fake.new(discord.Options {
                 cache: [.Guilds, .Channels], cache_rules: [.Channels { keep_ms: .Some(172_800_000) }],
@@ -141,7 +141,7 @@ test "rules that can't work are refused" {
 }
 
 test "a lookup has the same parts whether the cache had it or Discord was asked" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { cache: [.Guilds, .Channels], cache_rules: [.Channels { only: [.Name] }] })?
         defer f.close()
         f.api().reply("GET /channels/7", .Json(r#"{"id":"7","type":0,"guild_id":"200","name":"general","topic":"hello"}"#))
@@ -150,7 +150,7 @@ test "a lookup has the same parts whether the cache had it or Discord was asked"
         assert first == second && first.topic is .None && first.name == .Some("general") && f.sent().len() == 1
     }
     // Without a rule, both are whole.
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let whole = discord.Fake.new(discord.Options { cache: [.Channels] })?
         defer whole.close()
         whole.api().reply("GET /channels/7", .Json(r#"{"id":"7","type":0,"guild_id":"200","name":"general","topic":"hello"}"#))
@@ -160,7 +160,7 @@ test "a lookup has the same parts whether the cache had it or Discord was asked"
 }
 
 test "with nothing cached, each lookup asks Discord" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.gateway().emit("GUILD_CREATE", HOME)
@@ -219,7 +219,7 @@ priv fn voice(channel: str) -> (str, str) {
 }
 
 test "a handler can see what was there before the change, however far the cache is by then" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let everything: Vec<discord.Cached> = [.Guilds, .Channels, .Members, .Messages, .VoiceStates]
         let told = before_each(discord.Options { cache: everything, concurrency: 1 }, [
             voice("\"11\""), voice("\"12\""), voice("null"),
@@ -244,7 +244,7 @@ test "a handler can see what was there before the change, however far the cache 
 }
 
 test "without the cache, nobody knows what was there before" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         assert before_each(discord.Options { cache: [.Channels] }, [voice("\"11\""), voice("null")])? == ["nothing", "nothing"]
     }
 }
@@ -268,7 +268,7 @@ priv fn moved(ctx: discord.Context, now: discord.VoiceState) -> str {
 enum Voices { VoiceStateUpdate(discord.VoiceState), TypingStart(discord.TypingStart) }
 
 test "joining, moving and leaving a voice channel can be told apart" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { cache: [.VoiceStates], concurrency: 1 })?
         defer f.close()
         for e in [voice("\"11\""), voice("\"11\""), voice("\"12\""), voice("null")] { f.gateway().emit(e.0, e.1) }

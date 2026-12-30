@@ -114,7 +114,7 @@ fn handle(f: discord.Fake, event: discord.Event) -> discord.Outcome<discord.Erro
 fn routes(f: discord.Fake) -> Vec<str> { [s.route.clone() for s in f.sent()] }
 
 test "a command is answered" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert handle(f, f.command("ping")) is .Handled
@@ -123,7 +123,7 @@ test "a command is answered" {
 }
 
 test "reply fills in a deferred answer, and adds messages after the first" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert handle(f, f.command("slow")) is .Handled
@@ -139,7 +139,7 @@ test "reply fills in a deferred answer, and adds messages after the first" {
 }
 
 test "a click changes its message" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert handle(f, f.click("yes")) is .Handled
@@ -153,7 +153,7 @@ test "a click changes its message" {
 }
 
 test "a message can be replied to" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert handle(f, f.message("!hi")) is .Handled
@@ -162,7 +162,7 @@ test "a message can be replied to" {
 }
 
 test "a fault is the result, with how far the answer got, and the bot says nothing by itself" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         let answers: Vec<discord.Answer> = []
@@ -181,7 +181,7 @@ test "a fault is the result, with how far the answer got, and the bot says nothi
 }
 
 test "the server of a direct message is missing" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let direct = discord.Event.from_json(
@@ -196,7 +196,7 @@ test "the server of a direct message is missing" {
 }
 
 test "a command or click that the bot doesn't have is unknown" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.client().handle(f.command("old")) { ctx, command: Slash => try on_command(ctx, command) } is .Unknown
@@ -209,7 +209,7 @@ test "a command or click that the bot doesn't have is unknown" {
 enum Trouble { Discord(discord.Error), Full }
 
 test "the bot can fail with a type of its own" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let outcome = f.client().handle(f.command("ping")) { _, _command: Slash => Result<(), Trouble>.Err(.Full) }
@@ -218,7 +218,7 @@ test "the bot can fail with a type of its own" {
 }
 
 test "an answer that may have arrived is not sent as a second message" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         assert handle(f, f.command("chatty")) is .Handled
@@ -237,7 +237,7 @@ fn guarded(ctx: discord.Context, action: Action) needs { discord.Io, Notes } fai
 }
 
 test "one function can check every command before it runs" {
-    provide { discord.Live, Notes.Memory } {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
         let f = discord.Fake.new()?
         defer f.close()
         f.run("/ping") { ctx, action => try guarded(ctx, action) }?
@@ -248,7 +248,7 @@ test "one function can check every command before it runs" {
 }
 
 test "update changes the message with the button, and never the bot's own answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let answered = f.click("b")
@@ -271,7 +271,7 @@ test "update changes the message with the button, and never the bot's own answer
 }
 
 test "an answer to a message can't be for one person" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let hello = f.message("hi")

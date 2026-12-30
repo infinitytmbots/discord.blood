@@ -41,7 +41,7 @@ test "the person and the bot both need a higher role" {
         ("\"22\"", "\"23\"", "\"21\"", "ok"),
         ("\"23\"", "\"22\"", "\"21\"", "user"),
     ] {
-        provide { discord.Live } {
+        provide { discord.Live, tls.Disabled } {
             let f = discord.Fake.new()?
             defer f.close()
             set_roles(f, 3, person, target, bot)
@@ -51,13 +51,13 @@ test "the person and the bot both need a higher role" {
 }
 
 test "the owner is above everyone, whatever roles they have" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 500, "", "\"22\"", "\"21\"")
         assert rank_of(f, 9) == "ok"
     }
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 9, "\"21\"", "", "\"21\"")
@@ -66,20 +66,20 @@ test "the owner is above everyone, whatever roles they have" {
 }
 
 test "nobody is above themselves, and the bot isn't above itself" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 500, "", "", "\"21\"")
         assert rank_of(f, 500) == "user"
     }
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 3, "\"21\"", "", "\"21\"")
         f.api().reply("GET /guilds/200/members/500", .Json(r#"{"user":{"id":"500"},"roles":["21"]}"#))
         assert rank_of(f, 500) == "user"
     }
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 3, "\"21\"", "", "\"22\"")
@@ -87,7 +87,7 @@ test "nobody is above themselves, and the bot isn't above itself" {
         assert rank_of(f, 1) == "bot"
     }
     // Someone who has just left.
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply(
@@ -99,7 +99,7 @@ test "nobody is above themselves, and the bot isn't above itself" {
 }
 
 test "someone who isn't in the server is below everyone" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 3, "", "", "")
@@ -109,7 +109,7 @@ test "someone who isn't in the server is below everyone" {
 }
 
 test "roles that the cache leaves out are still compared" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options {
             cache: [.Guilds, .Members], cache_rules: [.Members { without: [.Roles] }],
         })?
@@ -120,7 +120,7 @@ test "roles that the cache leaves out are still compared" {
 }
 
 test "if Discord doesn't say, it isn't allowed" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         set_roles(f, 3, "\"21\"", "", "\"21\"")
@@ -159,7 +159,7 @@ test "a role can be given by those above it, and only if the bot is above it too
         ("\"23\"", 22, "\"21\"", "user"),
         ("\"21\"", 23, "\"22\"", "ok"),
     ] {
-        provide { discord.Live } {
+        provide { discord.Live, tls.Disabled } {
             let f = discord.Fake.new()?
             defer f.close()
             set_roles(f, 3, person, "", bot)
@@ -169,7 +169,7 @@ test "a role can be given by those above it, and only if the bot is above it too
 }
 
 test "the owner can give every role that the bot can" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         for (role, expected) in [(22u64, "ok"), (21, "bot")] {
@@ -184,7 +184,7 @@ const WITH_A_BOT: str = r#"{"id":"200","owner_id":"500","roles":["#
     .concat(r#"{"id":"200"},{"id":"21","position":5},{"id":"24","position":1,"managed":true}]}"#)
 
 test "some roles can't be given to anyone" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         // The role of a bot, @everyone, and one that is gone.
@@ -198,7 +198,7 @@ test "some roles can't be given to anyone" {
 }
 
 test "outside of a server there are no roles to give" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.leave_server()

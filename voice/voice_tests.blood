@@ -10,7 +10,7 @@ fn some_audio() -> discord.voice.Audio fails { discord.Error } {
 }
 
 test "with the fake, a bot can join, play and leave without Discord" {
-    provide { discord.Live, discord.voice.Calls.Fake } {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
         let f = discord.Fake.new()?
         defer f.close()
         assert discord.voice.status(GUILD) is .None && !discord.voice.leave(GUILD) && !discord.voice.pause(GUILD)
@@ -56,7 +56,7 @@ layer NoDave: discord.voice.Dave {
 }
 
 test "joining says what is missing before it asks Discord" {
-    provide { discord.Live, discord.voice.Host, NoDave } {
+    provide { discord.Live, tls.Disabled, discord.voice.Host, NoDave } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try discord.voice.join(f.client(), GUILD, CHANNEL)) is .Err(.Config(why)) && why.contains("discord.voice.run")
@@ -68,7 +68,7 @@ test "joining says what is missing before it asks Discord" {
 }
 
 test "with voice around it, a bot runs as before" {
-    provide { discord.Live, discord.voice.Host, discord.voice.Dave.Pretend } {
+    provide { discord.Live, tls.Disabled, discord.voice.Host, discord.voice.Dave.Pretend } {
         let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]) })?
         defer f.close()
         let code = discord.voice.run() {

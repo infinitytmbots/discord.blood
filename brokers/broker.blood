@@ -8,7 +8,9 @@
 /// the rest:
 ///
 /// ```blood
-/// provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }) } { .. }
+/// provide {
+///     discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(.{ url: url.clone() }),
+/// } { .. }
 /// ```
 namespace discord.brokers
 

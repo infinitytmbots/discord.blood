@@ -241,7 +241,7 @@ test "ignored dispatches update the resume sequence without decoding the payload
 }
 
 test "a connection that never greets is given up" {
-    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
+    provide { std.sys.Clock.Test, std.sys.Net.Live, tls.Disabled, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory, discord.Observer.Quiet } {
         let g = FakeGateway.new()
         defer g.close()
         let s = g.shard(Config {})?

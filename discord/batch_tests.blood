@@ -2,7 +2,7 @@
 namespace discord
 
 test "events that are taken together no longer count as waiting" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { raw: true, intents: .Only([.GuildMessages]) })?
         defer f.close()
         for i in 0..300 { f.gateway().emit("MESSAGE_CREATE", "$i") }

@@ -42,7 +42,7 @@ fn known(more: str = "") -> str { "${KNOWN.trim()[0..KNOWN.trim().len() - 1]}$mo
 const LIST: str = "GET /applications/1/commands"
 
 test "nothing is sent when nothing differs" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply(LIST, .Json(known()))
@@ -53,7 +53,7 @@ test "nothing is sent when nothing differs" {
 }
 
 test "new and changed commands are sent together when there are no others" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply(
@@ -66,7 +66,7 @@ test "new and changed commands are sent together when there are no others" {
 }
 
 test "commands that the bot doesn't have stay, and are named" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let old = r#",{"id":"14","type":1,"name":"old","description":"x"}"#
@@ -78,7 +78,7 @@ test "commands that the bot doesn't have stay, and are named" {
 }
 
 test "they go if the bot says so, but never the entry point of an activity" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let old = r#",{"id":"14","type":1,"name":"old","description":"x"}"#
@@ -95,7 +95,7 @@ test "they go if the bot says so, but never the entry point of an activity" {
 }
 
 test "in a test server, what is only for global commands is left out" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply("GET /applications/1/guilds/8/commands", .Json("[]"))
@@ -106,7 +106,7 @@ test "in a test server, what is only for global commands is left out" {
 }
 
 test "a translation file names commands, options, choices and descriptions" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let texts: Map<str, str> = std.json.decode("""
             {"ping.description": "Antwortet mit Pong!", "mute": "stummschalten", "mute time": "dauer", "mute time.description": "Wie lange",
              "mute unit=minutes": "Minuten", "Show avatar": "Avatar zeigen"}
@@ -134,7 +134,7 @@ test "a translation file names commands, options, choices and descriptions" {
 }
 
 test "a command that Discord would refuse isn't sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().register(
@@ -153,7 +153,7 @@ test "a command that Discord would refuse isn't sent" {
 }
 
 test "old commands go before new ones come, because Discord counts both" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.api().reply(
@@ -174,7 +174,7 @@ test "the choices of a number can be translated" {
 }
 
 test "settings are checked before anything is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { shards: .Count(0), register: .Global })?
         defer f.close()
         assert (try f.client().prepare<Slash>()) is .Err(.Config(_)) && f.sent().is_empty()
@@ -185,7 +185,7 @@ test "settings are checked before anything is sent" {
 enum Older { Ping(Ping) }
 
 test "two versions that start during a rollout leave the commands to the step that registers" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let older = discord.Fake.new()?
         defer older.close()
         let newer = discord.Fake.new()?

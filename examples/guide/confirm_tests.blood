@@ -1,7 +1,7 @@
 namespace guide.confirm
 
 test "cancelling takes the buttons away and lifts no ban" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) }

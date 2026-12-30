@@ -275,7 +275,7 @@ enum Later { Go }
 enum OtherCount { Yes(Yes), Later(Later) }
 
 test "two buttons with one name are refused at the start, because a click would go to the wrong one" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert (try f.client().prepare<Clash>()) is .Err(.Config(why)) && why.contains("`cancel`")
@@ -285,7 +285,7 @@ test "two buttons with one name are refused at the start, because a click would 
 }
 
 test "an id that a text makes longer than 100 characters is refused when it is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let channel = discord.ChannelId.new(1)

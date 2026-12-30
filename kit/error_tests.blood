@@ -28,7 +28,7 @@ priv fn refused(ctx: discord.Context, how: str) needs { discord.Io } fails { dis
 }
 
 test "after nothing, an answer or a private deferral, only the person is told why" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         for how in ["nothing", "defer privately", "reply"] {
@@ -39,7 +39,7 @@ test "after nothing, an answer or a private deferral, only the person is told wh
 }
 
 test "after a public deferral everyone is told, because Discord allows nothing else" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.handle(f.command("x")) { ctx, _e: discord.CommandData => try refused(ctx, "defer") } is .Handled
@@ -48,7 +48,7 @@ test "after a public deferral everyone is told, because Discord allows nothing e
 }
 
 test "after a click changed its message, the reason is a message of its own" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.handle(f.click("x")) { ctx, _e: discord.Event => try refused(ctx, "update") } is .Handled
@@ -57,7 +57,7 @@ test "after a click changed its message, the reason is a message of its own" {
 }
 
 test "after a form and while someone types, nothing can be told, and that isn't a failure" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.handle(f.command("x")) { ctx, _e: discord.CommandData => try refused(ctx, "form") } is .Handled
@@ -68,7 +68,7 @@ test "after a form and while someone types, nothing can be told, and that isn't 
 }
 
 test "a message gets a reply, and an event without a person gets nothing" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert f.handle(f.message("!x")) { ctx, _e: discord.Event => try refused(ctx, "nothing") } is .Handled

@@ -40,13 +40,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let options = discord.brokers.Options { url: url.clone() }
     match std.sys.Env.arg(0) ?? "one" {
         // `try` and `check` are for `discord.cli.run`.
-        "one" | "try" | "check" => provide { discord.Live } { one() },
-        "register" => provide { discord.Live } { discord.cli.exit_code(try register()) },
-        "web" => provide { discord.Live } { web() },
-        "gateway" => provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(options) } {
+        "one" | "try" | "check" => provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } { one() },
+        "register" => provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } { discord.cli.exit_code(try register()) },
+        "web" => provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } { web() },
+        "gateway" => provide { discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(options) } {
             discord.cli.exit_code(try gateway())
         },
-        "worker" => provide { discord.Host, discord.redis.Live(url), discord.redis.Broker(options) } {
+        "worker" => provide { discord.Host, tls.awslc.Sys, tls.awslc.Live, discord.redis.Live(url), discord.redis.Broker(options) } {
             discord.cli.exit_code(try worker())
         },
         other => {

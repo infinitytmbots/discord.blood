@@ -43,7 +43,7 @@ test "the fake answers every change by itself" {
 }
 
 test "every route that a test of requests expects is one of Discord's" {
-    provide { http.Client.Host } {
+    provide { http.Client.Host, tls.Unaudited } {
         let root = find_root()?
         let source = Source.at(root, pins(root)?)?
         let problems: Vec<str> = []

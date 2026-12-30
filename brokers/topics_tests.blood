@@ -36,7 +36,7 @@ fn a_client() -> discord.Client fails { discord.Error } {
 fn fine() -> Result<(), discord.Error> { .Ok(()) }
 
 test "a message reaches one process, once" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let client = a_client()?
         defer client.close()
         let user = discord.UserId.new(5)
@@ -65,7 +65,7 @@ test "a message reaches one process, once" {
 }
 
 test "a message whose function fails comes again, but not forever" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { discord.brokers.Memory } {
             let client = a_client()?
             defer client.close()
@@ -96,7 +96,7 @@ test "a message whose function fails comes again, but not forever" {
 }
 
 test "several messages can be handled at once" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let client = a_client()?
         defer client.close()
         let inside = std.sync.Atomic.new(0u64)
@@ -124,7 +124,7 @@ fn count(q: Reminder) -> u64 fails { discord.Error } {
 }
 
 test "a question gets an answer, or none" {
-    provide { discord.Host, discord.store.Memory, Heard.Memory } {
+    provide { discord.Host, tls.Disabled, discord.store.Memory, Heard.Memory } {
         provide { Listening } { provide { discord.brokers.Memory } {
             let client = a_client()?
             defer client.close()
@@ -161,7 +161,7 @@ test "a question gets an answer, or none" {
 }
 
 test "whoever asks waits only as long as they said, and a late answer is for nobody" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let client = a_client()?
         defer client.close()
         let handled = std.sync.Atomic.new(0u64)
@@ -189,7 +189,7 @@ test "whoever asks waits only as long as they said, and a late answer is for nob
 }
 
 test "a topic has a plain name" {
-    provide { discord.Live, discord.brokers.Memory } {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
         let client = a_client()?
         defer client.close()
         // The topic of the events isn't for messages of your own.

@@ -1,4 +1,4 @@
-/// A Discord bot library. Not for production yet: Blood's cryptography and TLS are unaudited.
+/// A Discord bot library. Not for production yet: nobody has audited Blood's cryptography and TLS.
 Package {
     name: "discord"
     version: "0.6.1"
@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "cache", source: .Blood, caps: [] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

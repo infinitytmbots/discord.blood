@@ -31,7 +31,7 @@ layer Notes.Kept: Notes, discord.Observer {
 }
 
 /// Everything but the calls, which need a script.
-bundle Quiet = { http.Client.Host, discord.store.Memory, discord.CacheFilter.KeepAll, Dave.Pretend, Steady, Notes.Kept }
+bundle Quiet = { http.Client.Host, tls.Disabled, discord.store.Memory, discord.CacheFilter.KeepAll, Dave.Pretend, Steady, Notes.Kept }
 
 /// Where the sound arrives.
 struct Ear { socket: std.os.Fd, port: u64, heard: std.sync.Mutex<Vec<Sound>>, is_done: std.sync.Atomic<bool> }

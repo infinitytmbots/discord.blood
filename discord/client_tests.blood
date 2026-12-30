@@ -25,7 +25,7 @@ priv fn handle(client: discord.Client, event: discord.Event) needs { discord.Io 
 }
 
 test "a bot replies to messages and commands" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         handle(fake.client(), fake.message("!ping"))?
@@ -48,7 +48,7 @@ test "a bot replies to messages and commands" {
 priv fn note(names: std.sync.Mutex<Vec<str>>, name: str) { names.with { mut n => n.push(name.clone()) } }
 
 test "a bot runs until it is stopped, through broken connections" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { intents: .Only([.GuildMessages, .MessageContent]) })?
         defer fake.close()
         let say = r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"ada"},"content":"!ping"}"#
@@ -83,7 +83,7 @@ test "a bot runs until it is stopped, through broken connections" {
 }
 
 test "a refused token ends the bot with an error" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let client = fake.client()
@@ -95,7 +95,7 @@ test "a refused token ends the bot with an error" {
 }
 
 test "a bot that has connected too often today doesn't connect" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.api().reply(
@@ -108,7 +108,7 @@ test "a bot that has connected too often today doesn't connect" {
 }
 
 test "many shards in one process, handled by many tasks" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { shards: .Count(64) })?
         defer fake.close()
         fake.api().reply(
@@ -140,7 +140,7 @@ test "many shards in one process, handled by many tasks" {
 }
 
 test "one process holds many shards, and says so when asked for too many" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let limits = r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":10000,"remaining":10000,"reset_after":0,"max_concurrency":200}}"#
         let fake = discord.Fake.new(discord.Options { shards: .Count(100) })?
         defer fake.close()
@@ -157,7 +157,7 @@ test "one process holds many shards, and says so when asked for too many" {
 }
 
 test "a process can run a part of the shards" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { shards: .Range { first: 4, count: 2, total: 8 } })?
         defer fake.close()
         fake.api().reply(
@@ -178,7 +178,7 @@ test "a process can run a part of the shards" {
 }
 
 test "the cache follows events, and asks Discord only once" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), cache: [.Guilds, .Channels] })?
         defer fake.close()
         let g = fake.gateway()
@@ -207,7 +207,7 @@ test "the cache follows events, and asks Discord only once" {
 }
 
 test "without the Guilds intent nothing is cached, because it would go stale" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { intents: .Only([]) })?
         defer fake.close()
         for name in ["one", "two"] {
@@ -221,7 +221,7 @@ test "without the Guilds intent nothing is cached, because it would go stale" {
 }
 
 test "a slow bot doesn't lose its connection" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         for i in 0..3000 {
@@ -243,7 +243,7 @@ test "a slow bot doesn't lose its connection" {
 }
 
 test "commands reach the shard they are for" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let client = fake.client()
@@ -271,7 +271,7 @@ test "commands reach the shard they are for" {
 }
 
 test "guild removal invalidates child cache entries" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options {
             intents: .Only([.Guilds, .GuildMembers]), cache: [.Guilds, .Channels, .Members],
         })?
@@ -293,7 +293,7 @@ test "guild removal invalidates child cache entries" {
 }
 
 test "a rejected command does not terminate all gateway processing" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let c = fake.client()

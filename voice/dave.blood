@@ -21,7 +21,7 @@ pub enum DaveChange {
 /// [[Dave.Libdave]] uses Discord's own library. Another implementation can take its place:
 ///
 /// ```blood
-/// provide { discord.Live, discord.voice.Host, MyDave } { .. }
+/// provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Host, MyDave } { .. }
 /// ```
 ///
 /// Two tasks use one session at the same time: one calls `encrypt`, and one everything else.

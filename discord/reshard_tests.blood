@@ -51,7 +51,7 @@ test "a bot with a fixed number of shards never looks whether it needs more" {
     assert checks_every(Options { shards: .Count(2), reshard: often }) == 0
     assert checks_every(Options { reshard: often }) == 40
     assert checks_every(Options { shards: .Range { first: 0, count: 1, total: 2 }, reshard: often }) == 40
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { shards: .Count(1), intents: .Only([]), cache: [], reshard: often })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(9))
@@ -73,7 +73,7 @@ priv fn note_id(seen: std.sync.Mutex<Vec<u64>>, event: Event) {
 
 test "a bot that grows gets each event once, except around the switch" {
     // With the function that handles events next to the connection, and with a loop of the bot's own.
-    for in_run in [true, false] { provide { Live } { grow(in_run)? } }
+    for in_run in [true, false] { provide { Live, tls.Disabled } { grow(in_run)? } }
 }
 
 priv fn grow(in_run: bool) needs { Io } fails { Error } {
@@ -124,7 +124,7 @@ priv fn grow(in_run: bool) needs { Io } fails { Error } {
 }
 
 test "new shards don't report servers as joined, and take over the status and requests" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { intents: .Only([.Guilds]), reshard: QUICK })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(1))
@@ -158,7 +158,7 @@ test "new shards don't report servers as joined, and take over the status and re
 }
 
 test "if the new shards can't log in, the old ones go on" {
-    provide { Live, discord.heard.Heard.Memory } {
+    provide { Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = Fake.new(Options { intents: .Only([]), cache: [], reshard: QUICK })?
             defer f.close()
@@ -184,7 +184,7 @@ test "if the new shards can't log in, the old ones go on" {
 }
 
 test "a bot that Discord refuses for having too few shards starts again with more" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options { intents: .Only([]), cache: [] })?
         defer f.close()
         f.api().reply("GET /gateway/bot", shard_advice(1))
@@ -206,7 +206,7 @@ test "a bot that Discord refuses for having too few shards starts again with mor
 }
 
 test "a bot that needs more shards but has no logins left says when it can connect again" {
-    provide { Live, discord.heard.Heard.Memory } {
+    provide { Live, tls.Disabled, discord.heard.Heard.Memory } {
         provide { discord.heard.Listening } {
             let f = Fake.new(Options { intents: .Only([]), cache: [] })?
             defer f.close()
@@ -221,7 +221,7 @@ test "a bot that needs more shards but has no logins left says when it can conne
 }
 
 test "a bot that joins servers all the time can still grow" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options {
             intents: .Only([.Guilds]), cache: [], reshard: Reshard { check_every_ms: 40, settle_ms: 200 },
         })?
@@ -248,7 +248,7 @@ test "a bot that joins servers all the time can still grow" {
 }
 
 test "stopping in the middle of growing doesn't wait" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options {
             intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 1, settle_ms: 60_000 },
         })?
@@ -275,7 +275,7 @@ priv fn is_settled(c: Client, id: u64) -> bool {
 }
 
 test "a new shard that fails before the others are ready leaves the old ones in charge" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options {
             intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 100, settle_ms: 100 },
         })?
@@ -302,7 +302,7 @@ test "a new shard that fails before the others are ready leaves the old ones in 
 }
 
 test "requests that wait on an old shard are sent by the new ones" {
-    provide { Live } {
+    provide { Live, tls.Disabled } {
         let f = Fake.new(Options {
             intents: .Only([]), cache: [], reshard: Reshard { check_every_ms: 300, settle_ms: 60 },
         })?

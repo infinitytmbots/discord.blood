@@ -8,5 +8,6 @@ Package {
             source: .Path { path: "../discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
 }

@@ -11,7 +11,7 @@ priv fn lacks(ctx: discord.Context, permission: discord.Permission) -> Option<di
 }
 
 test "a person needs the permission, or to be an administrator" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         assert lacks(f.context(), .BanMembers)? == .Some(.BanMembers)
@@ -28,7 +28,7 @@ test "a person needs the permission, or to be an administrator" {
 }
 
 test "nobody has a permission in direct messages, and a message doesn't say" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         f.allow([.Administrator])

@@ -8,7 +8,8 @@ namespace discord.gateway
 
 /// Everything a shard may use. Write `needs { discord.gateway.Io }` on functions that call one.
 pub bundle Io = {
-    discord.store.Store, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    discord.store.Store, http.HostLookup, std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.TlsRoots,
 }
 
 /// Where Discord's gateway is.
@@ -58,8 +59,8 @@ pub struct Config {
 /// The connection.
 priv enum Wire {
     Closed,
-    /// The one connection, in a list: every read moves this out and back, and a connection has 2 KB. A `Box` can't hold
-    /// one, because it has to be closed.
+    /// The one connection, in a list: every read moves this out and back, and a connection has 2 KB. A `Box`
+    /// can't change what it holds in place if that has to be closed.
     Live(Vec<http.WsConn>),
     Fake(FakeLine),
 }

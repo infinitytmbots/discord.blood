@@ -24,7 +24,7 @@ fn connected(f: discord.Fake, body: () -> ()) needs { discord.Io } {
 fn said(f: discord.Fake) -> Vec<str> { [s.clone() for s in f.gateway().sent() if s.contains("\"op\":4,")] }
 
 test "joining waits for both events and has what a voice connection needs" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         let got = std.sync.Mutex.new<Vec<discord.VoiceServer>>([])
@@ -43,7 +43,7 @@ test "joining waits for both events and has what a voice connection needs" {
 }
 
 test "moving, and joining the same channel again, get a new server" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         let tokens = std.sync.Mutex.new<Vec<str>>([])
@@ -61,7 +61,7 @@ test "moving, and joining the same channel again, get a new server" {
 }
 
 test "leaving tells Discord" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         connected(f) {
@@ -74,7 +74,7 @@ test "leaving tells Discord" {
 }
 
 test "a channel that doesn't let the bot in fails, and the bot takes back what it asked for" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         f.gateway().fail_with(.RefuseVoice)
@@ -88,7 +88,7 @@ test "a channel that doesn't let the bot in fails, and the bot takes back what i
 }
 
 test "without the intent or a connection, joining says what is missing" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(discord.Options { intents: .Only([.Guilds]) })?
         defer f.close()
         let e = try f.client().join_voice(GUILD, CHANNEL)
@@ -107,7 +107,7 @@ test "without the intent or a connection, joining says what is missing" {
 fn news(line: discord.internal.VoiceLine) -> discord.internal.VoiceNews { line.news(GUILD) }
 
 test "a call hears of moves, a new session, being thrown out and the end" {
-    provide { http.Client.Host, discord.store.Memory, discord.CacheFilter.KeepAll, discord.Observer.Quiet } {
+    provide { http.Client.Host, tls.Disabled, discord.store.Memory, discord.CacheFilter.KeepAll, discord.Observer.Quiet } {
         let f = discord.Fake.new(options())?
         defer f.close()
         let line = discord.internal.voice_line(f.client())
@@ -143,7 +143,7 @@ test "a call hears of moves, a new session, being thrown out and the end" {
 }
 
 test "a move counts also if its two events come in the other order" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         let line = discord.internal.voice_line(f.client())
@@ -165,7 +165,7 @@ test "a move counts also if its two events come in the other order" {
 }
 
 test "two quick moves are two changes, and none has the token of the one before" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         let line = discord.internal.voice_line(f.client())
@@ -187,7 +187,7 @@ test "two quick moves are two changes, and none has the token of the one before"
 }
 
 test "a bot that is in the channel, but gets no voice server, leaves again" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new(options())?
         defer f.close()
         f.gateway().fail_with(.RefuseVoice)

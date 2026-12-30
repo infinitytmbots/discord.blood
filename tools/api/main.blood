@@ -29,7 +29,7 @@ enum Tool {
 }
 
 pub fn main() -> u8 {
-    provide { http.Client.Host } {
+    provide { http.Client.Host, tls.Unaudited } {
         try {
             let tool = cli.parse<Tool>(std.os.args())?
             let root = find_root()?

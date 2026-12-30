@@ -2,7 +2,7 @@
 namespace discord.gateway_tests
 
 priv bundle Quiet = {
-    std.sys.Net.Live, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory
+    std.sys.Net.Live, tls.Disabled, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory
 }
 
 priv fn next(mut s: discord.gateway.Shard) -> discord.Event needs { discord.gateway.Io } fails { discord.Error } {

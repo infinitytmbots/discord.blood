@@ -58,7 +58,7 @@ priv fn turn(ctx: discord.Context, number: u64) needs { discord.Io } fails { dis
 }
 
 test "a command gets an answer, and a click changes its message" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         turn(f.context(), 1)?
@@ -82,7 +82,7 @@ test "a command gets an answer, and a click changes its message" {
 }
 
 test "what a message can't change into is refused before anything is sent" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
         let out = f.handle(f.click(Turn.To { page: 1 })) { ctx, _t: Turn =>

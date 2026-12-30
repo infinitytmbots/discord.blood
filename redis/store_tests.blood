@@ -5,7 +5,7 @@ namespace discord.redis_tests
 priv fn server() -> Option<str> needs { std.sys.Env } { std.sys.Env.var("DISCORD_TEST_REDIS") }
 
 test "Redis: entries, locks and counts, with time limits" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = server() ?? return
         let p = "discord:test:${std.sys.Clock.now()}"
         provide { discord.redis.Live(url) } {
@@ -27,7 +27,7 @@ test "Redis: entries, locks and counts, with time limits" {
 }
 
 test "Redis: many tasks, one winner and an exact count" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, std.tasks.PoolTasks } {
         let url = server() ?? return
         let p = "discord:test:${std.sys.Clock.now()}"
         provide { discord.redis.Live(url) } {
@@ -44,7 +44,7 @@ test "Redis: many tasks, one winner and an exact count" {
 }
 
 test "Redis: a server that can't be reached is an error, without the password" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         for bad in ["redis://:pass-word@127.0.0.1:1", "http://:pass-word@x", ""] {
             provide { discord.redis.Live(bad) } {
                 match (try discord.store.Store.get("x")) {
@@ -57,7 +57,7 @@ test "Redis: a server that can't be reached is an error, without the password" {
 }
 
 test "Redis: counter floors and a pipeline of cache entries" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = server() ?? return
         provide { discord.redis.Live(url) } {
             let prefix = "discord:test:${std.sys.Clock.now()}"
@@ -88,7 +88,7 @@ fn mixed(p: str) needs { discord.store.Store } fails { discord.store.Error } {
 }
 
 test "Redis: a key has one value, whether it was set or counted" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = server() ?? return
         provide { discord.redis.Live(url) } {
             let p = "discord:test:${std.sys.Clock.now()}"
@@ -99,7 +99,7 @@ test "Redis: a key has one value, whether it was set or counted" {
 }
 
 test "Redis: counting on from a number that was set keeps its time limit" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let url = server() ?? return
         provide { discord.redis.Live(url) } {
             let p = "discord:test:${std.sys.Clock.now()}"

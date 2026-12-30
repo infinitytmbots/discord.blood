@@ -10,6 +10,7 @@ namespace discord.rest
 pub bundle Io = { http.Client, discord.store.Store, std.sys.Clock, std.sys.Random, discord.Observer }
 
 /// The real thing, for `provide` in `main`. State is kept in memory, and the log goes to standard error.
+/// It needs a TLS layer next to it, such as `tls.awslc.Sys, tls.awslc.Live`.
 pub bundle Live = { http.Client.Host, discord.store.Memory, discord.Observer.Log }
 
 /// What it takes to share limits with other processes. The observer hears if the store fails.
@@ -732,7 +733,9 @@ priv fn encoded(text: str) -> str {
 /// What to provide in `main` instead of [[Live]] for a proxy with a plain `http://` address:
 ///
 /// ```blood
-/// provide { discord.rest.ProxyHost, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory } { .. }
+/// provide {
+///     discord.rest.ProxyHost, tls.Disabled, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory,
+/// } { .. }
 /// ```
 pub bundle ProxyHost = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup }
 

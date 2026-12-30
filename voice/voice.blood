@@ -79,7 +79,7 @@ priv struct Job { guild: discord.GuildId, id: u64, line: discord.internal.VoiceL
 
 /// The real thing.
 pub layer Calls.Live: Calls
-    needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    needs { http.HostLookup, std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     defer close_jobs(move jobs)
@@ -98,7 +98,7 @@ pub layer Calls.Live: Calls
 /// sent, and [[run]] isn't needed.
 ///
 /// ```blood
-/// provide { discord.Live, discord.voice.Calls.Fake } {
+/// provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
 ///     let fake = discord.Fake.new()?
 ///     defer fake.close()
 ///     assert fake.run("/play") { ctx, event => try on_event(ctx, event) }? is .Handled
@@ -151,7 +151,7 @@ priv const LOOK_NS: u64 = 20 * MS
 ///
 /// ```blood
 /// pub fn main() -> u8 {
-///     provide { discord.Live, discord.voice.Live } {
+///     provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Live } {
 ///         discord.voice.run() {
 ///             discord.cli.run(discord.Options { cache: [.VoiceStates] }) { ctx, c: Play => try c.run(ctx) }
 ///         }

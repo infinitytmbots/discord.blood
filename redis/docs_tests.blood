@@ -28,7 +28,7 @@ test "a message goes from the gateway through Redis to a worker, which answers" 
     provide { std.sys.Host, discord.Observer.Quiet } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:${std.sys.Clock.now()}"
-        provide { discord.Host, discord.redis.Live(url) } {
+        provide { discord.Host, tls.Disabled, discord.redis.Live(url) } {
             defer discord.store.Store.delete(stream) ?? ()
             let front = discord.Fake.new(discord.Options {
                 intents: .Only([.GuildMessages, .MessageContent]), raw: true,
@@ -61,7 +61,7 @@ test "worker example retains failed handling for redelivery" {
     provide { std.sys.Host, discord.Observer.Quiet } {
         let url = std.sys.Env.var("DISCORD_TEST_REDIS") ?? return
         let stream = "discord:test:retry:${std.sys.Clock.now()}"
-        provide { discord.Host, discord.redis.Live(url) } {
+        provide { discord.Host, tls.Disabled, discord.redis.Live(url) } {
             defer { discord.store.Store.delete(stream) ?? () }
             let out = discord.redis.Publisher.new(url, stream)
             defer out.close()

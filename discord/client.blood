@@ -1,6 +1,6 @@
 /// A Discord bot library.
 ///
-/// Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
+/// Blood is pre-alpha, and nobody has audited its cryptography and TLS, so this isn't for production yet.
 ///
 /// - [[cli.run]] starts a bot and hands events to your function.
 /// - [[SlashCommand]] makes a struct a command. [[Button]], [[StringSelect]] and [[Modal]] are buttons, menus and forms.
@@ -16,7 +16,13 @@ namespace discord
 /// `needs { discord.Io }` on functions that answer someone or call the client.
 pub bundle Io = { http.Client, discord.gateway.Io, std.tasks.Tasks, std.sys.Stdio, CacheFilter, Observer }
 
-/// The real thing, for `provide` in `main`. What the bot remembers is kept in memory.
+/// The real thing, for `provide` in `main`. What the bot remembers is kept in memory. It needs a TLS layer next to it:
+///
+/// ```blood
+/// provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } { .. }
+/// ```
+///
+/// Tests with a [[Fake]] use `tls.Disabled`.
 pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll, Observer.Log }
 
 /// [[Live]] without a store, for use with another one, such as `discord.redis.Live(url)`.

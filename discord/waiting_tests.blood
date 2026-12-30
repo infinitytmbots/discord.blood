@@ -25,7 +25,7 @@ priv fn ask(client: discord.Client, answers: std.sync.Mutex<Vec<str>>, event: di
 }
 
 test "a handler can wait for another event, however busy the bot is" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         fake.gateway().emit("MESSAGE_CREATE", say(1, 4, "ask"))
@@ -41,7 +41,7 @@ test "a handler can wait for another event, however busy the bot is" {
 }
 
 test "a collector misses nothing between two events, and ends with the bot" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let client = fake.client()
@@ -68,7 +68,7 @@ test "a collector misses nothing between two events, and ends with the bot" {
 enum OnlyJoins { GuildMemberAdd(discord.Member) }
 
 test "a function can wait for an event that the bot itself has no use for" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?
         defer fake.close()
         let heard = std.sync.Mutex.new<Vec<str>>([])
@@ -94,7 +94,7 @@ priv fn chunk(nonce: str, index: u64, ids: Vec<u64>) -> str {
 }
 
 test "fetch_members collects the parts of the answer" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds, .GuildMembers]), cache: [.Members] })?
         defer fake.close()
         let client = fake.client()
@@ -133,7 +133,7 @@ test "fetch_members collects the parts of the answer" {
 }
 
 test "the cache keeps what was chosen, if the bot has the intents for it" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options {
             intents: .Only([.Guilds, .GuildMembers, .GuildMessages, .GuildVoiceStates]),
             cache: [.Members, .Messages, .VoiceStates, .Presences],
@@ -172,7 +172,7 @@ test "the cache keeps what was chosen, if the bot has the intents for it" {
 }
 
 test "someone who leaves is forgotten" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options {
             intents: .Only([.GuildMembers, .GuildVoiceStates, .GuildPresences]),
             cache: [.Members, .VoiceStates, .Presences],
@@ -200,7 +200,7 @@ test "someone who leaves is forgotten" {
 }
 
 test "a client that only hands events on still knows who it is and fills the cache" {
-    provide { discord.Live } {
+    provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new(discord.Options { intents: .Only([.Guilds]), cache: [.Guilds], raw: true })?
         defer fake.close()
         fake.gateway().emit("GUILD_CREATE", r#"{"id":"200","name":"Home"}"#)

@@ -152,5 +152,5 @@ fn bot() -> u8 needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs, std.s
 }
 
 pub fn main() -> u8 {
-    provide { discord.Live, discord.voice.Live, Queue.Memory } { discord.voice.run() { bot() } }
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Live, Queue.Memory } { discord.voice.run() { bot() } }
 }

@@ -30,7 +30,7 @@ fn sit_down(fake: discord.Fake) {
 }
 
 test "songs play one after the other, and then the bot leaves" {
-    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
         write_songs()?
         let fake = discord.Fake.new()?
         defer fake.close()
@@ -55,7 +55,7 @@ test "songs play one after the other, and then the bot leaves" {
 }
 
 test "a song that isn't in the folder, and a person who isn't in a channel" {
-    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
         write_songs()?
         let fake = discord.Fake.new()?
         defer fake.close()
@@ -93,7 +93,7 @@ fn stays(go: (discord.Fake) -> ()) -> bool
 }
 
 test "the bot leaves when the last person has" {
-    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake, Queue.Memory } {
         assert !stays { fake => sits(fake, 500, .None) }?
         assert stays { fake => sits(fake, 501, .None) }?
         assert stays { fake => sits(fake, 500, .Some(7)) }?
@@ -101,7 +101,7 @@ test "the bot leaves when the last person has" {
 }
 
 test "a song that can't be read doesn't leave the bot behind" {
-    provide { discord.Live, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake, Queue.Memory } { provide { std.sys.MemFs } {
         write_songs()?
         std.sys.Fs.write("songs/broken.opus", std.bytes.of_str("not a song"))?
         let fake = discord.Fake.new()?
