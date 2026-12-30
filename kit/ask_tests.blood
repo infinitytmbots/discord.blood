@@ -2,7 +2,7 @@
 namespace discord.kit_tests
 
 @derive(discord.kit.Components, Copy)
-enum Click { Pay { points: u64 } }
+enum Click { @discord.kit.Components(everyone) Pay { points: u64 } }
 
 /// Pays once, and counts it as a message to channel 7.
 priv fn pay(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
@@ -12,7 +12,15 @@ priv fn pay(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord
     ctx.update("Paid.")?
 }
 
-priv fn on_click(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord.Error } {
+priv fn on_click(ctx: discord.Context, c: discord.kit.Clicked<Click>) needs { discord.Io } fails { discord.Error } {
+    let click = c.check(ctx) catch {
+        discord.kit.Error.MissingPermission(_) => return,
+        _ => fail .Config("another error"),
+    }
+    try_to_pay(ctx, click)?
+}
+
+priv fn try_to_pay(ctx: discord.Context, c: Click) needs { discord.Io } fails { discord.Error } {
     pay(ctx, c) catch {
         discord.kit.Error.ClickedAlready => return,
         discord.kit.Error.Refused(_) | discord.kit.Error.Cooldown { .. } => return,
@@ -110,7 +118,7 @@ test "only a click can be used up" {
     provide { discord.Live, tls.Disabled } {
         let f = discord.Fake.new()?
         defer f.close()
-        assert f.handle(f.command("pay")) { ctx, _e: discord.CommandData => try on_click(ctx, Click.Pay { points: 5 }) }
+        assert f.handle(f.command("pay")) { ctx, _e: discord.CommandData => try try_to_pay(ctx, Click.Pay { points: 5 }) }
             is .Failed { error: .Interaction(_), .. }
         assert f.sent().is_empty()
     }

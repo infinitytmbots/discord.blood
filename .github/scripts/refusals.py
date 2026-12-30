@@ -95,21 +95,33 @@ COMMANDS = {
 PING = command(name="Ping")
 PONG = command(attrs='name: "ping"', name="Pong")
 
+CLICK = "@derive(discord.kit.Components)\nenum Click { @discord.kit.Components(everyone) Go }"
+
 # The compiler only gets to these if nothing else is wrong.
 CLASHES = {
     "EACH_COMMAND_OF_Bot_HAS_ITS_OWN_NAME": f"{PING}\n{PONG}\n@derive(discord.Events)\nenum Bot {{ Ping(Ping), Pong(Pong) }}",
     "EACH_COMMAND_OF_All_HAS_ITS_OWN_NAME": f"{PING}\n{PONG}\n@derive(discord.Events)\nenum Some {{ Ping(Ping) }}\n@derive(discord.Events)\nenum All {{ Some(Some), Pong(Pong) }}",
 }
 
+ANYONE = "@discord.kit.Components(everyone)\n    "
+
+# A click can't get past the check of who may click.
+UNCHECKED = {
+    "no impl of `discord.Events` for `bad.case0.Click`": f"{CLICK}\n@derive(discord.Events)\nenum Bot {{ Click(Click) }}",
+}
+
 COMPONENTS = {
-    "Go.who: an id has no room for this": "Go { who: discord.User }",
-    "Go.e: an id has 100 characters, and with this field it can need 107": "Go { a: u64, b: u64, c: u64, d: u64, e: u64 }",
-    "Go.b: one `Vec` is enough": "Go { a: Vec<str>, b: Vec<str> }",
+    "Go: Discord lets everyone click who sees it, so say who may": "Go",
+    "Go: `permission` and `everyone` exclude each other": "@discord.kit.Components(permission: .BanMembers, everyone)\n    Go",
+    "`permission` has unknown variant `.BanMember`": "@discord.kit.Components(permission: .BanMember)\n    Go",
+    "Go.who: an id has no room for this": ANYONE + "Go { who: discord.User }",
+    "Go.e: an id has 100 characters, and with this field it can need 107": ANYONE + "Go { a: u64, b: u64, c: u64, d: u64, e: u64 }",
+    "Go.b: one `Vec` is enough": ANYONE + "Go { a: Vec<str>, b: Vec<str> }",
     "Go: give the fields names": "Go(u64)",
     "Go: the name has 1 to 100 characters": '@discord.kit.Components(name: "a:b")\n    Go',
-    "Stop: two variants are called `go`": 'Go, @discord.kit.Components(name: "go") Stop',
-    "Go.a: `name` doesn't go on a field here": 'Go { @discord.kit.Components(name: "b") a: u64 }',
-    "Go.at: one `Option` is enough": "Go { at: Option<Option<u64>> }",
+    "Stop: two variants are called `go`": ANYONE + 'Go, @discord.kit.Components(name: "go") Stop',
+    "Go.a: `name` doesn't go on a field here": ANYONE + 'Go { @discord.kit.Components(name: "b") a: u64 }',
+    "Go.at: one `Option` is enough": ANYONE + "Go { at: Option<Option<u64>> }",
 }
 
 FIELD = "/// t\n    Ask {{\n        /// l\n        {} }}"
@@ -152,7 +164,7 @@ def main():
         env = os.environ | {"NO_COLOR": "1", "BLOOD_DB": str(Path(folder) / "store")}
         subprocess.run(["blood", "pkg", "lock"], cwd=work, check=True, capture_output=True, env=env)
         problems = []
-        for some in (cases, list(CLASHES.items())):
+        for some in (cases, list(CLASHES.items()), list(UNCHECKED.items())):
             for old in bad.glob("case*.blood"):
                 old.unlink()
             for n, (_, code) in enumerate(some):
@@ -165,7 +177,7 @@ def main():
                     problems.append(f"expected `{want}`, got: {lines[0][:300] if lines else 'nothing'}")
             if "--show" in sys.argv:
                 print(said)
-        print("\n".join(problems) or f"{len(cases) + len(CLASHES)} mistakes are refused with the right words")
+        print("\n".join(problems) or f"{len(cases) + len(CLASHES) + len(UNCHECKED)} mistakes are refused with the right words")
         return 1 if problems else 0
 
 
