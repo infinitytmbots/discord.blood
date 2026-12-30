@@ -1,5 +1,5 @@
-# Looks for new releases of Blood. When the newest no longer accepts the version used here, this moves the repository
-# to it and opens a pull request, which also says if `blood check` refuses the code.
+# Looks for new releases of Blood. When there is one, this moves the repository to it and opens a pull request, which
+# also says if `blood check` refuses the code.
 #
 # It needs "Allow GitHub Actions to create and approve pull requests", in the repository's settings under
 # Actions, General.
@@ -20,14 +20,17 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       pin: ${{ steps.versions.outputs.pin }}
       newest: ${{ steps.versions.outputs.newest }}
+      retry: ${{ steps.versions.outputs.retry }}
       tests: ${{ steps.check.outcome }}
     env:
       PROJECTS: . tools/api tools/demo
       MENTIONS: >-
         README.md docs/_includes/hero.html docs/guides/setup.md docs/guides/troubleshooting.md
+        skills/discord-blood/SKILL.md
         benchmarks/bots/discord.blood/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +70,7 @@ jobs:
           retention-days: 7
   propose:
     needs: update
-    if: needs.update.outputs.newest != ''
+    if: needs.update.outputs.newest != '' || needs.update.outputs.retry != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -79,13 +82,21 @@ jobs:
         with:
           ref: main
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.update.outputs.newest != ''
         with:
           name: update
           path: ${{ runner.temp }}/update
       - name: Open the pull request
+        if: needs.update.outputs.newest != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PIN: ${{ needs.update.outputs.pin }}
           NEWEST: ${{ needs.update.outputs.newest }}
           TESTS: ${{ needs.update.outputs.tests }}
         run: bash .github/scripts/blood_update.sh propose
+      - name: Retry a missing CI dispatch
+        if: needs.update.outputs.retry != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST: ${{ needs.update.outputs.retry }}
+        run: bash .github/scripts/blood_update.sh retry
