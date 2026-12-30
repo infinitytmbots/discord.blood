@@ -14,14 +14,38 @@ priv const NOW: u64 = 1_000_000 * SECOND
 @derive(Copy, Eq, Hash, Show)
 priv enum Frame { Hello, Ready { session: u64 }, Event { seq: u64 }, Resumed { seq: u64 }, Invalid { may_resume: bool }, Renew, Ack }
 
-@derive(Eq, Hash, Show)
+/// Unread frames, oldest first. They are part of the state and not a `Vec`: the check keeps every state that it has
+/// seen, and with `--guard` Linux has no room for that many allocations.
+@derive(Copy, Eq, Hash, Show)
+priv struct Frames {
+    /// The rest is always `.Hello`, so that equal queues are equal states.
+    items: [Frame; 16] = [.Hello; 16],
+    count: u64 = 0,
+}
+
+/// More than 16 stop the test.
+priv fn Frames.push(mut q: Frames, frame: Frame) {
+    q.items[q.count] = frame
+    q.count += 1
+}
+
+priv fn Frames.take_first(mut q: Frames) -> Option<Frame> {
+    if q.count == 0 { return .None }
+    let first = q.items[0]
+    q.count -= 1
+    for i in 0..q.count { q.items[i] = q.items[i + 1] }
+    q.items[q.count] = .Hello
+    .Some(first)
+}
+
+@derive(Copy, Eq, Hash, Show)
 priv struct Line {
     is_open: bool = false,
     /// Identify or Resume was accepted.
     is_known: bool = false,
     /// Discord stopped answering without closing the connection.
     is_dead: bool = false,
-    frames: Vec<Frame> = [],
+    frames: Frames = Frames {},
 }
 
 @derive(Eq, Hash, Show)
@@ -123,11 +147,11 @@ impl verify.Model<Gate, Turn> for GateModel {
             if g.saved.is_some() || g.session < m.sessions { out.push(.Connect) }
             return
         }
-        if !g.line.frames.is_empty() { out.push(.Read) }
+        if g.line.frames.count > 0 { out.push(.Read) }
         if g.is_greeted { out.push(.BeatIsDue) }
         out.push(.Break)
         if !g.line.is_dead { out.push(.GoSilent) }
-        if g.line.is_known && !g.line.is_dead && g.line.frames.len() < 3 {
+        if g.line.is_known && !g.line.is_dead && g.line.frames.count < 3 {
             out.push(.AskToRenew)
             out.push(.CallInvalid)
         }
@@ -140,7 +164,8 @@ impl verify.Model<Gate, Turn> for GateModel {
                 let s = to_session(g)
                 session_opened(mut s)
                 keep_session(mut g, s)
-                g.line = Line { is_open: true, frames: [.Hello] }
+                g.line = Line { is_open: true }
+                g.line.frames.push(.Hello)
             },
             .News => {
                 g.last += 1
@@ -189,7 +214,7 @@ impl verify.Model<Gate, Turn> for GateModel {
 }
 
 priv fn read_one(m: GateModel, mut g: Gate) {
-    let frame = g.line.frames.remove(0) ?? return
+    let frame = g.line.frames.take_first() ?? return
     let s = to_session(g)
     let step = session_receive(mut s, text_of(frame), NOW, 0)
     if m.forgets_to_count && frame is .Event { .. } { s.saved = to_session(g).saved }
