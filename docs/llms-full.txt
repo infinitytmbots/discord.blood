@@ -1,0 +1,3473 @@
+# discord.blood
+
+> discord.blood is a library for writing Discord bots in the Blood programming language. The compiler reports mistakes that Discord would refuse, and you can try commands without a token, so an agent can check its own work.
+
+Source, examples and the skill for agents: https://github.com/infinitytmbots/discord.blood
+
+The reference isn't in here. Its pages are listed in https://discord.bloodpkgs.org/llms.txt, and every public item in https://discord.bloodpkgs.org/symbols.txt.
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/
+
+# Start here
+
+Read these in order, and stop when your bot does what you want. You don't need to know Blood, but it helps if you have programmed before.
+
+1. [Set up](https://discord.bloodpkgs.org/guides/setup.html): from an empty folder to a bot that answers
+2. [Commands](https://discord.bloodpkgs.org/guides/commands.html): options, choices and subcommands
+3. [Replies](https://discord.bloodpkgs.org/guides/messages.html): embeds, private answers, files
+4. [Channels, roles and messages](https://discord.bloodpkgs.org/guides/actions.html): everything besides answering
+5. [Buttons and menus](https://discord.bloodpkgs.org/guides/components.html)
+6. [Forms](https://discord.bloodpkgs.org/guides/forms.html)
+7. [Permissions and errors](https://discord.bloodpkgs.org/guides/errors.html): who may do what, and what happens when something fails
+8. [Messages and other events](https://discord.bloodpkgs.org/guides/events.html)
+9. [A database](https://discord.bloodpkgs.org/guides/database.html)
+10. [Tests](https://discord.bloodpkgs.org/guides/testing.html)
+11. [Put it online](https://discord.bloodpkgs.org/guides/hosting.html)
+
+## Look something up
+
+- [Cheat sheet](https://discord.bloodpkgs.org/guides/cheat-sheet.html): common tasks in a line or two
+- [Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html): messages you may see, and what to do
+- [Coming from discord.js, discord.py or poise](https://discord.bloodpkgs.org/guides/coming-from.html)
+- [Reference](https://discord.bloodpkgs.org/docs/): every function and type
+
+[When you need more](https://discord.bloodpkgs.org/guides/more.html) is about bigger bots.
+
+Next: [Set up](https://discord.bloodpkgs.org/guides/setup.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/setup.html
+
+# Set up
+
+At the end of this page, your bot answers `/since` in your own server.
+
+## 1. Install Blood
+
+[Blood](https://blood-lang.org/) is the language the bot is written in. It needs the C compiler Clang, version 16 or newer.
+
+**macOS** (15 or newer, Apple silicon) **and Linux** (x86-64 or arm64):
+
+```sh
+xcode-select --install       # only on macOS
+sudo apt install clang curl  # only on Debian 13, Ubuntu 24.04 and newer
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
+sh install.sh --version 0.0.28
+export PATH="$HOME/.blood/bin:$PATH"
+blood --version
+```
+
+The last line should print `blood 0.0.28`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
+
+**Windows**: Blood has an experimental version. See [its instructions](https://github.com/anomalyco/blood#install).
+
+We have run this library on macOS, and its tests also run on Ubuntu. We haven't tried it on Windows.
+
+## 2. Make a project
+
+```sh
+blood new mybot
+cd mybot
+```
+
+**`main.blood`** is the bot. Replace what is in it. The [end of this page](https://discord.bloodpkgs.org/guides/setup.html#what-the-code-means) explains it.
+
+```rust
+namespace mybot
+
+/// Shows since when someone has been on Discord
+@derive(discord.SlashCommand)
+struct Since {
+    /// Whose account
+    who: discord.User,
+}
+
+fn Since.run(c: Since, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("${c.who.display_name()} joined Discord on ${discord.time_mention(c.who.id.created_at(), .LongDate)}")?
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, c: Since => try c.run(ctx) }
+    }
+}
+```
+
+**`package.blood`** says what the bot is built from. Replace what is in it, too:
+
+```rust
+Package {
+    name: "mybot"
+    entry: "mybot.main"
+    toolchain: "0.0.28"
+    deps: [
+        Dep {
+            name: "discord"
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+    grants: [
+        Grant { source: .Blood, via: ["discord", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["discord", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["discord", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+`toolchain` is the version of Blood that this version of the library needs. `caps` and `grants` list what the library and the packages inside it may use, such as the network (`.Net`). `allow_ffi` lets `tls.awslc` use C.
+
+Now let Blood download the library. This also writes `package.lock`, which has the exact versions:
+
+```sh
+blood pkg lock
+```
+
+## 3. Try it without Discord
+
+```sh
+blood run -- try /since who:500
+```
+
+```text
+user500 joined Discord on <t:1420070400:D>
+```
+
+`try` runs the handler against a fake Discord, so any id works. In Discord, `<t:..>` shows up as a date in the reader's language.
+
+## 4. Create the app on Discord
+
+1. Open the [Developer Portal](https://discord.com/developers/applications) and click **New Application**.
+2. Under **Installation**, find **Default Install Settings**. For **Guild Install**, add the scope `bot`. A *guild* is Discord's word for a server.
+3. Under **Permissions**, select what the bot itself is allowed to do. `/since` needs none. A bot that bans people needs **Ban Members**.
+4. Copy the **Install Link** on the same page, open it, and add the bot to a server of yours. You need the permission **Manage Server** there.
+5. On the **Bot** page, click **Reset Token** and copy the token.
+
+**The token is the bot's password.** Whoever has it controls your bot. Never put it into your code, a chat or a screenshot. If it gets out, click **Reset Token** again: the old one stops working.
+
+## 5. Start the bot
+
+The bot reads the token from the environment variable `DISCORD_TOKEN`. These commands wait for you to paste it, and don't show it. The terminal forgets it when you close it.
+
+macOS and Linux:
+
+```sh
+read -rs DISCORD_TOKEN && export DISCORD_TOKEN
+```
+
+Windows, in PowerShell 7:
+
+```powershell
+$env:DISCORD_TOKEN = Read-Host "Token" -MaskInput
+```
+
+Test it. This changes nothing on Discord:
+
+```sh
+blood run -- check
+```
+
+```text
+The token is right: this is mybot.
+Not registered yet: since.
+They are registered when the bot starts.
+Connected. The bot is in one server.
+```
+
+*Registering* means telling Discord which commands the bot has. The bot does that when you start it:
+
+```sh
+blood run
+```
+
+It prints `registered since`. Go to your server, type `/since`, and pick someone. If the command isn't there, restart the Discord app.
+
+The bot runs until you press Ctrl+C.
+
+## What the code means
+
+- `struct Since` is the command `/since`. `@derive(discord.SlashCommand)` makes the compiler write what Discord needs to know about it.
+- `who` is an *option*, an argument of the command.
+- The `///` comments are the descriptions that Discord shows. They are required: without them, the bot doesn't compile.
+- In `Since.run`, `c` holds the parsed options. `ctx`, the context, has the interaction and the methods to respond.
+- `needs { discord.Io }` says that the function talks to Discord. `fails { discord.Error }` says that this can go wrong. The `?` after `ctx.reply(..)` means: if it did, stop here and pass the error on.
+- `main` is where the program starts. `provide { .. }` says what the bot really uses: `discord.Live` is the real Discord client, and `tls.awslc` encrypts its connections with [AWS-LC](https://discord.bloodpkgs.org/guides/security-and-limits.html#tls). [Tests](https://discord.bloodpkgs.org/guides/testing.html) use a fake Discord.
+- `discord.cli.run` calls what is in the last braces for every command. If the command fails, it prints the reason, and the bot goes on.
+- `register: .Global` registers the commands for all servers when the bot starts. Without it, the bot registers nothing.
+
+Next: [Commands](https://discord.bloodpkgs.org/guides/commands.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/commands.html
+
+# Commands
+
+At the end of this page, your bot has a second command, `/order`, with a choice, a number and a note.
+
+## Options
+
+Put this into `main.blood`, under `Since.run`:
+
+```rust
+/// Orders something to drink
+@derive(discord.SlashCommand)
+struct Order {
+    /// What you want
+    drink: Drink,
+    /// How many
+    @discord.SlashCommand(min: 1, max: 10)
+    count: u64 = 1,
+    /// Anything special?
+    @discord.SlashCommand(max_length: 100)
+    note: Option<str>,
+}
+
+@derive(discord.Choices, Copy)
+enum Drink { Coffee, Tea, @discord.Choices(name: "Hot chocolate") Chocolate }
+
+fn Order.run(c: Order, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let name = match c.drink { .Coffee => "coffee", .Tea => "tea", .Chocolate => "hot chocolate" }
+    ctx.reply("${c.count} x $name, ${c.note ?? "nothing special"}")?
+}
+```
+
+- `drink` has fixed choices, one for each variant of the enum. `name` changes the label. `Copy` makes the enum a value type that is copied implicitly.
+- `count` is optional and defaults to 1. A default has to fit `min` and `max`.
+- `note` is optional, too: `Option<str>` is `.None` if it isn't given, and `??` supplies a fallback.
+- `min`, `max` and `max_length` are validated by the Discord client.
+- Required options come before optional ones.
+
+## A second command
+
+With two commands, list them in an enum, and pick the right function in `on_event`:
+
+```rust
+@derive(discord.Events)
+enum Bot { Since(Since), Order(Order) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Since(c) => c.run(ctx)?,
+        .Order(c) => c.run(ctx)?,
+    }
+}
+```
+
+Then let `main` call `on_event`:
+
+```rust
+pub fn main() -> u8 {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    }
+}
+```
+
+Try it:
+
+```sh
+blood run -- try /order drink:Tea count:2
+```
+
+```text
+2 x tea, nothing special
+```
+
+A command exists if it is in `Bot`, and `match` must have a line for each, or the program doesn't compile. Nothing warns you about a command that isn't in `Bot`, but `blood run -- try` lists those that are. **Most of the next pages leave this part out.** Add their commands to `Bot` and `on_event` in the same way.
+
+## Types of options
+
+| Type | Value |
+|---|---|
+| `str` | Text. Limits: `min_length`, `max_length` |
+| `i64`, `u64` | A whole number. A `u64` can't be negative. Limits: `min`, `max` |
+| `f64` | A number with decimals. Limits: `min`, `max`, which are whole numbers |
+| `bool` | True or false |
+| `discord.User` | Any user, also outside the server |
+| `discord.Member` | A member of the server, with roles and nickname |
+| `discord.Role` | A role |
+| `discord.Channel` | A channel. `channels` limits the kinds |
+| `discord.Mentionable` | A user or a role |
+| `discord.Attachment` | A file. `file_types: "image .pdf"` limits the kinds |
+| an enum with `@derive(discord.Choices)` | One of up to 25 choices |
+
+To allow several kinds of channel, put `|` between them:
+
+```rust
+@discord.SlashCommand(channels: "GuildText | PublicThread")
+channel: Option<discord.Channel>,
+```
+
+The command is called like the struct, in lower case: `RollDice` is `/roll_dice`. To choose another name, write `@discord.SlashCommand(name: "roll")` over the struct.
+
+## Subcommands
+
+An enum that holds commands is a command with subcommands. This makes `/note show` and `/note list`:
+
+```rust
+/// Notes of this server
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+enum Note { Show(ShowNote), List(ListNotes) }
+
+/// Shows a note
+@derive(discord.SlashCommand)
+struct ShowNote {
+    /// Its name
+    name: str,
+}
+
+fn ShowNote.run(c: ShowNote, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("This is the note ${c.name}.")?
+}
+
+/// Lists all notes
+@derive(discord.SlashCommand, Copy)
+struct ListNotes {}
+
+fn ListNotes.run(_: ListNotes, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("There are no notes yet.")?
+}
+
+@derive(discord.Events)
+enum Bot { Note(Note) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Note(.Show(c)) => c.run(ctx)?,
+        .Note(.List(c)) => c.run(ctx)?,
+    }
+}
+```
+
+`_` stands for a value that you don't use, here a command without options.
+
+`guild_only` means that the command works only in servers, not in direct messages. What is over `Note` holds for all its subcommands. Another enum inside `Note` makes a group, as in `/note admin delete`. Discord allows nothing deeper.
+
+## Suggestions while typing
+
+For a list that is longer than 25 or changes, mark a text option with `autocomplete`. Discord then sends an autocomplete interaction while the user types, which needs its own variant in `Bot`:
+
+```rust
+/// Shows the weather
+@derive(discord.SlashCommand)
+struct Weather {
+    /// Which city
+    @discord.SlashCommand(autocomplete)
+    city: str,
+}
+
+fn Weather.run(c: Weather, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("It is sunny in ${c.city}.")?
+}
+
+@derive(discord.Events)
+enum Bot { Weather(Weather), Autocomplete(discord.Autocomplete) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Weather(c) => c.run(ctx)?,
+        .Autocomplete(typing) => ctx.respond(cities(typing.text))?,
+    }
+}
+
+/// The cities that start with what someone has typed.
+fn cities(start: str) -> Vec<str> { [city.clone() for city in ["Berlin", "Bern", "Kochi"] if city.starts_with(start)] }
+```
+
+`typing.text` is what is there so far, and `typing.option` the name of the option. Discord takes up to 25 suggestions.
+
+Suggestions aren't enforced: validate `c.city` in `run`.
+
+## Commands in menus
+
+A command can also appear in the menu that opens with a right click on a user or a message, under **Apps**. It has one field, for what was clicked, and no comments:
+
+```rust
+@derive(discord.SlashCommand)
+@discord.SlashCommand(menu: .User, name: "Show avatar")
+struct Avatar { user: discord.User }
+```
+
+For messages, write `menu: .Message` and `message: discord.Message`. `try` lists these commands, but can't use them.
+
+[Everything `@discord.SlashCommand` can say](https://discord.bloodpkgs.org/docs/discord.html#slashcommandattrs)
+
+Next: [Replies](https://discord.bloodpkgs.org/guides/messages.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/messages.html
+
+# Replies
+
+At the end of this page, your bot sends embeds, ephemeral replies and deferred replies.
+
+`ctx.reply` takes a text, an embed, or `discord.MessageOptions`, which has everything a message can have.
+
+## Embeds
+
+An *embed* is the box with a colored stripe that many bots use.
+
+```rust
+/// Shows someone's profile
+@derive(discord.SlashCommand)
+struct Profile {
+    /// Whose
+    who: discord.User,
+}
+
+fn Profile.run(c: Profile, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.Embed.new()
+        .with_title(c.who.display_name())
+        .with_description("On Discord since ${discord.time_mention(c.who.id.created_at(), .LongDate)}")
+        .with_thumbnail(c.who.avatar_url())
+        .with_color(0x5865F2))?
+}
+```
+
+Each part is optional. There are also `with_field(name, value)` for a small heading with text, `with_image`, `with_author`, `with_footer`, `with_url` and `with_timestamp`. The description has room for 4,096 characters, and all texts of the embeds in a message for 6,000.
+
+## Ephemeral replies
+
+```rust
+/// Tells you a secret
+@derive(discord.SlashCommand, Copy)
+struct Secret {}
+
+fn Secret.run(_: Secret, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Only you can read this.", ephemeral: true)?
+}
+```
+
+Only the user who ran the command sees an *ephemeral* reply. In `discord.MessageOptions`, write `ephemeral: true` next to the content.
+
+## When it takes longer
+
+**The first response is due within three seconds.** After that the interaction fails, and Discord shows "The application did not respond". If the handler can take longer, defer first:
+
+```rust
+/// Writes a long report
+@derive(discord.SlashCommand, Copy)
+struct Report {}
+
+fn Report.run(_: Report, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply()?
+    ctx.reply(write_report())?
+}
+
+/// This may take longer than three seconds.
+fn write_report() -> str { "The report is ready." }
+```
+
+Discord shows "thinking…", and you have 15 minutes for `ctx.reply`. For an ephemeral reply, defer with `ctx.defer_reply(ephemeral: true)?`. The visibility can't be changed afterwards.
+
+## When a command fails
+
+If a handler fails, the bot logs the error and keeps running, but the user only sees "The application did not respond". To tell them, put [one function around `on_event`](https://discord.bloodpkgs.org/guides/errors.html#a-global-error-handler). It covers every command, so add it early.
+
+## After the first answer
+
+This works for 15 minutes:
+
+| | |
+|---|---|
+| `ctx.reply("More")?` | Adds another message |
+| `ctx.edit_reply("New text")?` | Changes the answer |
+| `ctx.delete_reply()?` | Deletes it |
+
+## Files
+
+```rust
+ctx.reply(discord.MessageOptions {
+    content: "Here you are."
+    files: [discord.File.new("hello.txt", std.bytes.of_str("Hello!"))]
+})?
+```
+
+To show an uploaded picture in an embed, use its name: `.with_image("attachment://cat.png")`.
+
+## Mentions, times and formatting
+
+| | |
+|---|---|
+| `user.mention()`, `role.mention()`, `channel.mention()` | A mention. With only an id: `discord.user_mention(id)`, `role_mention`, `channel_mention` |
+| `discord.time_mention(time, .Relative)` | A time in the reader's language and time zone, such as "in 2 hours". Also `.ShortTime`, `.LongDate` and [others](https://discord.bloodpkgs.org/docs/discord-types.html#timestyle) |
+| `discord.escape_markdown(text)` | Shows text from others as it is, without Discord's formatting |
+
+Texts can use Discord's Markdown, such as `**bold**` or `[a link](https://example.com)`.
+
+By default, a message pings the users it mentions, but not roles or `@everyone`, so that user input can't trigger mass pings. To allow them for one message, set `allowed_mentions` to `.Some(discord.AllowedMentions.all())`. With `.Some(discord.AllowedMentions.none())`, it pings no one.
+
+## Layouts
+
+Instead of text and embeds, a message can be built from blocks. Discord calls this *Components V2*.
+
+```rust
+fn release_notes() -> discord.MessageOptions {
+    discord.MessageOptions {
+        components: [.Container {
+            accent_color: .Some(0x5865F2),
+            components: [
+                .TextDisplay("## Version 2"),
+                .Section {
+                    texts: ["Faster, and with **pictures**."],
+                    accessory: .Button(discord.Button.link("https://example.com", "Read more")),
+                },
+                .Separator {},
+                .MediaGallery([discord.MediaItem { url: "https://example.com/new.png", description: .Some("The new look") }]),
+            ],
+        }],
+    }
+}
+```
+
+Leave `content` and `embeds` empty: Discord doesn't take them together with blocks.
+
+[Everything a message can have](https://discord.bloodpkgs.org/docs/discord-types.html#messageoptions)
+
+Next: [Channels, roles and messages](https://discord.bloodpkgs.org/guides/actions.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/actions.html
+
+# Channels, roles and messages
+
+At the end of this page, `/ticket` opens a private channel for the user and the bot.
+
+`ctx` responds to the interaction. **`ctx.api()` is the REST client for everything else**, with a method for each [endpoint](https://discord.bloodpkgs.org/docs/discord-rest.html).
+
+```rust
+/// Opens a private channel for you
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+struct Ticket {
+    /// What you need help with
+    @discord.SlashCommand(max_length: 100)
+    topic: str,
+}
+
+fn Ticket.run(c: Ticket, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    let guild = ctx.guild_id()?
+    let person = ctx.user()?.id
+    let bot = ctx.api().get_current_user()?.id
+    let channel = ctx.api().create_channel(guild, .{
+        name: "ticket"
+        topic: c.topic.clone()
+        permission_overwrites: [
+            .{ who: .Role(guild.everyone()), deny: .of([.ViewChannel]) },
+            .{ who: .Member(person), allow: .of([.ViewChannel, .SendMessages]) },
+            .{ who: .Member(bot), allow: .of([.ViewChannel, .SendMessages]) },
+        ]
+    })?
+    let _ = ctx.api().create_message(channel.id, "${discord.user_mention(person)} needs help with: ${c.topic}")?
+    ctx.reply("Your ticket: ${channel.mention()}")?
+}
+```
+
+- These are several requests, so `ctx.defer_reply` comes first.
+- `.{ .. }` is a struct literal with an inferred type, here `discord.NewChannel`.
+- `permission_overwrites` hide the channel from `@everyone` and show it to the user and the bot. Without the last one, the bot would lock itself out.
+- `run` borrows `c`, so the string has to be cloned. Strings are never copied implicitly.
+- `let _ =` discards the result, here the created message.
+
+The bot needs the permission **Manage Channels**: see [What the bot may do](https://discord.bloodpkgs.org/guides/errors.html#the-bots-permissions).
+
+`try` can't run this command. It fetches the bot's own user, and `try` has no data to return. In a [test](https://discord.bloodpkgs.org/guides/testing.html#stub-api-responses), you can stub the response.
+
+## Messages
+
+```rust
+fn announce(client: discord.Client, channel: discord.ChannelId) needs { discord.Io } fails { discord.Error } {
+    let api = client.api()
+    let sent = api.create_message(channel, "Hello!")?
+    api.create_reaction(channel, sent.id, "👍")?
+    let _ = api.create_message(channel, discord.Embed.new().with_title("News").with_description("Version 2 is out."))?
+    let _ = api.edit_message(channel, sent.id, "Hello, everyone!")?
+    let _ = api.create_message(channel, discord.MessageOptions {
+        content: "The full list is attached.",
+        files: [discord.File.new("changes.txt", std.bytes.of_str("..."))],
+        reply_to: .Some(sent.id),
+    })?
+}
+```
+
+`create_message` takes the same as `ctx.reply`, but nothing can be ephemeral. This function takes the client, so it also works without a command. Inside a command, that is `ctx.client`.
+
+For a reaction with an emoji of your server, write `discord.Emoji.custom("name", id)` instead of `"👍"`.
+
+A direct message goes to a channel, too, which you ask for first:
+
+```rust
+fn tell(client: discord.Client, user: discord.UserId, text: str) needs { discord.Io } fails { discord.Error } {
+    let direct = client.api().create_dm(user)?
+    let _ = client.api().create_message(direct.id, text)?
+}
+```
+
+This fails if the user has blocked the bot or disabled direct messages.
+
+## Threads
+
+A thread is a channel as well. Start one from a message, and write to it by its id:
+
+```rust
+let thread = ctx.api().create_thread_from_message(channel, sent.id, .{ name: "Questions" })?
+let _ = ctx.api().create_message(thread.id, "Ask here.")?
+```
+
+`create_thread(channel, .{ name: "Questions" })` starts one without a message, and `create_forum_post` a post in a forum.
+
+## Members and roles
+
+```rust
+ctx.api().add_member_role(guild, user.id, role)?
+ctx.api().remove_member_role(guild, user.id, role)?
+let in_an_hour = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 3_600_000_000_000 }
+let _ = ctx.api().edit_member(guild, user.id, .{ communication_disabled_until: .Set(in_an_hour) }, "Spam")?
+ctx.api().kick_member(guild, user.id, "The reason, for the audit log")?
+ctx.api().ban_member(guild, user.id, "The reason")?
+```
+
+`communication_disabled_until` is a timeout, here for an hour. The last argument of most requests is the audit log reason.
+
+## Changing something
+
+```rust
+let _ = ctx.api().edit_channel(ticket.id, .{ name: .Some("closed") })?
+let _ = ctx.api().edit_channel(ticket.id, .{ topic: .Set("Done") })?
+let _ = ctx.api().edit_channel(ticket.id, .{ topic: .Clear })?
+```
+
+What you leave out stays as it is. What can be empty, such as a topic, takes `.Set(value)` or `.Clear`. What is always there, such as a name, takes `.Some(value)`.
+
+A program can also post into a channel without being a bot: see [Webhooks](https://discord.bloodpkgs.org/guides/parts.html#webhooks).
+
+Next: [Buttons and menus](https://discord.bloodpkgs.org/guides/components.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/components.html
+
+# Buttons and menus
+
+At the end of this page, `/lamp` has two buttons, `/party` shows select menus, and `/unban` asks before it lifts a ban.
+
+## Buttons
+
+```rust
+/// Switches the lamp
+@derive(discord.SlashCommand, Copy)
+struct Lamp {}
+
+fn Lamp.run(_: Lamp, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "The lamp is off."
+        components: [.buttons([
+            discord.Button.new(.Success, "on", "On"),
+            discord.Button.new(.Secondary, "off", "Off"),
+        ])]
+    })?
+}
+
+fn on_click(ctx: discord.Context, click: discord.ComponentData) needs { discord.Io } fails { discord.Error } {
+    match click.custom_id {
+        "on" => ctx.update("The lamp is on.")?,
+        "off" => ctx.update("The lamp is off.")?,
+        _ => ctx.reply("This button is out of date.", ephemeral: true)?,
+    }
+}
+
+@derive(discord.Events)
+enum Bot { Lamp(Lamp), Click(discord.ComponentData) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Lamp(c) => c.run(ctx)?,
+        .Click(click) => on_click(ctx, click)?,
+    }
+}
+```
+
+- `discord.Button.new` takes a color, an id, and the label. The colors are `.Primary` (blue), `.Secondary` (gray), `.Success` (green) and `.Danger` (red).
+- The id is any text of up to 100 characters. Discord sends it back with each click, as `custom_id`. The buttons of one message need different ids.
+- `ctx.update` changes the message that the button is on. `ctx.reply` would add a new one. If you want both, call `update` first.
+
+**Anyone who can see a button can click it.** To restrict it to one user, compare `ctx.user()?.id`, or make the message ephemeral. To restrict it by permission, [check that yourself](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check).
+
+`discord.Button.link("https://..", "Open")` opens a page. Your bot isn't told about the click.
+
+## Menus
+
+A string select with your own options, and a user select:
+
+```rust
+/// Plans a party
+@derive(discord.SlashCommand)
+struct Party {
+    /// Where it is
+    place: str,
+}
+
+fn Party.run(c: Party, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "What do we need in ${c.place}?"
+        components: [
+            .ActionRow([.StringSelect(discord.StringSelect {
+                custom_id: "snacks"
+                options: discord.options<Snack>()
+                max_values: 3
+            })]),
+            .ActionRow([.EntitySelect(discord.EntitySelect {
+                kind: .User
+                custom_id: "guests"
+                max_values: 10
+            })]),
+        ]
+    })?
+}
+
+@derive(discord.Choices, Copy)
+enum Snack { Crisps, Nuts, Cake }
+
+fn on_click(ctx: discord.Context, click: discord.ComponentData) needs { discord.Io } fails { discord.Error } {
+    match click.custom_id {
+        "snacks" => ctx.reply("We need ${std.text.join(click.values, ", ")}.")?,
+        "guests" => {
+            let names = [u.display_name() for u in click.resolved.users.values()]
+            ctx.reply("Coming: ${std.text.join(names, ", ")}")?
+        },
+        _ => ctx.reply("This menu is out of date.", ephemeral: true)?,
+    }
+}
+```
+
+- A pick arrives like a click, so `Bot` has `Click(discord.ComponentData)` here, too.
+- `click.values` has what was picked: the values of the options, or the ids of users, roles or channels. `click.resolved` has those users, roles and channels themselves.
+- `discord.options<Snack>()` derives the options from the enum. `max_values` is the maximum number of selections.
+- `kind` can also be `.Role`, `.Channel` or `.Mentionable`.
+- Each menu needs an `.ActionRow` of its own. A message has up to five rows.
+
+## Buttons that remember something
+
+"Yes, unban them" has to know who. The bot could keep that in a variable, but then the button is dead after a restart. So put it into the id, which Discord keeps with the message.
+
+You can write and read such ids yourself, for example `"unban 81"`. Or let `discord.kit` do it. Add the package [as described there](https://discord.bloodpkgs.org/guides/kit.html#set-up), and describe the buttons with an enum:
+
+```rust
+/// Lifts someone's ban, after asking you
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Unban {
+    /// Who may come back
+    who: discord.User,
+}
+
+fn Unban.run(c: Unban, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply(discord.MessageOptions {
+        content: "Let ${c.who.mention()} come back?"
+        components: [.buttons([
+            discord.Button.new(.Success, Click.Unban { who: c.who.id }, "Yes"),
+            discord.Button.new(.Secondary, Click.Cancel, "Cancel"),
+        ])]
+    })?
+}
+
+@derive(discord.kit.Components, Copy)
+enum Click {
+    @discord.kit.Components(permission: .BanMembers)
+    Unban { who: discord.UserId },
+    @discord.kit.Components(everyone)
+    Cancel,
+}
+
+fn Click.run(c: Click, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match c {
+        .Unban { who } => {
+            ctx.api().unban_member(ctx.guild_id()?, who)?
+            ctx.update(done("${discord.user_mention(who)} may come back."))?
+        },
+        .Cancel => ctx.update(done("Nothing happened."))?,
+    }
+}
+
+/// Changes the question to its answer, and takes the buttons away.
+fn done(text: str) -> discord.MessageEdit {
+    discord.MessageEdit { content: .Some(text.clone()), components: .Some([]) }
+}
+
+@derive(discord.Events)
+enum Bot { Unban(Unban), Click(discord.kit.Clicked<Click>) }
+```
+
+- `Click.Unban { who }` becomes the id `unban:81`, and a click on it comes back as the same variant.
+- Discord has checked who may use `/unban`, but [it doesn't check who clicks](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check). So each variant says who may: `permission: .BanMembers`, for example, or `everyone`. The compiler refuses one that says neither.
+- `discord.kit.Clicked<Click>` is a click that isn't checked yet. Only `check` gives you the click, and it fails if the person lacks the permission:
+
+```rust
+.Click(c) => {
+    let click = c.check(ctx) catch { _ => return ctx.reply("You need Ban Members for this.", ephemeral: true)? }
+    click.run(ctx)?
+},
+```
+
+- If something else decides, such as who has asked, write `everyone` and compare in your function.
+- Fields can be strings, integers, `bool`s, ids such as `discord.UserId`, and enums with `discord.Choices`, or an `Option` of these. All of it together has up to 100 characters, and each `:` or `%` in a text takes three. Users can read it, so don't put secrets there.
+- For a menu, add a `Vec` with what was picked: `Guests { picked: Vec<discord.User> }`. Its id is `Click.Guests { picked: [] }.custom_id()`.
+
+Buttons in old messages keep their ids. If you rename a variant, keep the old name with `@discord.kit.Components(name: "unban")`. Don't reorder the fields or change what they mean, or an old button does something else than it says. Add a new variant instead.
+
+For questions like this one, and for pages with ◀ and ▶, there are [more ready-made parts](https://discord.bloodpkgs.org/guides/kit.html).
+
+Next: [Forms](https://discord.bloodpkgs.org/guides/forms.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/forms.html
+
+# Forms
+
+At the end of this page, `/feedback` opens a form, which Discord calls a *modal*, and the bot handles the submission.
+
+```rust
+/// Tells us what you think
+@derive(discord.SlashCommand, Copy)
+struct Feedback {}
+
+fn Feedback.run(_: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let form = discord.Modal.new("feedback", "Your feedback")
+        .with_text_input("What do you think?", discord.TextInput {
+            custom_id: "text"
+            paragraph: true
+            max_length: .Some(1000)
+        })
+        .with_text_input("Your name", discord.TextInput {
+            custom_id: "name"
+            placeholder: "You can leave this out"
+            required: false
+        })
+    ctx.show_modal(form)?
+}
+
+fn on_form(ctx: discord.Context, form: discord.ModalData) needs { discord.Io } fails { discord.Error } {
+    if form.custom_id != "feedback" { return }
+    let text = form.get_text("text") ?? ""
+    let name = form.get_text("name") ?? ""
+    ctx.reply("${if name.is_empty() { "Someone" } else { name }}: $text")?
+}
+
+@derive(discord.Events)
+enum Bot { Feedback(Feedback), Form(discord.ModalData) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Feedback(c) => c.run(ctx)?,
+        .Form(form) => on_form(ctx, form)?,
+    }
+}
+```
+
+- `discord.Modal.new` takes an id, which comes back with the submission, and the title. The title and the labels have up to 45 characters.
+- `ctx.show_modal` opens the form. It must be the first response, so it can't follow `ctx.defer_reply`.
+- `value` in a `discord.TextInput` fills in something at the start.
+- Discord sends nothing if the user closes the form.
+
+A form can also be the answer to a click on a button, but not to another form.
+
+## What a form can ask for
+
+A form has one to five inputs. Text has `with_text_input`, and everything else `with_component`:
+
+| Input | Component | What was sent |
+|---|---|---|
+| Text | `discord.TextInput` | `form.get_text("name")` |
+| A checkbox | `.Checkbox { custom_id: "agree" }` | `form.get_text("agree")`, which is `true` or `false` |
+| A list to pick from | `.StringSelect(discord.StringSelect { .. })` | `form.get_values("size")` |
+| Users, roles or channels | `.EntitySelect(discord.EntitySelect { .. })` | `form.get_values("who")` has the ids, and `form.resolved` the rest |
+| Files to upload | `.FileUpload(discord.FileUpload { .. })` | `form.get_files("proof")` |
+
+## Forms from an enum
+
+With `discord.kit`, a form can be a variant of an enum, like [the buttons that remember something](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something). The fields are the inputs, and come back filled in. Here, `/feedback` has an option `topic`, which the form remembers:
+
+```rust
+/// Tells us what you think
+@derive(discord.SlashCommand)
+struct Feedback {
+    /// What it is about
+    @discord.SlashCommand(max_length: 30)
+    topic: str,
+}
+
+fn Feedback.run(c: Feedback, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.show_modal(Form.Feedback { topic: c.topic.clone(), text: "", name: .None })?
+}
+
+@derive(discord.kit.Modals)
+enum Form {
+    /// Your feedback
+    Feedback {
+        @discord.kit.Modals(state)
+        topic: str,
+        /// What do you think?
+        @discord.kit.Modals(paragraph, max_length: 1000)
+        text: str,
+        /// Your name
+        @discord.kit.Modals(placeholder: "You can leave this out")
+        name: Option<str>,
+    },
+}
+
+fn Form.run(f: Form, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    match f {
+        .Feedback { topic, text, name } => ctx.reply("${name ?? "Someone"} about $topic: $text")?,
+    }
+}
+
+@derive(discord.Events)
+enum Bot { Feedback(Feedback), Form(Form) }
+```
+
+- The comment over the variant is the title, and those over the fields are the labels.
+- The form opens with the values you pass.
+- `state` keeps a value in the form's id without showing an input for it. It has the same limits as what a button remembers.
+
+| Field | Input |
+|---|---|
+| `str`, `Option<str>` | Text. `paragraph` allows several lines. Limits: `min_length`, `max_length` |
+| `bool` | A checkbox |
+| an enum with `discord.Choices` | A list to pick from |
+| `Vec` or `Option` of `discord.User`, `discord.Member`, `discord.Role`, `discord.Channel`, or `discord.Mentionable` for users and roles together | Discord's own lists |
+| `Vec` or `Option` of `discord.Attachment` | Files to upload |
+
+For a `Vec`, `min` and `max` limit the number of selections. `required` makes one mandatory.
+
+[Everything `@discord.kit.Modals` can say](https://discord.bloodpkgs.org/docs/discord-kit.html#modalsattrs)
+
+Next: [Permissions and errors](https://discord.bloodpkgs.org/guides/errors.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/errors.html
+
+# Permissions and errors
+
+At the end of this page, `/clear` removes messages, but only for members with Manage Messages.
+
+```rust
+/// Removes messages from this channel
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageMessages)
+struct Clear {
+    /// How many
+    @discord.SlashCommand(min: 2, max: 100)
+    count: u64 = 10,
+    /// Shown in the audit log
+    reason: Option<str>,
+}
+
+fn Clear.run(c: Clear, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    let channel = ctx.channel_id()?
+    let messages = ctx.api().get_messages(channel, discord.rest.MessageQuery { limit: c.count })?
+    // Discord removes many at once only if none is older than two weeks.
+    let oldest = std.sys.Clock.wall().ns - 14 * 86_400_000_000_000
+    let recent = [m.id for m in messages if m.id.created_at().ns > oldest]
+    if recent.len() < 2 { return ctx.reply("There is nothing to remove.")? }
+    ctx.api().bulk_delete_messages(channel, recent, c.reason ?? "")?
+    ctx.reply("Removed ${recent.len()} messages.")?
+}
+```
+
+## Checks
+
+These go over a command:
+
+| | |
+|---|---|
+| `permission: .ManageMessages` | The permission a member needs. Implies `guild_only` |
+| `guild_only`, `dm_only` | Only in servers, or only in direct messages |
+| `nsfw` | Only in channels for adults |
+
+For several permissions, write `permissions: "BanMembers | KickMembers"`.
+
+Discord does all of this, so your function isn't even called. Server admins can change who may use a command under **Server Settings → Integrations**. If a command must never be open to others, whatever an admin decides, check the permission in your function as well.
+
+## What Discord doesn't check
+
+Anyone who may use a command may use all of its subcommands, and anyone who sees a button can click it. If that is too much, check it in your function. [`discord.kit`](https://discord.bloodpkgs.org/guides/kit.html#set-up) has a function for that:
+
+```rust
+/// Someone clicked on "Close" under a report.
+fn close_report(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    discord.kit.check_permission(ctx, .ManageMessages) catch {
+        _ => return ctx.reply("You need Manage Messages for this.", ephemeral: true)?,
+    }
+    ctx.update("This report is closed.")?
+}
+```
+
+Buttons from an enum [say who may click them](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something), so they need no such line. Without the kit, look at the `permissions` in `ctx.interaction()?.member`. If a bot has many such checks, let one function [answer for all of them](https://discord.bloodpkgs.org/guides/kit.html#say-why).
+
+## When something can't be read
+
+If the bot can't read what someone sent, your function isn't called. The reason is logged, and the user sees "The application did not respond". To respond instead, add `Invalid(discord.Invalid)` to `Bot`, and these lines to `match`:
+
+```rust
+.Invalid(.NotAMember(_)) => ctx.reply("They aren't in this server.", ephemeral: true)?,
+.Invalid(_) => ctx.reply("This is out of date. Please try again.", ephemeral: true)?,
+```
+
+`NotAMember` occurs when an option of type `discord.Member` gets a user who isn't in the server. `_` covers the rest, mostly buttons from an older version of the bot.
+
+## The bot's permissions
+
+The bot needs permissions as well: for `/clear`, **Manage Messages**. You choose them [for the install link](https://discord.bloodpkgs.org/guides/setup.html#4-create-the-app-on-discord), and a server's admins can change them later in the bot's role. Without them, the request fails. To know before, look at `ctx.interaction()?.app_permissions`.
+
+**The role hierarchy applies as well.** The bot can't kick, ban or edit members whose highest role is at or above its own, nor assign such roles. Move the bot's role up under **Server Settings → Roles**.
+
+Discord doesn't compare the role of the member who ran the command. Check it yourself, or moderators can use the bot against each other. [`discord.kit.check_rank`](https://discord.bloodpkgs.org/guides/kit.html#ask-first-and-compare-roles) does it, and [`discord.kit.check_role`](https://discord.bloodpkgs.org/guides/kit.html#give-roles) before the bot gives someone a role.
+
+## Error handling
+
+If a handler fails, the error is logged and the bot continues with the next event:
+
+```text
+/clear failed: GET /channels/5/messages failed: Missing Access (status 403, code 50001)
+```
+
+[Something doesn't work](https://discord.bloodpkgs.org/guides/troubleshooting.html#while-it-runs) explains the most common codes. The user sees "The application did not respond", or after `ctx.defer_reply` a permanent "thinking…".
+
+To handle an error where it happens, write `try` before the call instead of `?` after it. You get `.Ok` with the result, or `.Err` with the error:
+
+```rust
+fn clean_up(client: discord.Client, message: discord.Message) -> str needs { discord.Io } {
+    match (try client.api().delete_message(message.channel_id, message.id)) {
+        .Ok(_) => "deleted",
+        .Err(e) if e.is_not_found() => "already gone",
+        .Err(e) if e.is_missing_permissions() => "I'm not allowed to do that",
+        .Err(e) => "failed: $e",
+    }
+}
+```
+
+## A global error handler
+
+To respond to every failure, wrap `on_event` and call the wrapper in `main`:
+
+```rust
+/// Catches what goes wrong in `on_event`, for example to send it to a log of your own.
+fn handle(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    on_event(ctx, event) catch {
+        e => {
+            std.sys.Stdio.eprintln("for my log: $e")
+            ctx.reply("That didn't work, and we know about it.")?
+        },
+    }
+}
+```
+
+If the bot may have answered already, or you want functions that refuse something with a reason, use [`discord.kit`](https://discord.bloodpkgs.org/guides/kit.html#say-why).
+
+## Retries and rate limits
+
+The library waits for rate limits, reconnects, and retries idempotent requests. If the connection breaks during any other request, such as creating a message, it may or may not have been executed. `e.is_outcome_unknown()` is true in that case, so check before you retry.
+
+[All errors](https://discord.bloodpkgs.org/docs/discord-types.html#error)
+
+Next: [Messages and other events](https://discord.bloodpkgs.org/guides/events.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/events.html
+
+# Messages and other events
+
+At the end of this page, your bot answers `!hello Ada` like `/hello name:Ada`, and greets new members.
+
+```rust
+/// Says hello
+@derive(discord.SlashCommand)
+struct Hello {
+    /// To whom
+    name: str,
+}
+
+fn Hello.run(c: Hello, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { say_hello(ctx, c.name)? }
+
+@derive(discord.Events)
+enum Bot { Hello(Hello), MessageCreate(discord.Message), GuildMemberAdd(discord.Member) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    match event {
+        .Hello(c) => c.run(ctx)?,
+        .MessageCreate(message) => on_message(ctx, message)?,
+        .GuildMemberAdd(_) => welcome(ctx)?,
+    }
+}
+
+fn on_message(ctx: discord.Context, message: discord.Message) needs { discord.Io } fails { discord.Error } {
+    if message.author.bot { return }
+    if message.content.starts_with("!hello ") { say_hello(ctx, message.content[7..])? }
+    if message.content == "!quiz" { ask(ctx)? }
+}
+
+/// The same for the command and the message.
+fn say_hello(ctx: discord.Context, name: str) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Hello, $name!")?
+}
+
+/// Greets new members in the channel with this id.
+fn welcome(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let channel = discord.ChannelId.new(123)
+    let _ = ctx.api().create_message(channel, "Welcome, ${ctx.user()?.mention()}!")?
+}
+```
+
+- A variant named after one of [Discord's events](https://discord.bloodpkgs.org/docs/discord-types.html#event) subscribes to it. The list has the payload of each, such as `MessageCreate(Message)`.
+- The bot receives its own messages, too. Without the `author.bot` check, it could reply to itself in a loop.
+- `ctx.reply` replies to a message. Other events have nothing to reply to, so `welcome` uses `ctx.api()`.
+- To get a channel's id, turn on **Developer Mode** in Discord's settings under **Advanced**. Then right-click the channel and choose **Copy Channel ID**.
+- `ask` comes [below](https://discord.bloodpkgs.org/guides/events.html#wait-for-an-answer).
+
+## Intents
+
+Discord sends only the events that a bot asks for, in groups called *intents*. The library asks for what your `Bot` needs. For three of them, you also have to turn on a switch in the [Developer Portal](https://discord.com/developers/applications), on the **Bot** page under **Privileged Gateway Intents**:
+
+| Turn on | To get |
+|---|---|
+| Message Content Intent | What messages say |
+| Server Members Intent | Members who join, leave or change |
+| Presence Intent | Who is online |
+
+The bot on this page needs the first two. Without the first, most messages arrive without their text, and the bot says so when it starts. Without one of the others, it stops and names the switch.
+
+### All events, or your own choice
+
+`Event(discord.Event)` as the last variant takes everything that the others don't. The library then asks for all intents that need no switch, which is a lot of traffic for a bot in many servers. To choose them yourself, put them into the options:
+
+```rust
+discord.cli.run(discord.Options { intents: .Only([.GuildMessages, .MessageContent, .GuildMembers]) }) { ctx, event => try on_event(ctx, event) }
+```
+
+## Wait for an answer
+
+`wait_for` waits inside a function for one event. Here, it is the next message from the same user:
+
+```rust
+/// Asks a question, and waits half a minute for the same person's answer.
+fn ask(ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    let person = ctx.user()?.id
+    let channel = ctx.channel_id()?
+    ctx.reply("What is the capital of France?")?
+    let answer = ctx.client.wait_for(30_000) { event =>
+        event is .MessageCreate(m) && m.author.id == person && m.channel_id == channel
+    }
+    match answer {
+        .Some(.MessageCreate(m)) if m.content == "Paris" => ctx.reply("Right!")?,
+        .Some(_) => ctx.reply("No, it's Paris.")?,
+        .None => ctx.reply("Time is up. It's Paris.")?,
+    }
+}
+```
+
+The number is the time in milliseconds, and the braces say which event is the right one.
+
+`wait_for` occupies one of the 32 concurrent handlers. If all of them wait, no other event is handled. For anything that many users do at once, use [buttons](https://discord.bloodpkgs.org/guides/components.html) or [forms](https://discord.bloodpkgs.org/guides/forms.html), which keep their state in the message.
+
+## The state before a change
+
+Events carry only the new state. `ctx.before()` returns the previous one from the cache, which has to be enabled for that type, here with `cache: [.Messages]`:
+
+```rust
+.MessageUpdate(now) => if ctx.before() is .Some(.Message(old)) {
+    std.sys.Stdio.eprintln("${old.content} is now ${now.content}")
+},
+```
+
+It is `.None` for a message from before the bot started, or one older than an hour. This also works for members, roles, voice channels and more: see [The cache](https://discord.bloodpkgs.org/guides/scaling.html#the-cache).
+
+## New servers
+
+Discord sends `GuildCreate` when the bot is added to a server, but also for each of its servers when it starts. `is_new` tells them apart:
+
+```rust
+.GuildCreate(server) => if server.is_new {
+    std.sys.Stdio.eprintln("The bot was added to ${server.guild.name}")
+},
+```
+
+## The order of events
+
+Events are handled concurrently, so a later one can finish first. `concurrency: 1` processes them strictly in order, but then a slow handler blocks all others.
+
+[All events](https://discord.bloodpkgs.org/docs/discord-types.html#event) · [all intents](https://discord.bloodpkgs.org/docs/discord-types.html#intent)
+
+Next: [A database](https://discord.bloodpkgs.org/guides/database.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/database.html
+
+# A database
+
+At the end of this page, `/thanks` gives a user a point, persisted in a SQLite file.
+
+## Add the package
+
+Add this line to `deps` in **`package.blood`**, under the one for `discord`. Then run `blood pkg lock`.
+
+```rust
+Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+```
+
+## Store the points
+
+**`points.blood`** is a new file next to `main.blood`. Use the namespace of your package, `mybot` in this guide, in place of `points`.
+
+```rust
+namespace points
+
+/// What the bot remembers.
+shareable service Points {
+    /// Adds a point, and returns how many there are now.
+    fn add(user: discord.UserId) -> i64 fails { discord.Error }
+    fn count(user: discord.UserId) -> i64 fails { discord.Error }
+}
+
+/// Keeps the points in a SQLite file.
+layer Points.Stored(path: str): Points needs { std.sys.Fs } fails { discord.Error } {
+    let db: std.sync.Mutex<bsqlite.Database> = open(path)?
+    defer close(move db)
+    fn add(user: discord.UserId) -> i64 fails { discord.Error } {
+        let id = [bsqlite.OwnedVal.Text(std.bytes.of_str("$user"))]
+        first(db.with { mut d => try d.returning_params("INSERT INTO points(user, count) VALUES(?, 1) ON CONFLICT(user) DO UPDATE SET count = count + 1 RETURNING count", id) })?
+    }
+    fn count(user: discord.UserId) -> i64 fails { discord.Error } {
+        let id = [bsqlite.OwnedVal.Text(std.bytes.of_str("$user"))]
+        first(db.with { mut d => try d.query_params("SELECT count FROM points WHERE user = ?", id) })?
+    }
+}
+
+/// Keeps them until the program ends, for tests.
+layer Points.Memory: Points {
+    let points: std.sync.Mutex<Map<u64, i64>> = std.sync.Mutex.new(Map.new())
+    fn add(user: discord.UserId) -> i64 {
+        points.with { mut all =>
+            let count = (all.lookup(user.get()) ?? 0) + 1
+            all.insert(user.get(), count)
+            count
+        }
+    }
+    fn count(user: discord.UserId) -> i64 { points.with { mut all => all.lookup(user.get()) ?? 0 } }
+}
+
+fn open(path: str) -> std.sync.Mutex<bsqlite.Database> needs { std.sys.Fs } fails { discord.Error } {
+    let db = bsqlite.Database.open_rw(path) catch { e => fail .Config("can't open $path: $e") }
+    errdefer bsqlite.Database.close(move db)
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS points(user TEXT PRIMARY KEY, count INTEGER NOT NULL)") catch { e => fail .Config("can't use $path: $e") }
+    std.sync.Mutex.new(db)
+}
+
+fn close(move db: std.sync.Mutex<bsqlite.Database>) needs { std.sys.Fs } {
+    bsqlite.Database.close(std.sync.Mutex.into_inner(move db))
+}
+
+/// The number in the first row, or 0 if there is none.
+fn first(found: Result<bsqlite.RowSet, bsqlite.Error>) -> i64 fails { discord.Error } {
+    match found {
+        .Ok(rows) => if rows.cell(0, 0) is .Some(.Int(n)) { n } else { 0 },
+        .Err(e) => fail .Config("the database failed: $e"),
+    }
+}
+```
+
+- A **service** is an interface, here with `add` and `count`. A **layer** implements it: `Points.Stored` for the bot, and `Points.Memory` for tests.
+- Handlers run concurrently. `shareable` allows a service to be used from several of them, and the `Mutex` serializes access to the file.
+- `defer` closes the file when the program ends, and `errdefer` only if `open` fails halfway.
+- The `?` in the SQL is a bound parameter. **Never interpolate user input into SQL**, or you open the bot to SQL injection.
+
+## Use it
+
+In **`main.blood`**, functions that use the points say so in `needs`, and `main` provides them:
+
+```rust
+/// Gives someone a point
+@derive(discord.SlashCommand)
+@discord.SlashCommand(guild_only)
+struct Thanks {
+    /// Who helped you
+    who: discord.User,
+}
+
+fn Thanks.run(c: Thanks, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    if c.who.id == ctx.user()?.id { return ctx.reply("You can't thank yourself.")? }
+    ctx.reply("Thank you, ${c.who.mention()}! Points: ${Points.add(c.who.id)?}")?
+}
+
+/// Shows how many points someone has
+@derive(discord.SlashCommand)
+@discord.SlashCommand(name: "points")
+struct ShowPoints {
+    /// Whose points
+    who: discord.User,
+}
+
+fn ShowPoints.run(c: ShowPoints, ctx: discord.Context) needs { discord.Io, Points } fails { discord.Error } {
+    ctx.reply("Points of ${c.who.display_name()}: ${Points.count(c.who.id)?}")?
+}
+
+@derive(discord.Events)
+enum Bot { Thanks(Thanks), ShowPoints(ShowPoints) }
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io, Points } fails { discord.Error } {
+    match event {
+        .Thanks(c) => c.run(ctx)?,
+        .ShowPoints(c) => c.run(ctx)?,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, Points.Stored("points.db") } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    } catch { e => discord.cli.exit_code(.Err(e)) }
+}
+```
+
+If the file can't be opened, `catch` prints the reason and stops the bot. `main` needs `std.sys.Stdio`, the terminal, for that.
+
+Try it twice, and the points go up:
+
+```sh
+blood run -- try /thanks who:7
+```
+
+`try` only fakes Discord. The points are written to the real file.
+
+Other state goes into a service as well. For a cooldown, there is [a ready-made part](https://discord.bloodpkgs.org/guides/kit.html#cooldowns).
+
+For another database, write a layer that uses it. Blood has packages for [PostgreSQL and Redis](https://github.com/anomalyco/blood/tree/HEAD/pkg).
+
+Next: [Tests](https://discord.bloodpkgs.org/guides/testing.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/testing.html
+
+# Tests
+
+At the end of this page, `blood test` checks your bot without Discord.
+
+Put this into a new file `main_tests.blood`, next to `main.blood`. It tests the bot from the first page:
+
+```rust
+namespace mybot
+
+test "/since answers with a date" {
+    provide { discord.Live, tls.Disabled } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Handled
+        assert fake.reply().content.starts_with("user500 joined Discord on <t:")
+    }
+}
+
+test "/since fails when Discord refuses the answer" {
+    provide { discord.Live, tls.Disabled } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        let refused = r#"{"code":50035,"message":"Invalid Form Body"}"#
+        fake.api().reply("POST /interactions/9000/token-9000/callback", .Status { status: 400, json: refused })
+        assert fake.run("/since who:500") { ctx, c: Since => try c.run(ctx) }? is .Failed { .. }
+    }
+}
+```
+
+- `discord.Fake` is a fake Discord client. Users, roles, channels and files are referenced by id, and any id exists.
+- `tls.Disabled` refuses every encrypted connection. The fake needs none.
+- `fake.run` executes a command. `is .Handled` means that the handler ran without an error. Always assert it: a failing handler doesn't fail the test.
+- As on Discord, the first answer must come within three seconds. After slow work without `ctx.defer_reply()?`, it fails with `.TooLate`. `blood run -- try` says so, too.
+- `fake.reply()` is what the bot said last, with its `content`, `embeds`, `components`, `files` and `ephemeral`.
+- The second test lets Discord refuse the answer. `r#"..."#` is a text in which quotation marks need no `\`.
+
+If your bot has an enum `Bot`, write `{ ctx, event => try on_event(ctx, event) }` after `fake.run(..)`. A service of yours goes into `provide { discord.Live, tls.Disabled, Points.Memory }`.
+
+## Permissions
+
+By default, the user has no permissions and the bot has all:
+
+```rust
+fake.allow([.ManageMessages])
+fake.allow_bot([.SendMessages])
+fake.leave_server()   // from here on, in direct messages
+```
+
+`fake.run` fails for a command that Discord would hide from the user, so call `fake.allow` first. `fake.allow_bot` changes only `app_permissions`: requests still work.
+
+## Clicks, forms and messages
+
+Make the event, and let the bot handle it:
+
+```rust
+assert fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, event) } is .Handled
+```
+
+| | |
+|---|---|
+| `fake.click(Click.Cancel)` | A click on a button |
+| `fake.click(Pick.Snacks { picked: [] }, ["nuts"])` | A pick in a menu |
+| `fake.submit(Form.Feedback { .. })` | A form submission with these values |
+| `fake.typing("/weather city:Ber")` | An autocomplete interaction. `fake.suggestions()` has the response |
+| `fake.message("!hello Ada")` | A message |
+
+`fake.form()` is the form that the bot has opened. `fake.sent()` lists every request that the bot has made.
+
+The fake enforces Discord's documented limits, but not every rule, so the real API can still reject a request.
+
+## Stub API responses
+
+Requests that read data, such as old messages, need a stubbed response, or they fail. This one returns an unknown channel:
+
+```rust
+test "a missing channel is reported" {
+    provide { discord.Live, tls.Disabled } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.api().reply(
+            "POST /channels/5/messages", .Status { status: 404, json: r#"{"code":10003,"message":"Unknown Channel"}"# },
+        )
+        let sent = try fake.client().api().create_message(discord.ChannelId.new(5), "hi")
+        assert sent is .Err(e) && e.is_not_found()
+    }
+}
+```
+
+For a successful response, use `.Json(r#"{"id":"1","username":"mybot"}"#)` in place of `.Status { .. }`.
+
+`fake.gateway()` sends events and breaks the connection. [All of it](https://discord.bloodpkgs.org/docs/discord.html#fake)
+
+Next: [Put it online](https://discord.bloodpkgs.org/guides/hosting.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/hosting.html
+
+# Put it online
+
+At the end of this page, your bot runs on a server and starts again by itself.
+
+You need a computer that is always on, such as a small rented Linux server. The bot opens no ports. We have checked the first step on macOS. The others are the usual ones for Linux, and we haven't run them ourselves.
+
+## 1. Build it
+
+Build on the kind of system that the bot will run on:
+
+```sh
+blood build mybot.main -o mybot
+```
+
+This makes one file, `mybot`. The server doesn't need Blood. If its processor is older than yours, set `BLOOD_CPU=generic` for the build.
+
+## 2. Copy it to the server
+
+```sh
+ssh you@server 'sudo useradd --system --create-home mybot'
+scp mybot you@server:/tmp/mybot
+ssh you@server 'sudo install -o root /tmp/mybot /usr/local/bin/mybot'
+```
+
+## 3. Keep the token in a file
+
+On the server, write this into `/etc/mybot.env`:
+
+```text
+DISCORD_TOKEN=paste-the-token-here
+```
+
+Then let only the administrator read it:
+
+```sh
+sudo chmod 600 /etc/mybot.env
+```
+
+## 4. Start it with the server
+
+On the server, write this into `/etc/systemd/system/mybot.service`:
+
+```ini
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mybot
+WorkingDirectory=/home/mybot
+EnvironmentFile=/etc/mybot.env
+Environment=MALLOC_TRIM_THRESHOLD_=131072
+ExecStart=/usr/local/bin/mybot
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now mybot
+journalctl -u mybot -f
+```
+
+The last command shows what the bot prints.
+
+- `WorkingDirectory` is where files such as `points.db` go.
+- `MALLOC_TRIM_THRESHOLD_` makes the bot give memory back once it no longer needs it. It works on systems with glibc, such as Debian and Ubuntu. The more shards a bot has, the more it saves: with 66, ours took 42 MB instead of 147 MB. In a Dockerfile, write `ENV MALLOC_TRIM_THRESHOLD_=131072`.
+- `Restart=on-failure` starts the bot again if it stops with an error, after the minute in `RestartSec`. Don't make that shorter: Discord allows a bot about 1,000 logins a day.
+
+## A new version
+
+Build it, copy it as in step 2 without the first line, and run `sudo systemctl restart mybot`.
+
+This is the end of the guide. [When you need more](https://discord.bloodpkgs.org/guides/more.html) is about bigger bots.
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/cheat-sheet.html
+
+# Cheat sheet
+
+Inside a function that has `ctx` and `needs { discord.Io } fails { discord.Error }`. Here, `channel` and `role` are ids, `user` is a `discord.User`, and `message` a `discord.Message`:
+
+```rust
+// Answer
+ctx.reply("Hello!")?
+ctx.reply("Only for you", ephemeral: true)?
+ctx.reply(discord.Embed.new().with_title("News").with_description("..").with_color(0x5865F2))?
+ctx.edit_reply("Hello again!")?
+
+// Who, where
+let who = ctx.user()?
+let guild = ctx.guild_id()?
+let name = "${who.mention()} is ${who.display_name()}"
+
+// Messages
+let sent = ctx.api().create_message(channel, name)?
+ctx.api().create_reaction(channel, sent.id, "👍")?
+let _ = ctx.api().edit_message(channel, sent.id, "Changed")?
+ctx.api().delete_message(channel, message.id)?
+let thread = ctx.api().create_thread_from_message(channel, sent.id, .{ name: "Questions" })?
+let _ = ctx.api().create_message(thread.id, "Ask here.")?
+
+// Members and roles
+ctx.api().add_member_role(guild, user.id, role)?
+ctx.api().remove_member_role(guild, user.id, role)?
+let in_an_hour = std.time.Timestamp { ns: std.sys.Clock.wall().ns + 3_600_000_000_000 }
+let _ = ctx.api().edit_member(guild, user.id, .{ communication_disabled_until: .Set(in_an_hour) }, "Spam")?
+ctx.api().kick_member(guild, user.id, "The reason, for the audit log")?
+ctx.api().ban_member(guild, user.id, "The reason")?
+
+// A channel for one person and the bot
+let bot = ctx.api().get_current_user()?.id
+let ticket = ctx.api().create_channel(guild, .{
+    name: "ticket"
+    permission_overwrites: [
+        .{ who: .Role(guild.everyone()), deny: .of([.ViewChannel]) },
+        .{ who: .Member(user.id), allow: .of([.ViewChannel, .SendMessages]) },
+        .{ who: .Member(bot), allow: .of([.ViewChannel, .SendMessages]) },
+    ]
+})?
+
+// Changes: what you leave out stays as it is, and `.Clear` removes it
+let _ = ctx.api().edit_channel(ticket.id, .{ name: .Some("closed") })?
+let _ = ctx.api().edit_channel(ticket.id, .{ topic: .Set("Done") })?
+let _ = ctx.api().edit_channel(ticket.id, .{ topic: .Clear })?
+
+// Look something up
+let server = ctx.client.guild(guild)?
+let member = ctx.client.member(guild, user.id)?
+ctx.reply("${member.display_name()} is in ${server.name} since ${member.joined_at ?? "forever"}")?
+
+// The latest bans, from the audit log
+let log = ctx.api().get_audit_log(guild, .{ action_type: .Some(.MemberBanAdd), limit: .Some(5) })?
+for entry in log.audit_log_entries { std.sys.Stdio.eprintln(entry.reason ?? "no reason") }
+
+// What the bot shows next to its name
+ctx.client.set_presence(discord.Presence.new(.Idle).with_activity(.Watching, "the build"))?
+```
+
+Without `ctx`, use `client.api()`. [All requests](https://discord.bloodpkgs.org/docs/discord-rest.html)
+
+In the terminal:
+
+| | |
+|---|---|
+| `blood run -- try` | Lists the commands |
+| `blood run -- try /since who:500` | Uses one without Discord |
+| `blood run -- check` | Tests the login, and changes nothing |
+| `blood run` | Starts the bot |
+| `blood test` | Runs the tests |
+
+In the options, `discord.cli.run(discord.Options { .. }) { .. }`:
+
+| | |
+|---|---|
+| `register: .Global` | Tells Discord about the commands when the bot starts. `.Guild(discord.GuildId.new(123))` does it [only in a test server](https://discord.bloodpkgs.org/guides/registering.html) |
+| `remove_other_commands: true` | Also deletes commands that the bot no longer has |
+| `intents: .Only([.GuildMessages, .MessageContent])` | [Which events to get](https://discord.bloodpkgs.org/guides/events.html#intents). Without it, those that `Bot` needs |
+| `presence: .Some(discord.Presence.new(.Idle))` | The bot's status from the start |
+| `cache: [.Guilds, .Channels]` | [Keeps these](https://discord.bloodpkgs.org/guides/scaling.html#the-cache), so that the bot asks Discord less. Without it, the bot keeps nothing |
+| `concurrency: 1` | One event after the other. Without it, up to 32 at once |
+
+In `Bot`, besides commands, buttons and forms:
+
+| | |
+|---|---|
+| `MessageCreate(discord.Message)` | An [event](https://discord.bloodpkgs.org/guides/events.html), by its name |
+| `Autocomplete(discord.Autocomplete)` | Autocomplete for an option with [suggestions](https://discord.bloodpkgs.org/guides/commands.html#suggestions-while-typing) |
+| `Invalid(discord.Invalid)` | [Answer yourself](https://discord.bloodpkgs.org/guides/errors.html#when-something-cant-be-read) when a command or click can't be read |
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/troubleshooting.html
+
+# Something doesn't work
+
+Start with `blood run -- check`. It tests the token and the connection, and says which commands Discord doesn't know yet.
+
+## On Discord
+
+**The command isn't there.**
+- Restart the Discord app. It remembers old lists.
+- Without `register: .Global` in the [options](https://discord.bloodpkgs.org/guides/registering.html), the bot registers nothing. With it, a line such as `registered since` names new and changed commands at the start.
+- If it has a `permission`, Discord hides it from members without it.
+
+**"/roll failed: .. was too late"**, or **"The application did not respond"** on Discord.
+- Is the bot running? If your function fails or a check doesn't hold, it [prints why](https://discord.bloodpkgs.org/guides/errors.html#error-handling).
+- The first answer must come within three seconds. Before slow work, call `ctx.defer_reply()?`. See [Replies](https://discord.bloodpkgs.org/guides/messages.html#when-it-takes-longer).
+- Is it running twice, such as on your computer and on a server? Then either one may get the command.
+
+**A command that you have removed is still there.** Add `remove_other_commands: true` to the options.
+
+**The bot is online, but doesn't see messages.** Its `Bot` needs `MessageCreate(discord.Message)`. If you choose the `intents` yourself, add `.GuildMessages`.
+
+**Messages arrive without their text.** Turn on the **Message Content Intent** in the Developer Portal, on the **Bot** page. If you choose the `intents` yourself, add `.MessageContent`, too.
+
+## When the bot starts
+
+**"there is no token"**: [set `DISCORD_TOKEN`](https://discord.bloodpkgs.org/guides/setup.html#5-start-the-bot) in the same terminal in which you start the bot.
+
+**"DISCORD_TOKEN isn't a bot token"**: you have copied something else, such as the client secret. The token is on the **Bot** page.
+
+**"Discord refused the bot's token"**: it was reset, or part of it is missing. Click **Reset Token** on the **Bot** page and use the new one.
+
+**"\`GuildMemberAdd\` needs the GuildMembers intent, which is turned off"**, or **"Discord closed the connection: .. (code 4014)"**: turn on the [switch for this intent](https://discord.bloodpkgs.org/guides/events.html#intents) in the Developer Portal.
+
+**"the bot has connected too often"**: it was restarted again and again, and has used up its logins for the day. Wait as long as the message says, and find out why it stops.
+
+## While it runs
+
+The bot prints a line for everything that fails, with Discord's code:
+
+| Code | What it means |
+|---|---|
+| 50013 Missing Permissions | The bot's role lacks a permission, or [isn't high enough](https://discord.bloodpkgs.org/guides/errors.html#the-bots-permissions). |
+| 50001 Missing Access | The bot can't see the channel. |
+| 50007 Cannot send messages to this user | The user has blocked the bot or disabled direct messages. |
+| 50035 Invalid Form Body | Discord doesn't like what you sent, such as an empty message. The line names the field. |
+| 10062 Unknown interaction | The answer came too late. Call `ctx.defer_reply()?` before slow work. |
+| 40060 Interaction has already been acknowledged | Something else has answered. Is the bot running twice? |
+
+Other lines:
+
+**"voice needs Discord's library libdave: .."**: run [`install-libdave.sh`](https://discord.bloodpkgs.org/guides/voice.html#set-up) in the folder of the project. If the line names `GLIBC_2.38`, the server's Linux is too old for libdave.
+
+**"Discord didn't let the bot into the voice channel"**: it is full, or the bot's role lacks **Connect**.
+
+**"the call in server .. has no connection, and tries again"**: the bot repairs this itself. If the lines keep coming, check the network.
+
+**".. can't be read: \`who\` isn't as this version of the bot expects it"**: a button or form from an older version, or a command that has changed since it was registered.
+
+**"shard 0 has no connection, and tries again"**: one such line is nothing to worry about. If they keep coming, the bot is offline: check the network.
+
+## From Blood
+
+**"invalid_const_expression: requires_violation (.. EACH_COMMAND_OF_Bot_HAS_ITS_OWN_NAME)"**: two commands in the enum `Bot` have the same name. Rename a struct, or give it another name with `@discord.SlashCommand(name: "..")`.
+
+**"the default isn't between \`min\` and \`max\`"**: change the default or the limits. If the default only means that nothing was chosen, use an `Option`, such as `count: Option<u64>`.
+
+**"this call needs \`discord.CacheFilter\`"**, or another service that you have never heard of: write `needs { discord.Io }` on the function. That is all of them.
+
+**"no impl of \`discord.Events\` for .. Click"**: write `Click(discord.kit.Clicked<Click>)` in your enum `Bot`. See [Buttons that remember something](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something).
+
+**"Grant needs a field 'source'"**: your Blood is newer than the version of the library in `package.blood`. Add `toolchain: "0.0.26"` for version 0.6.1 of the library, or [move to a newer one](https://discord.bloodpkgs.org/guides/migrating.html).
+
+**"authority approval required"** from `blood pkg lock`: something is missing in `package.blood`. The message has the exact line to add, after `manifest:` or `grants:`.
+
+**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.28.
+
+**"Git revision 'refs/tags/..' not found"**: the version in `package.blood` doesn't exist. See the [releases](https://github.com/infinitytmbots/discord.blood/releases).
+
+**"Discord shows a description here"**: a command or option has no `///` comment above it. The message names it, as in `Since.who`.
+
+**"cannot be captured by a .. parallel task closure"**, because something **"is not \`Shareable\`"**: a service that commands use must be a [`shareable service`](https://discord.bloodpkgs.org/guides/database.html#store-the-points).
+
+## Still stuck?
+
+[Open an issue](https://github.com/infinitytmbots/discord.blood/issues) with the message and the code around it. Leave out the token.
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/coming-from.html
+
+# Coming from another library
+
+A command is a struct with its options, and a function that answers. One enum lists what the bot handles. Most names are close to what you know.
+
+## discord.js
+
+| discord.js | Here |
+|---|---|
+| `new SlashCommandBuilder().setName(..).setDescription(..)` | a struct with `@derive(discord.SlashCommand)` and a `///` comment |
+| `.addUserOption(o => o.setName("who").setRequired(true))` | `who: discord.User` |
+| `.addIntegerOption(o => o.setName("count"))` | `count: Option<i64>`, or `count: i64 = 1` |
+| `async execute(interaction)` | `fn Ban.run(c: Ban, ctx: discord.Context)` |
+| `client.commands`, a file for each command | `enum Bot`, and [files](https://discord.bloodpkgs.org/guides/modules.html) as you like |
+| `client.on(Events.MessageCreate, ..)` | `MessageCreate(discord.Message)` in `Bot`, and its line in `match` |
+| `interaction.options.getUser("who")` | `c.who` |
+| `interaction.reply("Hi")` | `ctx.reply("Hi")?` |
+| `interaction.reply({ content: "Hi", flags: MessageFlags.Ephemeral })` | `ctx.reply("Hi", ephemeral: true)?` |
+| `interaction.deferReply()`, `editReply(..)` | `ctx.defer_reply()?`, `ctx.reply(..)?` |
+| `interaction.update(..)` | `ctx.update(..)?` |
+| `new ModalBuilder()`, `fields.getTextInputValue(..)` | [`discord.Modal.new(..)`, `form.get_text(..)`](https://discord.bloodpkgs.org/guides/forms.html) |
+| `customId: "unban:" + id`, `customId.split(":")` | `Click.Unban { who }` |
+| `rest.put(Routes.applicationCommands(..))` | `register: .Global` in the options, or [`client.register(..)`](https://discord.bloodpkgs.org/guides/registering.html) in a script of its own |
+| `.setDefaultMemberPermissions(..)` | `permission: .BanMembers` over the command |
+| `channel.send("Hi")` | `ctx.api().create_message(channel.id, "Hi")?` |
+| `guild.members.ban(user)` | `ctx.api().ban_member(guild, user.id)?` |
+| `guild.channels.create({ name: "x" })` | `ctx.api().create_channel(guild, .{ name: "x" })?` |
+| `channel.edit({ topic: "y" })`, `{ topic: null }` | `ctx.api().edit_channel(id, .{ topic: .Set("y") })?`, `.Clear` |
+| `new Client({ intents: [..] })` | nothing: the library asks for what `Bot` needs. Or `intents: .Only([..])` in the options |
+| `client.channels.cache.get(id)` | `ctx.client.channel(id)?`, which asks Discord unless you turn on [the cache](https://discord.bloodpkgs.org/guides/scaling.html#the-cache) |
+| `guild.channels.cache` | `ctx.client.channels(guild)?`, without threads |
+| `voiceChannel.members` | `ctx.client.voice_states(guild)`, with everybody in voice in the server: see [the cache](https://discord.bloodpkgs.org/guides/scaling.html#who-is-in-voice) |
+| `guild.members.fetch()` | `ctx.client.fetch_members(guild)?`, which needs the `GuildMembers` [intent](https://discord.bloodpkgs.org/guides/events.html#intents) |
+| `client.on(Events.MessageUpdate, (old, now) => ..)` | `MessageUpdate(discord.Message)`, and [`ctx.before()`](https://discord.bloodpkgs.org/guides/events.html#the-state-before-a-change) for the old one |
+| `awaitMessages(..)`, `awaitMessageComponent(..)` | [`ctx.client.wait_for(..)`](https://discord.bloodpkgs.org/guides/events.html#wait-for-an-answer) |
+| a `cooldowns` collection, a confirm button, pages | [`discord.kit`](https://discord.bloodpkgs.org/guides/kit.html) |
+| `new EmbedBuilder().setTitle(..)` | `discord.Embed.new().with_title(..)` |
+| `joinVoiceChannel(..)`, `createAudioPlayer()`, `player.play(resource)` | `discord.voice.join(ctx.client, guild, channel)?`, `discord.voice.play(guild, audio)?`: see [Voice](https://discord.bloodpkgs.org/guides/voice.html) |
+| `player.on(AudioPlayerStatus.Idle, ..)` | `discord.voice.wait(guild)` |
+| `@discordjs/brokers`: `broker.publish(..)`, `broker.on(..)`, `ack()` | `discord.brokers.publish("topic", x)?`, `subscribe(client, "topic") { x: T => .. }?`: see [Messages between processes](https://discord.bloodpkgs.org/guides/brokers.html) |
+| `broker.call(..)`, `client.shard.fetchClientValues(..)` | `discord.brokers.ask("topic", x)?`, and `ask_all` for every process |
+| `@discordjs/rpc`: `client.user.setActivity(..)` | `app.set_activity(discord.rpc.Activity { .. })?`: see [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html) |
+| `time(date, TimestampStyles.RelativeTime)` | `discord.time_mention(time, .Relative)` |
+
+## discord.py
+
+| discord.py | Here |
+|---|---|
+| `@tree.command()` on a function | a struct with a `run` function, and a line in `match` |
+| `interaction.response.send_message("Hi")` | `ctx.reply("Hi")?` |
+| `interaction.response.defer()`, `followup.send(..)` | `ctx.defer_reply()?`, `ctx.reply(..)?` |
+| `@app_commands.describe(who="..")` | a `///` comment above `who` |
+| `app_commands.Choice`, `Literal` | an enum with `@derive(discord.Choices)` |
+| `app_commands.Range[int, 1, 10]` | `@discord.SlashCommand(min: 1, max: 10)` |
+| `@app_commands.default_permissions(..)` | `permission: .BanMembers` over the command |
+| `@app_commands.checks.has_permissions(..)` | [`discord.kit.check_permission(ctx, .BanMembers)?`](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check) in your function |
+| `discord.ui.View`, `DynamicItem` | [an enum of buttons](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something) from `discord.kit` |
+| `discord.ui.Modal` | [an enum of forms](https://discord.bloodpkgs.org/guides/forms.html#forms-from-an-enum) from `discord.kit` |
+| `await tree.sync()` | `register: .Global` in the options |
+| `await bot.wait_for("message", ..)` | [`ctx.client.wait_for(..)`](https://discord.bloodpkgs.org/guides/events.html#wait-for-an-answer) |
+| `@app_commands.checks.cooldown(1, 5)` | [`discord.kit.cooldown(ctx, "name", seconds: 5)?`](https://discord.bloodpkgs.org/guides/kit.html#cooldowns) |
+| `@tree.error` | [a function around yours](https://discord.bloodpkgs.org/guides/kit.html#say-why) |
+| a cog | [a file of its own](https://discord.bloodpkgs.org/guides/modules.html) |
+| `channel.connect()`, `voice_client.play(..)` | [`discord.voice`](https://discord.bloodpkgs.org/guides/voice.html) |
+
+## poise
+
+| poise | Here |
+|---|---|
+| `#[poise::command(slash_command)]` on a function | a struct with a `run` function, and a line in `match` |
+| `ctx.say("Hi").await?` | `ctx.reply("Hi")?` |
+| `#[description = ".."]` | a `///` comment |
+| `Option<serenity::User>` | `Option<discord.User>` |
+| `#[derive(poise::ChoiceParameter)]` | `@derive(discord.Choices)` |
+| `default_member_permissions = ".."` | `permission: .BanMembers` over the command |
+| `required_permissions = ".."` | [`discord.kit.check_permission(ctx, .BanMembers)?`](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check) in your function |
+| `Data` | [a service](https://discord.bloodpkgs.org/guides/database.html) |
+| `event_handler` | `MessageCreate(discord.Message)` and the like in [the enum](https://discord.bloodpkgs.org/guides/events.html) |
+| `on_error` | [a function around yours](https://discord.bloodpkgs.org/guides/errors.html#a-global-error-handler) |
+| `user_cooldown = 5` | [`discord.kit.cooldown(ctx, "name", seconds: 5)?`](https://discord.bloodpkgs.org/guides/kit.html#cooldowns) |
+| `poise::builtins::paginate`, `help` | [`discord.kit.Page` and `discord.kit.help`](https://discord.bloodpkgs.org/guides/kit.html#pages-and-help) |
+| `register_globally` | `register: .Global` in the options |
+| songbird: `manager.join(..)`, `handler.play_input(..)` | [`discord.voice`](https://discord.bloodpkgs.org/guides/voice.html) |
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/benchmarks.html
+
+# Benchmarks
+
+The same small bot, written with eight libraries, gets the simulated traffic of a busy bot in 90,000 servers. Concord can only open one connection to Discord, which is enough for up to 2,500 servers, so it is only in the results with 1,000.
+
+## Which library to use
+
+Such a bot gets about 350 events per second at its busiest, and any of these libraries keeps up with that. So choose the language and the library you like to work with, and look at the memory if your bot is in many servers.
+
+The others are older than discord.blood, and most run in far more bots. Blood itself is young, and [nobody has audited its TLS and cryptography](https://discord.bloodpkgs.org/guides/security-and-limits.html).
+
+## How we measure
+
+- **The traffic is a model**, not a recording. The mix of events follows real traffic, and the contents are made up. The rates are our assumption: 176 events per second on average, and twice that at the peak.
+- **Discord is a fake**, a program that speaks its protocol, with encryption. The libraries run unchanged.
+- **Every bot has to handle the same events.** They are of seven kinds, which make up 92% of the traffic. The bots have no use for the rest, so a library may skip it. At the end, each bot says how many it has handled of each kind, and if any are missing, the run doesn't count. There are three exceptions:
+  - discord.js doesn't report an update of a member in which nothing has changed, and those are at most 0.6% of the member updates.
+  - D++, as it starts out, only reports an update of a member that it remembers. It reported 4 to 13% of them, so it had 11 to 12% fewer of these events to handle, which makes it look a little better than it is. When it only keeps servers, it reports them all.
+  - Concord doesn't know new entries of the audit log.
+- **Four processor cores each**, for the bot and for the fake. JavaScript only uses one of them, and Concord handles events on one thread. Large bots start several processes.
+- **The machine** is a MacBook with an Apple M4 Pro and Docker's Linux. A server will give other numbers, but the order should be similar.
+- **discord.blood runs on Ubuntu with one setting**, `MALLOC_TRIM_THRESHOLD_`, as in [our guide to hosting](https://discord.bloodpkgs.org/guides/hosting.html). The others run as they are.
+
+The bots, the traffic and the fake are [on GitHub](https://github.com/infinitytmbots/discord.blood/tree/main/benchmarks), so you can repeat all of this.
+
+## All results
+
+"Quiet" is after connecting, when nothing happens. "Flat out" is as fast as the library can go. When discord.blood keeps servers, it compresses them. An event then takes more CPU than with Twilight or Discordeno.
+
+Some things to know about the others: Concord keeps servers without their channels and roles. Discord.Net keeps the same in both cases, and with 90,000 servers it went from about 7,000 to 2,600 MB once events arrived. D++ crashed in one of its twelve runs, with 1,000 servers, and we haven't looked into why.
+
+There are three runs with 10,000 servers, two with 1,000 and one with 90,000, and the tables show the median.
+The tables are on the page: https://discord.bloodpkgs.org/guides/benchmarks.html
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/more.html
+
+# When you need more
+
+Most bots work well without these pages. Read the one you need. Your commands stay as they are.
+
+- [Several files](https://discord.bloodpkgs.org/guides/modules.html): split a long `main.blood`
+- [Registering and translating](https://discord.bloodpkgs.org/guides/registering.html): a test server, removing commands, other languages
+- [Ready-made parts](https://discord.bloodpkgs.org/guides/kit.html): cooldowns, questions, pages, `/help`, and answers when something fails
+- [A moderation bot](https://discord.bloodpkgs.org/guides/examples.html): a longer example
+- [Voice](https://discord.bloodpkgs.org/guides/voice.html): play audio in a voice channel, and hear who speaks
+- [Scaling](https://discord.bloodpkgs.org/guides/scaling.html): many servers, the cache, several processes, Redis
+- [Messages between processes](https://discord.bloodpkgs.org/guides/brokers.html): through Redis, also from other programs
+- [Commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html): without a connection that stays open
+- [The parts alone](https://discord.bloodpkgs.org/guides/parts.html): webhooks, only the HTTP API, or only the events
+- [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html): for games and desktop programs, not for bots
+- [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html): what is checked, and what has been tested
+- [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/modules.html
+
+# Several files
+
+When `main.blood` gets long, give each topic a file of its own. A command is a struct with its function, so you can move both together.
+
+**`music.blood`**:
+
+```rust
+namespace club.music
+
+/// Plays a song
+@derive(discord.SlashCommand)
+pub struct Play {
+    /// Which song
+    song: str,
+}
+
+pub fn Play.run(c: Play, ctx: discord.Context) needs { discord.Io } fails { discord.Error } {
+    ctx.reply("Now playing: ${c.song}")?
+}
+
+/// Stops the music
+@derive(discord.SlashCommand, Copy)
+pub struct Stop {}
+
+pub fn Stop.run(_: Stop, ctx: discord.Context) needs { discord.Io } fails { discord.Error } { ctx.reply("Silence.")? }
+```
+
+**`main.blood`** puts them together. `games.blood` isn't shown here, and looks like `music.blood`:
+
+```rust
+namespace club
+
+@derive(discord.Events)
+enum Bot {
+    Play(club.music.Play),
+    Stop(club.music.Stop),
+    Quiz(club.games.Quiz),
+    Other(discord.CommandData),
+}
+
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    if ctx.command() is .Some(name) && !is_open(ctx, name)? {
+        return ctx.reply("`/$name` is only in our own server for now.")?
+    }
+    match event {
+        .Play(c) => c.run(ctx)?,
+        .Stop(c) => c.run(ctx)?,
+        .Quiz(c) => c.run(ctx)?,
+        .Other(data) => ctx.reply("Nobody has told me yet what /${data.name} does.")?,
+    }
+}
+
+/// Runs before every command.
+fn is_open(ctx: discord.Context, name: str) -> bool fails { discord.Error } {
+    let is_new = name == "quiz"
+    !is_new || ctx.interaction()?.guild_id == .Some(discord.GuildId.new(200))
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
+        discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
+    }
+}
+```
+
+- The `namespace` is the name of your package, and then that of the file.
+- `pub` lets other files use the command.
+- Two commands can't have the same name. If they do, `blood check` refuses [`EACH_COMMAND_OF_Bot_HAS_ITS_OWN_NAME`](https://discord.bloodpkgs.org/guides/troubleshooting.html#from-blood).
+- If `Bot` gets too long, a file can have an enum with `@derive(discord.Events)` of its own. `Bot` then has one variant that holds it.
+
+## Something before every command
+
+`on_event` sees every event first, so rules of your own can go there. In the example, `is_open` lets `/quiz` run only in one server. `ctx.command()` is the command as typed, such as `note show`, or `.None` if the event isn't a command.
+
+## Commands that come while the bot runs
+
+A bot can make commands while it runs, with `ctx.api().create_guild_command(..)`. They aren't in your enum, so `Other(discord.CommandData)` takes them. Put it after your own commands. `data.get_string("name")` and the like read the options.
+
+Next: [Registering and translating](https://discord.bloodpkgs.org/guides/registering.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/registering.html
+
+# Registering and translating
+
+## Registering
+
+Commands have to be registered with Discord before they can be used. **The bot registers them only if you set `register`** in the options:
+
+| | |
+|---|---|
+| `register: .Global` | When the bot starts, for all servers and for direct messages |
+| `register: .Guild(discord.GuildId.new(123))` | When the bot starts, only in one server |
+| `register: .No` | Not at all. This is the default |
+
+Only changes are sent.
+
+**During development**, use `.Guild` with a test server, so that unfinished commands aren't public. Commands that are also registered globally show up twice there.
+
+**If the bot runs in several processes**, let only one of them register, or none, and do it in a step of its own before you start a new version. Otherwise an old and a new version can undo each other's changes:
+
+```rust
+let done = client.register(discord.commands<Bot>(), .Global)?
+```
+
+`discord.commands<Bot>()` is a list of all commands, which you can also use for [a `/help`](https://discord.bloodpkgs.org/guides/kit.html#pages-and-help).
+
+## Removing commands
+
+A command that you take out of `Bot` stays on Discord, because something else may have made it. To delete such commands, add `remove_other_commands: true` to the options.
+
+## Other languages
+
+Names and descriptions can be localized. Translations are JSON. The keys are the commands as typed, and `.description` and `=` stand for the comment and a choice:
+
+```json
+{
+    "order": "bestellen",
+    "order.description": "Bestellt etwas zu trinken",
+    "order drink": "getränk",
+    "order drink=tea": "Tee"
+}
+```
+
+`german` is the text of that file:
+
+```rust
+discord.Options {
+    translations: [discord.Translation { locale: "de", commands: std.json.decode(german)? }]
+}
+```
+
+A key that fits no command is an error when the bot starts.
+
+To localize replies, use `ctx.interaction()?.locale`, the user's language, such as `de` or `en-US`.
+
+Next: [Ready-made parts](https://discord.bloodpkgs.org/guides/kit.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/kit.html
+
+# Ready-made parts
+
+The package `discord.kit` has parts that many bots need, and that the library leaves out because every bot wants them a little different. It is optional. At the end of this page, `/daily` has a cooldown, `/ban` asks first and compares roles, and `/help` has pages.
+
+| You need | Use |
+|---|---|
+| to refuse something, from any function | `fail .Refused("I don't have that song.")` |
+| to answer when something goes wrong | [one `catch`](https://discord.bloodpkgs.org/guides/kit.html#say-why) with `discord.kit.tell` |
+| a button or form that remembers what it is about | an enum with [`discord.kit.Components`](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something) or [`discord.kit.Modals`](https://discord.bloodpkgs.org/guides/forms.html#forms-from-an-enum) |
+| a cooldown, or a limit such as three times a day | `discord.kit.cooldown(ctx, "daily", seconds: 86_400)?`, and `uses: 3` |
+| to ask before doing something | `discord.kit.ask(..)?`, and `discord.kit.once(ctx)?` for the click |
+| to say who may click a button | [`permission` in its enum](https://discord.bloodpkgs.org/guides/components.html#buttons-that-remember-something) |
+| to check a permission in a subcommand or form | `discord.kit.check_permission(ctx, .BanMembers)?` |
+| to compare roles before a ban, kick or timeout | `discord.kit.check_rank(ctx, who)?` |
+| to compare roles before giving or taking a role | `discord.kit.check_role(ctx, role)?` |
+| a long list with ◀ and ▶ | `discord.kit.Page.of(list, number)` and `discord.kit.show(ctx, ..)?` |
+| a `/help` | `discord.kit.help(discord.commands<Bot>())` |
+
+## Set up
+
+Add the package to `deps` in your [`package.blood`](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project), and run `blood pkg lock`:
+
+```rust
+Dep {
+    name: "discord.kit"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "kit" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+## Say why
+
+The parts don't answer anyone. They fail, and one function around yours says why, in your words:
+
+```rust
+/// Everything that the bot says when something isn't done.
+fn on_event(ctx: discord.Context, event: Bot) needs { discord.Io } fails { discord.Error } {
+    handle(ctx, event) catch {
+        discord.kit.Error.Refused(text) => discord.kit.tell(ctx, text)?,
+        discord.kit.Error.Cooldown { until } => {
+            discord.kit.tell(ctx, "Try again ${discord.time_mention(until, .Relative)}.")?
+        },
+        discord.kit.Error.MissingPermission(_) => discord.kit.tell(ctx, "You aren't allowed to do that.")?,
+        discord.kit.Error.UserTooLow => discord.kit.tell(ctx, "You need a higher role for that.")?,
+        discord.kit.Error.BotTooLow => discord.kit.tell(ctx, "I need a higher role for that.")?,
+        discord.kit.Error.RoleNotGivable => discord.kit.tell(ctx, "Nobody can give or take that role.")?,
+        discord.kit.Error.ClickedAlready => return,
+        e => {
+            discord.kit.tell(ctx, "That didn't work.") ?? ()
+            fail e
+        },
+    }
+}
+```
+
+- `handle` is the function with your `match`. `main` still calls `on_event`.
+- The compiler refuses this if you leave out one of the errors.
+- The last arm is for everything unexpected, such as a missing permission. The user gets an answer, and `fail e` keeps the error in the log.
+- `tell` answers privately where Discord allows it, also if the bot has answered already.
+
+Functions that use a part, or refuse something themselves, have `discord.kit.Error` in `fails`.
+
+## Cooldowns
+
+```rust
+fn Daily.run(_: Daily, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.cooldown(ctx, "daily", seconds: 86_400)?
+    ctx.reply("Here are your 100 points.")?
+}
+```
+
+Each user has their own. After `seconds`, you can write more:
+
+| | |
+|---|---|
+| `uses: 3` | three uses in that time. Each counts from when it happened |
+| `per: .Channel`, `per: .Guild` | everyone there shares it |
+| `per: .Everyone` | all users of the bot share it |
+
+Commands with the same name, here `"daily"`, share a cooldown. So for a limit that belongs to something else, put that into the name, and use `per: .Everyone`. The [example below](https://discord.bloodpkgs.org/guides/kit.html#give-roles) does that for the person who gets a role.
+
+Cooldowns are in the memory of the bot, so a restart ends them. With [Redis](https://discord.bloodpkgs.org/guides/scaling.html), they stay, and hold for all processes. If a bot gives something away once a day, keep the time in [your database](https://discord.bloodpkgs.org/guides/database.html) instead, together with what you gave.
+
+## Ask first, and compare roles
+
+```rust
+fn Ban.run(c: Ban, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    if c.who.bot { fail .Refused("I don't ban other bots.") }
+    discord.kit.ask(ctx, "Ban ${c.who.mention()}?", "Ban", Click.Ban { who: c.who.id })?
+}
+
+@derive(discord.kit.Components, Copy)
+enum Click {
+    @discord.kit.Components(permission: .BanMembers)
+    Ban { who: discord.UserId },
+    @discord.kit.Components(everyone)
+    Help { page: u64 },
+}
+
+/// Someone clicked on "Ban".
+fn ban(ctx: discord.Context, who: discord.UserId) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    discord.kit.once(ctx)?
+    discord.kit.check_rank(ctx, who)?
+    ctx.api().ban_member(ctx.guild_id()?, who)?
+    ctx.update("${discord.user_mention(who)} is banned.")?
+}
+```
+
+- Only the person who used the command sees the question. To cancel, they use Discord's "Dismiss message".
+- `permission` says who may click, because [Discord doesn't check](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check) that. `c.check(ctx)?` below checks it. In your enum `Bot`, write `Click(discord.kit.Clicked<Click>)`.
+- `once` takes the button away and lets only the first click through.
+- `check_rank` fails unless both the person and the bot have a higher role than the member. Discord checks this only for the bot. It asks Discord a few times, so answer first: `once` does that, and otherwise `ctx.defer_reply()?`.
+
+## Give roles
+
+```rust
+/// Gives someone a role
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .ManageRoles)
+struct Give {
+    /// Who gets it
+    who: discord.User,
+    /// Which one
+    role: discord.Role,
+}
+
+fn Give.run(c: Give, ctx: discord.Context) needs { discord.Io } fails { discord.Error, discord.kit.Error } {
+    ctx.defer_reply(ephemeral: true)?
+    discord.kit.check_role(ctx, c.role.id)?
+    // Three roles a day for each person, whoever gives them.
+    discord.kit.cooldown(ctx, "give ${c.who.id}", seconds: 86_400, uses: 3, per: .Everyone)?
+    ctx.api().add_member_role(ctx.guild_id()?, c.who.id, c.role.id)?
+    ctx.reply("${c.who.mention()} has ${c.role.mention()} now.")?
+}
+```
+
+Without `check_role`, a moderator could use the bot to give out a role that is above their own. It fails unless both the person and the bot have a higher role than the one they give. `permission` only says who may use the command.
+
+Roles that belong to a bot or another integration can't be given to anyone. Neither can `@everyone`. `check_role` then fails with `discord.kit.Error.RoleNotGivable`.
+
+## Pages and /help
+
+```rust
+fn show_help(ctx: discord.Context, number: u64) needs { discord.Io } fails { discord.Error } {
+    let page = discord.kit.Page.of(discord.kit.help(discord.commands<Bot>()), number)
+    discord.kit.show(ctx, discord.MessageOptions {
+        content: std.text.join(page.items, "\n")
+        components: page.buttons() { n => Click.Help { page: n } }
+        ephemeral: true
+    })?
+}
+```
+
+Call it for the command and for the button:
+
+```rust
+.Help(_) => show_help(ctx, 1)?,
+.Click(c) => match c.check(ctx)? {
+    .Ban { who } => ban(ctx, who)?,
+    .Help { page } => show_help(ctx, page)?,
+},
+```
+
+- This works for any list. A page has ten items, or as many as you say: `Page.of(list, number, 5)`. `page.number` and `page.total` are there for a text such as "Page 2 of 7".
+- `show` answers a command, and changes the message for a click.
+- The number of the page is in the button, so old buttons work after a restart.
+- `help` lists every command and subcommand, also those that not everyone may use: a server's admins can change that, so the bot doesn't know.
+
+## Tests
+
+In a [test](https://discord.bloodpkgs.org/guides/testing.html), a second click on the same button is a double click, and `once` stops it. `check_rank` reads the server and its members, so give it answers. The person in the fake has the id 500, and the bot 1:
+
+```rust
+fake.api().reply("GET /guilds/200", .Json(r#"{"id":"200","owner_id":"500","roles":[{"id":"21","position":2}]}"#))
+fake.api().reply("GET /guilds/200/members/9", .Json(r#"{"user":{"id":"9"},"roles":[]}"#))
+fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles":["21"]}"#))
+```
+
+## Change a part
+
+The parts are short files in [`kit`](https://github.com/infinitytmbots/discord.blood/tree/main/kit), and use only what your bot can use, too. If you want a second button or another arrow, copy the part into your bot and change it.
+
+[All of it](https://discord.bloodpkgs.org/docs/discord-kit.html) · [A bot that uses it](https://discord.bloodpkgs.org/guides/examples.html)
+
+Next: [A moderation bot](https://discord.bloodpkgs.org/guides/examples.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/examples.html
+
+# A moderation bot
+
+This bot asks before it bans, keeps warnings, and adds a context menu command to report messages. It uses [`discord.kit`](https://discord.bloodpkgs.org/guides/kit.html) for the common parts. The code is in [examples/moderation](https://github.com/infinitytmbots/discord.blood/tree/main/examples/moderation), with [tests](https://github.com/infinitytmbots/discord.blood/blob/main/examples/moderation/main_tests.blood).
+
+| Look at | To see |
+|---|---|
+| `/ban` and `Click` | A button that remembers whom it is about, and which messages to delete |
+| `/warn add`, `/warn list` | Subcommands, and a service that keeps the warnings |
+| `Report` | A command in the menu of a message, which opens a form |
+| `ban` | What happens after the click: it counts once, and only if the moderator and the bot have a higher role than the person |
+| `show_warnings`, `show_help` | Lists with pages |
+| `on_event` | What the bot says when something isn't done |
+
+To run it, make a channel for the reports, and copy its id: turn on **Developer Mode** in Discord's settings under **Advanced**, then right-click the channel. In the folder of the library, with `DISCORD_TOKEN` set:
+
+```sh
+REPORTS_CHANNEL_ID=123 blood run moderation.main
+```
+
+The warnings are gone after a restart. [A database](https://discord.bloodpkgs.org/guides/database.html) shows how to keep them.
+
+Next: [Voice](https://discord.bloodpkgs.org/guides/voice.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/voice.html
+
+# Voice
+
+At the end of this page, your bot plays songs in your voice channel. The whole bot is in [examples/jukebox](https://github.com/infinitytmbots/discord.blood/tree/main/examples/jukebox).
+
+The package `discord.voice` joins voice channels, plays Opus audio and [receives what people say](https://discord.bloodpkgs.org/guides/voice.html#listen), on macOS and Linux. It has no video.
+
+## Set up
+
+Add the package to `deps` in your [`package.blood`](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project), and run `blood pkg lock`:
+
+```rust
+Dep {
+    name: "discord.voice"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "voice" }
+    allow_ffi: true
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+`allow_ffi` lets it use C. It needs that for [libdave](https://github.com/discord/libdave), the library that Discord's own apps use for the end-to-end encryption of calls. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html#voice) says who has audited it. A script puts it into the folder `lib` of your project:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.7.0/scripts/install-libdave.sh
+sh install-libdave.sh
+```
+
+Put `discord.voice.run()` around the bot in `main`:
+
+```rust
+fn bot() -> u8 needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs, std.sys.Env } {
+    let options = discord.Options { register: .Global, cache: [.VoiceStates] }
+    discord.cli.run(options) { ctx, event => try on_event(ctx, event) }
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Live, Queue.Memory } { discord.voice.run() { bot() } }
+}
+```
+
+- `cache: [.VoiceStates]` also asks Discord for the events that joining needs.
+- `Queue` is a service of this bot, which remembers what comes next.
+- In the Developer Portal, give the bot the permissions **Connect** and **Speak**.
+
+## Make a file that Discord can play
+
+Discord takes Opus. [ffmpeg](https://ffmpeg.org/) makes an Opus file from almost anything:
+
+```sh
+ffmpeg -i song.mp3 -c:a libopus song.opus
+```
+
+## Join and play
+
+```rust
+fn Play.run(c: Play, ctx: discord.Context)
+    needs { discord.Io, discord.voice.Calls, Queue, std.sys.Fs } fails { discord.Error } {
+    if !songs().contains(c.song) { return ctx.reply("I don't have that song.", ephemeral: true)? }
+    let guild = ctx.guild_id()?
+    let channel = channel_of(ctx, guild)? ?? return ctx.reply("Join a voice channel first.", ephemeral: true)?
+    ctx.defer_reply()?
+    discord.voice.join(ctx.client, guild, channel)?
+    if !Queue.add(guild, c.song) { return ctx.reply("${c.song} comes later.")? }
+    ctx.reply("Playing ${c.song}.")?
+    play_all(guild)?
+}
+
+/// The voice channel that the person is in.
+fn channel_of(ctx: discord.Context, guild: discord.GuildId) -> Option<discord.ChannelId>
+    needs { discord.Io } fails { discord.Error } {
+    let state = ctx.client.voice_state(guild, ctx.user()?.id) catch { e => if e.is_not_found() { return .None } else { fail e } }
+    state.channel_id
+}
+```
+
+- `join` returns when the bot can be heard, which takes about a second. So call `ctx.defer_reply()` first. If the bot is in another channel of the server, it moves.
+- If the channel is full, or the bot may not connect, `join` fails after 15 seconds. Discord doesn't say which it was.
+- A bot has one call in each server, so the other functions take only the server's id.
+
+## One after the other
+
+`play` returns at once, and replaces what was playing. `wait` returns when it has ended:
+
+```rust
+/// Plays one song after the other, and then leaves.
+fn play_all(guild: discord.GuildId)
+    needs { discord.voice.Calls, Queue, std.sys.Fs, std.sys.Clock } fails { discord.Error } {
+    defer {
+        Queue.clear(guild)
+        let _ = discord.voice.leave(guild)
+    }
+    while Queue.next(guild) is .Some(song) {
+        discord.voice.play(guild, discord.voice.Audio.open("songs/$song.opus")?)?
+        if !(discord.voice.wait(guild) is .Finished | .Stopped) { return }
+    }
+}
+```
+
+A handler that waits like this takes one of the bot's 32 places while the music plays. For music in more servers at once, raise [`concurrency`](https://discord.bloodpkgs.org/guides/scaling.html#many-events-at-once). Each call takes two threads more, or three while the bot listens, and Blood gives a process about 256.
+
+## Listen
+
+This command repeats what someone says. The whole bot is in [examples/echo](https://github.com/infinitytmbots/discord.blood/tree/main/examples/echo).
+
+```rust
+fn Echo.run(_: Echo, ctx: discord.Context) needs { discord.Io, discord.voice.Calls } fails { discord.Error } {
+    let guild = ctx.guild_id()?
+    let user = ctx.user()?.id
+    let channel = channel_of(ctx, guild)? ?? return ctx.reply("Join a voice channel first.", ephemeral: true)?
+    ctx.defer_reply()?
+    discord.voice.join(ctx.client, guild, channel, self_deaf: false)?
+    defer { let _ = discord.voice.leave(guild) }
+    ctx.reply("Say something, and I'll repeat it.")?
+    let said = listen_to(guild, user)?
+    if said.is_empty() { return }
+    discord.voice.play(guild, discord.voice.Audio.from_packets(said)?)?
+    let _ = discord.voice.wait(guild)
+}
+
+/// Records one person until they pause for a second. Empty if they say nothing for ten seconds.
+fn listen_to(guild: discord.GuildId, user: discord.UserId) -> Vec<Vec<u8>>
+    needs { discord.voice.Calls, std.sys.Clock } fails { discord.Error } {
+    let ears = discord.voice.listen(guild)?
+    defer ears.close()
+    let said: Vec<Vec<u8>> = []
+    let last_ms: u64 = 0
+    loop {
+        let patience: u64 = if said.is_empty() { 10_000 } else { 1000 }
+        match ears.read(timeout_ms: patience) {
+            .Packet(p) if p.user == user => {
+                said.push(p.opus.clone())
+                last_ms = p.at_ms
+            },
+            // Others may keep talking.
+            .Packet(p) => if p.at_ms > last_ms + patience { return said },
+            .Nothing | .Over => return said,
+        }
+    }
+}
+```
+
+`read` returns the next packet of any user. A packet is usually 20 ms of Opus, and has:
+
+| | |
+|---|---|
+| `user` | The id of who spoke |
+| `opus` | The audio. Decoding, mixing and speech recognition are up to the bot |
+| `lost` | The number of packets of this user that are missing right before this one, so that a decoder can conceal the gap |
+| `at_ms` | Arrival time in milliseconds since `listen`. Use it to find pauses and to align speakers |
+| `is_silence()` | True for the packets that Discord's apps send when someone stops speaking |
+
+- `join` deafens the bot unless you say `self_deaf: false`, and `listen` fails then. People see next to the bot's name whether it can hear them.
+- Packets of one user are in order, without duplicates.
+- Up to 1,000 unread packets are kept, which is 20 seconds of one speaker. Then the oldest are dropped: `lost` counts them, and the bot logs it.
+- Listening continues when the bot moves to another channel or reconnects. `read` returns `.Over` when the bot has left, when it joins deafened, or when another handler calls `listen` for the same server.
+- Ask people before you record them. In many places the law requires that. See also Discord's [Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy).
+
+## Everything else
+
+| | |
+|---|---|
+| `discord.voice.pause(guild)`, `resume(guild)` | Holds the sound, and goes on. False if there was nothing to do |
+| `discord.voice.stop(guild)` | Ends the sound. The bot stays |
+| `discord.voice.leave(guild)` | Leaves the channel |
+| `discord.voice.status(guild)` | The channel, who else is there, what plays, and how far it is |
+| `discord.voice.stream(guild)` | Plays packets that you write one by one, such as a radio station. [`OggReader`](https://discord.bloodpkgs.org/docs/discord-voice.html#oggreader) takes them out of the output of ffmpeg |
+
+- While nobody else is in the channel, the sound goes on unheard, as with a radio.
+- If the connection breaks, the bot repairs it, and the sound goes on where it was. If that can't work, `wait` returns `.Lost`, and the reason is in the log.
+- `wait` returns `.Removed` if someone took the bot out of the channel, and `.Left` if the bot left by itself.
+- The bot stays when everybody else has left. `leave_if_alone` in the example changes that, with `discord.voice.status(guild)`, which also has who else is in the channel.
+- On a stage, the bot is in the audience at first. `ctx.api().edit_current_voice_state(guild, .{ suppress: .Some(false) })` makes it a speaker.
+
+## Tests
+
+In tests, `discord.voice.Calls.Fake` takes the place of `discord.voice.Live`. Joining works at once, and `wait` doesn't wait:
+
+```rust
+assert fake.run("/skip") { ctx, event => try on_event(ctx, event) }? is .Handled
+assert fake.reply().content == "Skipped."
+```
+
+`fake_speech` simulates speech. These are three packets, and the last one is silence:
+
+```rust
+discord.voice.fake_speech(GUILD, ME, [[0xf8, 1], [0xf8, 2], [0xf8, 0xff, 0xfe]])?
+assert fake.run("/echo") { ctx, c: Echo => try c.run(ctx) }? is .Handled
+```
+
+`blood run -- try` can't join a voice channel.
+
+## Put it online
+
+The bot is two files now: the program and libdave. On the server, get libdave with the same script, and put it where the bot finds it:
+
+```sh
+sudo sh install-libdave.sh --to /usr/local/lib
+```
+
+The bot looks for it in the folder `lib` next to the program, in `/usr/local/lib`, and in the folder `lib` where it was started. If you pass the bot on to others, libdave's licenses, which the script puts next to it, go with it.
+
+libdave needs glibc 2.38 or newer on Linux, which Ubuntu 24.04 and Debian 13 have. It doesn't run on Alpine.
+
+If the computer is very busy, allow the bot to go first, so that the sound has no gaps. With systemd, that is the line `LimitRTPRIO=1` under `[Service]`. On macOS it does so by itself.
+
+Next: [Scaling](https://discord.bloodpkgs.org/guides/scaling.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/scaling.html
+
+# Scaling
+
+`discord.cli.run` is enough for most bots. Read on in one of these cases:
+
+| | |
+|---|---|
+| The bot asks Discord for the same servers or members again and again | [Keep them in the cache](https://discord.bloodpkgs.org/guides/scaling.html#the-cache) |
+| The log says that events waited for a handler | [Handle more at once](https://discord.bloodpkgs.org/guides/scaling.html#many-events-at-once) |
+| One machine isn't enough for the connections | [Divide the shards](https://discord.bloodpkgs.org/guides/scaling.html#several-processes) |
+| You want to change commands without the bot going offline | [Workers behind Redis](https://discord.bloodpkgs.org/guides/scaling.html#events-for-workers) |
+
+The [scaled example](https://github.com/infinitytmbots/discord.blood/tree/main/examples/scaled) runs one bot in all of these forms.
+
+## The cache
+
+`ctx.client.guild(id)`, `ctx.client.member(guild, user)` and the like ask Discord each time, unless you enable the cache, which is filled from gateway events. Choose the kinds with `cache` in the options. By default, the bot keeps nothing.
+
+| `cache` | Read it with | Needs the intent |
+|---|---|---|
+| `.Guilds` | `client.guild(id)`, with roles, emojis and stickers | `Guilds`, and `GuildExpressions` for emojis and stickers |
+| `.Channels` | `client.channel(id)`, and `client.channels(guild)` for all channels of a server | `Guilds` |
+| `.Members` | `client.member(guild, user)` | `GuildMembers` |
+| `.Messages` | `client.message(channel, id)` | those for the messages |
+| `.VoiceStates` | `client.voice_state(guild, user)`, and `client.voice_states(guild)` for everybody in voice | `GuildVoiceStates` |
+| `.Presences` | `client.presence(guild, user)` | `GuildPresences` |
+
+- The library asks for these intents, unless you [choose them yourself](https://discord.bloodpkgs.org/guides/events.html#all-events-or-your-own-choice).
+- What isn't in the cache comes from Discord, except for presences and `voice_states`: Discord has no request for them.
+- [`ctx.before()`](https://discord.bloodpkgs.org/guides/events.html#the-state-before-a-change) also needs the cache.
+- Entries stay for a day after their last change, messages for an hour, and voice states for 30 days.
+- Archived threads aren't kept. `client.channel(id)` asks Discord for them.
+- `last_message_id` of a cached channel is from when Discord last sent the channel, because new messages don't change it. For the newest message, use `ctx.api().get_messages(channel, limit: 1)`.
+- The cache can be stale. Don't base authorization for destructive actions on it alone.
+
+### Who is in voice
+
+`voice_states` is `.None` if the cache doesn't know, for example before Discord has sent the server. An empty list means that nobody is in voice:
+
+```rust
+/// How many people are in a voice channel. `.None` if the cache doesn't know.
+fn count_in(ctx: discord.Context, guild: discord.GuildId, channel: discord.ChannelId) -> Option<u64>
+    needs { discord.Io } {
+    let all = ctx.client.voice_states(guild)?
+    .Some(all.filter({ v => v.channel_id == .Some(channel) }).len())
+}
+```
+
+For the channel that the bot itself is in, [`discord.voice.status(guild)`](https://discord.bloodpkgs.org/guides/voice.html) is enough.
+
+### How much it takes
+
+The cache in memory is compressed. It holds up to 64 MB or 100,000 entries, and drops what was used least recently. For another limit, provide `discord.store.Bounded(discord.store.Config { max_bytes: .. })` and `discord.Host` in place of `discord.Live`.
+
+### What to keep of each kind
+
+`cache_rules` leaves out parts, and says how long entries stay:
+
+```rust
+fn lean_cache() -> discord.Options {
+    discord.Options {
+        cache: [.Guilds, .Channels, .Messages]
+        cache_rules: [
+            .Guilds { without: [.Emojis, .Stickers] },
+            .Channels { only: [.Name, .ParentId] },
+            .Messages { keep_ms: .Some(600_000) },
+        ]
+    }
+}
+```
+
+What you leave out looks as if Discord hadn't sent it: here, `client.guild(id)?.emojis` is empty, although the server has emojis. So leave out only what your bot never reads.
+
+### Deciding about each item
+
+A `discord.CacheFilter` is asked about everything that would go into the cache:
+
+```rust
+/// Keeps voice channels, and nothing about bots.
+layer OnlyVoice: discord.CacheFilter {
+    fn keeps(item: discord.CacheItem) -> bool {
+        match item {
+            .Channel(channel) => channel.kind is .GuildVoice,
+            .Member { member, .. } => if member.user is .Some(user) { !user.bot } else { true },
+            _ => true,
+        }
+    }
+}
+```
+
+Provide it in `main`, inside the braces after `provide { discord.Live, .. }`:
+
+```rust
+provide { OnlyVoice } {
+    discord.cli.run(lean_cache()) { ctx, event => try on_event(ctx, event) }
+}
+```
+
+
+## Many events at once
+
+The bot handles up to 32 events at once. If all 32 places are taken, the others wait, commands included, and Discord gives up on a command after three seconds. The log then says `/order waited 1200 ms for a handler`.
+
+- If your functions mostly wait, such as for a database, raise `concurrency` in the options. Shards and places together can be 240, because each takes a thread.
+- Use [buttons and forms](https://discord.bloodpkgs.org/guides/components.html) for questions, not `wait_for`, which keeps its place while it waits.
+
+## A log of your own
+
+What the bot prints goes through `discord.Observer`. To send it somewhere else, write an observer of your own:
+
+```rust
+layer Noted: discord.Observer needs { std.sys.Stdio } {
+    fn observe(notice: discord.Notice) { std.sys.Stdio.eprintln("noticed: $notice") }
+}
+```
+
+In `main`, put `provide { Noted } { .. }` inside the braces after `provide { discord.Live, .. }`, around `discord.cli.run`. It then takes the place of the one that prints. [All notices](https://discord.bloodpkgs.org/docs/discord.html#notice)
+
+## Shards
+
+A *shard* is one connection to Discord, which gets the events of some of the bot's servers. Direct messages go to the first one.
+
+By default, the bot asks Discord how many it should have, and opens them all in one process, which can have up to 200. In the options, that is `shards: .Auto`. `.Count(n)` sets a number, which then stays.
+
+### Growing
+
+Discord allows 2,500 servers on a shard. With `.Auto`, the bot asks every 8 hours whether it needs more. When its shards are about 80% full, it connects a new, larger set next to the old one. Once all are ready, they take over. If one of them fails, the old ones stay.
+
+- An event that arrives during the switch can be missed or come twice.
+- From about 70 shards, a process hasn't enough threads for both sets. The old ones then stop first, and the bot misses what happens until the new ones are connected.
+
+`reshard` in the options changes when this happens. `check_every_ms: 0` turns it off:
+
+```rust
+fn grow_early() -> discord.Options {
+    discord.Options { reshard: discord.Reshard { check_every_ms: 3_600_000, at_percent: 60 } }
+}
+```
+
+## Several processes
+
+If one process isn't enough, each can run a part of the shards. For a bot with 16 shards, one process runs 0 to 7. These are the options of the second one:
+
+```rust
+fn part_two() -> discord.Options {
+    discord.Options { intents: .Only([.Guilds]), shards: .Range { first: 8, count: 8, total: 16 } }
+}
+```
+
+- All processes have the same token and the same `total`, and each shard runs in exactly one of them.
+- They need a store that they share, to keep to Discord's limits together. With [`discord.redis`](https://discord.bloodpkgs.org/docs/discord-redis.html), write `discord.Host, discord.redis.Live(url)` in place of `discord.Live` in `main`. [Below](https://discord.bloodpkgs.org/guides/scaling.html#events-for-workers) is what to add to `package.blood`.
+- Give all of them the same `cache` and `cache_rules`, and keep their clocks right.
+- Only one of them should [register the commands](https://discord.bloodpkgs.org/guides/registering.html).
+- They can't grow while they run. The log says when it is time. Then restart all with a larger `total`.
+
+If Redis fails, the bot goes on, and each process keeps to the limits for its own requests. Only a new login waits for Redis, and fails after a minute.
+
+## Events for workers
+
+Here, one process keeps the connection to Discord and passes every event on through Redis. Other processes, the *workers*, take the events, run your functions and answer. You can restart or add workers while the bot stays online.
+
+Add two packages to `deps` in your [`package.blood`](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project):
+
+```rust
+Dep {
+    name: "discord.brokers"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "brokers" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+Dep {
+    name: "discord.redis"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "redis" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+```
+
+They need one more grant:
+
+```rust
+Grant { source: .Blood, via: ["discord.redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
+```
+
+In `main`, both kinds of process get the same layers in place of `discord.Live`: `discord.Host, discord.redis.Live(url), discord.redis.Broker(options)`, with `discord.brokers.Options { url: url.clone() }` as the options. `Live` is what they share, and `Broker` carries the events.
+
+### Gateway process
+
+```rust
+/// Keeps the connection to the gateway, and passes events on to the workers.
+fn gateway() needs { discord.Io, discord.brokers.Broker, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.cli.token()?, discord.Options { raw: true })?
+    defer client.close()
+    discord.brokers.forward(client)?
+}
+```
+
+If Redis can't be reached, this tries for up to a minute, and then drops the events that it was sending. This process can't see which events the workers handle, so choose the intents yourself, with `intents: .Only([..])`.
+
+### Worker process
+
+A worker never connects to Discord's gateway. `on_event` is the same as in one process:
+
+```rust
+/// Handles events. There can be many of these.
+fn worker() needs { discord.Io, discord.brokers.Broker, std.sys.Env } fails { discord.Error } {
+    let client = discord.Client.new(discord.cli.token()?, discord.Options {})?
+    defer client.close()
+    discord.brokers.work(client) { ctx, event => try on_event(ctx, event) }?
+}
+```
+
+- Give both kinds of process the same `cache` and `intents`.
+- If several bots share a Redis, each needs a `prefix` of its own in the options.
+- `wait_for`, `fetch_members`, `set_presence` and `ctx.before()` don't work in a worker.
+- About 10,000 events are kept. Workers that fall further behind miss some.
+- Whoever can write to this Redis can send your bot commands. Let only the bot use it.
+
+The processes can also [send each other messages and questions](https://discord.bloodpkgs.org/guides/brokers.html), such as how many servers each one has.
+
+### When a worker crashes
+
+An event is done when your function has returned, also if it failed. If a worker crashes before that, another one gets the event after 30 seconds, up to three times in all. `retry_after_ms` in the options changes the time. It must be longer than your slowest function takes.
+
+| The first worker crashed | A message or other event | A command, click or form |
+|---|---|---|
+| before your function ran | is handled by the next worker | stays unanswered, because Discord takes only one first answer |
+| after your function wrote something | is handled again, so the write happens twice | isn't handled again |
+| after your function returned | is handled again, if Redis hadn't heard of it yet | isn't handled again |
+
+An event can also come twice without a crash. So make sure that nothing bad happens if a function runs twice for it: for example, save things under the id of the message.
+
+## Resuming after a restart
+
+With `resume_after_restart: true` and a store that outlives the program, such as Redis, the bot asks Discord for the events that it missed during a short restart. Discord can refuse, and then it starts anew. Events that were waiting when the program stopped can be lost, and some can come twice.
+
+## A proxy for requests
+
+If other programs use the same token, they can share a proxy that keeps to the limits for all of them, such as [nirn-proxy](https://github.com/germanoeich/nirn-proxy). Write `rest: discord.rest.Config { api_url: "http://localhost:8080/api/v10" }` into the options. For an address without `https`, also provide [`discord.rest.ProxyHost`](https://discord.bloodpkgs.org/docs/discord-rest.html#proxyhost). The token goes to the proxy unencrypted then, so keep it on the same machine or in a private network.
+
+## Your own store
+
+To use another database in place of Redis, write a layer for [`discord.store.Store`](https://discord.bloodpkgs.org/docs/discord-store.html). `set_if_absent` and `increment` must be atomic, because several processes call them at the same time.
+
+Next: [Messages between processes](https://discord.bloodpkgs.org/guides/brokers.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/brokers.html
+
+# Messages between processes
+
+With `discord.brokers`, the processes of a bot talk to each other, and other programs talk to the bot. Redis carries the messages.
+
+| You want | Use |
+|---|---|
+| events from the gateway in other processes | `forward(client)` and `work(client) { .. }`: see [Scaling](https://discord.bloodpkgs.org/guides/scaling.html#events-for-workers) |
+| to give work to another process, or to tell the bot something from another program | [`publish` and `subscribe`](https://discord.bloodpkgs.org/guides/brokers.html#messages-of-your-own) |
+| to ask another process something | [`ask`, `ask_all` and `answer`](https://discord.bloodpkgs.org/guides/brokers.html#questions) |
+
+A bot in one process with nothing next to it needs none of this.
+
+## Set up
+
+Add `discord.brokers` and `discord.redis` to your `package.blood`, with their grant, as in [Scaling](https://discord.bloodpkgs.org/guides/scaling.html#events-for-workers).
+
+In `main`, provide the broker next to the rest: add `discord.redis.Broker(.{ url })` after `discord.Live`.
+
+`url` is an address such as `redis://localhost:6379`. With `rediss://`, the connection is encrypted. [`Options`](https://discord.bloodpkgs.org/docs/discord-brokers.html#options) has the other settings, such as how often a message is tried.
+
+If a process crashes, another one gets its messages after `retry_after_ms`, which is 30 seconds. So this must be longer than your slowest function takes.
+
+If several processes answer people on Discord, also give them a store that they share, with `discord.Host` and `discord.redis.Live(url)` in place of `discord.Live`. Without it, each keeps to Discord's limits only for itself, and a command could be handled twice.
+
+## Messages of your own
+
+Here, a web shop tells the bot about orders. A message is any type with `@derive(std.Json)`:
+
+```rust
+@derive(std.Json)
+struct Order { number: u64, item: str }
+
+/// In the web shop, which is another program.
+fn sell(item: str) needs { discord.brokers.Broker } fails { discord.Error } {
+    discord.brokers.publish("orders", Order { number: 1, item: item.clone() })?
+}
+
+/// In the bot.
+fn announce(client: discord.Client, channel: discord.ChannelId, o: Order) needs { discord.Io } fails { discord.Error } {
+    let _ = client.api().create_message(channel, "Order ${o.number}: ${o.item}")?
+}
+
+/// Runs the bot, and handles the orders next to it.
+fn bot(client: discord.Client, channel: discord.ChannelId)
+    needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    let _ = all {
+        client.run { ctx, c: Servers => try c.run(ctx) }?,
+        discord.brokers.subscribe(client, "orders") { o: Order => try announce(client, channel, o) }?,
+    }
+}
+```
+
+- `"orders"` is the topic. One process gets each message, however many of them subscribe.
+- If the bot isn't running, the messages wait.
+- If your function fails, the message comes again after 30 seconds, three times in all. After that it is dropped, and the [observer](https://discord.bloodpkgs.org/guides/scaling.html#a-log-of-your-own) hears of it.
+- `subscribe` handles one message after the other. Write `at_once: 8` after the topic to handle several at the same time. They then lose their order.
+- `client.stop()` ends `subscribe`, `work`, `forward` and `answer`, after what they are doing.
+
+If another program should also see the messages, such as one that writes them to a file, give it a `group` of its own in the options. Each group gets every message.
+
+## Questions
+
+A bot in several processes has no single place that knows all of its servers. So ask every process:
+
+```rust
+/// Passes events on, and tells how many servers this process has.
+fn gateway(client: discord.Client) needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    let _ = all {
+        discord.brokers.forward(client)?,
+        discord.brokers.answer(client, "servers") { _: str => .Ok(client.guild_ids().len()) }?,
+    }
+}
+
+/// Shows how many servers the bot is in
+@derive(discord.SlashCommand, Copy)
+struct Servers {}
+
+fn Servers.run(_: Servers, ctx: discord.Context) needs { discord.Io, discord.brokers.Broker } fails { discord.Error } {
+    // The others may take longer than the three seconds that Discord waits.
+    ctx.defer_reply()?
+    let parts: discord.brokers.Answers<u64> = discord.brokers.ask_all("servers", "")?
+    let count: u64 = 0
+    for part in parts.answers { count += part }
+    let rest = if parts.missing > 0 { ", and those of ${parts.missing} processes that didn't answer" } else { "" }
+    ctx.reply("I'm in $count servers$rest.")?
+}
+```
+
+- `ask_all` asks every process that answers on the topic, and `ask` only one of them. `ask` returns `.None` if there is no answer.
+- Both wait up to 5 seconds, or as long as `timeout_ms:` says. If nobody is there, they return at once. A process that is busy or hangs counts as `missing`.
+- The question and the answer are types with `@derive(std.Json)`, text or numbers. This question has nothing to say, so it is an empty text.
+- `ask_all` is also the way to tell every process something, such as to load its settings again.
+
+## What you can rely on
+
+**A message arrives at least once.** `publish` returns when the broker has it, and it stays there until your function is done. It can come twice, for example if a process crashes right after your function has returned. So make sure that nothing bad happens then: save things under the number of the order, not under a new one.
+
+**A question is handled once at most.** If the process that has it crashes, there is no answer.
+
+**Messages can get lost** in these cases:
+
+- More than 10,000 wait in a topic. The oldest go first. `max_length` changes the number.
+- Redis loses its data. It can lose the last second if the machine crashes, even [with a file](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+- `publish` fails, and you ignore that. `forward` tries for a minute, and then tells the observer what it dropped.
+
+**If the broker is away,** all of this waits and connects again by itself. The log says so once a minute.
+
+Whoever can write to the broker can give your bot commands. Let only your own programs use it.
+
+## Test it
+
+[`discord.brokers.Memory`](https://discord.bloodpkgs.org/docs/discord-brokers.html#memory) is a broker inside the test:
+
+```rust
+test "/servers adds up what the processes say" {
+    provide { discord.Live, tls.Disabled, discord.brokers.Memory } {
+```
+
+`discord.brokers.Broker.next("orders", 1, 0)?` gives you the next message of a topic, to see what your bot has published.
+
+Next: [Commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/http-interactions.html
+
+# Commands over HTTP
+
+Normally, the bot keeps a connection to Discord open. Discord can also send commands, clicks and forms to a web address of yours. The bot then gets no messages or other events, and doesn't show up as online.
+
+Your commands stay the same. In `main`, `discord.cli.serve` takes the place of `discord.cli.run`:
+
+```rust
+/// Commands arrive over HTTP, without a connection to the gateway.
+fn web() -> u8 needs { discord.Io, std.sys.Env, std.sys.Net, std.sys.Poll } {
+    let public_key = std.sys.Env.var("DISCORD_PUBLIC_KEY") ?? ""
+    discord.cli.serve(discord.Endpoint { public_key }) { ctx, event => try on_event(ctx, event) }
+}
+```
+
+1. Copy the public key from the app's page in the Developer Portal into the environment variable `DISCORD_PUBLIC_KEY`. It isn't secret. The bot still needs `DISCORD_TOKEN`.
+2. The bot listens on port 8080, for `/interactions`. Discord wants `https://`, so put a web server with a certificate in front, and let it pass that path on.
+3. Start the bot. Then enter the address, such as `https://example.com/interactions`, as **Interactions Endpoint URL** in the Developer Portal. Discord tests it at once.
+
+`Endpoint` also takes `port` and `path`. Only programs on the same machine can connect, unless you set `public: true`, as in a container. The second argument of `serve` is the options, with `register` as usual.
+
+## What it does for you
+
+- It refuses requests that Discord didn't sign, or that are older than five minutes.
+- An interaction that comes twice is handled once. If several processes share the work, give them [a store that they share](https://discord.bloodpkgs.org/guides/scaling.html#several-processes).
+- Up to 1,024 events wait for a free handler. If there are more, the server answers with status 503, and the user sees that the command failed.
+
+## In your own web server
+
+`discord.Web(client, key, "/interactions")` is an `http.App` for Blood's `http` package, and `client.receive(key, req)` handles a request in a route of your own. Call `client.prepare<Bot>()?` first, run `client.work { ctx, event => .. }` next to your server, and call `client.stop()` at the end.
+
+Next: [The parts alone](https://discord.bloodpkgs.org/guides/parts.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/parts.html
+
+# The parts alone
+
+These parts of the library work without the rest.
+
+## Webhooks
+
+A *webhook* is an address that posts into one channel, without a bot. In Discord, you make one in the settings of the channel, under **Integrations**. The address is as secret as a token.
+
+```rust
+fn notify(url: str, text: str) needs { discord.rest.Io } fails { discord.Error } {
+    let (id, token) = discord.parse_webhook_url(url)?
+    let api = discord.rest.Client.without_token()?
+    defer api.close()
+    let _ = api.execute_webhook(id, token, text, discord.WebhookOptions { username: "Build" })?
+}
+```
+
+`main` needs only `provide { discord.rest.Live, tls.awslc.Sys, tls.awslc.Live }` for this. A bot can make webhooks itself: `ctx.api().create_webhook(channel, .{ name: "Build" })`.
+
+## Only the HTTP API
+
+This posts a message as your bot, without connecting to the gateway, the connection that brings events:
+
+```rust
+fn post(token: std.Redacted<str>, channel: discord.ChannelId) needs { discord.rest.Io } fails { discord.Error } {
+    let api = discord.rest.Client.new(token)?
+    defer api.close()
+    let _ = api.create_message(channel, "The build is green.")?
+}
+```
+
+`discord.rest.Client` is what `ctx.api()` gives you.
+
+If a route has no function yet, `request` sends and returns JSON, with the same rate limits and errors:
+
+```rust
+fn lobby(api: discord.rest.Client, id: discord.Snowflake) -> str needs { discord.rest.Io } fails { discord.Error } {
+    api.request(.Get, "/lobbies/$id")?
+}
+```
+
+### Logging in with Discord
+
+`discord.rest.Client.bearer(token)` acts for a user who has logged in to your website with Discord (OAuth2). `discord.authorization_url` makes the link, and `exchange_code`, `refresh_token` and `revoke_token` handle the tokens. When the user comes back, check that `state` is the one you sent from this browser, and that `iss` is `https://discord.com`.
+
+An app that can't keep a secret uses [PKCE](https://docs.discord.com/developers/topics/oauth2#pkce), with `.None` in place of the client secret. See [`authorization_url`](https://discord.bloodpkgs.org/docs/discord-types.html#fn-authorization_url).
+
+## Only the gateway
+
+This prints messages as they arrive:
+
+```rust
+fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } fails { discord.Error } {
+    let shard = discord.gateway.Shard.new(token, discord.gateway.Config { intents: [.GuildMessages] })?
+    defer shard.close()
+    while true {
+        let event = shard.next_event(1000)? ?? continue
+        if event is .MessageCreate(m) { std.sys.Stdio.eprintln("${m.author.username}: ${m.content}") }
+    }
+}
+```
+
+`next_event` waits up to a second here, and returns `.None` if nothing came. Keep calling it also when it is quiet, because it tells Discord that the program is still there.
+
+## Only the client
+
+If your bot is a part of a bigger program, make a `discord.Client` yourself, and call `client.run { ctx, event => .. }`. It does the same as `discord.cli.run`, without the command line. `client.connect()`, `client.next_event()` and `client.handle(event) { .. }` do it [step by step](https://discord.bloodpkgs.org/docs/discord.html#client).
+
+Next: [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/rpc.html
+
+# Rich Presence
+
+`discord.rpc` is for games and other programs on the user's own computer. It talks to the Discord app there, and shows on the user's profile what they are doing. It has nothing to do with bots: a bot sets its status with `client.set_presence`.
+
+It works on macOS and Linux, also with Discord from Flatpak or Snap. **It doesn't work on Windows yet,** because Blood has no way to talk to Discord there without holding up the program.
+
+## Set up
+
+Make an application in the [Developer Portal](https://discord.com/developers/applications). Its name is what Discord shows after "Playing". You need its **Application ID**, and no token.
+
+Add these to `deps` in your `package.blood`, and run `blood pkg lock`. You also need the grants from [Set up](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project).
+
+```rust
+Dep {
+    name: "discord"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+Dep {
+    name: "discord.rpc"
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "rpc" }
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+```
+
+## Show what the user is doing
+
+Make a client in `main`, inside `provide { std.sys.Host, std.tasks.PoolTasks } { .. }`. `PoolTasks` is for the `fork` further down:
+
+```rust
+let app = discord.rpc.Client.new(discord.ApplicationId.new(id))
+defer app.close()
+```
+
+Then set the activity whenever something changes:
+
+```rust
+fn show_level(app: discord.rpc.Client, level: u64) needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    app.set_activity(discord.rpc.Activity {
+        details: "Level $level"
+        state: "Looking for the key"
+        start: .Some(std.sys.Clock.wall())
+        large_image: .{ image: "castle", text: "The castle" }
+        party: .Some(.{ id: "party-7", size: 2, max: 4 })
+    })?
+}
+```
+
+- `castle` is a picture under **Rich Presence, Art Assets** in the Developer Portal. The address of a picture works too.
+- `clear_activity()` removes the activity. It also goes away when the program ends.
+- `kind` can be `.Listening`, `.Watching` or `.Competing` instead of `.Playing`.
+- `buttons` are links under the activity. **You don't see them on your own profile,** only others do.
+- Discord shows at most five changes in 20 seconds.
+
+[All fields](https://discord.bloodpkgs.org/docs/discord-rpc.html#activity)
+
+## If Discord isn't running
+
+Then `set_activity` fails with `.NotRunning`. Your program can ignore that: the client remembers the activity, and sets it when Discord is there. A `subscribe` that fails isn't remembered, so call it again later.
+
+That happens with the next call. If your program doesn't call it for a long time, let `app.run()` watch the connection next to it, as the [example](https://github.com/infinitytmbots/discord.blood/tree/main/examples/presence) does:
+
+```rust
+scope {
+    // Brings the activity back when Discord was closed meanwhile.
+    let link = fork { app.run() catch { e => std.sys.Stdio.eprintln("$e") } }
+    run_timer(app, std.sys.Env.arg(0) ?? "Learning Blood", 4)
+    app.stop()
+    link.join_ok()
+}
+```
+
+## Let friends join a game
+
+With a `join_secret`, the user can invite others from Discord, and others can ask to join:
+
+```rust
+fn invite(app: discord.rpc.Client) needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    app.subscribe(.ActivityJoin)?
+    app.subscribe(.ActivityJoinRequest)?
+    app.set_activity(discord.rpc.Activity {
+        details: "In the lobby"
+        party: .Some(.{ id: "party-7", size: 1, max: 4 })
+        join_secret: "join-party-7"
+    })?
+}
+
+fn listen(app: discord.rpc.Client) needs { discord.rpc.Io, std.sys.Stdio } fails { discord.rpc.Error } {
+    while app.next_event()? is .Some(event) {
+        match event {
+            .ActivityJoin { secret } => std.sys.Stdio.eprintln("Joining $secret"),
+            .ActivityJoinRequest(user) => app.accept_join_request(user.id)?,
+            _ => (),
+        }
+    }
+}
+```
+
+The friend's game gets the secret, and connects them. `next_event` also watches the connection, so `run` isn't needed. A game can call `app.next_event(0)` in each frame instead, which doesn't wait for news. Only while another task connects to Discord does it wait for that, usually for a moment, and for some seconds if Discord hangs. `set_activity` and the other calls wait for Discord's answer.
+
+## What needs Discord's approval
+
+The other commands read the user's servers and channels, move them between voice channels, and change their voice settings. **Discord only lets approved applications use them,** and up to 50 testers of the others, whom you add in the Developer Portal. The user also has to agree:
+
+```rust
+fn log_in(app: discord.rpc.Client, get_token: str -> discord.Token)
+    needs { discord.rpc.Io } fails { discord.rpc.Error } {
+    let code = app.authorize(["identify", "rpc"])?
+    let session = app.authenticate(get_token(code))?
+    if session.scopes.contains("rpc") { app.edit_voice_settings(.{ mute: .Some(true) })? }
+}
+```
+
+`get_token` swaps the code for a token, with [`exchange_code`](https://discord.bloodpkgs.org/docs/discord-rest.html#client-exchange_code). That needs the application's secret. **Never put the secret into a program that others download.** Do this step on your own server.
+
+[All commands](https://discord.bloodpkgs.org/docs/discord-rpc.html#client-authorize) · [All events](https://discord.bloodpkgs.org/docs/discord-rpc.html#topic)
+
+## Test it
+
+`discord.rpc.Fake` is a Discord app inside the test:
+
+```rust
+test "the profile shows the level" {
+    provide { std.sys.Host } {
+        let fake = discord.rpc.Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        show_level(app, 3)?
+        assert fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}
+```
+
+`fake.emit(..)` lets something happen in the app, `fake.quit()` closes it, and `fake.reply(..)` sets the answer to a command.
+
+Next: [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html)
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/security-and-limits.html
+
+# Security and limits
+
+## Security
+
+### Tokens and logs
+
+Keep `DISCORD_TOKEN` out of your code, your repository and the history of your shell. The library sends it only to Discord, or to a proxy that you have set, and leaves it out of what it prints. Raw events and requests can contain other tokens, and user content, so take care if you log them.
+
+### TLS
+
+Your bot chooses who encrypts its connections. The guides use [AWS-LC](https://github.com/aws/aws-lc), Amazon's TLS library, through Blood's package `tls.awslc`. Blood downloads it when it builds the bot, and checks its SHA-256. Nobody has audited Blood's bindings to it.
+
+AWS-LC doesn't build for Linux with musl, such as Alpine, or for Windows on ARM. There, use `tls.Unaudited`, Blood's own TLS, in place of `tls.awslc.Sys, tls.awslc.Live`, and remove `tls.awslc` from `package.blood`. Nobody has audited it either.
+
+Both check the server's certificate and name, and speak TLS 1.3 only.
+
+Which one you use is up to you, and it's mostly about memory. AWS-LC needs about 1 MB for each shard and each voice call, and Blood's own TLS a few KB: with 66 shards, our test bot took 135 MB and 60 MB. We suggest AWS-LC until Blood's own TLS has been audited, because the library itself is widely used.
+
+### Permissions and mentions
+
+- Anyone who can see a button can click it and read its state. [Check who clicked](https://discord.bloodpkgs.org/guides/errors.html#what-discord-doesnt-check).
+- A permission check doesn't cover the role hierarchy. Before your bot bans or edits a member, [compare the roles](https://discord.bloodpkgs.org/guides/errors.html#the-bots-permissions).
+- A message can ping the users it mentions, but [no roles or `@everyone`](https://discord.bloodpkgs.org/guides/messages.html#mentions-times-and-formatting).
+
+### Commands over HTTP
+
+`discord.cli.serve` checks Discord's signature and the time of each request before it reads it, and takes each interaction once. With several processes, this needs a store that they share, and clocks that are right.
+
+### Voice
+
+Calls are encrypted end to end with [DAVE](https://daveprotocol.com), Discord's protocol. We don't write that part ourselves: `discord.voice` uses [libdave](https://github.com/discord/libdave), the library that Discord's own apps use. People in a call agree on their keys with [MLS](https://www.rfc-editor.org/rfc/rfc9420), an open internet standard. In 2024, Trail of Bits audited the [design](https://github.com/trailofbits/publications/blob/master/reviews/2024-08-discord-dave-protocol-designreview.pdf) and [code](https://github.com/trailofbits/publications/blob/master/reviews/2024-09-discord-dave-protocol-codereview.pdf) for Discord.
+
+Nobody has audited our code around it, or the cryptography of Blood, which encrypts the audio between the bot and Discord. The install script takes one release of libdave, and checks its SHA-256.
+
+### Redis
+
+Let only the bot and its workers use it. Whoever can read it sees cached data and events. Whoever can write to it can send your bot events.
+
+[Report a vulnerability privately](https://github.com/infinitytmbots/discord.blood/security/advisories/new). [SECURITY.md](https://github.com/infinitytmbots/discord.blood/blob/main/SECURITY.md) says what to write.
+
+## Limits
+
+### What has been tested
+
+Since 0.4.0, each release is tried on the real Discord before it comes out.
+
+| With | What |
+|---|---|
+| Discord, version 0.1.0 on Blood 0.0.20 | The example connected, registered a command in one server and answered two `/ping` commands. |
+| Discord, a development build of 0.3.0 on Blood 0.0.22 | A test bot registered a command in one server, received it and sent an ephemeral reply. Another check read the permissions of an app's team. |
+| Discord, version 0.4.0 on Blood 0.0.23 | Bots ran in a real server: commands with all kinds of options, buttons, menus, forms, ephemeral and deferred replies, waiting for a click, and error handling. They also created, edited and deleted channels and messages, and sent embeds, files, reactions and threads. |
+| Discord, version 0.5.0 on Blood 0.0.23, on macOS | A bot joined a voice channel and played encrypted Opus files, to one listener and to several, also while people joined. A listener left and came back, the connection was cut while something played, the bot moved to another channel and back, paused, left, joined again, and was thrown out. Both kinds of encryption between bot and server were used. |
+| Discord, the last builds before 0.5.1 on Blood 0.0.24, on macOS | A bot with two connections got each event once, also while its connections were cut, and a slow function didn't hold up the others. Commands, buttons, a menu, a form, a private channel, waiting for a click and voice worked, and stopping ended what still waited. |
+| Discord, version 0.6.0 on Blood 0.0.25, on macOS | A bot with two connections got each event once, also while its connections were cut, and a slow function didn't hold up the others. Commands, buttons, a menu, a form, waiting for a click, pages, a cooldown, a private channel and voice worked, and stopping ended what still waited. |
+| Discord, version 0.6.1 on Blood 0.0.26, on macOS | A bot with two connections got each event once, also while its connections were cut three times, and a slow function didn't hold up the others. It made, changed and deleted a channel, and sent, edited and deleted messages, with an embed, a file, a reaction and a thread. Commands, buttons, a menu, a form, pages, a cooldown, a private channel, voice and stopping worked. |
+| Discord, version 0.7.0 on Blood 0.0.28 | The library has been completely tested. |
+| A fake voice server | Voice on macOS and Linux, with everything above, several people who come and go, and lost sessions. Receiving from several people at once, with key changes, lost, late and duplicate packets, and a bot that reads too slowly. On a Mac under full CPU load, no audio packet was more than a millisecond late. This hasn't been measured on a dedicated Linux machine. |
+| A fake Discord | All of the above again on every change, and what is hard to cause on purpose: rate limits, broken connections and resuming, adding shards while the bot runs, up to 100 shards in one process, and commands over HTTP. |
+| A model of Discord | Model checks of the rate limiter, a gateway session and the cache, in every order of events: about 30,000 situations, with lost answers, dropped connections and expired sessions. No request is refused because the bot sent too many, except the first to a limit that it doesn't know yet. The bot gets each event once, a shard always gets back online, even if Discord never resumes a session, and the cache has the same channels, threads and people in voice as the server. The models are small: two requests per window, two sessions and one lost answer. |
+| Discord's own description | Each type reads an example of what Discord describes, also with an unexpected `null` in each place. Each request goes to the fake Discord. Discord describes most events only in its guides, so their examples are written by hand. |
+| Redis 7 | Events go through a real Redis stream to workers, and each command is answered once. |
+| Redis 7 | The [brokers](https://discord.bloodpkgs.org/guides/brokers.html). While 3,000 messages went through, a worker was killed, the connections were cut and the server was restarted. None was lost, and up to four came twice. |
+| The Discord app, with version 0.6.0 on Blood 0.0.25, on macOS | [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html): an activity showed up on the profile, changed and went away, and came back by itself after Discord was restarted. |
+| The Discord app, with version 0.6.1 on Blood 0.0.26, on macOS | [Rich Presence](https://discord.bloodpkgs.org/guides/rpc.html): an activity showed up on the profile, changed and went away, and came back by itself after Discord was restarted. |
+| A fake Discord app | Rich Presence on macOS and Linux, with everything above, and an app that hangs, refuses or closes at the wrong moment. |
+
+To run the tests with Redis yourself, use a server that you don't need for anything else: `DISCORD_TEST_REDIS=redis://127.0.0.1:6399 blood test redis`. Without the variable, they are skipped.
+
+### Connections and API coverage
+
+- The bot can [play and receive audio](https://discord.bloodpkgs.org/guides/voice.html) in voice channels, as Opus packets, which the library doesn't decode. It has no video. This works on macOS and Linux.
+- It needs IPv4.
+- Types, events and simple requests are generated from Discord's description, which a job compares every day. A value that this version doesn't know arrives as `Other`.
+- A few routes have no function, such as [application identity profiles](https://docs.discord.com/developers/resources/application-identity-profile). Use `ctx.api().request(..)` for those: see [The parts alone](https://discord.bloodpkgs.org/guides/parts.html#only-the-http-api).
+- Webhooks in the formats of Slack and GitHub haven't been tried with Discord.
+- Blood doesn't allow a function in braces inside the one for `discord.cli.run { .. }`. Call a function there, as the [first bot](https://discord.bloodpkgs.org/guides/setup.html#what-the-code-means) does.
+
+---
+
+Source: https://discord.bloodpkgs.org/guides/migrating.html
+
+# Moving from older versions
+
+## From 0.6.1 to 0.7.0
+
+**Every bot needs these changes,** because since Blood 0.0.27 the app chooses who does TLS. Install Blood 0.0.28 as in [Set up](https://discord.bloodpkgs.org/guides/setup.html).
+
+**1. In `package.blood`,** write `v0.7.0` as the `tag`, add `toolchain: "0.0.28"` below `entry`, and two packages to `deps`:
+
+```rust
+Dep { name: "tls", source: .Blood, caps: [.Fs] }
+Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+```
+
+Remove the grant for `["discord", "http", "tls"]`, and add `source: .Blood` to the other grants. [Set up](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project) shows the whole file. Then run `blood pkg lock`.
+
+**2. Next to `discord.Live`, `discord.Host` or `discord.rest.Live`,** provide TLS:
+
+| Where | Write |
+|---|---|
+| `main` | `provide { discord.Live, tls.awslc.Sys, tls.awslc.Live }` |
+| tests | `provide { discord.Live, tls.Disabled }` |
+
+[Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html#tls) says what `tls.awslc` is, and what to use where it doesn't build.
+
+**3. If you have buttons with `discord.kit.Components`,** say who may click each. The compiler shows you the places:
+
+| 0.6.1 | 0.7.0 |
+|---|---|
+| `Ban { who: discord.UserId }` in the enum | `@discord.kit.Components(permission: .BanMembers)` above it, or `@discord.kit.Components(everyone)` |
+| `Click(Click)` in `Bot` | `Click(discord.kit.Clicked<Click>)` |
+| `.Click(c) => c.run(ctx)?` | `.Click(c) => c.check(ctx)?.run(ctx)?` |
+| `.Click(.Ban { who }) => ban(ctx, who)?` | `.Click(c) => match c.check(ctx)? { .Ban { who } => ban(ctx, who)?, .. }` |
+| `discord.kit.check_permission(ctx, .BanMembers)?` in the function for the click | nothing, because `check` has done it |
+
+The ids are the same as before, so buttons in old messages still work.
+
+**4. If a test takes more than three seconds** before the first answer, on the test's clock, it now gets `.TooLate`, as on Discord. Call `ctx.defer_reply()?` first.
+
+**5. If you use SQLite,** add `.Random` to the `caps` of `bsqlite`.
+
+Three rare cases need more:
+
+| 0.6.1 | 0.7.0 |
+|---|---|
+| a `match` over every `discord.Notice` | add `.VoiceBehind { .. }` |
+| a `discord.store.Store` of your own | add `get_many`, which is `get` for each key, in the same order |
+| a `discord.voice.Dave` of your own | add `hear` and `decrypt`, which [listening](https://discord.bloodpkgs.org/guides/voice.html#listen) needs. A bot that only plays can leave `hear` empty and return `.None` from `decrypt` |
+
+## From 0.6.0 to 0.6.1
+
+Nothing in the library changes for your code. Install Blood 0.0.26 as in [Set up](https://discord.bloodpkgs.org/guides/setup.html), write `v0.6.1` as the `tag` in `package.blood`, and run `blood pkg lock`.
+
+If Blood now refuses something of your own, see its [release notes](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+
+## From 0.5.1 to 0.6.0
+
+Write `v0.6.0` as the `tag` in `package.blood`, also for the other packages of the library.
+
+What the bot decides has moved out of the library: what the id of a button means, and who may click it. Most bots need three steps. The compiler shows you each place.
+
+**1. Add [`discord.kit`](https://discord.bloodpkgs.org/guides/kit.html#set-up)** to `package.blood`, and run `blood pkg lock`.
+
+**2. Rename the enums for buttons and forms:**
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `@derive(discord.Components)`, `@discord.Components(..)` | `@derive(discord.kit.Components)`, `@discord.kit.Components(..)` |
+| `@derive(discord.Modals)`, `@discord.Modals(..)` | `@derive(discord.kit.Modals)`, `@discord.kit.Modals(..)` |
+| `discord.custom_id(Click.Pick { picked: [] })` | `Click.Pick { picked: [] }.custom_id()` |
+| `discord.InCustomId`, `discord.Picked`, `discord.FormInput`, `discord.InputOptions` | the same in `discord.kit` |
+
+The ids are the same as before, so buttons in old messages still work.
+
+**3. Check permissions in your function** for subcommands, buttons and forms. For a whole command nothing changes:
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `permission: .BanMembers` over a subcommand, button or form | `discord.kit.check_permission(ctx, .BanMembers)?` as the first line of its function |
+| `permissions: "BanMembers \| KickMembers"` there | one such line for each permission |
+| the same, for suggestions while someone types | the same line where you answer `Autocomplete` |
+| `guild_only` over a subcommand, button or form | over the whole command, or `ctx.guild_id()?`, which fails in direct messages |
+| `dm_only` over a subcommand, button or form | over the whole command, or refuse if `ctx.interaction()?.guild_id` is `.Some(_)` |
+| `Blocked(discord.Blocked)` in your enum, `Outcome.Blocked` | [catch `discord.kit.Error.MissingPermission(_)`](https://discord.bloodpkgs.org/guides/kit.html#say-why) |
+
+If you use the kit already, add `MissingPermission(_)` and `RoleNotGivable` to the `catch` that answers its errors, and `.Everyone` to a `match` over every `discord.kit.Per`. A pattern for `discord.kit.Cooldown` that names all of its fields needs `uses` or `..`.
+
+### Less common
+
+| 0.5.1 | 0.6.0 |
+|---|---|
+| `client.deleted_message(channel, id)` | `ctx.before()` when you get `MessageDelete`. To keep a message for longer, save it yourself |
+| a type of your own with `discord.Events` | remove `rules` and `autocomplete_rules`. `commands`, `ids` and `completes` can go if they are empty |
+| an enum of your own with `discord.InCustomId`, `discord.Picked` or `discord.FormInput`, as a field | put it into a struct, and write the `impl` for that. An enum as a field needs `discord.Choices` now |
+| a `match` over every `discord.Notice` | add `.BrokerFailed { .. }` |
+| a test that types a command where Discord doesn't show it, with `fake.run` | that is an error now. Call `fake.leave_server()` first for a command that is only for direct messages |
+| a test that compares the text of `discord.Error.Network` | it is `the connection failed` now, without `can't reach Discord` |
+
+Without the kit, put `Click(discord.ComponentData)` and `Form(discord.ModalData)` into your enum, and look at `custom_id`: see [Buttons and menus](https://discord.bloodpkgs.org/guides/components.html).
+
+`discord.redis.Publisher` and `Subscriber` work as before. For something new, use [`discord.brokers`](https://discord.bloodpkgs.org/guides/brokers.html), which can do more. It reads and writes the same stream, so you can change one process after the other:
+
+| `discord.redis` | `discord.brokers` |
+|---|---|
+| `Publisher.new(url)`, `events.forward(client)?` | `discord.brokers.forward(client)?` |
+| `Subscriber.new(url, "worker-1")`, `events.work(client) { .. }?` | `discord.brokers.work(client) { .. }?` |
+| a name for each worker | nothing: each gets one by itself |
+| a `stream` of its own for each bot | a `prefix` in `discord.brokers.Options` |
+
+Provide `discord.redis.Broker(options)` in `main`, as in [Scaling](https://discord.bloodpkgs.org/guides/scaling.html#events-for-workers).
+
+## From 0.5.0 to 0.5.1
+
+Your code stays the same. Install Blood 0.0.25 as in [Set up](https://discord.bloodpkgs.org/guides/setup.html), write `v0.5.1` as the `tag` in `package.blood`, and run `blood pkg lock`.
+
+If your bot runs on Debian or Ubuntu, add `MALLOC_TRIM_THRESHOLD_` as in [Put it online](https://discord.bloodpkgs.org/guides/hosting.html#4-start-it-with-the-server). It needs less memory then.
+
+## From 0.4.0 to 0.5.0
+
+Only two enums have changed. If your `match` over `discord.Notice` lists every variant, add `.VoiceLost { .. }`. If it does so for `discord.gateway.Fault`, add `.RefuseVoice`. To play audio, see [Voice](https://discord.bloodpkgs.org/guides/voice.html).
+
+The compiler refuses two more mistakes: a default outside the limits of its option, such as `min: 1` with `hours: u64 = 0`, and two commands with one name. If such a default means that nothing was chosen, use `hours: Option<u64>`.
+
+## From 0.3.0 to 0.4.0
+
+### Commands
+
+Each command is a struct now, with its function below it. Before, all commands were variants of one enum:
+
+```text
+@derive(discord.Commands)
+enum Slash {
+    /// Bans someone
+    @discord.Commands(permission: .BanMembers)
+    Ban {
+        /// Who to ban
+        who: discord.User,
+    },
+}
+```
+
+The same as a struct, with the enum that lists what the bot handles:
+
+```text
+/// Bans someone
+@derive(discord.SlashCommand)
+@discord.SlashCommand(permission: .BanMembers)
+struct Ban {
+    /// Who to ban
+    who: discord.User,
+}
+
+@derive(discord.Events)
+enum Bot { Ban(Ban) }
+```
+
+| 0.3.0 | Now |
+|---|---|
+| a variant of an enum with `discord.Commands` | a struct with `discord.SlashCommand`. The comment and the attributes go over the struct |
+| `Tag(Tag)` with a comment, for subcommands | the comment and attributes go over `enum Tag`, which has `discord.SlashCommand`, too |
+| `.Command(.Ban { who }) => ..` | `.Ban(c) => c.run(ctx)?`, and `c.who` |
+| `@discord.Commands(flatten) Music(Music)` | `Music(Music)`, where `Music` is an enum with `discord.Events` |
+| `count: Option<u64>`, then `count ?? 1` | still works, and so does `count: u64 = 1` |
+
+### Everything else
+
+| 0.3.0 | Now |
+|---|---|
+| `ctx.client.rest().ban_member(..)`, `client.rest()` | `ctx.api().ban_member(..)`, `client.api()` |
+| `client.send(channel, m)` | `client.api().create_message(channel, m)` |
+| `client.reply(message, m)` | `ctx.reply(m)`, or `create_message` with `reply_to: .Some(message.id)` |
+| `client.edit(message, m)`, `client.delete(message)` | `edit_message(message.channel_id, message.id, m)`, `delete_message(message.channel_id, message.id)` |
+| `client.react(message, "👍")` | `create_reaction(message.channel_id, message.id, "👍")` |
+| `client.set_commands(list)`, `client.set_guild_commands(guild, list)` | `client.register(list, .Global)`, or `client.api().set_global_commands(app, list)` |
+| `GuildMemberAdd(discord.GuildMember)`, then `m.member.nick` | `GuildMemberAdd(discord.Member)`, then `m.nick`. `m.guild_id` is an `Option`, and `ctx.guild_id()?` works, too |
+| `create_channel(guild, ChannelOptions { name: .Some("x") })` | `create_channel(guild, .{ name: "x" })`, which is a `NewChannel` |
+| `edit_channel(id, ChannelOptions { .. })` | `edit_channel(id, .{ .. })`, which is a `ChannelEdit` |
+| `topic: .Some(.Some("x"))`, `topic: .Some(.None)`, and the same for every part that a change can take away | `topic: .Set("x")`, `topic: .Clear`. Parts that can't be taken away stay `.Some("x")` |
+| `timeout_member(guild, user, until, "why")` | `edit_member(guild, user, .{ communication_disabled_until: .Set(until) }, "why")`, and `.Clear` to end it |
+| `RoleOptions`, `AutoModerationRuleOptions`, `ScheduledEventOptions` | `NewRole`, `NewAutoModerationRule` and `NewScheduledEvent` to make one, and `RoleEdit`, `AutoModerationRuleEdit` and `ScheduledEventEdit` to change one |
+| `Overwrite { id: Snowflake.new(user.id.get()), kind: .Member, .. }` | `Overwrite { who: .Member(user.id), .. }` |
+| `delete_channel_overwrite(channel, id)` | `delete_channel_overwrite(channel, .Member(user.id))` |
+| `RoleId.new(guild.get())` for `@everyone` | `guild.everyone()` |
+| `fail .Refused("No.")` | `return ctx.reply("No.", ephemeral: true)?` |
+| `impl discord.Failure for MyError` | leave it out: any error that can be shown will do |
+| `words: discord.Words { .. }`, also in a `Translation` | write your own answers in your function |
+| `cooldown: 10` | [`discord.kit.cooldown(ctx, "name", seconds: 10)?`](https://discord.bloodpkgs.org/guides/kit.html#cooldowns) |
+| `owner_only` | compare `ctx.user()?.id` with your id |
+| `bot_permission: .BanMembers` | look at `ctx.interaction()?.app_permissions`, or let Discord refuse. It also meant `guild_only`, so add that |
+| `client.can_ban_member(i, who)?` | compare the roles, as `outranks` in the [moderation bot](https://discord.bloodpkgs.org/guides/examples.html) does |
+| `client.reply(i, ..)`, `client.defer_reply(i)` and the like | the method of `ctx`. For another interaction, such as one from `wait_for`, `client.context(event)` makes one |
+| the message that `client.reply(i, ..)` returned | `client.api().get_response(i)?` after the answer |
+| `ctx.follow_up(..)` | `ctx.reply(..)` |
+| `exchange_code(app, secret, ..)`, `refresh_token(app, secret, ..)` | `.Some(secret)` |
+| `exchange_code_pkce(app, ..)`, `refresh_public_token(app, ..)` | `exchange_code(app, .None, ..)`, `refresh_token(app, .None, ..)` |
+| `get_application(id)`, `update_application(id, ..)` | `get_current_application()`, `edit_current_application(..)` |
+| a `Page` for `get_reactions`, `get_thread_members`, `get_poll_voters` and `get_joined_private_archived_threads` | a `limit`, and the one direction that Discord has: `after` or `before` |
+| `edit_guild_template(guild, code, name, description)` | `.Some(name)`, `.Some(description)` |
+| `edit_incident_actions(guild, IncidentActions { .. })` | `IncidentActionsEdit { invites_disabled_until: .Set(time) }` |
+| `SoundEdit { emoji_id: .Some(id) }` | `.Set(id)`. `.Clear` takes the emoji away |
+
+Requests have names and arguments by the same rules everywhere: first where, then what, then the change, and the `reason` last.
+
+| 0.3.0 | Now |
+|---|---|
+| `list_members(guild, 100, user)` | `get_members(guild, limit: .Some(100), after: .Some(user))` |
+| `get_guild_channels`, `get_guild_roles`, `get_guild_integrations`, `delete_guild_integration`, `add_guild_member` | `get_channels`, `get_roles`, `get_integrations`, `delete_integration`, `add_member` |
+| `ban_member(guild, user, 0, "why")`, `bulk_ban(guild, users, 0, "why")` | `ban_member(guild, user, "why")`, `bulk_ban_members(guild, users, "why")`. The seconds come last |
+| `set_nickname(guild, user, "x")` | `edit_member(guild, user, .{ nick: .Set("x") })` |
+| `start_thread(channel, message, "x", .Some(60))` | `create_thread_from_message(channel, message, .{ name: "x", auto_archive_duration: .Some(.OneHour) })` |
+| `ForumPost` | `NewForumPost` |
+| `create_guild_emoji(guild, "x", image, roles)`, `edit_guild_emoji(guild, id, "x")` | `.{ name: "x", image, roles }`, `.{ name: .Some("x") }`. A new name no longer takes the roles away |
+| `create_application_emoji(app, "x", image)`, `create_webhook(channel, "x")`, `create_guild_sticker(guild, "x", ..)`, `create_guild_template(guild, "x")` | `.{ name: "x", .. }` in place of what follows the first argument |
+| `create_stage(channel, "x")`, `get_stage`, `edit_stage`, `delete_stage` | `create_stage_instance(.{ channel_id: channel, topic: "x" })`, and so on |
+| `edit_voice_state(guild, user, channel, false)`, `edit_current_voice_state(guild, false)` | `.{ channel_id: .Some(channel), suppress: .Some(false) }`, `.{ suppress: .Some(false) }` |
+| `edit_widget_settings(guild, WidgetSettings { .. })` | `WidgetSettingsEdit { .. }` |
+| `create_scheduled_event_exception(guild, event, start, options)`, `ScheduledEventExceptionOptions` | `NewScheduledEventException { original_scheduled_start_time: start, .. }`, `ScheduledEventExceptionEdit` |
+| `create_test_entitlement(app, sku, id, true)` | `create_test_entitlement(app, sku, .Guild(guild))`, or `.User(user)` |
+| `get_webhook_message(id, message, token)`, `delete_webhook_message(id, message, token)` | first the token, then the message, as in `edit_webhook_message` |
+| `get_reactions(.., 25, .None, true)`, `get_poll_voters(.., 25)`, `get_thread_members(thread, 100)`, `get_pins(channel, 50, time)` | `limit: 25, burst: true`, `limit: .Some(25)`, `limit: .Some(100)`, `limit: 50, before: time` |
+| `AuditLogQuery { page: Page { limit: .Some(5) } }`, and the same in `EntitlementQuery` | `AuditLogQuery { limit: .Some(5) }` |
+| `edit_onboarding`, `edit_role_connection`, `edit_command_permissions`, `edit_channel_overwrite`, `update_invite_target_users` | `set_..`, because they replace all that was there |
+| `send_soundboard_sound`, `get_template`, `client_credentials`, `get_current_user_guild_member`, `get_invite_target_users_job_status`, `bulk_delete_invite_target_users` | `send_sound`, `get_guild_template`, `get_client_credentials`, `get_current_member`, `get_invite_target_job`, `bulk_remove_invite_target_users` |
+| `get_guild_new_member_welcome`, `count_guild_scheduled_event_users`, `list_guild_scheduled_event_exception_users`, `get_public_keys`, `get_openid_connect_userinfo`, `get_current_user_application_entitlements`, `execute_github_compatible_webhook`, `execute_slack_compatible_webhook` | `get_server_guide`, `get_scheduled_event_user_counts`, `get_scheduled_event_exception_users`, `get_oauth2_keys`, `get_openid_user`, `get_current_user_entitlements`, `execute_github_webhook`, `execute_slack_webhook` |
+| `get_my_oauth2_application()` | `get_current_application()` |
+| `ctx.defer_reply(true)` | `ctx.defer_reply(ephemeral: true)` |
+| `Fake.new(options, true)` | `Fake.new(options)`. It is always strict |
+| `discord.run(options) { .. }`, `discord.serve(..)` | `discord.cli.run(options) { .. }`, `discord.cli.serve(..)` |
+| `get_bans(guild, Page { after: .Some(9) })`, and the same for subscriptions and users of events | `get_bans(guild, after: .Some(discord.UserId.new(9)))` |
+| `get_current_user_guilds(page, .Some(2))` | `get_current_user_guilds(after: .Some(guild), shard: .Some(2))` |
+| `get_guild_join_requests(guild, "APPROVED", page)` | `get_guild_join_requests(guild, status: .Approved)` |
+| `if !client.set_presence(p) { .. }`, and the same for `request_guild_members`, `request_soundboard_sounds` and `request_channel_info` | `client.set_presence(p)?`, or `try` to see the reason |
+| `i.context == .Some(0)` | `i.context == .Some(.Guild)` |
+| `.Config(text)` for a missing intent, a closed connection or an interaction that can't be answered | `.IntentOff { .. }`, `.NotSent(..)`, `.Interaction(text)` and the others of `discord.Error` |
+| `client.message(channel, id)` for a message that was deleted | `ctx.before()` in the handler of `MessageDelete` |
+| a type of your own with `discord.FromOption`: `fails { discord.Error }`, `fail .Invalid("why")` | `fails { discord.Invalid }`, `fail .Refused("why")` |
+| `.Disconnected { shard, reason }` | `.Disconnected { shard, reason, .. }`. It also has a `code` |
+
+### What behaves differently
+
+The compiler doesn't find these.
+
+**Every bot:**
+
+- **The bot registers its commands only if you say so.** Add `register: .Global` to the options of the process that should, or call `client.register` when you deploy. Before, every process registered everywhere.
+- **The bot says nothing by itself.** If your function fails or a check doesn't hold, it only prints the reason, and Discord tells the person that the app didn't respond. To answer, [catch the error](https://discord.bloodpkgs.org/guides/errors.html#a-global-error-handler), or add [`Blocked` and `Invalid`](https://discord.bloodpkgs.org/guides/errors.html#when-something-cant-be-read) to `Bot`.
+- **A server's admins decide who uses a command.** `permission` on a whole command is where they start, and the bot no longer blocks someone they have let in. If a command must never be open to others, look at `ctx.interaction()?.member` in its function. Subcommands, buttons and forms are checked as before.
+- **The bot keeps nothing unless you say so.** `client.guild(id)` and `client.channel(id)` ask Discord each time. For the old behaviour, add `cache: [.Guilds, .Channels]`. In a server with 100 channels and 20 roles, that keeps 102 entries, about 95 KB, and saves 101 requests for 101 lookups.
+- Blood must be 0.0.23. It keeps what it builds in a cache of its own, so the `.blood` folder in your project can go.
+- If `main` lets an error through, Blood 0.0.23 prints only the name of its type. Catch it there and use `discord.cli.exit_code`, as in [the database guide](https://discord.bloodpkgs.org/guides/database.html#use-it).
+
+**Answers and requests:**
+
+- `ctx.update` fails after `ctx.reply`. Call it first, or call `ctx.defer_update()?` before both.
+- `ctx.respond` sends all suggestions that you give it. Discord refuses more than 25, and those with more than 100 characters.
+- `create_message` refuses `ephemeral`, and an answer after `defer_reply` refuses `silent` and `tts`. Before, they had no effect.
+- An edit that adds a layout and keeps `content` or `embeds` is refused. Leave them out, and they are taken away.
+- A thread from `create_thread` is public unless you say otherwise. It was private.
+- A pick in an old menu or form that the bot doesn't have any more makes the whole click or form `Invalid`. Before, it was left out.
+- `client.request` refuses a path with `..`, `.`, `\` or an encoded `/`.
+
+**Tests:**
+
+- `Client.handle`, `Fake.handle` and `Fake.run` return an `Outcome`: `assert fake.run("/ping") { .. }? is .Handled`.
+- `fake.run` fails for a command with a `permission` that the person doesn't have. Call `fake.allow([..])` first.
+- A message or form over Discord's limits is refused.
+
+**Several processes, Redis and stores:**
+
+- Upgrade the gateway process and its workers together.
+- An event can be handled twice if a worker crashes, but a command isn't. Make what your function writes [safe to repeat](https://discord.bloodpkgs.org/guides/scaling.html#when-a-worker-crashes).
+- If you provide single layers instead of `discord.Live` or `discord.Host`: `Subscriber.next`, `Subscriber.work`, `client.receive` and `discord.Web` need `discord.Observer`, such as `discord.Observer.Log`. `client.claim`, `client.receive` and `discord.Web` need `std.sys.Random`, and `Subscriber.next` needs `std.sys.Stdio`. `client.presence` and `client.deleted_message` need `discord.Io`.
+- A store of your own has one `increment`, which takes what `increment_from` did. It fails for a key that holds text. A key has one value, whether it was set or counted.
+
+## From 0.2.0 to 0.3.0
+
+The types are generated from Discord's description now. Names and fields are the same, but many numbers and texts have a type of their own. The compiler finds all of these places:
+
+| 0.2.0 | 0.3.0 |
+|---|---|
+| `intents: [.GuildMessages]` | leave it out, or `intents: .Only([.GuildMessages])` |
+| `Event(discord.Event)`, then `.Event(.MessageCreate(m))` | `MessageCreate(discord.Message)`, then `.MessageCreate(m)`. The old way still works, and [gets more events](https://discord.bloodpkgs.org/guides/events.html#all-events-or-your-own-choice). |
+| `m.kind == 19` | `m.kind is .Reply` |
+| `m.flags & (1 << 6) != 0` | `m.flags.contains(.Ephemeral)` |
+| `guild.verification_level >= 2` | `guild.verification_level.code() >= 2` |
+| `team_member.role == "admin"` | `team_member.role is .Admin` |
+| `Overwrite { kind: 1, .. }` | `Overwrite { kind: .Member, .. }` |
+| `AllowedMentions { parse: ["users"] }` | `AllowedMentions { parse: [.Users] }` |
+| `contexts: .Some([0, 1])` | `contexts: .Some([.Guild, .BotDm])` |
+| `discord.ReferencedMessage` | `discord.Message` |
+| `m.interaction_metadata` with a `user` | the `user` is an `Option`, as in `ScheduledEventUser`, because Discord can leave it out |
+| `discord.rest.GatewayBot`, `Pin`, `Pins`, `SessionStartLimit`, `InviteTargetJob`, `ThreadSearchResult` | the same in `discord` |
+
+Things that behave differently:
+
+- Without `intents`, a bot gets the events that its enum names, and the intents for its cache. Before, it got none. `cache: []` and `intents: .Only([])` are as before.
+- A bot with `Shards.Auto` [adds shards while it runs](https://discord.bloodpkgs.org/guides/scaling.html#growing).
+- If you have your own store, it needs `delete_many`. If you `provide` single layers instead of `discord.Live` or `discord.Host`, add `discord.CacheFilter.KeepAll`.
+- Blood must be 0.0.22.
+
+## From 0.1.0 to 0.2.0
+
+Everything is in one package now, and most names got shorter. Your old way of handling events still works after these renames:
+
+| 0.1.0 | 0.2.0 |
+|---|---|
+| `discord.model.User`, and all other types | `discord.User` |
+| `discord.ClientOptions` | `discord.Options` |
+| `client.run { event => .. }` | `client.for_each_event { event => .. }` |
+| packages `discord.model`, `discord.rest`, `discord.gateway`, `discord.store` | only `discord`. The names `discord.rest.Client` and the like are the same. |
+| seven grants in `package.blood` | [four grants](https://discord.bloodpkgs.org/guides/setup.html#2-make-a-project). The package also needs `.Env` and `.Stdio`. |
+| `Event.InteractionCreate(i)`, then `i.data`, then the command's name | an [enum of commands](https://discord.bloodpkgs.org/guides/commands.html) |
+| `client.reply(i, ..)` | `ctx.reply(..)`. The old one is still there, and returns the message. |
+| a separate program to register commands | `register: .Global` in the options, or `client.register(..)` |
+| your own loop around `Subscriber.next` | `events.work(client) { .. }` |
+| your own `http.App` for interactions | `discord.serve(..)` |
+
+Things that behave differently:
+
+- The bot registers its commands when it starts. It never deletes others. `register: .No` turns this off.
+- `client.run` handles up to 32 events at once. If two messages in a channel must be handled in their order, set `concurrency: 1`.
+- `discord.Button.new` takes an enum or a text as the id.
+- `Error` has a new variant, `Refused`, for what people should read. A complete `match` needs an arm for it.
+- Upgrade the gateway process and its workers together.

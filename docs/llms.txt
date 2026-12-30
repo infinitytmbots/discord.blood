@@ -4,6 +4,8 @@
 
 Source, examples and the skill for agents: https://github.com/infinitytmbots/discord.blood
 
+All guides in one file: https://discord.bloodpkgs.org/llms-full.txt
+
 ## Guides
 
 - [discord.blood](https://discord.bloodpkgs.org/): discord.blood is a library for Discord bots in the Blood programming language. The compiler finds mistakes before Discord does, and tests need no token.
@@ -28,7 +30,7 @@ Source, examples and the skill for agents: https://github.com/infinitytmbots/dis
 - [Registering and translating](https://discord.bloodpkgs.org/guides/registering.html): How a Discord bot in Blood tells Discord about its commands, in a test server or everywhere, and in several languages.
 - [Ready-made parts](https://discord.bloodpkgs.org/guides/kit.html): Cooldowns, confirmations, role checks, pages, a /help and answers to errors for Discord bots in Blood, with discord.kit.
 - [A moderation bot](https://discord.bloodpkgs.org/guides/examples.html): A complete Discord moderation bot in Blood with subcommands, a button, a form and a service of its own.
-- [Voice](https://discord.bloodpkgs.org/guides/voice.html): Join a voice channel and play Opus audio from a Discord bot in Blood, with a queue, pauses, and end-to-end encryption.
+- [Voice](https://discord.bloodpkgs.org/guides/voice.html): Join a voice channel, play Opus audio and hear who speaks, from a Discord bot in Blood, with end-to-end encryption.
 - [Scaling](https://discord.bloodpkgs.org/guides/scaling.html): What a Discord bot in Blood keeps in memory, how many events it handles at once, and how to run it in several processes or with Redis.
 - [Messages between processes](https://discord.bloodpkgs.org/guides/brokers.html): Pass events, messages and questions between the processes of a Discord bot in Blood, through Redis, with discord.brokers.
 - [Commands over HTTP](https://discord.bloodpkgs.org/guides/http-interactions.html): Answer Discord slash commands from a web server in Blood, without a connection that stays open.

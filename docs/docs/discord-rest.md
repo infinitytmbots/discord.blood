@@ -39,6 +39,7 @@ pub bundle Live = { http.Client.Host, discord.store.Memory, discord.Observer.Log
 ```
 
 The real thing, for `provide` in `main`. State is kept in memory, and the log goes to standard error.
+It needs a TLS layer next to it, such as `tls.awslc.Sys, tls.awslc.Live`.
 
 <h2 id="config">Config</h2>
 
@@ -2075,7 +2076,9 @@ pub bundle ProxyHost = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup }
 What to provide in `main` instead of [`Live`](#live) for a proxy with a plain `http://` address:
 
 ```rust
-provide { discord.rest.ProxyHost, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory } { .. }
+provide {
+    discord.rest.ProxyHost, tls.Disabled, http.Client.Reactor(discord.rest.proxy_config()), discord.store.Memory,
+} { .. }
 ```
 
 <h2 id="fn-proxy_config">proxy_config</h2>

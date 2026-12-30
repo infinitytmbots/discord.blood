@@ -36,6 +36,8 @@ discord.Client.member discord.html#client-member A member of a server, from the 
 discord.Client.message discord.html#client-message A message as it is now, from the cache or else from Discord, with the same parts either way
 discord.Client.voice_state discord.html#client-voice_state In which voice channel a user is, from the cache or else from Discord, with the same parts either way
 discord.Client.presence discord.html#client-presence Whether a user is online, and what they are doing
+discord.Client.channels discord.html#client-channels The channels of a server, from the cache or else from Discord, with the same parts either way
+discord.Client.voice_states discord.html#client-voice_states Everyone in the voice channels of a server
 discord.CacheRule discord.html#cacherule How to keep one kind of thing in the cache
 discord.CacheItem discord.html#cacheitem Something that could go into the cache
 discord.CacheFilter discord.html#cachefilter Decides about each thing whether the cache keeps it
@@ -1413,10 +1415,20 @@ discord.voice.Audio.from_packets discord-voice.html#audio-from_packets Audio fro
 discord.voice.Audio.duration_ms discord-voice.html#audio-duration_ms How long it plays, in milliseconds
 discord.voice.DaveSession discord-voice.html#davesession The number of a session of `Dave`
 discord.voice.DaveChange discord-voice.html#davechange What became of a change to the group of people who can hear each other
+discord.voice.DaveHearing discord-voice.html#davehearing Which received packets `Dave.hear` lets through
 discord.voice.Dave discord-voice.html#dave Discord's end-to-end encryption, [DAVE](https://daveprotocol.com)
 discord.voice.Dave.Libdave discord-voice.html#dave-libdave Discord's own library, [libdave](https://github.com/discord/libdave)
 discord.voice.Ended discord-voice.html#ended How a piece of audio came to its end
 discord.voice.Playback discord-voice.html#playback What a call does with sound
+discord.voice.Packet discord-voice.html#packet A received audio packet
+discord.voice.Packet.is_silence discord-voice.html#packet-is_silence Whether this is a silence packet
+discord.voice.Heard discord-voice.html#heard What `Listener.read` returns
+discord.voice.ReadOptions discord-voice.html#readoptions Options of `Listener.read`
+discord.voice.Listener discord-voice.html#listener Receives the audio of a call
+discord.voice.listen discord-voice.html#fn-listen Receives audio from everyone in the server's voice channel, until `Listener.close`:
+discord.voice.Listener.read discord-voice.html#listener-read Waits for the next packet of any user, for up to a second by default
+discord.voice.Listener.close discord-voice.html#listener-close Stops listening
+discord.voice.fake_speech discord-voice.html#fn-fake_speech Simulates speech in a test with `Calls.Fake`, as Opus packets of 20 ms
 discord.voice.OggReader discord-voice.html#oggreader Takes the Opus packets out of an Ogg stream, such as the output of ffmpeg, while it arrives:
 discord.voice.OggReader.new discord-voice.html#oggreader-new Makes a reader for one stream
 discord.voice.OggReader.read discord-voice.html#oggreader-read Reads the next bytes, and returns the packets that are whole now
@@ -1447,6 +1459,8 @@ discord.kit.ask discord-kit.html#fn-ask Asks the person with a red button, which
 discord.kit.once discord-kit.html#fn-once Lets a click do its work only once
 discord.kit.ComponentsAttrs discord-kit.html#componentsattrs What `@discord.kit.Components(..)` can say about a variant
 discord.kit.Components discord-kit.html#components Makes an enum the bot's buttons and menus
+discord.kit.Clicked discord-kit.html#clicked A click that isn't checked yet
+discord.kit.Clicked.check discord-kit.html#clicked-check The click
 discord.kit.InCustomId discord-kit.html#incustomid A type that can be kept in a `custom_id`
 discord.kit.Picked discord-kit.html#picked What people can pick in a menu of a message
 discord.kit.Per discord-kit.html#per Who shares a cooldown

@@ -16,7 +16,7 @@ Guide: [Start here](../guides/) · [Cheat sheet](../guides/cheat-sheet.html) · 
 
 A Discord bot library.
 
-Blood is pre-alpha, and its cryptography and TLS are unaudited, so this isn't for production yet.
+Blood is pre-alpha, and nobody has audited its cryptography and TLS, so this isn't for production yet.
 
 - `cli.run` starts a bot and hands events to your function.
 - [`SlashCommand`](#slashcommand) makes a struct a command. `Button`, `StringSelect` and `Modal` are buttons, menus and forms.
@@ -45,7 +45,13 @@ Everything a bot may use: Discord, the clock, random numbers and standard error.
 pub bundle Live = { http.Client.Host, discord.store.Memory, CacheFilter.KeepAll, Observer.Log }
 ```
 
-The real thing, for `provide` in `main`. What the bot remembers is kept in memory.
+The real thing, for `provide` in `main`. What the bot remembers is kept in memory. It needs a TLS layer next to it:
+
+```rust
+provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } { .. }
+```
+
+Tests with a [`Fake`](#fake) use `tls.Disabled`.
 
 <h2 id="host">Host</h2>
 
@@ -387,6 +393,32 @@ pub fn Client.presence(c: Client, guild: discord.GuildId, user: discord.UserId) 
 Whether a user is online, and what they are doing. Only from the cache, because Discord can't be
 asked. `.None` usually means offline.
 
+<h3 id="client-channels">Client.channels</h3>
+
+```rust
+pub fn Client.channels(c: Client, guild: discord.GuildId) -> Vec<discord.Channel> needs { Io } fails { discord.Error }
+```
+
+The channels of a server, from the cache or else from Discord, with the same parts either way. The order is
+undefined: sort by `position`. Threads aren't included: use `ctx.api().get_active_threads(guild)`.
+
+<h3 id="client-voice_states">Client.voice_states</h3>
+
+```rust
+pub fn Client.voice_states(c: Client, guild: discord.GuildId) -> Option<Vec<discord.VoiceState>> needs { Io }
+```
+
+Everyone in the voice channels of a server. Only from the cache, because Discord has no request for this.
+
+`.None` if the cache doesn't know: `.VoiceStates` isn't cached, the server hasn't arrived yet, or the store evicted
+the entry. An empty list means that nobody is in voice. Users that a [`CacheFilter`](#cachefilter) rejects are missing.
+
+```rust
+if ctx.client.voice_states(guild) is .Some(all) {
+    let here = all.filter { v => v.channel_id == .Some(channel) }
+}
+```
+
 <h3 id="client-collector">Client.collector</h3>
 
 ```rust
@@ -601,8 +633,8 @@ discord.Options {
 
 - `without` leaves these fields out, and `only` leaves out all others. What is left out reads as if
   Discord hadn't sent it: `client.guild(id)?.emojis` is empty. What a thing is and where it belongs is always kept.
-- `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages
-  and a day for the rest.
+- `keep_ms` is how long an entry stays when nothing changes it. Without it, that is an hour for messages,
+  30 days for voice states, and a day for the rest. The voice states of a server are one entry.
 
 <h2 id="cacheitem">CacheItem</h2>
 
@@ -638,7 +670,8 @@ layer OnlyVoice: discord.CacheFilter {
 }
 ```
 
-Provide it inside `discord.Live`: `provide { discord.Live } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
+Provide it inside `discord.Live`:
+`provide { discord.Live, .. } { provide { OnlyVoice } { discord.cli.run { .. } } }`.
 Something that is kept and then changes is asked about again, and forgotten if it isn't kept any more.
 The client asks Discord for what the cache doesn't have.
 
@@ -1312,11 +1345,13 @@ Moves the person into direct messages with the bot.
 <h3 id="fake-context">Fake.context</h3>
 
 ```rust
-pub fn Fake.context(f: Fake) -> Context from { f }
+pub fn Fake.context(f: Fake) -> Context from { f } needs { std.sys.Clock }
 ```
 
 A context to call your own function with, as if that person had just used a command. It knows about
 [`Fake.leave_server`](#fake-leave_server), but not about [`Fake.allow`](#fake-allow): [`Fake.run`](#fake-run) does.
+
+Discord's three seconds for the first answer count from this call.
 
 <h3 id="fake-handle">Fake.handle</h3>
 
@@ -1324,7 +1359,8 @@ A context to call your own function with, as if that person had just used a comm
 pub fn Fake.handle<A: Events, E: std.Show>(f: Fake, event: Event, on: (Context, A) -> Result<(), E>) -> Outcome<E> needs { Io }
 ```
 
-Lets the bot handle an event, as [`Client.handle`](#client-handle) does, and returns what became of it.
+Lets the bot handle an event, as [`Client.handle`](#client-handle) does, and returns what became of it. As on Discord, the first
+answer to a command, click or form comes too late after three seconds.
 
 <h3 id="fake-run">Fake.run</h3>
 
@@ -1513,6 +1549,9 @@ pub enum Notice {
     /// neither told to nor thrown out. Otherwise it tries again by itself. `code` is Discord's, if it sent one. This
     /// comes from the package `discord.voice`.
     VoiceLost { guild: GuildId, code: Option<u64>, reason: str, is_over: bool },
+    /// The bot reads too slowly from `discord.voice.listen`, so the oldest packets are dropped. Reported once, and
+    /// again if the bot catches up and falls behind another time.
+    VoiceBehind { guild: GuildId },
     /// A gateway command that was accepted, and then couldn't be sent.
     Dropped { command: str, reason: NotSent },
     /// Client.register has told Discord about the bot's commands, when it started.
@@ -1678,7 +1717,7 @@ Where a voice connection goes, and how it logs in there. See [`Client.join_voice
 pub struct VoiceOptions {
     /// Shows the bot as muted.
     pub self_mute: bool = false,
-    /// Shows the bot as deafened, so that people see that it doesn't listen.
+    /// Shows the bot as deafened. `discord.voice.listen` needs `false`.
     pub self_deaf: bool = true,
     /// How long to wait for Discord.
     pub timeout_ms: u64 = 15_000,
@@ -1698,7 +1737,7 @@ function for every event until [`Client.stop`](#client-stop):
 
 ```rust
 pub fn main() -> u8 {
-    provide { discord.Live } {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live } {
         discord.cli.run(discord.Options { register: .Global }) { ctx, event => try on_event(ctx, event) }
     }
 }

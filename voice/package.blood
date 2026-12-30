@@ -2,7 +2,7 @@
 /// see `scripts/install-libdave.sh`.
 Package {
     name: "discord.voice"
-    version: "0.6.1"
+    version: "0.7.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
