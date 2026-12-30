@@ -150,3 +150,7 @@ The library plays audio in voice channels, but can't record any. Discord require
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Moving from older versions](https://discord.bloodpkgs.org/guides/migrating.html) · [Issues](https://github.com/infinitytmbots/discord.blood/issues) · [MIT license](LICENSE)
 
 discord.blood operates solely on a non-profit basis. The license lets you use it for anything, also commercially. Independent of Discord and the Blood team.
+
+## Cross-platform distribution for standalone bots
+
+Ship standalone binaries verified with [BloodVessel](https://github.com/z99wE/BloodVessel): `bloodvessel digest bot-bin` → `sha256:…`, `bloodvessel verify bot-bin sha256:… <size>` before publishing releases; content-addressed store + re-hash on read for CI artifacts. Install: `npm i -g bloodvessel`.
