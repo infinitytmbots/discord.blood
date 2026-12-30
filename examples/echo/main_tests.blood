@@ -1,0 +1,55 @@
+namespace echo
+
+const GUILD: discord.GuildId = discord.GuildId.new(200)
+const CHANNEL: discord.ChannelId = discord.ChannelId.new(7)
+const ME: discord.UserId = discord.UserId.new(500)
+const FRIEND: discord.UserId = discord.UserId.new(501)
+
+test "the bot listens, repeats and leaves" {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.api().reply("GET /guilds/200/voice-states/500", .Json(r#"{"user_id":"500","channel_id":"7","session_id":"x"}"#))
+        discord.voice.fake_speech(GUILD, ME, [[0xf8, 1], [0xf8, 2], [0xf8, 0xff, 0xfe]])?
+        assert fake.run("/echo") { ctx, c: Echo => try c.run(ctx) }? is .Handled
+        assert fake.reply().content == "Say something, and I'll repeat it." && discord.voice.status(GUILD) is .None
+    }
+}
+
+test "only the one who asked is repeated" {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        discord.voice.join(fake.client(), GUILD, CHANNEL, self_deaf: false)?
+        discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 9]])?
+        discord.voice.fake_speech(GUILD, ME, [[0xf8, 1], [0xf8, 2]])?
+        assert listen_to(GUILD, ME)? == [[0xf8, 1], [0xf8, 2]]
+        // Someone else keeps talking for more than a second.
+        discord.voice.fake_speech(GUILD, ME, [[0xf8, 3]])?
+        discord.voice.fake_speech(GUILD, FRIEND, Vec.filled(60, [0xf8u8, 9]))?
+        discord.voice.fake_speech(GUILD, ME, [[0xf8, 4]])?
+        assert listen_to(GUILD, ME)? == [[0xf8, 3]]
+        assert listen_to(GUILD, ME)?.is_empty()
+    }
+}
+
+test "a person who isn't in a voice channel is told so" {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        fake.api().reply("GET /guilds/200/voice-states/500", .Status { status: 404, json: r#"{"code":10065,"message":"Unknown Voice State"}"# })
+        assert fake.run("/echo") { ctx, c: Echo => try c.run(ctx) }? is .Handled
+        assert fake.reply().content == "Join a voice channel first." && discord.voice.status(GUILD) is .None
+    }
+}
+
+test "the bot gives up after ten seconds, also if others keep talking" {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        discord.voice.join(fake.client(), GUILD, CHANNEL, self_deaf: false)?
+        discord.voice.fake_speech(GUILD, FRIEND, Vec.filled(600, [0xf8u8, 9]))?
+        discord.voice.fake_speech(GUILD, ME, [[0xf8, 1]])?
+        assert listen_to(GUILD, ME)?.is_empty()
+    }
+}

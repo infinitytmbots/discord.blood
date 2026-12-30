@@ -1,0 +1,137 @@
+/// Received packets on their way to the bot: maps them to users, and handles order, loss and duplicates. Does no I/O.
+namespace discord.voice
+
+/// The state of each SSRC on a connection.
+priv struct Intake {
+    tracks: Map<u32, Track> = Map.new(),
+    /// Packets whose user isn't known yet, oldest first.
+    held: Vec<Held> = [],
+    missing: Map<u32, u64> = Map.new(),
+}
+
+@derive(Copy)
+priv struct Track {
+    last: u64,
+    /// The next sequence number if the stream restarted elsewhere.
+    again: Option<u64> = .None,
+    /// Set after the first packet that could be decrypted as theirs.
+    user: Option<u64> = .None,
+}
+
+priv struct Held { ssrc: u32, payload: Vec<u8>, skipped: u64, at: u64 }
+
+/// One minute of packets. A larger gap means that the stream restarted, not that packets were lost.
+priv const MOST_MISSING: u64 = 3000
+
+/// The most that a late packet can be behind.
+priv const LATEST: u64 = 100
+
+/// How long packets wait for their user, who is announced over the gateway connection.
+priv const NAME_NS: u64 = 200 * MS
+
+priv const MOST_HELD: u64 = 100
+
+/// Adds a packet unless it is a duplicate or too late.
+priv fn intake_take(mut i: Intake, move packet: Arrived, now: u64) {
+    let Arrived { ssrc, sequence, payload } = move packet
+    let track = i.tracks.remove(ssrc) ?? Track { last: (sequence + 65_535) % 65_536 }
+    let ahead = (sequence + 65_536 - track.last) % 65_536
+    let is_next = ahead >= 1 && ahead <= MOST_MISSING
+    let is_again = track.again == .Some(sequence)
+    if is_next || is_again {
+        i.tracks.insert(ssrc, Track { last: sequence, user: track.user })
+        i.held.push(Held { ssrc, payload, skipped: if is_next { ahead - 1 } else { 0 }, at: now })
+    } else {
+        let is_late = ahead == 0 || ahead >= 65_536 - LATEST
+        i.tracks.insert(ssrc, if is_late { track } else { Track { again: .Some((sequence + 1) % 65_536), ..track } })
+    }
+    if i.held.len() > MOST_HELD {
+        if (try i.held.remove(0)) is .Ok(old) {
+            count_missing(mut i, old)
+            forget_unknown(mut i, old.ssrc)
+        }
+    }
+}
+
+priv fn count_missing(mut i: Intake, old: Held) {
+    i.missing.insert(old.ssrc, (i.missing.remove(old.ssrc) ?? 0) + old.skipped + 1)
+}
+
+/// Resets an SSRC after dropped packets if it has no confirmed user, because they may belong to its previous one.
+priv fn forget_unknown(mut i: Intake, ssrc: u32) {
+    let is_known = if i.tracks.get_view(ssrc) is .Some(track) { track.user.is_some() } else { false }
+    if is_known || i.held.any({ one => one.ssrc == ssrc }) { return }
+    let _ = i.tracks.remove(ssrc)
+    let _ = i.missing.remove(ssrc)
+}
+
+/// Resets every SSRC whose user has changed or left.
+priv fn intake_rename(mut i: Intake, names: Map<u32, u64>) {
+    for ssrc in i.tracks.keys() {
+        let .Some(track) = i.tracks.get_view(ssrc) else { continue }
+        if track.user.is_none() || track.user == names.get_cloned(ssrc) { continue }
+        let _ = i.tracks.remove(ssrc)
+        let _ = i.missing.remove(ssrc)
+    }
+}
+
+/// Decrypts and delivers packets. `names` maps SSRCs to users. Packets without a user wait for a short time.
+priv fn intake_give(mut i: Intake, names: Map<u32, u64>, dave: DaveSession, now: u64) -> Vec<Packet> needs { Dave } {
+    let out: Vec<Packet> = []
+    let dropped: Set<u32> = Set.new()
+    for one in std.mem.replace(mut i.held, []) {
+        let .Some(name) = names.get_cloned(one.ssrc) else {
+            if now.saturating_sub(one.at) > NAME_NS {
+                count_missing(mut i, one)
+                let _ = dropped.insert(one.ssrc)
+            } else {
+                i.held.push(one.clone())
+            }
+            continue
+        }
+        let user = discord.UserId.new(name)
+        let .Some(opus) = Dave.decrypt(dave, user, one.payload) else {
+            count_missing(mut i, one)
+            let _ = dropped.insert(one.ssrc)
+            continue
+        }
+        let _ = i.tracks.modify(one.ssrc) { mut track => track.user = .Some(name) }
+        let lost = one.skipped + (i.missing.remove(one.ssrc) ?? 0)
+        out.push(Packet { user, opus: opus.clone(), lost, at_ms: one.at / MS })
+    }
+    for ssrc in dropped.items_view() { forget_unknown(mut i, ssrc) }
+    out
+}
+
+/// The queue of a listener.
+priv struct Ears {
+    number: u64,
+    began_ms: u64,
+    waiting: std.VecDeque<Packet> = std.VecDeque.new(),
+    /// Dropped packets per user since the last one that was read.
+    dropped: Map<u64, u64> = Map.new(),
+    /// Set from the first drop until the queue is empty.
+    is_behind: bool = false,
+}
+
+/// 20 seconds of one speaker, or 4 seconds of five.
+priv const MOST_WAITING: u64 = 1000
+
+/// Adds a packet, and drops the oldest if the queue is full. True for the first drop since the bot caught up.
+priv fn ears_push(mut e: Ears, move packet: Packet) -> bool {
+    packet.at_ms = packet.at_ms.saturating_sub(e.began_ms)
+    e.waiting.push_back(packet)
+    if e.waiting.len() <= MOST_WAITING { return false }
+    if e.waiting.pop_front() is .Some(old) {
+        let user = old.user.get()
+        e.dropped.insert(user, (e.dropped.remove(user) ?? 0) + old.lost + 1)
+    }
+    !std.mem.replace(mut e.is_behind, true)
+}
+
+priv fn ears_pop(mut e: Ears) -> Option<Packet> {
+    let packet = e.waiting.pop_front() ?? return .None
+    if e.waiting.len() < MOST_WAITING / 2 { e.is_behind = false }
+    packet.lost += e.dropped.remove(packet.user.get()) ?? 0
+    .Some(packet)
+}

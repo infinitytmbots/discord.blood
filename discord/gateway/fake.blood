@@ -62,6 +62,7 @@ priv struct Desk {
     write_ms: u64 = 0,
     /// How many voice channels the bot has joined.
     voices: u64 = 0,
+    places: Map<str, str> = Map.new(),
     refuse_voice: bool = false,
 }
 
@@ -163,6 +164,7 @@ priv fn drop_script(move script: Option<Script>) {
 }
 
 priv fn push_event(mut d: Desk, name: str, json: str) {
+    if name == "VOICE_STATE_UPDATE" { note_place(mut d, json) }
     d.seq += 1
     d.log.push((d.seq, name.clone(), json.clone()))
     if d.logged_in { d.outgoing.push(.Frame(event_frame(d.seq, name, json))) }
@@ -205,7 +207,17 @@ priv struct Heard {
 priv struct HeardLogin { shard: Vec<u64> = [], session_id: str = "", seq: u64 = 0 }
 
 @derive(std.Json)
-priv struct HeardVoice { guild_id: str = "0", channel_id: Option<str> = .None }
+priv struct HeardVoice { guild_id: str = "0", channel_id: Option<str> = .None, user_id: str = "" }
+
+priv fn note_place(mut d: Desk, json: str) {
+    let state = std.json.decode<HeardVoice>(json) catch { std.json.Bad { .. } => return }
+    if state.user_id != "1" { return }
+    if state.channel_id is .Some(id) {
+        d.places.insert(state.guild_id.clone(), id.clone())
+    } else {
+        let _ = d.places.remove(state.guild_id)
+    }
+}
 
 /// Takes in a frame from the shard, and gets the answer ready.
 priv fn fake_hear(mut line: FakeLine, frame: str) -> bool needs { std.sys.Clock } {
@@ -231,6 +243,7 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
         },
         2 => {
             d.sessions += 1
+            d.places.clear()
             d.session = "session-${shard}-${d.sessions}"
             d.logged_in = true
             // What a test sent earlier follows after READY.
@@ -268,11 +281,13 @@ priv fn hear(mut s: ScriptState, shard: u64, frame: str) -> u64 {
 /// Lets the bot into a voice channel, or takes it out.
 priv fn answer_voice(mut d: Desk, voice: HeardVoice) {
     if voice.channel_id.is_some() && std.mem.replace(mut d.refuse_voice, false) { return }
-    if voice.channel_id.is_some() { d.voices += 1 }
+    // Within the same channel only the mute and deaf state changes. Discord names no new voice server.
+    let is_new = voice.channel_id.is_some() && d.places.get_cloned(voice.guild_id) != voice.channel_id
+    if is_new { d.voices += 1 }
     let channel = if voice.channel_id is .Some(id) { "\"$id\"" } else { "null" }
     let session = "voice-${d.sessions}"
     push_event(mut d, "VOICE_STATE_UPDATE", "{\"guild_id\":\"${voice.guild_id}\",\"channel_id\":$channel,\"user_id\":\"1\",\"session_id\":\"$session\"}")
-    if voice.channel_id.is_some() {
+    if is_new {
         push_event(mut d, "VOICE_SERVER_UPDATE", "{\"guild_id\":\"${voice.guild_id}\",\"token\":\"voice-token-${d.voices}\",\"endpoint\":\"voice.discord.media:443/${voice.channel_id ?? ""}\"}")
     }
 }

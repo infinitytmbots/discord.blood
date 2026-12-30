@@ -1,0 +1,56 @@
+namespace echo
+
+/// Repeats what you say in your voice channel
+@derive(discord.SlashCommand, Copy)
+@discord.SlashCommand(guild_only)
+struct Echo {}
+
+fn Echo.run(_: Echo, ctx: discord.Context) needs { discord.Io, discord.voice.Calls } fails { discord.Error } {
+    let guild = ctx.guild_id()?
+    let user = ctx.user()?.id
+    let channel = channel_of(ctx, guild)? ?? return ctx.reply("Join a voice channel first.", ephemeral: true)?
+    ctx.defer_reply()?
+    discord.voice.join(ctx.client, guild, channel, self_deaf: false)?
+    defer { let _ = discord.voice.leave(guild) }
+    ctx.reply("Say something, and I'll repeat it.")?
+    let said = listen_to(guild, user)?
+    if said.is_empty() { return }
+    discord.voice.play(guild, discord.voice.Audio.from_packets(said)?)?
+    let _ = discord.voice.wait(guild)
+}
+
+/// Records one person until they pause for a second. Empty if they say nothing for ten seconds.
+fn listen_to(guild: discord.GuildId, user: discord.UserId) -> Vec<Vec<u8>>
+    needs { discord.voice.Calls, std.sys.Clock } fails { discord.Error } {
+    let ears = discord.voice.listen(guild)?
+    defer ears.close()
+    let said: Vec<Vec<u8>> = []
+    let last_ms: u64 = 0
+    loop {
+        let patience: u64 = if said.is_empty() { 10_000 } else { 1000 }
+        match ears.read(timeout_ms: patience) {
+            .Packet(p) if p.user == user => {
+                said.push(p.opus.clone())
+                last_ms = p.at_ms
+            },
+            // Others may keep talking.
+            .Packet(p) => if p.at_ms > last_ms + patience { return said },
+            .Nothing | .Over => return said,
+        }
+    }
+}
+
+fn channel_of(ctx: discord.Context, guild: discord.GuildId) -> Option<discord.ChannelId>
+    needs { discord.Io } fails { discord.Error } {
+    let state = ctx.client.voice_state(guild, ctx.user()?.id) catch { e => if e.is_not_found() { return .None } else { fail e } }
+    state.channel_id
+}
+
+fn bot() -> u8 needs { discord.Io, discord.voice.Calls, std.sys.Env } {
+    let options = discord.Options { register: .Global, cache: [.VoiceStates] }
+    discord.cli.run(options) { ctx, c: Echo => try c.run(ctx) }
+}
+
+pub fn main() -> u8 {
+    provide { discord.Live, tls.awslc.Sys, tls.awslc.Live, discord.voice.Live } { discord.voice.run() { bot() } }
+}

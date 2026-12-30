@@ -97,3 +97,68 @@ test "how long a packet plays" {
     assert samples_of(Vec.new<u8>()) is .None && samples_of([255u8]) is .None
     assert samples_of([31u8 << 3 | 3, 0]) is .None && samples_of([31u8 << 3 | 3, 63]) is .None
 }
+
+/// A received packet with this unencrypted header and this payload.
+fn passed_on(mode: str, key: [u8; 32], header: Vec<u8>, inside: Vec<u8>) -> Vec<u8> {
+    let nonce: [u8; 24] = [0u8; 24]
+    nonce[3] = 9
+    let sealed = std.bytes.Bytes.new()
+    if mode == AES {
+        if (try std.crypto.aes_gcm_seal(key[..], nonce[0..12], header, inside, mut sealed)) is .Err(_) { return [] }
+    } else {
+        if (try xchacha_seal(key, nonce, header, inside, mut sealed)) is .Err(_) { return [] }
+    }
+    let out = header.clone()
+    out.push_bytes(sealed.view_of())
+    out.push_bytes(nonce[0..4])
+    out
+}
+
+test "packets from others are opened, with everything that a header can have" {
+    let key = key_of([i.to_u8() for i in 0..32])
+    let plain = hex("807801020a0b0c0d00000005")
+    for mode in [AES, XCHACHA] {
+        let c = cipher_of(mode, key[..])?
+        assert open_packet(c, passed_on(mode, key, plain, [1, 2, 3])) == .Some(Arrived { ssrc: 5, sequence: 0x0102, payload: [1, 2, 3] })
+        let sealer = new_sealer(mode, key[..], 7, 4)?
+        let own = seal_packet(mut sealer, [8u8, 9], 960)?
+        assert open_packet(c, own) == .Some(Arrived { ssrc: 7, sequence: 4, payload: [8, 9] })
+        // Two contributing sources, a two-word extension and three bytes of padding. Only the extension's first four
+        // bytes are unencrypted.
+        let sources = hex("82780102 0a0b0c0d 00000005 00000001 00000002")
+        assert open_packet(c, passed_on(mode, key, sources, [1, 2])) is .Some(a) && a.payload == [1, 2]
+        let extended = hex("90780102 0a0b0c0d 00000005 bede0002")
+        assert open_packet(c, passed_on(mode, key, extended, [0, 0, 0, 0, 0, 0, 0, 0, 1, 2])) is .Some(a) && a.payload == [1, 2]
+        let filled = hex("a0780102 0a0b0c0d 00000005")
+        assert open_packet(c, passed_on(mode, key, filled, [1, 2, 0, 0, 3])) is .Some(a) && a.payload == [1, 2]
+        let all = hex("b1780102 0a0b0c0d 00000005 00000001 bede0001")
+        assert open_packet(c, passed_on(mode, key, all, [0, 0, 0, 0, 1, 2, 1])) is .Some(a) && a.payload == [1, 2]
+        // The marker bit has no effect.
+        assert open_packet(c, passed_on(mode, key, hex("80f801020a0b0c0d00000005"), [1])) is .Some(_)
+    }
+}
+
+test "packets that are broken, or aren't sound, are nothing" {
+    let key = key_of([i.to_u8() for i in 0..32])
+    for mode in [AES, XCHACHA] {
+        let c = cipher_of(mode, key[..])?
+        let good = passed_on(mode, key, hex("807801020a0b0c0d00000005"), [1, 2, 3])
+        for i in 0..good.len() {
+            let bad = good.clone()
+            bad[i] = bad[i] ^ 1
+            assert open_packet(c, bad) is .None && open_packet(c, good.view_of()[0..i]) is .None
+        }
+        // Another version, another payload type, RTCP, and lengths past the end.
+        for header in ["407801020a0b0c0d00000005", "806501020a0b0c0d00000005", "80c901020a0b0c0d00000005"] {
+            assert open_packet(c, passed_on(mode, key, hex(header), [1])) is .None
+        }
+        assert open_packet(c, passed_on(mode, key, hex("90780102 0a0b0c0d 00000005 bede0002"), [0, 0, 0, 0])) is .None
+        assert open_packet(c, passed_on(mode, key, hex("a0780102 0a0b0c0d 00000005"), [1, 9])) is .None
+        assert open_packet(c, passed_on(mode, key, hex("a0780102 0a0b0c0d 00000005"), [])) is .None
+        assert open_packet(c, passed_on(mode, key, hex("a0780102 0a0b0c0d 00000005"), [1, 0])) is .None
+        // An empty payload.
+        assert open_packet(c, passed_on(mode, key, hex("807801020a0b0c0d00000005"), [])) is .None
+        let question: Vec<u8> = Vec.filled(74, 0u8)
+        assert open_packet(c, question) is .None
+    }
+}

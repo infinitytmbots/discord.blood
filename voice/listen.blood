@@ -1,0 +1,263 @@
+/// Receiving audio.
+namespace discord.voice
+
+/// A received audio packet.
+@derive(Eq, Show)
+pub struct Packet {
+    /// Who spoke.
+    pub user: discord.UserId,
+    /// An Opus packet, usually 20 ms. This package doesn't decode it.
+    pub opus: Vec<u8>,
+    /// Packets of this user that are missing right before this one: lost, late, undecryptable, or dropped because the
+    /// bot reads too slowly. A decoder can conceal the gap.
+    pub lost: u64,
+    /// Arrival time in milliseconds since [[listen]]. Use it to find pauses and to align speakers.
+    pub at_ms: u64,
+}
+
+/// Whether this is a silence packet. Discord's apps send a few when a user stops speaking, and nothing after that.
+pub fn Packet.is_silence(p: Packet) -> bool { p.opus == SILENCE[..].to_vec() }
+
+/// What [[Listener.read]] returns.
+@derive(Eq, Show)
+pub enum Heard {
+    Packet(Packet),
+    /// Nobody spoke within the timeout.
+    Nothing,
+    /// The listener has ended: the bot left, [[listen]] was called again, or the bot joined with `self_deaf: true`.
+    Over,
+}
+
+/// Options of [[Listener.read]].
+@derive(Copy, Eq, Show)
+pub struct ReadOptions { pub timeout_ms: u64 = 1000 }
+
+/// Receives the audio of a call. See [[listen]].
+@derive(Copy, Eq, Show)
+pub struct Listener { priv guild: discord.GuildId, priv number: u64 }
+
+/// Receives audio from everyone in the server's voice channel, until [[Listener.close]]:
+///
+/// ```blood
+/// discord.voice.join(ctx.client, guild, channel, self_deaf: false)?
+/// let ears = discord.voice.listen(guild)?
+/// defer ears.close()
+/// loop {
+///     match ears.read(timeout_ms: 1000) {
+///         .Packet(p) => save(p.user, p.opus),
+///         .Nothing => (),
+///         .Over => break,
+///     }
+/// }
+/// ```
+///
+/// Listening continues when the bot moves to another channel or reconnects. Each server has one listener, so a second
+/// call ends the first. It uses one additional thread.
+///
+/// Fails with `Error.Missing` if the bot isn't in a voice channel of that server, and with `Error.Config` if it is
+/// deafened, which is the default of [[join]].
+pub fn listen(guild: discord.GuildId) -> Listener needs { Calls, std.sys.Clock } fails { discord.Error } {
+    let began_ms = std.sys.Clock.now() / MS
+    let (number, said) = with_book { mut b =>
+        b.last_listener += 1
+        let said = if b.calls.contains(guild.get()) { b.speech.remove(guild.get()) ?? [] } else { [] }
+        (b.last_listener, said)
+    }
+    let is_deaf = with_call(guild) { mut call =>
+        if call.options.self_deaf { return true }
+        let ears = Ears { number, began_ms }
+        for one in said { ears.waiting.push_back(one.clone()) }
+        call.ears = .Some(ears)
+        false
+    }
+    if is_deaf ?? fail .Missing("the bot isn't in a voice channel of this server") {
+        fail .Config("the bot is deafened, so it can't listen. Join with `self_deaf: false`")
+    }
+    Listener { guild, number }
+}
+
+/// Waits for the next packet of any user, for up to a second by default. Packets of one user are in order.
+///
+/// Up to 1,000 unread packets are kept. Then the oldest are dropped: [[Packet.lost]] counts them, and the
+/// [[discord.Observer]] gets a `VoiceBehind`.
+pub fn Listener.read(l: Listener, options: ReadOptions = ReadOptions {}) -> Heard needs { Calls, std.sys.Clock } {
+    let deadline = std.sys.Clock.now().saturating_add(options.timeout_ms.saturating_mul(MS))
+    loop {
+        let heard: Option<Heard> = with_book { mut b =>
+            let is_fake = b.is_fake
+            let out: Option<Heard> = .Some(.Over)
+            let _ = b.calls.modify(l.guild.get()) { mut call =>
+                let .Some(ears) = std.mem.replace(mut call.ears, .None) else { return }
+                if ears.number == l.number {
+                    if ears_pop(mut ears) is .Some(packet) {
+                        out = .Some(.Packet(packet.clone()))
+                    } else if !is_fake && !call.is_leaving && !call.is_over {
+                        out = .None
+                    }
+                }
+                call.ears = .Some(ears)
+            }
+            out
+        }
+        if heard is .Some(something) { return something.clone() }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .Nothing }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, SOON_NS)))
+    }
+}
+
+/// Stops listening. The bot stays in the channel.
+pub fn Listener.close(l: Listener) needs { Calls } {
+    // Also after the bot has left, when `with_call` finds nothing any more.
+    with_book { mut b =>
+        let _ = b.calls.modify(l.guild.get()) { mut call =>
+            if call.ears is .Some(ears) && ears.number == l.number { call.ears = .None }
+        }
+    }
+}
+
+/// Simulates speech in a test with [[Calls.Fake]], as Opus packets of 20 ms. Speech from before [[listen]] is kept.
+/// When everything is read, [[Listener.read]] returns `.Over`.
+///
+/// ```blood
+/// discord.voice.fake_speech(guild, discord.UserId.new(500), [[0xf8, 1], [0xf8, 2], [0xf8, 0xff, 0xfe]])?
+/// ```
+///
+/// Fails with `Error.Config` outside of tests.
+pub fn fake_speech(guild: discord.GuildId, user: discord.UserId, packets: Vec<Vec<u8>>)
+    needs { Calls } fails { discord.Error } {
+    let is_fake = with_book { mut b =>
+        if !b.is_fake { return false }
+        let is_heard = false
+        let _ = b.calls.modify(guild.get()) { mut call =>
+            let .Some(ears) = std.mem.replace(mut call.ears, .None) else { return }
+            let count = ears.waiting.len()
+            let last: Option<u64> = if ears.waiting.get(count.saturating_sub(1)) is .Some(p) { .Some(p.at_ms) } else { .None }
+            for one in spoken(user, packets, last) { ears.waiting.push_back(one.clone()) }
+            call.ears = .Some(ears)
+            is_heard = true
+        }
+        if !is_heard {
+            let before = b.speech.remove(guild.get()) ?? []
+            let last: Option<u64> = if before.is_empty() { .None } else { .Some(before[before.len() - 1].at_ms) }
+            before.append_move(spoken(user, packets, last))
+            b.speech.insert(guild.get(), before)
+        }
+        true
+    }
+    if !is_fake { fail .Config("`fake_speech` is for tests with `discord.voice.Calls.Fake`") }
+}
+
+priv fn spoken(user: discord.UserId, packets: Vec<Vec<u8>>, last: Option<u64>) -> Vec<Packet> {
+    let start: u64 = if last is .Some(at_ms) { at_ms + 20 } else { 0 }
+    [Packet { user, opus: packets[i].clone(), lost: 0, at_ms: start + 20 * i } for i in 0..packets.len()]
+}
+
+priv struct EarJob {
+    guild: discord.GuildId,
+    id: u64,
+    line: u64,
+    socket: std.sync.Shared<std.os.Fd>,
+    cipher: Cipher,
+    dave: DaveSession,
+}
+
+priv fn close_ear_job(move job: EarJob) needs { std.sys.Net } {
+    let EarJob { socket, .. } = move job
+    release_socket(move socket)
+}
+
+/// Packets to read before checking for changes.
+priv const MOST_AT_ONCE: u64 = 64
+
+/// Receives packets from one connection while the bot listens to it.
+priv fn keep_ear(move job: EarJob)
+    needs { Calls, Dave, discord.Observer, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let EarJob { guild, id, line, socket, cipher, dave } = move job
+    if (try std.sys.Poll.open()) is .Ok(poller) {
+        let _ = std.sync.Shared.with(socket) { fd => try watch(mut poller, fd) }
+        // Discard packets from before the bot listened.
+        while receive(socket).is_some() {}
+        set_ear(guild, id, line, .Some(EarState { line, is_ready: true }))
+        let intake = Intake {}
+        let names: Map<u32, u64> = Map.new()
+        let changes: Option<u64> = .None
+        let listener: u64 = 0
+        let ready: Vec<std.sys.PollEvent> = []
+        loop {
+            ready.clear()
+            if (try std.sys.Poll.wait(mut poller, mut ready, .Some(READ_NS))) is .Err(_) {
+                std.sys.Clock.sleep(std.time.nanos(SOON_NS))
+            }
+            // The users may have changed while waiting.
+            let (has_changed, current) = ear_goes_on(guild, id, line, mut names, mut changes) ?? break
+            if has_changed { intake_rename(mut intake, names) }
+            if current != listener {
+                // What went missing before isn't the new listener's loss. `hand_on` drops the packets from before.
+                intake.missing.clear()
+                listener = current
+            }
+            let now = std.sys.Clock.now()
+            for _ in 0..MOST_AT_ONCE {
+                let packet = receive(socket) ?? break
+                if open_packet(cipher, packet) is .Some(arrived) { intake_take(mut intake, arrived.clone(), now) }
+            }
+            if intake.held.is_empty() { continue }
+            let packets = intake_give(mut intake, names, dave, now)
+            if hand_on(guild, id, packets) { discord.Observer.observe(.VoiceBehind { guild }) }
+        }
+        if (try std.sys.Poll.close(mut poller)) is .Err(_) {}
+    } else {
+        // Out of system resources. The next task tries again.
+        std.sys.Clock.sleep(std.time.nanos(SECOND))
+    }
+    set_ear(guild, id, line, .None)
+    release_socket(move socket)
+}
+
+/// Updates the task's progress, unless the call has a newer connection.
+priv fn set_ear(guild: discord.GuildId, id: u64, line: u64, state: Option<EarState>) needs { Calls } {
+    change_call(guild, id) { mut call => if call.ear is .Some(ear) && ear.line == line { call.ear = state } }
+}
+
+priv fn watch(mut poller: std.sys.Poller, fd: std.os.Fd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+}
+
+priv fn receive(socket: std.sync.Shared<std.os.Fd>) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let data = std.bytes.Bytes.new()
+    let got = std.sync.Shared.with(socket) { fd => try std.sys.Net.recv_upto(fd, mut data, 2048) }
+    if got is .Ok(_) { .Some(std.bytes.Bytes.into_vec(move data)) } else { .None }
+}
+
+/// Updates the users by SSRC, and returns whether they changed, with the number of the current listener. `.None` if the bot no longer
+/// listens to this connection.
+priv fn ear_goes_on(guild: discord.GuildId, id: u64, line: u64, mut names: Map<u32, u64>, mut changes: Option<u64>)
+    -> Option<(bool, u64)> needs { Calls } {
+    if !with_book({ mut b => b.is_running }) { return .None }
+    let found = with_call(guild) { mut call =>
+        if call.id != id || call.line != line { return Option<(bool, u64)>.None }
+        let listener = if call.ears is .Some(ears) { ears.number } else { return .None }
+        if changes == .Some(call.voice_changes) { return .Some((false, listener)) }
+        names = call.voices.clone()
+        changes = .Some(call.voice_changes)
+        .Some((true, listener))
+    }
+    found ?? .None
+}
+
+/// Queues packets for the bot, unless they are from before its listener. True for the first drop since it caught up.
+priv fn hand_on(guild: discord.GuildId, id: u64, packets: Vec<Packet>) -> bool needs { Calls } {
+    let is_behind = with_call(guild) { mut call =>
+        let .Some(ears) = std.mem.replace(mut call.ears, .None) else { return false }
+        let is_behind = false
+        if call.id == id {
+            for one in packets {
+                if one.at_ms >= ears.began_ms && ears_push(mut ears, one.clone()) { is_behind = true }
+            }
+        }
+        call.ears = .Some(ears)
+        is_behind
+    }
+    is_behind ?? false
+}

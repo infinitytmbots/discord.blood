@@ -1,5 +1,4 @@
-/// The packets that go to the voice server over UDP: their header, their encryption, and the question for our own
-/// address. Does no I/O.
+/// RTP packets to and from the voice server: headers, transport encryption and IP discovery. Does no I/O.
 namespace discord.voice
 
 /// How packets are encrypted on the way to Discord, in Discord's words. Every voice server has the second one, and the
@@ -21,15 +20,15 @@ priv struct Sealer { cipher: Cipher, ssrc: u32, sequence: u32, timestamp: u32, c
 @derive(Copy, Show)
 priv struct BadKey {}
 
+priv fn cipher_of(mode: str, key: [u8]) -> Cipher fails { BadKey } {
+    if key.len() != 32 { fail BadKey {} }
+    if mode != AES { return .XChaCha(array_of(key)) }
+    .Aes(std.crypto.AesGcmKey.new(key) catch { _ => fail BadKey {} })
+}
+
 /// `start` is random, because the first numbers shouldn't be guessable.
 priv fn new_sealer(mode: str, key: [u8], ssrc: u32, start: u64) -> Sealer fails { BadKey } {
-    if key.len() != 32 { fail BadKey {} }
-    let cipher: Cipher = if mode == AES {
-        .Aes(std.crypto.AesGcmKey.new(key) catch { _ => fail BadKey {} })
-    } else {
-        .XChaCha(array_of(key))
-    }
-    Sealer { cipher, ssrc, sequence: (start & 0xffff).to_u32(), timestamp: (start >> 32).to_u32() }
+    Sealer { cipher: cipher_of(mode, key)?, ssrc, sequence: (start & 0xffff).to_u32(), timestamp: (start >> 32).to_u32() }
 }
 
 priv fn array_of(bytes: [u8]) -> [u8; 32] {
@@ -61,6 +60,57 @@ priv fn seal_packet(mut s: Sealer, opus: [u8], samples: u64) -> Vec<u8> fails { 
     s.timestamp = s.timestamp.wrapping_add(samples.to_u32())
     s.count = s.count.wrapping_add(1)
     out
+}
+
+/// A received audio packet, after transport decryption.
+@derive(Eq, Show)
+priv struct Arrived {
+    /// The voice gateway says whose SSRC this is.
+    ssrc: u32,
+    /// Wraps around after 65,535.
+    sequence: u64,
+    /// The Opus packet, which may still be encrypted end to end.
+    payload: Vec<u8>,
+}
+
+/// Decrypts a packet from the voice server. `.None` if it was modified or isn't audio.
+priv fn open_packet(c: Cipher, packet: [u8]) -> Option<Arrived> {
+    // RTP version 2, and Discord's payload type for Opus.
+    if packet.len() < 12 || packet[0] >> 6 != 2 || packet[1] & 0x7f != 0x78 { return .None }
+    // Unencrypted: up to 15 contributing sources, and the first four bytes of an extension.
+    let header = 12 + 4 * (packet[0] & 15).to_u64()
+    let has_extension = packet[0] & 0x10 != 0
+    if has_extension { header += 4 }
+    if packet.len() < header + 16 + 4 { return .None }
+    let end = packet.len() - 4
+    let nonce: [u8; 24] = [0u8; 24]
+    for i in 0..4 { nonce[i] = packet[end + i] }
+    let (clear, sealed) = (packet[0..header], packet[header..end])
+    let plain = std.bytes.Bytes.with_capacity(sealed.len())
+    match c {
+        .Aes(key) => if (try key.open(nonce[0..12], clear, sealed, mut plain)) is .Err(_) { return .None },
+        .XChaCha(key) => {
+            let rest: [u8; 12] = [0u8; 12]
+            for i in 0..8 { rest[4 + i] = nonce[16 + i] }
+            let result = try std.crypto.chacha20_poly1305_open(hchacha(key, nonce), rest, clear, sealed, mut plain)
+            if result is .Err(_) { return .None }
+        },
+    }
+    let inside = std.bytes.Bytes.into_vec(move plain)
+    // The payload starts with the rest of the extension, whose length counts 32-bit words.
+    let start: u64 = if has_extension { 4 * be16(packet, header - 2) } else { 0 }
+    let stop = inside.len()
+    if packet[0] & 0x20 != 0 {
+        // The last byte is the padding length, including itself.
+        let added = if stop > 0 { inside[stop - 1].to_u64() } else { 0 }
+        if added == 0 || added > stop { return .None }
+        stop -= added
+    }
+    if start >= stop { return .None }
+    inside.truncate(stop)
+    let ssrc = (be16(packet, 8) << 16 | be16(packet, 10)).to_u32()
+    let payload = if start == 0 { inside } else { inside.slice(start, stop) }
+    .Some(Arrived { ssrc, sequence: be16(packet, 2), payload })
 }
 
 /// XChaCha20-Poly1305 is ChaCha20-Poly1305 with a key that is made from the first 16 bytes of a longer nonce.

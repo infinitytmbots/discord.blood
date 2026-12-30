@@ -4,6 +4,8 @@ namespace discord.voice
 /// Stands in for the encryption in tests of this package, and of others that talk to a voice server. It protects
 /// nothing: a packet gets the number of its key in front, so that a test can see which one was used.
 ///
+/// Decrypting only checks that the packet starts with the current or the previous key.
+///
 /// The group is as simple: a commit or welcome that ends with a byte makes that the key, one that ends with 0 is
 /// for somebody else, and one that ends with 255 is broken.
 pub layer Dave.Pretend: Dave {
@@ -53,16 +55,38 @@ pub layer Dave.Pretend: Dave {
         out.push_bytes(opus)
         .Some(out)
     }
+    fn hear(session: DaveSession, what: DaveHearing) {
+        sessions.with { mut all => let _ = all.modify(session.number) { mut one => one.hearing = what } }
+    }
+    fn decrypt(session: DaveSession, user: discord.UserId, packet: [u8]) -> Option<Vec<u8>> {
+        sessions.with { mut all =>
+            let one = all.get_view(session.number) ?? return Option<Vec<u8>>.None
+            if one.hearing is .Nothing || !one.present.contains(user.get()) || packet.is_empty() { return .None }
+            if packet.to_vec() == SILENCE[..].to_vec() { return .Some(packet.to_vec()) }
+            let key: Option<u8> = .Some(packet[0])
+            if one.group == key || one.group_before == key { return .Some(packet[1..].to_vec()) }
+            if one.hearing is .Everything { .Some(packet.to_vec()) } else { .None }
+        }
+    }
     fn reason(_session: DaveSession) -> str { "it only pretends" }
 }
 
-priv struct PretendSession { group: Option<u8> = .None, key: Option<u8> = .None, present: Set<u64> = Set.new() }
+priv struct PretendSession {
+    group: Option<u8> = .None,
+    group_before: Option<u8> = .None,
+    key: Option<u8> = .None,
+    present: Set<u64> = Set.new(),
+    hearing: DaveHearing = .Nothing,
+}
 
 priv fn change_pretend(mut all: Map<u64, PretendSession>, session: DaveSession, data: [u8]) -> DaveChange {
     if data.is_empty() { return .Failed }
     let key = data[data.len() - 1]
     if key == 255 { return .Failed }
     if key == 0 { return .Ignored }
-    let is_known = all.modify(session.number) { mut one => one.group = .Some(key) }
+    let is_known = all.modify(session.number) { mut one =>
+        one.group_before = one.group
+        one.group = .Some(key)
+    }
     if is_known { .Done } else { .Failed }
 }

@@ -39,6 +39,45 @@ test "with the fake, a bot can join, play and leave without Discord" {
     }
 }
 
+const FRIEND: discord.UserId = discord.UserId.new(500)
+
+test "with the fake, a bot hears what a test lets people say" {
+    provide { discord.Live, tls.Disabled, discord.voice.Calls.Fake } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.voice.listen(GUILD)) is .Err(.Missing(_))
+        discord.voice.join(f.client(), GUILD, CHANNEL)?
+        // The fake also requires `self_deaf: false`.
+        assert (try discord.voice.listen(GUILD)) is .Err(.Config(why)) && why.contains("self_deaf: false")
+        discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 1], [0xf8, 2]])?
+        discord.voice.join(f.client(), GUILD, CHANNEL, self_deaf: false)?
+        let ears = discord.voice.listen(GUILD)?
+        discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 0xff, 0xfe]])?
+        assert ears.read() == .Packet(discord.voice.Packet { user: FRIEND, opus: [0xf8, 1], lost: 0, at_ms: 0 })
+        assert ears.read() is .Packet(p) && p.opus == [0xf8, 2] && p.at_ms == 20 && !p.is_silence()
+        assert ears.read() is .Packet(p) && p.is_silence() && p.at_ms == 40
+        assert ears.read() is .Over
+        let next = discord.voice.listen(GUILD)?
+        discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 3]])?
+        assert ears.read() is .Over && next.read() is .Packet(p) && p.opus == [0xf8, 3]
+        next.close()
+        assert next.read() is .Over
+        // Joining deafened ends the listener of this server only.
+        let last = discord.voice.listen(GUILD)?
+        discord.voice.fake_speech(discord.GuildId.new(101), FRIEND, [[0xf8, 4]])?
+        discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 5]])?
+        discord.voice.join(f.client(), GUILD, CHANNEL)?
+        assert last.read() is .Over
+    }
+}
+
+test "only a test can put words into people's mouths" {
+    provide { discord.Live, tls.Disabled, discord.voice.Host, NoDave } {
+        assert (try discord.voice.fake_speech(GUILD, FRIEND, [[0xf8, 1]])) is .Err(.Config(_))
+        assert (try discord.voice.listen(GUILD)) is .Err(.Missing(_))
+    }
+}
+
 /// Encryption that isn't there.
 layer NoDave: discord.voice.Dave {
     fn version() -> u64 fails { discord.Error } { fail .Config("there is no lib/libdave") }
@@ -52,6 +91,8 @@ layer NoDave: discord.voice.Dave {
     fn welcome(_session: discord.voice.DaveSession, _data: [u8]) -> discord.voice.DaveChange { .Failed }
     fn use_key(_session: discord.voice.DaveSession, _ssrc: u32) -> bool { false }
     fn encrypt(_session: discord.voice.DaveSession, _ssrc: u32, _opus: [u8]) -> Option<Vec<u8>> { .None }
+    fn hear(_session: discord.voice.DaveSession, _what: discord.voice.DaveHearing) {}
+    fn decrypt(_session: discord.voice.DaveSession, _user: discord.UserId, _packet: [u8]) -> Option<Vec<u8>> { .None }
     fn reason(_session: discord.voice.DaveSession) -> str { "" }
 }
 

@@ -4,7 +4,7 @@ namespace discord.voice
 /// A packet of 20 ms that can be told apart.
 fn numbered(n: u8) -> Vec<u8> { [0xf8, n] }
 
-fn heard(p: Option<Packet>) -> i64 { if p is .Some(one) { if one.opus == SILENCE[..].to_vec() { 0 } else { one.opus[1].to_i64() } } else { -1 } }
+fn heard(p: Option<Piece>) -> i64 { if p is .Some(one) { if one.opus == SILENCE[..].to_vec() { 0 } else { one.opus[1].to_i64() } } else { -1 } }
 
 fn next(mut d: Deck, count: u64) -> Vec<i64> {
     let out: Vec<i64> = []

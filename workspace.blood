@@ -1,5 +1,5 @@
 Workspace {
-    members: ["discord", "brokers", "redis", "rpc", "voice", "kit", "examples/first", "examples/moderation", "examples/scaled", "examples/points", "examples/guide", "examples/modules", "examples/jukebox", "examples/presence"]
+    members: ["discord", "brokers", "redis", "rpc", "voice", "kit", "examples/first", "examples/moderation", "examples/scaled", "examples/points", "examples/guide", "examples/modules", "examples/jukebox", "examples/echo", "examples/presence"]
     toolchain: "0.0.28"
     grants: [
         Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }

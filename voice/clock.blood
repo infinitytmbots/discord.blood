@@ -5,7 +5,7 @@ namespace discord.voice
 pub shareable extern service Steady { priv fn set(is_on: u32) -> i32 = "discord_voice_steady" }
 
 /// Where the sound goes: one connection to a voice server.
-priv struct Line { socket: std.os.Fd, sealer: Sealer, dave: DaveSession }
+priv struct Line { socket: std.sync.Shared<std.os.Fd>, sealer: Sealer, dave: DaveSession }
 
 /// What to do now.
 priv enum Beat {
@@ -13,7 +13,7 @@ priv enum Beat {
     Over,
     /// Look again after this many nanoseconds.
     Rest(u64),
-    Send { packet: Packet, gate: Gate },
+    Send { packet: Piece, gate: Gate },
 }
 
 /// If the computer stood still for longer than this, such as a laptop that slept, the sound goes on from now. Before
@@ -91,7 +91,7 @@ priv fn next_beat(guild: discord.GuildId, id: u64) -> Beat needs { Calls } {
             return Beat.Rest(SOON_NS)
         }
         match deck_next(mut call.deck) {
-            .Some(Packet { opus, samples }) => Beat.Send { packet: Packet { opus: opus.clone(), samples }, gate: call.gate },
+            .Some(piece) => Beat.Send { packet: piece.clone(), gate: call.gate },
             .None => {
                 // A stream that has run dry goes on in a moment.
                 if !has_sound { call.wants_to_speak = false }
@@ -104,7 +104,7 @@ priv fn next_beat(guild: discord.GuildId, id: u64) -> Beat needs { Calls } {
 
 /// Encrypts a packet for the listeners and then for Discord. One that can't be sent is lost, as sound is of no use
 /// later.
-priv fn seal(mut line: Option<Line>, packet: Packet, gate: Gate) -> Option<Vec<u8>> needs { Dave } {
+priv fn seal(mut line: Option<Line>, packet: Piece, gate: Gate) -> Option<Vec<u8>> needs { Dave } {
     match move line {
         .None => {
             line = .None
@@ -132,12 +132,12 @@ priv fn seal(mut line: Option<Line>, packet: Packet, gate: Gate) -> Option<Vec<u
 
 /// Sends one UDP packet. If it is lost, nobody can do anything about it.
 priv fn send(line: Option<Line>, data: [u8]) needs { std.sys.Net } {
-    if line is .Some(l) { if (try std.sys.Net.send(l.socket, data)) is .Err(_) {} }
+    if line is .Some(l) { let _ = std.sync.Shared.with(l.socket) { fd => try std.sys.Net.send(fd, data) } }
 }
 
 priv fn close_line(move line: Option<Line>) needs { std.sys.Net } {
     match move line {
-        .Some(Line { socket, .. }) => std.sys.Net.close_quiet(move socket),
+        .Some(Line { socket, .. }) => release_socket(move socket),
         .None => (),
     }
 }
