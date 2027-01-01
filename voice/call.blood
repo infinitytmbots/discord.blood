@@ -48,13 +48,17 @@ priv bundle Web = { std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.R
 
 /// Starts a task for each new call, and for each connection that a bot listens to, until [[run]] ends.
 priv fn keep_calls() needs { Talk, Steady, std.tasks.Tasks } {
-    let started: u64 = 0
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         loop {
-            let (posted, is_running) = with_book { mut b => (b.posted, b.is_running) }
-            while started < posted {
-                started += 1
+            let joined = join_finished(mut tasks)
+            let (new_jobs, is_running) = with_book { mut b =>
+                let new_jobs = b.posted - b.started
+                b.started = b.posted
+                b.done += joined
+                (new_jobs, b.is_running)
+            }
+            for _ in 0..new_jobs {
                 tasks.push_linear(move fork {
                     match Calls.take(SECOND) {
                         .Some(.Call(job)) => keep_call(move job),
@@ -68,6 +72,15 @@ priv fn keep_calls() needs { Talk, Steady, std.tasks.Tasks } {
         }
         std.Vec.drain_with(move tasks) { move one => one.join_ok() }
     }
+}
+
+/// A bot can join and leave for months, and a task keeps its memory until it is joined. Returns how many were.
+priv fn join_finished(mut tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> u64 needs { std.tasks.Tasks } {
+    let (at, before) = (0u64, tasks.len())
+    while at < tasks.len() {
+        if !tasks[at].is_finished() { at += 1 } else if (try tasks.swap_remove(at)) is .Ok(one) { one.join_ok() }
+    }
+    before - tasks.len()
 }
 
 /// Keeps one call until it is over.
@@ -396,8 +409,7 @@ priv fn send_ear(link: Option<Link>, s: Session, guild: discord.GuildId, id: u64
     let .Some(Link { socket, key, number }) = link else { return }
     if (try cipher_of(s.mode, key)) is .Ok(cipher) {
         let job = EarJob { guild, id, line: number, socket: socket.share(), cipher: cipher.clone(), dave: s.dave }
-        Calls.post(.Ear(move job))
-        with_book { mut b => b.posted += 1 }
+        post_job(.Ear(move job))
     }
 }
 

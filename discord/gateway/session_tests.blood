@@ -272,19 +272,48 @@ test "a READY without a resume address goes on, and one without a session starts
     }
 }
 
+/// The command that shows this status.
+priv fn shown(status: discord.Status) -> str { discord.internal.presence_command(discord.Presence.new(status)) }
+
 test "the bot's status waits for its own limit, without holding up the rest, and only the newest goes" {
     let s = Session { shard: 0, shards: 1, ready_at: .Some(1) }
-    for i in 0..6 { s.commands.push_back(discord.internal.presence_command(discord.Presence.new(if i == 5 { .Idle } else { .Online }))) }
-    s.commands.push_back("{\"op\":8,\"d\":{}}")
+    for i in 0..6 { assert session_queue(mut s, shown(if i == 5 { .Idle } else { .Online })) }
+    assert session_queue(mut s, "{\"op\":8,\"d\":{}}")
     assert session_command(mut s, SECOND) is .Some(first) && first.contains("idle")
     assert session_command(mut s, SECOND) == .Some("{\"op\":8,\"d\":{}}") && session_command(mut s, SECOND).is_none()
     // Five changes in 20 seconds, and the sixth waits while other commands go.
     for i in 0..4u64 {
-        s.commands.push_back(discord.internal.presence_command(discord.Presence.new(.Online)))
+        assert session_queue(mut s, shown(.Online))
         assert session_command(mut s, (2 + i) * SECOND).is_some()
     }
-    s.commands.push_back(discord.internal.presence_command(discord.Presence.new(.DoNotDisturb)))
-    s.commands.push_back("{\"op\":8,\"d\":{}}")
+    assert session_queue(mut s, shown(.DoNotDisturb))
+    assert session_queue(mut s, "{\"op\":8,\"d\":{}}")
     assert session_command(mut s, 6 * SECOND) == .Some("{\"op\":8,\"d\":{}}") && session_command(mut s, 6 * SECOND).is_none()
     assert session_command(mut s, 21 * SECOND) is .Some(late) && late.contains("dnd")
+}
+
+test "a command that couldn't be sent waits for the next connection, unless there is a newer status" {
+    let s = Session { shard: 0, shards: 1, ready_at: .Some(1) }
+    let (idle, online) = (shown(.Idle), shown(.Online))
+    assert session_queue(mut s, "1") && session_queue(mut s, "2") && session_queue(mut s, idle)
+    for _ in 0..2 {
+        let command = session_command(mut s, SECOND) ?? ""
+        assert command == idle
+        session_unsent(mut s, command)
+    }
+    let old = session_command(mut s, SECOND) ?? ""
+    assert session_queue(mut s, online)
+    session_unsent(mut s, old)
+    assert session_command(mut s, SECOND) == .Some(online)
+    let first = session_command(mut s, SECOND) ?? ""
+    session_unsent(mut s, first)
+    assert first == "1" && session_command(mut s, SECOND) == .Some("1") && session_command(mut s, SECOND) == .Some("2")
+    assert session_command(mut s, SECOND) is .None && !session_has_commands(s)
+}
+
+test "a status needs no place among the commands that wait" {
+    let s = Session { shard: 0, shards: 1 }
+    for _ in 0..MAX_WAITING { assert session_queue(mut s, "{}") }
+    assert !session_queue(mut s, "{}") && session_queue(mut s, shown(.Idle))
+    assert s.commands.len() == MAX_WAITING && s.status.is_some()
 }

@@ -1,0 +1,770 @@
+/// Model check of [[Crew]]: every order in which tasks read shards, handle events, are slow, take over from each other,
+/// and in which shards end and start and the client stops.
+///
+/// Between two steps of a task, the others can take theirs. A step calls the function that `crew.blood` has for it,
+/// with a real crew and the real queue. The model replaces the connection, the bot's function and the clock.
+namespace discord
+
+priv const PLACES: u64 = 2
+
+/// When a shard was left, and a time by which that is too long ago.
+priv const LEFT: u64 = 1_000
+priv const LATER: u64 = LEFT + PATIENCE_NS
+
+/// Events, oldest first: 21 is the second one of shard 2.
+///
+/// A part of the state and not a `Vec`, for the reason in `gateway/session_model_tests.blood`.
+@derive(Copy, Eq, Hash, Show)
+priv struct Numbers {
+    /// The rest is always 0, so that equal lists are equal states.
+    items: [u64; 6] = [0; 6],
+    count: u64 = 0,
+}
+
+/// More than 6 stop the test.
+priv fn Numbers.push(mut n: Numbers, number: u64) {
+    n.items[n.count] = number
+    n.count += 1
+}
+
+/// What a task does next. `at` is the number of a place.
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Next {
+    Claim { shard: u64 },
+    Open { at: u64, shard: u64 },
+    TakeUp { at: u64 },
+    /// Looks whether there is a shard at the place.
+    Arrive { at: u64 },
+    /// A reader looks before each event whether the client stops. One who has just done so reads one more.
+    Read { at: u64, must_end: bool },
+    QueueUp { at: u64 },
+    LetGo { at: u64, event: Option<u64>, has_ended: bool },
+    /// Is in the bot's function with an event of `shard`, and then goes back to where it has read last.
+    Handle { shard: u64, back_to: Option<u64> },
+    /// Has a permit, and looks for an event that waits. A reader does that, too.
+    TakeWaiting { back_to: Option<u64>, is_reading: bool },
+    GiveBack { back_to: Option<u64>, is_reading: bool },
+    LookOut,
+    Rest,
+    Nothing,
+}
+
+/// [[Next]] without its data.
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum StepKind { Claim, Open, TakeUp, Arrive, Read, QueueUp, LetGo, TakeWaiting, GiveBack, LookOut, Rest }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct Place {
+    is_taken: bool = false,
+    is_read: bool = false,
+    left_at: u64 = 0,
+    shard: Option<u64> = .None,
+    held: Numbers = Numbers {},
+}
+
+@derive(Eq, Hash, Show)
+priv struct Bot {
+    places: [Place; 2] = [Place {}; 2],
+    permits: u64,
+    queue: Numbers = Numbers {},
+    queued_bytes: u64 = 0,
+    is_resting: bool = false,
+    bell: u64 = 0,
+    /// Sorted, because it doesn't matter which task does what.
+    tasks: [Next; 4] = [.Nothing; 4],
+    // For each shard.
+    read: [u64; 3] = [0; 3],
+    /// A bit for each event.
+    handled: [u64; 3] = [0; 3],
+    is_retired: [bool; 3] = [false; 3],
+    has_grown: bool = false,
+    is_stopping: bool = false,
+    problem: Option<Problem> = .None,
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Problem { HandledTwice, OutOfOrder }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Move {
+    Go { task: u64, kind: StepKind },
+    /// The bot's function returns. Until then it is slow.
+    Return { task: u64 },
+    /// A reader sees that the client stops, or that its shard isn't needed any more.
+    End { task: u64 },
+    LieDown { task: u64 },
+    /// An event comes from elsewhere, such as an interaction over HTTP.
+    Receive,
+    /// Other shards take over from this one.
+    Retire { shard: u64 },
+    /// One more shard starts.
+    Grow { task: u64 },
+    Stop,
+    /// Nothing happens for a while. Without this, a crew that is stuck until the client stops would be fine.
+    Pass,
+}
+
+/// `shards` with `events` each. There is a helper for each permit.
+@derive(Copy)
+priv struct CrewModel {
+    client: view Client,
+    crew: view Crew,
+    shards: u64,
+    permits: u64,
+    events: u64,
+    /// Whether shards can be retired, and a new one started.
+    grows: bool = false,
+    /// Whether helpers rest. Only the bell ends that.
+    rests: bool = false,
+    /// Whether an event comes from elsewhere. It counts as one of the last shard.
+    receives: bool = false,
+    // Plant a bug that the check must find.
+    forgets_to_ring: Option<Ringer> = .None,
+    forgets_new_shards: bool = false,
+    trusts_the_queue: bool = false,
+}
+
+/// Who has to ring besides those who leave a shard for an event.
+@derive(Copy, Eq)
+priv enum Ringer { NewShard, Stop, Elsewhere }
+
+priv const ELSEWHERE: u64 = 2
+
+priv fn small_crew() -> Crew {
+    let posts: Vec<std.sync.CachePadded<Post>> = Vec.new_linear()
+    for _ in 0..PLACES {
+        posts.push_linear(std.sync.CachePadded.new(Post {
+            is_taken: std.sync.Atomic.new(false), is_read: std.sync.Atomic.new(false),
+            served: std.sync.Mutex.new(Vec.new_linear()), left_at: std.sync.Atomic.new(0u64),
+            last_at: std.sync.Atomic.new(0u64),
+        }))
+    }
+    Crew {
+        posts, permits: std.sync.Semaphore.new(0), watch: std.sync.Mutex.new(()),
+    }
+}
+
+priv fn numbered(number: u64) -> Queued {
+    Queued { event: std.Box.new(Event.Other { name: "", json: "" }), bytes: 1, at: LEFT, number }
+}
+
+priv fn set_post(post: Post, p: Place) {
+    post.is_taken.store(p.is_taken, .Relaxed)
+    post.is_read.store(p.is_read, .Relaxed)
+    post.left_at.store(p.left_at, .Relaxed)
+}
+
+priv fn keep_post(post: Post, mut p: Place) {
+    p.is_taken = post.is_taken.load(.Relaxed)
+    p.is_read = post.is_read.load(.Relaxed)
+    p.left_at = post.left_at.load(.Relaxed)
+}
+
+priv fn set_permits(s: std.sync.Semaphore, count: u64) {
+    while s.try_acquire_one() {}
+    if count > 0 { s.release(count) }
+}
+
+priv fn set_crew(w: Crew, c: Client, b: Bot) {
+    for at in 0..PLACES { set_post(w.posts[at].value, b.places[at]) }
+    set_permits(w.permits, b.permits)
+    set_permits(c.alarm.value.bell, b.bell)
+    c.alarm.value.is_resting.store(b.is_resting, .Relaxed)
+    c.stopping.store(b.is_stopping, .Relaxed)
+    for i in 0..b.queue.count { let _ = try_give(c, numbered(b.queue.items[i])) }
+    c.queued_bytes.store(b.queued_bytes, .Relaxed)
+}
+
+priv fn keep_crew(w: Crew, c: Client, mut b: Bot) {
+    for at in 0..PLACES { keep_post(w.posts[at].value, mut b.places[at]) }
+    b.permits = w.permits.available_permits()
+    b.bell = c.alarm.value.bell.available_permits()
+    b.is_resting = c.alarm.value.is_resting.load(.Relaxed)
+    b.queued_bytes = c.queued_bytes.load(.Relaxed)
+    b.queue = Numbers {}
+    while c.events.try_recv() is .Ok(item) { b.queue.push(item.number) }
+}
+
+/// Calls `act` with the crew and the queue as they are in `b`, and keeps what becomes of them.
+priv fn with_crew<R>(m: CrewModel, mut b: Bot, act: Crew -> R) -> R {
+    set_crew(m.crew, m.client, b)
+    let out = act(m.crew)
+    keep_crew(m.crew, m.client, mut b)
+    out
+}
+
+priv fn held_at(b: Bot, at: u64) -> std.VecDeque<Queued> {
+    let held: std.VecDeque<Queued> = std.VecDeque.new()
+    for i in 0..b.places[at].held.count { held.push_back(numbered(b.places[at].held.items[i])) }
+    held
+}
+
+priv fn keep_held(mut b: Bot, at: u64, mut held: std.VecDeque<Queued>) {
+    b.places[at].held = Numbers {}
+    while held.pop_front() is .Some(item) { b.places[at].held.push(item.number) }
+}
+
+/// Takes the step `next`. Returns the one after it, or `.None` if the task has to wait.
+priv fn go(m: CrewModel, mut b: Bot, next: Next) -> Option<Next> {
+    match next {
+        .Claim { shard } => {
+            for at in 0..PLACES {
+                if with_crew(m, mut b, { w => claim(w.posts[at].value) }) { return .Some(.Open { at, shard }) }
+            }
+            .None
+        },
+        .Open { at, shard } => {
+            b.places[at].shard = .Some(shard)
+            if !m.forgets_new_shards { with_crew(m, mut b) { w => leave(w.posts[at].value, LEFT) } }
+            if m.forgets_to_ring != .Some(.NewShard) { with_crew(m, mut b) { _w => ring(m.client) } }
+            .Some(.TakeUp { at })
+        },
+        .TakeUp { at } => {
+            let is_mine = with_crew(m, mut b) { w => take_up(w.posts[at].value) }
+            .Some(if is_mine { .Arrive { at } } else { .LookOut })
+        },
+        .Arrive { at } => {
+            if b.places[at].shard is .None { return .Some(.LetGo { at, event: .None, has_ended: false }) }
+            with_crew(m, mut b) { w => arrive(w.posts[at].value) }
+            .Some(read_on(b, at))
+        },
+        .Read { at, must_end } => {
+            if must_end { return .None }
+            if b.places[at].held.count > 0 { offer_held(m, mut b, at) } else { read_next(m, mut b, at) }
+        },
+        .QueueUp { at } => {
+            let held = held_at(b, at)
+            let has_permit = with_crew(m, mut b) { w => queue_up(w, m.client, mut held) }
+            keep_held(mut b, at, mut held)
+            .Some(if has_permit { .TakeWaiting { back_to: .Some(at), is_reading: true } } else { read_on(b, at) })
+        },
+        .LetGo { at, event, has_ended } => {
+            with_crew(m, mut b) { w => let_go(w.posts[at].value, has_ended) }
+            if event is .Some(number) {
+                with_crew(m, mut b) { _w => ring(m.client) }
+                return .Some(begin(m, mut b, number, .Some(at)))
+            }
+            .Some(if has_ended { .Nothing } else { .LookOut })
+        },
+        .TakeWaiting { back_to, is_reading } => {
+            let found = with_crew(m, mut b) { _w =>
+                provide { std.sys.Clock.Fixed, Observer.Quiet } { take_waiting(m.client) }
+            }
+            let .Some(item) = found else { return .Some(.GiveBack { back_to, is_reading }) }
+            if is_reading { return .Some(go_away(m, mut b, back_to ?? return .None, item.number)) }
+            .Some(begin(m, mut b, item.number, back_to))
+        },
+        .GiveBack { back_to, is_reading } => {
+            let has_permit = with_crew(m, mut b) { w =>
+                if m.trusts_the_queue {
+                    w.permits.release(1)
+                    return false
+                }
+                give_back(w, m.client)
+            }
+            if has_permit { return .Some(.TakeWaiting { back_to, is_reading }) }
+            let at = back_to ?? return .Some(.LookOut)
+            .Some(if is_reading { read_on(b, at) } else { .TakeUp { at } })
+        },
+        .LookOut => {
+            // Only one at a time looks out.
+            for t in b.tasks { if t is .Rest { return .None } }
+            if b.is_stopping && b.places[0].shard is .None && b.places[1].shard is .None { return .Some(.Nothing) }
+            for at in 0..PLACES { if is_late(b.places[at].left_at, LATER) { return .Some(.TakeUp { at }) } }
+            if !with_crew(m, mut b, { w => may_go_on(w, m.client) }) { return .None }
+            .Some(.TakeWaiting { back_to: .None, is_reading: false })
+        },
+        .Rest => {
+            if !with_crew(m, mut b, { _w => m.client.alarm.value.bell.try_acquire_one() }) { return .None }
+            b.is_resting = false
+            .Some(.LookOut)
+        },
+        .Handle { .. } | .Nothing => .None,
+    }
+}
+
+/// The first half of [[admit]].
+priv fn offer_held(m: CrewModel, mut b: Bot, at: u64) -> Option<Next> {
+    let held = held_at(b, at)
+    let first = with_crew(m, mut b) { w =>
+        if !may_handle(w, m.client) { return Option<Queued>.None }
+        let now = 0u64
+        provide { std.sys.Clock.Fixed, Observer.Quiet } { take_held(m.client, mut held, mut now) }
+    }
+    keep_held(mut b, at, mut held)
+    .Some(if first is .Some(item) { go_away(m, mut b, at, item.number) } else { .QueueUp { at } })
+}
+
+/// The end of [[serve]].
+priv fn read_next(m: CrewModel, mut b: Bot, at: u64) -> Option<Next> {
+    let shard = b.places[at].shard ?? return .None
+    if b.is_retired[shard] || b.read[shard] == m.events { return .None }
+    let number = shard * 10 + b.read[shard]
+    b.read[shard] += 1
+    if with_crew(m, mut b, { w => may_handle(w, m.client) }) { return .Some(go_away(m, mut b, at, number)) }
+    b.places[at].held.push(number)
+    b.queued_bytes += 1
+    .Some(read_on(b, at))
+}
+
+priv fn read_on(b: Bot, at: u64) -> Next { .Read { at, must_end: b.is_stopping } }
+
+priv fn go_away(m: CrewModel, mut b: Bot, at: u64, number: u64) -> Next {
+    with_crew(m, mut b) { w => leave(w.posts[at].value, LEFT) }
+    .LetGo { at, event: .Some(number), has_ended: false }
+}
+
+/// The bot's function gets an event.
+priv fn begin(m: CrewModel, mut b: Bot, number: u64, back_to: Option<u64>) -> Next {
+    let shard = number / 10
+    let bit = 1u64 << (number % 10)
+    if b.handled[shard] & bit != 0 { b.problem = .Some(.HandledTwice) }
+    if m.permits == 1 && b.handled[shard] != bit - 1 { b.problem = .Some(.OutOfOrder) }
+    b.handled[shard] = b.handled[shard] | bit
+    .Handle { shard, back_to }
+}
+
+priv fn step_kind(next: Next) -> Option<StepKind> {
+    match next {
+        .Claim { .. } => .Some(.Claim),
+        .Open { .. } => .Some(.Open),
+        .TakeUp { .. } => .Some(.TakeUp),
+        .Arrive { .. } => .Some(.Arrive),
+        .Read { .. } => .Some(.Read),
+        .QueueUp { .. } => .Some(.QueueUp),
+        .LetGo { .. } => .Some(.LetGo),
+        .TakeWaiting { .. } => .Some(.TakeWaiting),
+        .GiveBack { .. } => .Some(.GiveBack),
+        .LookOut => .Some(.LookOut),
+        .Rest => .Some(.Rest),
+        .Handle { .. } | .Nothing => .None,
+    }
+}
+
+/// The place that a task has taken up.
+priv fn place_of(next: Next) -> Option<u64> {
+    match next {
+        .Arrive { at } | .Read { at, .. } | .QueueUp { at } | .LetGo { at, .. } => .Some(at),
+        .TakeWaiting { back_to, is_reading: true } | .GiveBack { back_to, is_reading: true } => back_to,
+        _ => .None,
+    }
+}
+
+priv fn has_permit(next: Next) -> bool {
+    next is .LetGo { event: .Some(_), .. } | .Handle { .. } | .TakeWaiting { .. } | .GiveBack { .. }
+}
+
+priv fn is_over(b: Bot) -> bool {
+    for t in b.tasks { if t != .Nothing { return false } }
+    true
+}
+
+impl verify.Model<Bot, Move> for CrewModel {
+    fn init(m: Self, mut out: Vec<Bot>) {
+        let b = Bot { permits: m.permits }
+        for shard in 0..m.shards { b.tasks[shard] = .Claim { shard } }
+        for i in 0..m.permits { b.tasks[m.shards + i] = .LookOut }
+        b.tasks.sort()
+        out.push(b)
+    }
+
+    fn actions(m: Self, b: Bot, mut out: Vec<Move>) {
+        for task in 0..b.tasks.len() {
+            let next = b.tasks[task]
+            if task > 0 && next == b.tasks[task - 1] { continue }
+            if step_kind(next) is .Some(kind) { out.push(.Go { task, kind }) }
+            match next {
+                .Handle { .. } => out.push(.Return { task }),
+                .Read { .. } => out.push(.End { task }),
+                .LookOut => if m.rests { out.push(.LieDown { task }) },
+                .Nothing => if m.grows && !b.has_grown { out.push(.Grow { task }) },
+                _ => (),
+            }
+        }
+        if m.grows { for shard in 0..m.shards { out.push(.Retire { shard }) } }
+        if m.receives { out.push(.Receive) }
+        out.append_move([.Stop, .Pass])
+    }
+
+    fn step(m: Self, before: Bot, move_: Move) -> Option<Bot> {
+        let b = before.clone()
+        match move_ {
+            .Pass => return .Some(b),
+            .Go { task, .. } => b.tasks[task] = go(m, mut b, before.tasks[task]) ?? return .None,
+            .Return { task } => {
+                let .Handle { back_to, .. } = b.tasks[task] else { return .None }
+                b.tasks[task] = .TakeWaiting { back_to, is_reading: false }
+            },
+            .End { task } => {
+                let .Read { at, .. } = b.tasks[task] else { return .None }
+                let shard = b.places[at].shard ?? return .None
+                let is_done = b.is_retired[shard] && b.places[at].held.count == 0
+                if !b.is_stopping && !is_done { return .None }
+                let held = held_at(b, at)
+                with_crew(m, mut b) { _w => hand_over(m.client, mut held) }
+                keep_held(mut b, at, mut held)
+                b.places[at].shard = .None
+                b.tasks[task] = .LetGo { at, event: .None, has_ended: true }
+            },
+            .LieDown { task } => {
+                for t in b.tasks { if t is .Rest { return .None } }
+                if with_crew(m, mut b, { w => lie_down(w, m.client) }) {
+                    b.tasks[task] = .Rest
+                } else {
+                    b.is_resting = false
+                }
+            },
+            .Receive => {
+                if b.read[ELSEWHERE] == 1 || b.is_stopping { return .None }
+                b.read[ELSEWHERE] = 1
+                b.queue.push(ELSEWHERE * 10)
+                b.queued_bytes += 1
+                if m.forgets_to_ring != .Some(.Elsewhere) { with_crew(m, mut b) { _w => wake(m.client) } }
+            },
+            .Retire { shard } => b.is_retired[shard] = true,
+            .Grow { task } => {
+                b.has_grown = true
+                b.tasks[task] = .Claim { shard: m.shards }
+            },
+            .Stop => {
+                if b.is_stopping { return .None }
+                b.is_stopping = true
+                if m.forgets_to_ring != .Some(.Stop) { with_crew(m, mut b) { _w => wake(m.client) } }
+            },
+        }
+        b.tasks.sort()
+        // What changes nothing isn't a step.
+        if b == before { .None } else { .Some(b) }
+    }
+
+    fn check(m: Self, b: Bot, mut broken: Vec<verify.FailureId>) {
+        if b.problem is .Some(what) { broken.push(crew_rule("$what")) }
+        let readers = [0u64; 2]
+        let (busy, is_seen_to, rests) = (0u64, false, false)
+        for t in b.tasks {
+            if has_permit(t) { busy += 1 }
+            if t is .QueueUp { .. } | .TakeWaiting { .. } | .GiveBack { .. } { is_seen_to = true }
+            if t is .Rest { rests = true }
+            if place_of(t) is .Some(at) {
+                readers[at] += 1
+                if !(t is .Arrive { .. } | .LetGo { .. }) && b.places[at].left_at != 0 {
+                    broken.push(crew_rule("helpers are sent to a shard that is read"))
+                }
+            }
+        }
+        for n in readers { if n > 1 { broken.push(crew_rule("a shard has two readers")) } }
+        if busy + b.permits != m.permits { broken.push(crew_rule("a permit is lost, or used twice")) }
+        let waiting = b.queue.count
+        for p in b.places {
+            waiting += p.held.count
+            if p.shard is .None && p.left_at != 0 { broken.push(crew_rule("helpers are sent to an empty place")) }
+        }
+        if b.queued_bytes != waiting { broken.push(crew_rule("the size of what waits is wrong")) }
+        // Somebody would find it in the end, but only after a while.
+        if b.queue.count > 0 && b.permits > 0 && !is_seen_to && !b.is_stopping && !m.receives {
+            broken.push(crew_rule("an event waits although there is a permit"))
+        }
+        for t in b.tasks {
+            let .Handle { shard, back_to: .Some(at) } = t else { continue }
+            let p = b.places[at]
+            let is_left = p.shard == .Some(shard) && p.left_at != 0 && !p.is_read
+            if is_left && rests && b.bell == 0 { broken.push(crew_rule("nobody wakes the one who rests")) }
+        }
+        if is_over(b) { check_end(m, b, mut broken) }
+    }
+}
+
+/// [[Client.work]] handles what is still in the queue then.
+priv fn check_end(m: CrewModel, b: Bot, mut broken: Vec<verify.FailureId>) {
+    let last = b.clone()
+    for i in 0..b.queue.count { let _ = begin(m, mut last, b.queue.items[i], .None) }
+    if last.problem is .Some(what) { broken.push(crew_rule("$what at the end")) }
+    for shard in 0..b.read.len() {
+        if last.handled[shard] != (1u64 << b.read[shard]) - 1 { broken.push(crew_rule("an event is lost")) }
+    }
+    for p in b.places { if p.is_taken || p.is_read { broken.push(crew_rule("a place isn't free again")) } }
+}
+
+priv fn crew_rule(what: str) -> verify.FailureId {
+    verify.FailureId.invariant("crew", verify.FailureKind.Custom(what.clone()))
+}
+
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Aim {
+    EveryShardIsRead,
+    /// Every event is handled, and every task ends if the client stops.
+    AllIsDone,
+}
+
+/// What can be relied on. Nothing says that a slow function returns, unless a test does.
+@derive(Copy, Eq, Ord, Hash, Show)
+priv enum Law { TasksRun(StepKind), ReadersSeeTheEnd, FunctionsReturn }
+
+impl verify.Temporal<Bot, Move, Aim, Law> for CrewModel {
+    fn law(_m: Self, move_: Move) -> Option<Law> {
+        match move_ {
+            .Go { kind, .. } => .Some(.TasksRun(kind)),
+            .End { .. } => .Some(.ReadersSeeTheEnd),
+            .Return { .. } => .Some(.FunctionsReturn),
+            .LieDown { .. } | .Receive | .Retire { .. } | .Grow { .. } | .Stop | .Pass => .None,
+        }
+    }
+
+    fn law_bit(_m: Self, law: Law) -> u8 {
+        match law {
+            .FunctionsReturn => 0,
+            .ReadersSeeTheEnd => 1,
+            .TasksRun(kind) => match kind {
+                .Claim => 2,
+                .Open => 3,
+                .TakeUp => 4,
+                .Arrive => 5,
+                .Read => 6,
+                .QueueUp => 7,
+                .LetGo => 8,
+                .TakeWaiting => 9,
+                .GiveBack => 10,
+                .LookOut => 11,
+                .Rest => 12,
+            },
+        }
+    }
+
+    fn holds(m: Self, aim: Aim, b: Bot) -> bool {
+        match aim {
+            .EveryShardIsRead => {
+                let is_read = [false; 2]
+                for t in b.tasks { if place_of(t) is .Some(at) { is_read[at] = true } }
+                for at in 0..PLACES { if b.places[at].shard.is_some() && !is_read[at] { return false } }
+                true
+            },
+            .AllIsDone => {
+                if b.is_stopping { return is_over(b) }
+                for t in b.tasks { if !(t is .Read { .. } | .LookOut | .Rest | .Nothing) { return false } }
+                for p in b.places {
+                    if p.shard is .Some(shard) && (b.is_retired[shard] || b.read[shard] < m.events) { return false }
+                }
+                b.queued_bytes == 0
+            },
+        }
+    }
+}
+
+/// What is wrong first, and `.None` if no order breaks a rule.
+priv fn first_problem(m: CrewModel) -> Option<verify.Proof<Move>> {
+    let spec = verify.spec<CrewModel, Bot, Move>(m)
+    let found = spec.try_explore(.{ name: "a crew" })
+    if !(found.verdict is .Proved { .. }) { return .Some(found.verdict) }
+    let kinds: Vec<StepKind> = [
+        .Claim, .Open, .TakeUp, .Arrive, .Read, .QueueUp, .LetGo, .TakeWaiting, .GiveBack, .LookOut, .Rest,
+    ]
+    let laws: Vec<verify.Fairness<Law>> = [.Strong { law: .TasksRun(kind) } for kind in kinds]
+    laws.push(.Strong { law: .ReadersSeeTheEnd })
+    let is_read = spec.try_liveness_of(found.space, [.AlwaysEventually { pred: Aim.EveryShardIsRead }], laws, .{})
+    if !(is_read is .Proved { .. }) { return .Some(is_read) }
+    laws.push(.Strong { law: .FunctionsReturn })
+    let is_done = spec.try_liveness_of(found.space, [.AlwaysEventually { pred: Aim.AllIsDone }], laws, .{})
+    if is_done is .Proved { .. } { .None } else { .Some(is_done) }
+}
+
+/// Goes through every order. If one breaks a rule, the test fails and says which.
+priv fn prove(m: CrewModel) needs { std.test.Asserts } {
+    let proof = first_problem(m) ?? return
+    let .Violated { detail, witness, .. } = proof else { return proof.assert_proved() }
+    let moves: Vec<Move> = []
+    match witness {
+        .Trace { steps, .. } => for x in steps { moves.push(x) },
+        // What repeats forever comes last.
+        .Lasso { stem, cycle, .. } => {
+            for x in stem { moves.push(x) }
+            for x in cycle { moves.push(x) }
+        },
+        _ => (),
+    }
+    let all: Vec<Bot> = []
+    verify.Model.init(m, mut all)
+    let b = all[0].clone()
+    let told = detail.clone()
+    for x in moves {
+        b = verify.Model.step(m, b, x) ?? break
+        told = "$told\n$x: ${[t for t in b.tasks if t != .Nothing]}"
+    }
+    std.test.fail_msg(told)
+}
+
+test "two shards and one permit: each event is handled once, in the order of its shard" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        prove(CrewModel { client: f.client(), crew: w, shards: 2, permits: 1, events: 2 })
+        close_crew(move w)
+    }
+}
+
+test "two shards and two permits: each event is handled once, and slow functions hold up no shard" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        prove(CrewModel { client: f.client(), crew: w, shards: 2, permits: 2, events: 2 })
+        close_crew(move w)
+    }
+}
+
+test "one shard and three permits: each event is handled once, however many wait" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        prove(CrewModel { client: f.client(), crew: w, shards: 1, permits: 3, events: 4 })
+        close_crew(move w)
+    }
+}
+
+test "a new shard is read, whatever happens at its place" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        prove(CrewModel { client: f.client(), crew: w, shards: 1, permits: 2, events: 1, grows: true })
+        close_crew(move w)
+    }
+}
+
+test "whoever rests is woken by everything that needs them" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        prove(CrewModel { client: f.client(), crew: w, shards: 2, permits: 1, events: 1, rests: true })
+        prove(CrewModel { client: f.client(), crew: w, shards: 1, permits: 1, events: 1, rests: true, receives: true })
+        prove(CrewModel { client: f.client(), crew: w, shards: 1, permits: 2, events: 1, rests: true, grows: true })
+        close_crew(move w)
+    }
+}
+
+test "the check notices a new shard that nobody reads, and an event that nobody handles" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let w = small_crew()
+        let m = CrewModel { client: f.client(), crew: w, shards: 1, permits: 1, events: 2, grows: true }
+        assert first_problem(CrewModel { forgets_new_shards: true, ..m }) is .Some(.Violated { .. })
+        assert first_problem(CrewModel { trusts_the_queue: true, ..m }) is .Some(.Violated { .. })
+        // One helper comes too late for the last shard, while the other one rests.
+        let sleepy = CrewModel { permits: 2, events: 1, rests: true, ..m }
+        assert first_problem(CrewModel { forgets_to_ring: .Some(.NewShard), ..sleepy }) is .Some(.Violated { .. })
+        assert first_problem(CrewModel { forgets_to_ring: .Some(.Stop), ..sleepy }) is .Some(.Violated { .. })
+        let elsewhere = CrewModel { events: 1, grows: false, rests: true, receives: true, ..m }
+        assert first_problem(CrewModel { forgets_to_ring: .Some(.Elsewhere), ..elsewhere }) is .Some(.Violated { .. })
+        close_crew(move w)
+    }
+}
+
+/// Instead of the number of a round.
+priv const OVER: u64 = std.u64.MAX
+
+/// Runs `one` and `other` at the same moment, over and over, each time after `prepare`.
+priv fn collide(prepare: () -> (), one: () -> (), other: () -> (), check: () -> ())
+    needs { std.tasks.Tasks, std.sys.Clock } {
+    let (round, done) = (std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64))
+    // Two threads that share a core need a time slice for each round.
+    let until = std.sys.Clock.now() + 1_000_000_000
+    scope {
+        let task = fork {
+            let (now, last) = (0u64, 0u64)
+            while now != OVER {
+                now = round.load(.Acquire)
+                if now == last || now == OVER { continue }
+                other()
+                last = now
+                done.store(now, .Release)
+            }
+        }
+        for i in 1..20_001 {
+            if std.sys.Clock.now() > until { break }
+            prepare()
+            round.store(i, .Release)
+            // The other thread sees that a moment later, and may have something to prepare.
+            for _ in 0..i % 1_000 { let _ = round.load(.Acquire) }
+            one()
+            while done.load(.Acquire) < i {}
+            check()
+        }
+        round.store(OVER, .Release)
+        task.join_ok()
+    }
+}
+
+priv fn say_stop(c: Client) { c.stopping.store(true, .Release) }
+
+/// Whether somebody has lain down, and nobody has rung.
+priv fn sleeps_on(c: Client, rests: std.sync.Atomic<bool>) -> bool {
+    rests.load(.Acquire) && !c.alarm.value.bell.try_acquire_one()
+}
+
+/// The model takes one step after the other. Here two of them overlap: each side writes something, and then looks for
+/// what the other one has written.
+test "whoever writes and then looks is seen, or sees the other, however close together" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let w = small_crew()
+        let (rests, missed) = (std.sync.Atomic.new(false), std.sync.Atomic.new(0u64))
+        collide(
+            { => set_crew(w, c, Bot { permits: 0 }) },
+            { => rests.store(lie_down(w, c), .Release) },
+            { =>
+                leave(w.posts[0].value, LEFT)
+                ring(c)
+            },
+            { => if sleeps_on(c, rests) { let _ = missed.fetch_add(1, .Relaxed) } },
+        )
+        assert missed.load(.Relaxed) == 0
+        collide(
+            { => set_crew(w, c, Bot { permits: 0 }) },
+            { => rests.store(lie_down(w, c), .Release) },
+            { =>
+                say_stop(c)
+                wake(c)
+            },
+            { => if sleeps_on(c, rests) { let _ = missed.fetch_add(1, .Relaxed) } },
+        )
+        assert missed.load(.Relaxed) == 0
+        collide(
+            { => set_crew(w, c, Bot { permits: 0 }) },
+            { => rests.store(lie_down(w, c), .Release) },
+            { =>
+                let _ = try_give(c, numbered(1))
+                wake(c)
+            },
+            { =>
+                if sleeps_on(c, rests) { let _ = missed.fetch_add(1, .Relaxed) }
+                let _ = c.events.try_recv()
+            },
+        )
+        assert missed.load(.Relaxed) == 0
+        // One gives back the last permit while the other one hands over an event.
+        let takers = std.sync.Atomic.new(0u64)
+        collide(
+            { =>
+                set_crew(w, c, Bot { permits: 0 })
+                takers.store(0, .Release)
+            },
+            { => if give_back(w, c) { let _ = takers.fetch_add(1, .AcqRel) } },
+            { =>
+                let held: std.VecDeque<Queued> = std.VecDeque.new()
+                held.push_back(numbered(1))
+                if queue_up(w, c, mut held) { let _ = takers.fetch_add(1, .AcqRel) }
+            },
+            { =>
+                if takers.load(.Acquire) != 1 { let _ = missed.fetch_add(1, .Relaxed) }
+                let _ = c.events.try_recv()
+            },
+        )
+        assert missed.load(.Relaxed) == 0
+        close_crew(move w)
+    }
+}

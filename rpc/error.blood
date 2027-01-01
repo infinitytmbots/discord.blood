@@ -6,7 +6,7 @@ namespace discord.rpc
 pub enum Error {
     /// Discord isn't running, or not where this program can see it.
     NotRunning,
-    /// Discord doesn't let programs talk to it in this way here. On Windows it does, but Blood can't yet.
+    /// There is no Discord app that programs could talk to on this system, such as in a browser.
     Unsupported,
     /// The activity or an argument breaks Discord's rules. Nothing was sent.
     Invalid(str),
@@ -28,7 +28,7 @@ impl std.Show for Error {
     fn show(e: Self, mut out: str) {
         match e {
             .NotRunning => out.push("Discord isn't running"),
-            .Unsupported => out.push("this package can't reach Discord on Windows"),
+            .Unsupported => out.push("there is no Discord app to talk to on this system"),
             .Invalid(why) => out.push(why),
             .Refused { code, message } => out.push("Discord refused the connection: $message (code $code)"),
             .Command { command, code, message } => out.push("Discord refused $command: $message (code $code)"),

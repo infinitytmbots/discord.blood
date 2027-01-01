@@ -75,6 +75,7 @@ In the terminal:
 |---|---|
 | `blood run -- try` | Lists the commands |
 | `blood run -- try /since who:500` | Uses one without Discord |
+| `blood run -- try --json /since who:500` | Writes what the bot sent as JSON, to [see what it looks like](testing.html#see-what-it-looks-like) |
 | `blood run -- check` | Tests the login, and changes nothing |
 | `blood run` | Starts the bot |
 | `blood test` | Runs the tests |

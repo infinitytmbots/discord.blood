@@ -32,7 +32,7 @@ fn run_timer(app: discord.rpc.Client, topic: str, rounds: u64, minute_ms: u64 = 
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let id = std.num.parse_u64(std.sys.Env.var("DISCORD_APP_ID") ?? "") catch {
             _ => {
                 std.sys.Stdio.eprintln("Set DISCORD_APP_ID to the Application ID from the Developer Portal.")

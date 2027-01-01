@@ -1,0 +1,219 @@
+/// The client on a named pipe, as on Windows. The pipe here is made up, but keeps to the rules of a real one.
+namespace discord.rpc
+
+/// Both ends of the pipe.
+struct Far {
+    /// The one pipe that there is.
+    name: str,
+    is_open: bool = false,
+    /// The app has hung up. What it sent before that can still be read.
+    is_gone: bool = false,
+    to_app: std.bytes.Bytes = std.bytes.Bytes.new(),
+    to_program: std.bytes.Bytes = std.bytes.Bytes.new(),
+    /// How many bytes the app takes at once.
+    room: u64 = 65_536,
+    /// How often the program has looked whether something is there.
+    looks: u64 = 0,
+    /// How often it has read while nothing was there. On Windows, each would have been the end of the program.
+    hangs: u64 = 0,
+    closed: u64 = 0,
+}
+
+/// Shared by the pretended app and the program.
+struct FarEnd { far: std.sync.Shared<std.sync.Mutex<Far>> }
+
+fn far_end(number: u64) -> FarEnd {
+    FarEnd { far: std.sync.Shared.new_mutex(Far { name: pipe_names(.Some(number))[0].clone() }) }
+}
+
+fn close_far_end(move end: FarEnd) {
+    let FarEnd { far } = move end
+    std.sync.Shared.release_mutex(move far)
+}
+
+fn at_far_end<T: std.Portable>(end: FarEnd, change: (mut Far) -> T from {}) -> T {
+    std.sync.Shared.with_mutex(end.far, change)
+}
+
+layer Pipes.Pretend(end: FarEnd): Pipes {
+    fn open(path: str) -> Option<Pipe> {
+        let is_there = at_far_end(end) { mut f =>
+            if f.name != path || f.is_open { return false }
+            f.is_open = true
+            f.is_gone = false
+            f.to_app.clear()
+            f.to_program.clear()
+            true
+        }
+        if is_there { .Some(Pipe { handle: 7 }) } else { .None }
+    }
+    fn waiting(_pipe: Pipe) -> Option<u64> {
+        at_far_end(end) { mut f =>
+            f.looks += 1
+            if f.is_gone && f.to_program.is_empty() { .None } else { .Some(f.to_program.len()) }
+        }
+    }
+    fn read(_pipe: Pipe, mut into: std.bytes.Bytes) -> bool {
+        let got = at_far_end(end) { mut f =>
+            if f.to_program.is_empty() { f.hangs += 1 }
+            let got = f.to_program.view_range(0, f.to_program.len()).to_vec()
+            f.to_program.clear()
+            got
+        }
+        into.push_bytes(got)
+        !got.is_empty()
+    }
+    fn write(_pipe: Pipe, bytes: [u8]) -> Option<u64> {
+        let sent = bytes.to_vec()
+        at_far_end(end) { mut f =>
+            if f.is_gone { return .None }
+            let size = std.num.min(sent.len(), f.room)
+            f.to_app.push_bytes(sent[0..size])
+            .Some(size)
+        }
+    }
+    fn close(move pipe: Pipe) {
+        let Pipe { .. } = move pipe
+        at_far_end(end) { mut f =>
+            f.is_open = false
+            f.closed += 1
+        }
+    }
+}
+
+/// Answers one program, like the app. With `quits`, the app is closed after the first command. Returns whether the
+/// program has said goodbye.
+fn play_app(end: FarEnd, quits: bool) -> bool needs { std.sys.Clock } {
+    let say = std.bytes.Bytes.new()
+    for _ in 0..10_000 {
+        let heard = at_far_end(end) { mut f => take_frame(mut f.to_app) ?? .None }
+        let .Some((op, json)) = heard else {
+            std.sys.Clock.sleep(std.time.nanos(MS))
+            continue
+        }
+        say.clear()
+        let is_last = match op {
+            .Handshake => {
+                let data = "{\"v\":1,\"user\":$USER}"
+                write_frame(mut say, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":$data}")
+                false
+            },
+            .Close => return true,
+            _ => {
+                let bytes: [u8] = json
+                let nonce = std.json.Cursor.new(bytes).str_or("nonce", "") ?? ""
+                write_frame(mut say, .Frame, "{\"cmd\":\"x\",\"evt\":null,\"data\":true,\"nonce\":\"$nonce\"}")
+                quits
+            },
+        }
+        let bytes = say.view_of().to_vec()
+        at_far_end(end) { mut f =>
+            f.to_program.push_bytes(bytes)
+            f.is_gone = is_last
+        }
+        if is_last { return false }
+    }
+    false
+}
+
+test "the pipes are those that Discord makes on Windows" {
+    assert pipe_names(.None).len() == PIPES && pipe_names(.None)[0] == "\\\\.\\pipe\\discord-ipc-0"
+    assert pipe_names(.Some(3)) == ["\\\\.\\pipe\\discord-ipc-3"]
+}
+
+test "a client finds a pipe, and gets along with it" {
+    let end = far_end(2)
+    defer close_far_end(move end)
+    provide { std.sys.Host, std.tasks.PoolTasks, Pipes.Pretend(end) } {
+        let c = client_on(discord.ApplicationId.new(1), pipe_names(.None), .None)
+        scope {
+            let discord_app = fork {
+                let _ = play_app(end, true)
+                // The program notices, and hangs up as well.
+                let _ = until_true() { at_far_end(end) { mut f => f.closed == 1 } }
+                play_app(end, false)
+            }
+            let start = std.sys.Clock.now()
+            assert (try c.user()) is .Ok(u) && u.username == "user500"
+            assert (try c.next_event(5000)) is .Ok(.Some(.Connected(_)))
+            // The answer still counts, although the app is closed right after it.
+            assert (try c.call("GET_VOICE_SETTINGS")) == .Ok("true")
+            assert (try c.next_event(5000)) is .Ok(.Some(.Disconnected { .. }))
+            assert (try c.set_activity(.{ details: "Level 3" })) is .Ok(_)
+            assert std.sys.Clock.now() - start < 3000 * MS
+            c.close()
+            assert discord_app.join_ok()
+        }
+    }
+    let (hangs, closed) = at_far_end(end) { mut f => (f.hangs, f.closed) }
+    assert hangs == 0 && closed == 2
+}
+
+fn until_true(holds: () -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..5000 {
+        if holds() { return true }
+        std.sys.Clock.sleep(std.time.nanos(MS))
+    }
+    false
+}
+
+test "while one task waits on a pipe, others get their turn, and a stop ends the waiting" {
+    let end = far_end(0)
+    defer close_far_end(move end)
+    provide { std.sys.Host, std.tasks.PoolTasks, Pipes.Pretend(end) } {
+        let c = client_on(discord.ApplicationId.new(1), pipe_names(.None), .None)
+        let looks: u64 = 0
+        scope {
+            let discord_app = fork { play_app(end, false) }
+            assert (try c.user()) is .Ok(_)
+            let waiting = fork { c.run() ?? () }
+            let start = std.sys.Clock.now()
+            for _ in 0..5 { assert (try c.call("GET_VOICE_SETTINGS")) == .Ok("true") }
+            assert std.sys.Clock.now() - start < 1000 * MS
+            // At rest it looks about 20 times a second.
+            pause()
+            let before = at_far_end(end) { mut f => f.looks }
+            pause()
+            looks = at_far_end(end) { mut f => f.looks } - before
+            let stopped = std.sys.Clock.now()
+            c.stop()
+            waiting.join_ok()
+            assert std.sys.Clock.now() - stopped < 500 * MS
+            c.close()
+            let _ = discord_app.join_ok()
+        }
+        assert looks > 0 && looks < 30
+    }
+    assert at_far_end(end) { mut f => f.hangs } == 0
+}
+
+test "a frame goes through a pipe in pieces, and an app that takes nothing is given up" {
+    let end = far_end(0)
+    defer close_far_end(move end)
+    provide { std.sys.Clock.Test, std.sys.Net.Live, std.sys.Unix.Live, Pipes.Pretend(end) } {
+        let wire = find_app(pipe_names(.None))?
+        at_far_end(end) { mut f => f.room = 5 }
+        let sent = try wire_send(wire, .Frame, "{\"cmd\":\"SET_ACTIVITY\"}")
+        let heard = at_far_end(end) { mut f => take_frame(mut f.to_app) ?? .None }
+        at_far_end(end) { mut f => f.room = 0 }
+        let start = std.sys.Clock.now()
+        let stuck = try wire_send(wire, .Frame, "{}")
+        let waited = std.sys.Clock.now() - start
+        at_far_end(end) { mut f => f.is_gone = true }
+        let gone = try wire_send(wire, .Frame, "{}")
+        close_wire(move wire)
+        assert sent is .Ok(_) && heard == .Some((.Frame, "{\"cmd\":\"SET_ACTIVITY\"}"))
+        assert stuck is .Err(.Lost { .. }) && waited >= SEND_NS && waited < 2 * SEND_NS
+        assert gone is .Err(.Lost { .. })
+    }
+}
+
+test "without Discord there is no pipe" {
+    let end = far_end(4)
+    defer close_far_end(move end)
+    provide { std.sys.Host, Pipes.Pretend(end) } {
+        let c = client_on(discord.ApplicationId.new(1), pipe_names(.Some(3)), .None)
+        defer c.close()
+        assert (try c.set_activity(.{ details: "Level 3" })) == .Err(.NotRunning)
+    }
+}

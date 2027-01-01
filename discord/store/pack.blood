@@ -25,10 +25,12 @@ priv fn sample() -> str {
     "$user$member$role$guild$channel"
 }
 
-priv fn pack(text: str) -> Packed {
+/// [[SAMPLE]] for the compressor. A store keeps one, because making it takes a fifth of the time to unpack an entry.
+priv fn sample_dict() -> std.compress.zstd.Dict { std.compress.zstd.Dict.raw_content(std.bytes.of_str(SAMPLE)) }
+
+priv fn pack(text: str, dict: std.compress.zstd.Dict) -> Packed {
     let plain = std.bytes.of_str(text)
     if text.len() >= WORTH && text.len() <= LARGEST {
-        let dict = std.compress.zstd.Dict.raw_content(std.bytes.of_str(SAMPLE))
         let packed = std.compress.zstd.compress_with_dict(plain, dict)
         // The compressor leaves room for the worst case, which would stay for as long as the entry.
         if packed.len() < text.len() { return Packed { bytes: packed[0..packed.len()].to_vec(), is_compressed: true } }
@@ -37,9 +39,8 @@ priv fn pack(text: str) -> Packed {
 }
 
 /// The text again. `.None` only if memory was damaged.
-priv fn text_of(p: Packed) -> Option<str> {
+priv fn text_of(p: Packed, dict: std.compress.zstd.Dict) -> Option<str> {
     if !p.is_compressed { return (try std.text.from_utf8(p.bytes)).ok() }
-    let dict = std.compress.zstd.Dict.raw_content(std.bytes.of_str(SAMPLE))
     let plain = (try std.compress.zstd.decompress_with_dict(p.bytes, dict, LARGEST)).ok() ?? return .None
     (try std.text.from_utf8(plain)).ok()
 }

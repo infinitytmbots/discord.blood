@@ -6,7 +6,7 @@ const PARTY: discord.rpc.Party = discord.rpc.Party { id: "party-1", size: 2, max
 fn nap(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * 1_000_000)) }
 
 test "an activity shows up as it was set, and goes away" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -37,7 +37,7 @@ test "an activity shows up as it was set, and goes away" {
 }
 
 test "the activity ends with the program" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -49,7 +49,7 @@ test "the activity ends with the program" {
 }
 
 test "what Discord wouldn't take is an error before anything is sent" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -79,7 +79,7 @@ test "what Discord wouldn't take is an error before anything is sent" {
 }
 
 test "Discord may be closed, and what was set comes back with it" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         fake.quit()
@@ -123,7 +123,7 @@ test "Discord may be closed, and what was set comes back with it" {
 }
 
 test "a login that Discord doesn't take any more is reported once" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -146,7 +146,7 @@ test "a login that Discord doesn't take any more is reported once" {
 }
 
 test "an application id that doesn't exist is final" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         fake.refuse(4000, "Invalid Client ID")
@@ -169,7 +169,7 @@ test "an application id that doesn't exist is final" {
 }
 
 test "commands bring what Discord answers, or its reason" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -221,7 +221,7 @@ test "commands bring what Discord answers, or its reason" {
 }
 
 test "every subscription goes out with its arguments, and events come back as their types" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -281,7 +281,7 @@ test "every subscription goes out with its arguments, and events come back as th
 }
 
 test "a command that isn't answered ends in time, and its late answer disturbs nobody" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -300,7 +300,7 @@ fn climb(app: discord.rpc.Client) needs { discord.rpc.Io } {
 }
 
 test "one task can wait for events while others send commands, and a stop ends the waiting" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -341,7 +341,7 @@ test "one task can wait for events while others send commands, and a stop ends t
 }
 
 test "a call that waits hears at once that Discord was closed, and an activity gets there all the same" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -372,7 +372,7 @@ test "a call that waits hears at once that Discord was closed, and an activity g
 }
 
 test "events that nobody fetches don't pile up" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()

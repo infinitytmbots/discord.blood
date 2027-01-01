@@ -869,7 +869,8 @@ pub trait Events {
     fn ids() -> Vec<str> { [] }
     /// Whether it takes Autocomplete.
     fn completes() -> bool { false }
-    /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
+    /// Discord's names for the events it takes, besides interactions, or `*` for all of them. It may not get those
+    /// that aren't in here, even if Events.read would take them.
     fn wants() -> Vec<str> { [] }
     /// The event as this type, or `.None` if it is something else.
     fn read(event: Event) -> Option<Self> fails { Invalid };
@@ -1398,6 +1399,18 @@ pub fn Fake.reply(f: Fake) -> Said
 What the bot said last in the latest run, handle or context, or an empty text if it said nothing
 there. Only what the fake took counts: a message that Discord would refuse isn't said.
 
+<h3 id="fake-transcript">Fake.transcript</h3>
+
+```rust
+pub fn Fake.transcript(f: Fake) -> str
+```
+
+Every request that the fake took since it was made, oldest first, as JSON for programs that draw what Discord would
+show: `[{"route":"POST /interactions/..","body":{..}}]`. What Discord would refuse isn't in it.
+
+[`Fake.reply`](#fake-reply) is what a test needs. This is for looking at messages: see
+[the guide](https://discord.bloodpkgs.org/guides/testing.html#see-what-it-looks-like).
+
 <h3 id="fake-form">Fake.form</h3>
 
 ```rust
@@ -1794,6 +1807,9 @@ blood run -- try "/roll sides:20"
 
 The person has all permissions, unlike in a new [`Fake`](#fake), where they have none. Without a command, this
 lists them all. Everything else your function does is real, such as writing to your database.
+
+With `--json` before the command, standard output gets the command and what the bot sent, as in
+[`Fake.transcript`](#fake-transcript), for programs that draw it: `[{"used":"/roll sides:20"}, {"route":..,"body":..}]`.
 
 The result is 0 if the command was handled, and 1 if it failed or doesn't exist.
 

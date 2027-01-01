@@ -85,6 +85,41 @@ test "commands can be tried without a token" {
     }
 }
 
+test "a command can be tried for a program that draws the answer" {
+    provide { discord.Live, tls.Disabled } {
+        provide { std.sys.Stdio.Capture } {
+            assert tried(["--json", "/roll", "sides:20"])? == (0, "")
+            let line = std.sys.Stdio.Capture.stdout_text()?
+            assert line.ends_with("}]\n")
+            let all = std.json.decode<Vec<Step>>(line)?
+            assert all.len() == 2 && all[0] == Step { used: "/roll sides:20" }
+            assert all[1].route == "POST /interactions/9000/token-9000/callback"
+        }
+    }
+}
+
+test "a command that says nothing still gives JSON" {
+    provide { discord.Live, tls.Disabled } {
+        provide { std.sys.Stdio.Capture } {
+            let code = discord.cli.try_out(discord.Options {}, ["--json", "roll"]) { _, _: Slash => .Err("no luck") }
+            assert code == 1 && std.sys.Stdio.Capture.stderr_text()?.contains("no luck")
+            assert std.json.decode<Vec<Step>>(std.sys.Stdio.Capture.stdout_text()?)? == [Step { used: "/roll" }]
+        }
+    }
+}
+
+test "--json without a command lists the commands" {
+    provide { discord.Live, tls.Disabled } {
+        provide { std.sys.Stdio.Capture } {
+            let (code, said) = tried(["--json"])?
+            assert code == 0 && said.starts_with("/roll [sides]  Rolls a die\n")
+        }
+    }
+}
+
+@derive(Eq, Show, std.Json)
+struct Step { used: str = "", route: str = "" }
+
 test "the login can be checked without changing anything" {
     provide { discord.Live, tls.Disabled } {
         provide { std.sys.Stdio.Capture } {

@@ -9,8 +9,8 @@
 /// `discord.Client.set_presence`.
 namespace discord.rpc
 
-/// Everything that a call may use. `provide { std.sys.Host }` in `main` and in tests has all of it.
-pub bundle Io = { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process }
+/// Everything that a call may use. `provide { std.sys.Host, discord.rpc.Live }` in `main` and in tests has all of it.
+pub bundle Io = { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, Pipes }
 
 /// How a [[Client]] finds the app.
 @derive(Copy, Eq, Show)
@@ -307,15 +307,40 @@ priv fn rest(c: Client, mut s: State, until: u64, ends_with_stop: bool) needs { 
     c.is_resting.store(false, .SeqCst)
 }
 
-priv fn wait_on_poll(mut s: State, wait_ns: u64) needs { std.sys.Poll } {
+priv fn wait_on_poll(mut s: State, wait_ns: u64) needs { std.sys.Poll, std.sys.Clock, Pipes } {
     if s.has_more { return }
+    if !(s.wire is .Some(.Pipe(_))) {
+        let _ = poll_once(mut s, wait_ns)
+        return
+    }
+    // Windows can't watch a pipe together with the bell, so somebody has to look. An answer usually comes at once.
+    let until = std.sys.Clock.now().saturating_add(wait_ns)
+    let nap = MS
+    loop {
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 || has_news(s) || poll_once(mut s, std.num.min(nap, left)) { return }
+        nap = std.num.min(nap * 2, LONGEST_NAP_NS)
+    }
+}
+
+/// How long news on a pipe may go unnoticed, if there hasn't been any for a while.
+priv const LONGEST_NAP_NS: u64 = 50 * MS
+
+/// Whether something has arrived on the pipe, or its end.
+priv fn has_news(s: State) -> bool needs { Pipes } {
+    if s.wire is .Some(.Pipe(pipe)) { Pipes.waiting(pipe) != .Some(0) } else { true }
+}
+
+/// Waits for the socket or the bell. False if the time was up first.
+priv fn poll_once(mut s: State, wait_ns: u64) -> bool needs { std.sys.Poll } {
     match move std.mem.replace(mut s.poll, .None) {
         .Some(p) => {
             let seen: Vec<std.sys.PollEvent> = []
-            let _ = std.sys.Poll.wait(mut p, mut seen, .Some(wait_ns)) ?? 0
+            let got = try std.sys.Poll.wait(mut p, mut seen, .Some(wait_ns))
             put_poll(mut s, move p)
+            !(got is .Ok(0))
         },
-        .None => (),
+        .None => true,
     }
 }
 
@@ -397,7 +422,7 @@ priv fn begin(c: Client, mut s: State) needs { Io } fails { Error } {
         if !is_running { fail .NotRunning }
         .Fake(desk.share())
     } else {
-        .Socket(find_app(c.addresses)?)
+        find_app(c.addresses)?
     }
     s.rx.clear()
     s.user = .None
@@ -472,7 +497,7 @@ priv fn take_step(mut s: State) -> bool needs { Io } fails { Error } {
 }
 
 /// After a new connection has failed. The program only hears of it from a call: it was never connected.
-priv fn give_up(mut s: State, e: Error) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn give_up(mut s: State, e: Error) needs { Lines, std.sys.Poll, std.sys.Clock } {
     drop_wire(mut s)
     s.awaited.clear()
     if std.mem.replace(mut s.setup, .None) is .Some(setup) {
@@ -488,7 +513,7 @@ priv fn give_up(mut s: State, e: Error) needs { std.sys.Net, std.sys.Poll, std.s
 
 priv fn token_args(token: discord.Token) -> str { "{\"access_token\":${std.json.encode(token.expose().to_owned())}}" }
 
-priv fn say(s: State, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+priv fn say(s: State, op: Op, json: str) needs { Lines, std.sys.Clock } fails { Error } {
     if s.wire is .Some(w) { wire_send(w, op, json)? } else { fail .Lost { reason: "it was closed" } }
 }
 
@@ -504,7 +529,7 @@ priv fn tell(mut s: State, event: Event) {
     s.events.push_back(event.clone())
 }
 
-priv fn drop_wire(mut s: State) needs { std.sys.Net, std.sys.Poll } {
+priv fn drop_wire(mut s: State) needs { Lines, std.sys.Poll } {
     let _ = watch(mut s, false)
     match move std.mem.replace(mut s.wire, .None) { .Some(w) => close_wire(move w), .None => () }
     s.rx.clear()
@@ -513,7 +538,7 @@ priv fn drop_wire(mut s: State) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// After a connection has ended.
-priv fn lose(mut s: State, e: Error) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn lose(mut s: State, e: Error) needs { Lines, std.sys.Poll, std.sys.Clock } {
     drop_wire(mut s)
     s.next_try = std.sys.Clock.now() + 1000 * MS
     for id in s.awaited.items() { s.answers.insert(id.clone(), .Err(e.clone())) }
@@ -531,7 +556,7 @@ priv fn read_all(mut s: State) needs { Io } {
     }
 }
 
-priv fn take_in(mut s: State) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+priv fn take_in(mut s: State) needs { Lines, std.sys.Clock } fails { Error } {
     s.has_more = false
     for _ in 0..MAX_READS {
         // What came before the end still counts.
@@ -542,7 +567,7 @@ priv fn take_in(mut s: State) needs { std.sys.Net, std.sys.Clock } fails { Error
     s.has_more = true
 }
 
-priv fn take_frame_in(mut s: State, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+priv fn take_frame_in(mut s: State, op: Op, json: str) needs { Lines, std.sys.Clock } fails { Error } {
     match op {
         .Ping => say(s, .Pong, json)?,
         .Frame => take_message(mut s, json)?,
@@ -612,7 +637,7 @@ priv fn read_user(data: str) -> discord.User fails { Error } {
 
 /// Sends a command, and returns its number.
 priv fn send_command(mut s: State, command: str, event: str, args: str)
-    -> str needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+    -> str needs { Lines, std.sys.Clock, std.sys.Random } fails { Error } {
     s.last_number += 1
     let nonce = "${discord.internal.random_u64()}-${s.last_number}"
     let named = if event.is_empty() { "" } else { ",\"evt\":${std.json.encode(event)}" }

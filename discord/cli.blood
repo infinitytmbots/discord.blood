@@ -136,10 +136,15 @@ priv fn switch_of(i: Intent) -> str {
 /// The person has all permissions, unlike in a new [[Fake]], where they have none. Without a command, this
 /// lists them all. Everything else your function does is real, such as writing to your database.
 ///
+/// With `--json` before the command, standard output gets the command and what the bot sent, as in
+/// [[Fake.transcript]], for programs that draw it: `[{"used":"/roll sides:20"}, {"route":..,"body":..}]`.
+///
 /// The result is 0 if the command was handled, and 1 if it failed or doesn't exist.
 pub fn discord.cli.try_out<A: Events, E: std.Show>(options: Options, words: Vec<str>, on: (Context, A) -> Result<(), E>)
     -> u8 needs { Io } {
-    match (try try_command(options, std.text.join(words, " ").trim(), on)) {
+    let json = !words.is_empty() && words[0] == "--json"
+    let typed = std.text.join(if json { words[1..].to_vec() } else { words.clone() }, " ")
+    match (try try_command(options, typed.trim(), json, on)) {
         .Ok(handled) => if handled { 0 } else { 1 },
         .Err(e) => {
             std.sys.Stdio.eprintln("$e")
@@ -150,8 +155,12 @@ pub fn discord.cli.try_out<A: Events, E: std.Show>(options: Options, words: Vec<
 }
 
 /// Whether the command was handled. What wasn't is in the log already.
-priv fn try_command<A: Events, E: std.Show>(options: Options, typed: str, on: (Context, A) -> Result<(), E>) -> bool
-    needs { Io } fails { Error } {
+priv fn try_command<A: Events, E: std.Show>(
+    options: Options,
+    typed: str,
+    json: bool,
+    on: (Context, A) -> Result<(), E>,
+) -> bool needs { Io } fails { Error } {
     if typed.is_empty() {
         for c in check_events<A>()? { for line in usage(c) { std.sys.Stdio.eprintln(line) } }
         return true
@@ -160,8 +169,20 @@ priv fn try_command<A: Events, E: std.Show>(options: Options, typed: str, on: (C
     defer f.close()
     f.allow(std.Variants.values<Permission>())
     // This prints what became of the command itself, after what the bot said.
-    let outcome = provide { Observer.Quiet } { f.run(if typed.starts_with("/") { typed.clone() } else { "/$typed" }, on)? }
-    if f.form() is .Some(form) { print_form(form) } else { for line in spoken(f.reply()) { std.sys.Stdio.eprintln(line) } }
+    let used = if typed.starts_with("/") { typed.clone() } else { "/$typed" }
+    let outcome = provide { Observer.Quiet } { f.run(used, on)? }
+    if json {
+        std.sys.Stdio.write_out("${with_command(used, f.transcript())}\n") catch {
+            e => {
+                std.sys.Stdio.eprintln("The JSON couldn't be written: $e")
+                return false
+            },
+        }
+    } else if f.form() is .Some(form) {
+        print_form(form)
+    } else {
+        for line in spoken(f.reply()) { std.sys.Stdio.eprintln(line) }
+    }
     let shown: Outcome<str> = match outcome {
         .Handled | .Ignored => return true,
         .Failed { error, answer } => .Failed { error: std.text.show(error), answer },
@@ -170,6 +191,12 @@ priv fn try_command<A: Events, E: std.Show>(options: Options, typed: str, on: (C
     }
     std.sys.Stdio.eprintln(log_line(.Dispatched { event: typed_name(typed), outcome: shown }))
     false
+}
+
+/// A transcript that starts with the command.
+priv fn with_command(used: str, transcript: str) -> str {
+    let rest = if transcript == "[]" { "]" } else { ",\n${transcript[1..]}" }
+    "[{\"used\":${std.json.encode(used)}}$rest"
 }
 
 /// `/tag show` for `/tag show name:x`.

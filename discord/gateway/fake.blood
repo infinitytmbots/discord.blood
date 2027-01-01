@@ -298,6 +298,9 @@ priv const FAKE_LOOK_NS: u64 = 5_000_000
 priv fn fake_say(mut line: FakeLine, mut u: Unpacker, deadline: u64) -> Got needs { std.sys.Clock } {
     let shard = line.shard
     loop {
+        // A real connection doesn't hand over what has arrived either, once the time is up.
+        let now = std.sys.Clock.now()
+        if now >= deadline { return .Nothing }
         let next: Option<Outgoing> = std.sync.Shared.with_mutex(line.script.shared) { mut s =>
             let d = s.desks.remove(shard) ?? Desk {}
             let first = if d.outgoing.is_empty() { Option<Outgoing>.None } else { (try d.outgoing.remove(0)).ok() }
@@ -311,8 +314,6 @@ priv fn fake_say(mut line: FakeLine, mut u: Unpacker, deadline: u64) -> Got need
             .Some(.Break) => return .Closed { code: .None, reason: "the connection ended" },
             .None => (),
         }
-        let now = std.sys.Clock.now()
-        if now >= deadline { return .Nothing }
         std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline - now, FAKE_LOOK_NS)))
     }
 }

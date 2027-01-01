@@ -13,8 +13,10 @@ priv fn set_roles(f: discord.Fake, owner: u64, person: str, target: str, bot: st
 }
 
 /// `ok`, or what isn't.
-priv fn rank_of(f: discord.Fake, target: u64) -> str needs { discord.Io } {
-    try { discord.kit.check_rank(f.context(), discord.UserId.new(target))?; "ok" } catch {
+priv fn rank_of(f: discord.Fake, target: u64) -> str needs { discord.Io } { rank_in(f.context(), target) }
+
+priv fn rank_in(ctx: discord.Context, target: u64) -> str needs { discord.Io } {
+    try { discord.kit.check_rank(ctx, discord.UserId.new(target))?; "ok" } catch {
         discord.kit.Error.UserTooLow => "user",
         discord.kit.Error.BotTooLow => "bot",
         discord.kit.Error.MissingPermission(_) => "permission",
@@ -47,6 +49,31 @@ test "the person and the bot both need a higher role" {
             set_roles(f, 3, person, target, bot)
             assert rank_of(f, 9) == expected
         }
+    }
+}
+
+/// Somebody clicks a button, and Discord says that they have the role 21.
+priv fn click_with_role() -> discord.Event {
+    let member = r#"{"user": {"id": "500"}, "roles": ["21"]}"#
+    let message = r#"{"id": "300", "channel_id": "100", "author": {"id": "1"}}"#
+    let what = r#""id": "1", "application_id": "1", "type": 3, "token": "t", "guild_id": "200", "channel_id": "100""#
+    let data = r#"{"custom_id": "x", "component_type": 2}"#
+    let json = "{$what, \"member\": $member, \"message\": $message, \"data\": $data}"
+    discord.Event.from_json("INTERACTION_CREATE", std.bytes.of_str(json))
+}
+
+test "a role that somebody has lost since their click doesn't count" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        set_roles(f, 3, "\"22\"", "\"22\"", "\"21\"")
+        let said = std.sync.Mutex.new("")
+        let _ = f.handle(click_with_role()) { ctx, _: discord.ComponentData =>
+            let how = rank_in(ctx, 9)
+            said.with { mut s => s = how.clone() }
+            Result<(), discord.Error>.Ok(())
+        }
+        assert std.sync.Mutex.into_inner(move said) == "user"
     }
 }
 

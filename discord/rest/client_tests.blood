@@ -757,6 +757,33 @@ test "the wait for rate limits has its own limit, and a limit for the whole call
     }
 }
 
+test "only waits for rate limits count towards max_wait_ms" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { max_wait_ms: 100 })?
+        defer client.close()
+        // The pause after the broken connection is longer than 100 ms.
+        api.reply("GET /users/5", .Unreachable)
+        api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 20, global: false })
+        api.reply("GET /users/5", .Json(r#"{"id":"5","username":"ada"}"#))
+        assert client.get_user(discord.UserId.new(5))?.username == "ada"
+        // Two waits of 60 ms are too long together, also with a pause between them.
+        api.reply("GET /users/6", .TooManyRequests { retry_after_ms: 60, global: false })
+        api.reply("GET /users/6", .Unreachable)
+        api.reply("GET /users/6", .TooManyRequests { retry_after_ms: 60, global: false })
+        assert failure(try client.get_user(discord.UserId.new(6))) is .RateLimited { .. }
+        assert api.sent().len() == 6
+        // The first answer to an interaction waits by itself, and counts the same.
+        for _ in 0..2 {
+            api.reply("POST /interactions/1/tok-en/callback", .TooManyRequests { retry_after_ms: 60, global: false })
+        }
+        let answered = try client.create_response(interaction()?, .DeferredMessage { ephemeral: false })
+        assert failure(answered) is .RateLimited { .. }
+        assert api.sent().len() == 8
+    }
+}
+
 /// Takes 200 ms for the first count, like a database that is far away.
 layer SlowOnce: discord.store.Store needs { discord.store.Store, std.sys.Clock } {
     let counts: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)

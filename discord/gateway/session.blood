@@ -43,6 +43,8 @@ priv struct Session {
     failed_resumes: u64 = 0,
     /// Commands to send when the limit allows.
     commands: std.VecDeque<str> = std.VecDeque.new(),
+    /// The newest change of the bot's status, if it hasn't gone out yet.
+    status: Option<str> = .None,
     /// When the recent frames went out.
     sent_at: Vec<u64> = [],
     /// When the recent changes of the bot's status went out, which have a limit of their own.
@@ -319,37 +321,53 @@ priv fn session_tick(mut s: Session, now: u64, reading: bool = true) -> Step {
     .Send(heartbeat(s))
 }
 
-/// The next command, if one is waiting and the limit allows it. A status waits for its own limit without
-/// holding up the rest, and only the newest one is sent.
+@derive(Copy, std.Json)
+priv struct CommandHead { op: u64 = 0 }
+
+/// Whether a command changes the bot's status.
+priv fn is_status(command: str) -> bool {
+    let head = std.json.decode<CommandHead>(command) catch { std.json.Bad { .. } => return false }
+    head.op == 3
+}
+
+/// Adds a command to those that wait. False if there are too many. A status takes the place of the one before.
+priv fn session_queue(mut s: Session, command: str) -> bool {
+    if is_status(command) {
+        s.status = .Some(command.clone())
+        return true
+    }
+    if s.commands.len() >= MAX_WAITING { return false }
+    s.commands.push_back(command.clone())
+    true
+}
+
+/// Keeps a command that couldn't be sent for the next connection.
+priv fn session_unsent(mut s: Session, command: str) {
+    if !is_status(command) {
+        s.commands.push_front(command.clone())
+    } else if s.status is .None {
+        s.status = .Some(command.clone())
+    }
+}
+
+/// Whether anything waits to be sent.
+priv fn session_has_commands(s: Session) -> bool { !s.commands.is_empty() || s.status.is_some() }
+
+/// The next command, if one is waiting and the limit allows it. A status goes first, but waits for its own limit
+/// without holding up the rest.
 priv fn session_command(mut s: Session, now: u64) -> Option<str> {
-    if s.commands.is_empty() || s.ready_at is .None { return .None }
+    if s.ready_at is .None || !session_has_commands(s) { return .None }
     let recent = [at for at in s.sent_at if now.saturating_sub(at) < 60 * SECOND]
     s.sent_at = recent
     if s.sent_at.len() >= COMMANDS_PER_MINUTE { return .None }
     let changes = [at for at in s.presence_at if now.saturating_sub(at) < PRESENCE_WINDOW]
     s.presence_at = changes
-    let may_change = s.presence_at.len() < PRESENCES
-    let kept: std.VecDeque<str> = std.VecDeque.new()
-    let next: Option<str> = .None
-    let newest: Option<str> = .None
-    while s.commands.pop_front() is .Some(c) {
-        if c.starts_with("{\"op\":3,") {
-            newest = .Some(c)
-        } else if next.is_none() {
-            next = .Some(c)
-        } else {
-            kept.push_back(c)
-        }
-    }
-    if may_change && newest.is_some() {
-        if next is .Some(other) { kept.push_front(other.clone()) }
-        s.commands = kept
+    let next = if s.status.is_some() && s.presence_at.len() < PRESENCES {
         s.presence_at.push(now)
-        s.sent_at.push(now)
-        return newest
+        std.mem.replace(mut s.status, .None)
+    } else {
+        s.commands.pop_front()
     }
-    if newest is .Some(status) { kept.push_back(status.clone()) }
-    s.commands = kept
     if next.is_some() { s.sent_at.push(now) }
     next
 }

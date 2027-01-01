@@ -23,12 +23,11 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let event_def = std.meta.declared_use(s, "discord.Event")?
     let payload = std.meta.declared_use(s, "discord.internal.Payload")?
     let invalid: std.meta.Expr = quote { std.Option.None }
-    // Whoever comes first gets the event. So those below an enum that may take events too have to wait for their turn.
-    let first_group = variants.len()
-    for i in 0..variants.len() {
-        if first_group < variants.len() { break }
-        if !is_direct(s, variants[i]) && takes_events(s, variants[i], 0) { first_group = i }
-    }
+    // Whoever comes first gets the event. So those below a type that reads events itself have to wait for their turn.
+    // Only its `wants` tells, which can be written by hand, so the compiler works this out as a constant.
+    let first_reader = std.meta.push_expr(mut b, std.meta.ExprNode.Def { target: std.meta.emitted_def(0) })
+    let first = std.meta.uint_lit(mut b, variants.len())
+    let reads_events = std.meta.declared_use(s, "discord.internal.reads_events")?
     // The variant that takes what the library hands over itself, as in `Invalid(discord.Invalid)`.
     let own_invalid: Option<str> = .None
     for n in 0..variants.len() {
@@ -51,15 +50,15 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
             let path = std.meta.def_info(s, def).path
             if path == called.1 {
                 let name = std.meta.str_lit(mut b, called.0)
-                // Interactions are also commands, clicks and forms, which variants above this one may take.
-                if called.0 != "INTERACTION_CREATE" && variants.len() - 1 - n < first_group {
-                    direct.push(direct_arm(mut b, s, event_def, v.name))
-                    wants.push(quote { [$name] })
-                    continue
-                }
+                wants.push(quote { [$name] })
                 let event = std.meta.param(mut b, 0)
                 read = wrap_found(mut b, s, quote { $payload.take::<$ty>($event, $name) }, v.name, read)?
-                wants.push(quote { [$name] })
+                // Interactions are also commands, clicks and forms, which variants above this one may take.
+                if called.0 != "INTERACTION_CREATE" {
+                    let at = std.meta.uint_lit(mut b, variants.len() - 1 - n)
+                    let is_direct: std.meta.Expr = quote { $at < $first_reader }
+                    direct.push(direct_arm(mut b, s, event_def, v.name, is_direct))
+                }
                 continue
             }
             if path == "discord.Event" || is_payload(path) {
@@ -69,6 +68,8 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
             fail refuse(v.name, "there is no event with this name: see `discord.Event` for all of them")
         }
         wants.push(quote { $this.wants::<$ty>() })
+        let own_at = std.meta.uint_lit(mut b, variants.len() - 1 - n)
+        first = quote { if $reads_events($this.wants::<$ty>()) { $own_at } else { $first } }
         lists.push(quote { $this.commands::<$ty>() })
         ids.push(quote { $this.ids::<$ty>() })
         completes = quote { $completes || $this.completes::<$ty>() }
@@ -105,6 +106,8 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let no_clash = std.meta.declared_use(s, "discord.internal.no_clash")?
     let checked: std.meta.Expr = quote { $no_clash($own_names($this.commands::<$own>())) }
     let checked_ty = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
+    let place_ty = std.meta.push_ty(mut b, std.meta.TyNode.Scalar { kind: std.meta.Scalar.U64 })
+    let name = std.meta.def_info(s, s.target).name
     let fns: Vec<std.meta.ImplFn> = [
         std.meta.ImplFn { name: "commands", overflow: .Default, body: commands },
         std.meta.ImplFn { name: "ids", overflow: .Default, body: every_id },
@@ -117,47 +120,33 @@ priv fn events_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     std.meta.items(
         b,
         [
+            std.meta.Item.Const { name: "FIRST_READER_OF_$name", ty: place_ty, value: first },
             std.meta.Item.Impl { trait_def: this, self_type: own, fns },
-            std.meta.Item.Const {
-                name: "EACH_COMMAND_OF_${std.meta.def_info(s, s.target).name}_HAS_ITS_OWN_NAME", ty: checked_ty,
-                value: checked,
-            },
+            std.meta.Item.Const { name: "EACH_COMMAND_OF_${name}_HAS_ITS_OWN_NAME", ty: checked_ty, value: checked },
         ],
     )
 }
 
-/// Whether a variant takes one kind of event, such as `MessageCreate(discord.Message)`. The name alone doesn't say so.
-priv fn is_direct(s: std.meta.Schema, v: std.meta.Variant) -> bool {
-    let called = event_called(v.name) ?? return false
-    if v.fields.len() != 1 { return false }
-    let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, v.fields[0].ty) else { return false }
-    std.meta.def_info(s, def).path == called.1
-}
-
-/// Whether a variant holds an enum that may take events, and not only commands, clicks or forms.
-priv fn takes_events(s: std.meta.Schema, v: std.meta.Variant, depth: u64) -> bool {
-    if v.fields.len() != 1 { return false }
-    // An enum can hold itself. If it isn't clear, waiting for its turn is never wrong.
-    if depth > 8 { return true }
-    let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, v.fields[0].ty) else { return false }
-    let info = std.meta.def_info(s, def)
-    if info.path == "discord.Event" || is_payload(info.path) { return true }
-    let std.meta.DefShape.Enum { variants, .. } = info.shape else { return false }
-    for one in variants { if takes_events(s, one, depth + 1) { return true } }
-    false
-}
-
-/// `.MessageCreate(x) => { out = .Some(Bot.MessageCreate(x.clone())); true }`
-priv fn direct_arm(mut b: std.meta.Builder, s: std.meta.Schema, event: std.meta.Def, variant: str)
-    -> std.meta.MatchArm {
+/// `.MessageCreate(x) => if is_direct { out = .Some(Bot.MessageCreate(x.clone())); true } else { false }`
+priv fn direct_arm(
+    mut b: std.meta.Builder,
+    s: std.meta.Schema,
+    event: std.meta.Def,
+    variant: str,
+    is_direct: std.meta.Expr,
+) -> std.meta.MatchArm {
     let (pat, made) = same_variant(mut b, s, event, variant)
     let out = std.meta.param(mut b, 1)
     std.meta.arm(
         mut b,
         pat,
         quote {
-            $out = std.Option.Some { value: $made }
-            true
+            if $is_direct {
+                $out = std.Option.Some { value: $made }
+                true
+            } else {
+                false
+            }
         },
     )
 }

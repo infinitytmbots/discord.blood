@@ -173,9 +173,8 @@ priv fn in_charge(c: Client, set: u64, id: u64, latency: Option<u64>) -> bool {
 /// Waits, and returns false if the client stops meanwhile.
 priv fn rest(c: Client, ms: u64) -> bool { !c.quit.wait_timeout(ms.saturating_mul(1_000_000)) }
 
-/// How often the client looks at something that is about to happen, and at what rarely does.
+/// How often the client looks at something that is about to happen.
 priv const SOON_MS: u64 = 20
-priv const RARELY_MS: u64 = 1_000
 
 /// What [[next_shards]] remembers.
 priv struct Growing {
@@ -237,8 +236,13 @@ priv fn next_shards(c: Client, mut g: Growing) -> Option<NewShards> needs { Io }
                 },
             }
         }
-        let left = g.next_check.saturating_sub(std.sys.Clock.now()) / 1_000_000
-        if !rest(c, if every == 0 { RARELY_MS } else { std.num.clamp(left, 1, RARELY_MS) }) { break }
+        // [[Client.stop]] rings too, and so does a shard that Discord has refused.
+        if every == 0 {
+            c.growth_bell.acquire(1)
+        } else {
+            let left = g.next_check.saturating_sub(std.sys.Clock.now())
+            let _ = c.growth_bell.acquire_timeout(1, std.time.nanos(left))
+        }
     }
     .None
 }

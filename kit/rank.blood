@@ -59,6 +59,7 @@ pub fn check_role(ctx: discord.Context, role: discord.RoleId) needs { discord.Io
 priv fn check_above(ctx: discord.Context, guild: discord.Guild, place: Option<(i64, u64)>)
     needs { discord.Io } fails { discord.Error, Error } {
     let me = ctx.user()?.id
+    // Not from the interaction, whose roles can be 15 minutes old.
     if me != guild.owner_id && !is_above(top_role(guild, ctx.api().get_member(guild.id, me)?), place) {
         fail Error.UserTooLow
     }

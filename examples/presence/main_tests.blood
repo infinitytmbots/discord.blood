@@ -1,7 +1,7 @@
 namespace presence
 
 test "friends see what the timer says" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()

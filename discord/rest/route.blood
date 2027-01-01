@@ -13,7 +13,8 @@ priv struct Route {
     key: str,
     /// The channel, server or webhook. Each has limits of its own.
     major: str,
-    /// The first answer to an interaction doesn't count towards any of the bot's limits.
+    /// The first answer to an interaction doesn't count towards any of the bot's limits. Only the stop after too many
+    /// invalid requests is for it, too.
     exempt: bool,
     /// What comes after the first answer only has a limit of its own, and doesn't count towards the global one.
     answers: bool = false,

@@ -82,6 +82,34 @@ test "requests" {
     assert got.breaking.is_empty()
 }
 
+/// A request with these options, as Discord describes them.
+priv fn asks_for(options: str) -> Source fails { std.json.Bad } {
+    source_of("{}", [operation("mine", "get", "/x", "{\"parameters\": [$options]}")?])?
+}
+
+test "a request written by hand is named when one of its options changes" {
+    let old = r#"{"in": "query", "name": "q", "schema": {"type": "string"}}"#
+    let added = r#"{"in": "query", "name": "q", "schema": {"type": "string"}, "required": true}"#
+    for new in [
+        r#"{"in": "query", "name": "q", "schema": {"type": "boolean"}}"#,
+        r#"{"in": "query", "name": "q", "schema": {"type": "string"}, "required": true}"#,
+        r#"{"in": "header", "name": "q", "schema": {"type": "string"}}"#,
+    ] {
+        let got = compare(api_of(asks_for(old)?, [], "mine")?, api_of(asks_for(new)?, [], "mine")?)?
+        assert got == Changes { by_hand: ["`mine`: other options `q`"] }
+    }
+    // A new answer isn't hidden by an option that changes at the same time.
+    let answer = r#""responses": {"200": {"content": {"application/json": {"schema": {"type": "string"}}}}}"#
+    let both = source_of("{}", [operation("mine", "get", "/x", "{\"parameters\": [$added], $answer}")?])?
+    let something_else = "`mine`: it takes or returns something else"
+    let got = compare(api_of(asks_for(old)?, [], "mine")?, api_of(both, [], "mine")?)?
+    assert got.by_hand == ["`mine`: other options `q`", something_else.clone()]
+    assert compare(api_of(asks_for(old)?, [], "mine")?, api_of(asks_for("")?, [], "mine")?)?.by_hand == [something_else]
+    // What Discord says about it, and the order of its parts, are of no account.
+    let same = r#"{"schema": {"description": "New words", "type": "string"}, "description": "What to find", "name": "q", "in": "query", "required": false}"#
+    assert compare(api_of(asks_for(old)?, [], "mine")?, api_of(asks_for(same)?, [], "mine")?)?.is_empty()
+}
+
 test "an option of a request that goes or changes breaks" {
     let old = source_of("{}", [asks("find", [("a", "string"), ("b", "string"), ("c", "string")])?])?
     let new = source_of("{}", [asks("find", [("b", "boolean"), ("c", "string"), ("d", "string")])?])?

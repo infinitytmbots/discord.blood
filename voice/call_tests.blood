@@ -704,3 +704,58 @@ test "a call that has to join again looks as it did after the last move" {
         assert std.sync.Mutex.into_inner(move flags) == [false, true, true]
     }
 }
+
+test "a second run doesn't wait for the calls of the first" {
+    provide { discord.Live, tls.Disabled, Host, Dave.Pretend } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for _ in 0..2 {
+            let start = std.sys.Clock.now()
+            run() {
+                let id = with_book { mut b =>
+                    let call = new_call(mut b, CHANNEL, discord.VoiceOptions {})
+                    b.calls.insert(GUILD.get(), call)
+                    b.last_id
+                }
+                post_job(.Call(CallJob { guild: GUILD, id, line: discord.internal.voice_line(f.client()) }))
+            }
+            // The first call has been taken, so only a job that never comes would keep the second run.
+            assert std.sys.Clock.now() - start < 900 * MS && status(GUILD).is_none()
+        }
+        let start = std.sys.Clock.now()
+        run() { () }
+        assert std.sys.Clock.now() - start < 900 * MS
+    }
+}
+
+test "tasks of calls that are over are given back while others go on" {
+    provide { discord.Live, tls.Disabled } {
+        let is_over = std.sync.Atomic.new(false)
+        scope {
+            let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for i in 0..4 {
+                tasks.push_linear(move fork { if i % 2 == 1 { while !is_over.load(.Acquire) { nap(1) } } })
+            }
+            let _ = until() { tasks[0].is_finished() && tasks[2].is_finished() }
+            let joined = join_finished(mut tasks)
+            let left = tasks.len()
+            is_over.store(true, .Release)
+            std.Vec.drain_with(move tasks) { move one => one.join_ok() }
+            assert joined == 2 && left == 2
+        }
+    }
+}
+
+test "a run gives back the task of a call while it goes on" {
+    provide { discord.Live, tls.Disabled, Host, Dave.Pretend } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let is_back = std.sync.Atomic.new(false)
+        run() {
+            // Nobody knows this call, so its task ends at once.
+            post_job(.Call(CallJob { guild: GUILD, id: 99, line: discord.internal.voice_line(f.client()) }))
+            is_back.store(until() { with_book { mut b => b.done } == 1 }, .Release)
+        }
+        assert is_back.load(.Acquire)
+    }
+}

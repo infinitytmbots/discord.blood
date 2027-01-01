@@ -1,0 +1,164 @@
+/// The named pipe on which the Discord app listens on Windows.
+namespace discord.rpc
+
+/// One end of a named pipe, which has to go through [[Pipes.close]].
+priv linear struct Pipe { handle: u64 }
+
+/// How a [[Client]] talks to Discord on Windows. On macOS and Linux it uses a socket, and never asks for this.
+///
+/// [[Live]] has the real one, for `main` and for tests.
+pub shareable service Pipes {
+    /// `.None` if nobody is there, or somebody else than this user.
+    priv fn open(path: str) -> Option<Pipe>
+    /// How many bytes can be read without waiting for more. `.None` once the app is gone and everything has been read.
+    priv fn waiting(pipe: Pipe) -> Option<u64>
+    /// Reads what is waiting. False if the app is gone. **It must not be called while nothing is waiting:** a pipe has
+    /// no other way to read than to wait, and nothing can be sent meanwhile.
+    priv fn read(pipe: Pipe, mut into: std.bytes.Bytes) -> bool
+    /// Returns how many bytes the app has taken, which can be fewer or none while it is busy. `.None` if it is gone.
+    priv fn write(pipe: Pipe, bytes: [u8]) -> Option<u64>
+    priv fn close(move pipe: Pipe)
+}
+
+/// Everything for `provide` in `main` and in tests, next to `std.sys.Host`:
+///
+/// ```blood
+/// provide { std.sys.Host, discord.rpc.Live } { .. }
+/// ```
+///
+/// The package needs `allow_ffi: true` in `package.blood` for it, also in a program that never runs on Windows.
+pub bundle Live = { Pipes.Windows, Kernel }
+
+/// What Blood's own library can't do with a pipe. These are functions of Windows, and there is no C code.
+///
+/// The types of `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle` and `OpenProcess` have to be those of Blood's own
+/// library, or a program that has both can't be built.
+@target(os: "windows")
+pub shareable extern service Kernel {
+    priv fn create(
+        @ptr path: [u16],
+        access: u32,
+        share: u32,
+        security: Option<std.ffi.Ptr<u8>>,
+        how: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64 = "CreateFileW"
+    priv fn set_state(handle: u64, mut mode: u32, count: u64, timeout: u64) -> i32 = "SetNamedPipeHandleState"
+    priv fn peek(handle: u64, buffer: u64, size: u32, read: u64, mut waiting: u32, left: u64) -> i32 = "PeekNamedPipe"
+    priv fn read(
+        handle: Option<Handle>,
+        @ptr mut into: [u8],
+        size: u32,
+        mut done: u32,
+        overlapped: Option<std.ffi.Ptr<u8>>,
+    ) -> i32 = "ReadFile"
+    priv fn write(
+        handle: Option<Handle>,
+        @ptr bytes: [u8],
+        size: u32,
+        mut done: u32,
+        overlapped: Option<std.ffi.Ptr<u8>>,
+    ) -> i32 = "WriteFile"
+    priv fn close(handle: u64) -> i32 = "CloseHandle"
+    priv fn server_process(handle: u64, mut process: u32) -> i32 = "GetNamedPipeServerProcessId"
+    priv fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess"
+    priv fn open_token(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    priv fn read_token(token: u64, what: u32, @ptr mut into: [u64], size: u32, mut needed: u32) -> i32
+        = "GetTokenInformation"
+    priv fn is_same_user(one: u64, other: u64) -> i32 = "EqualSid"
+}
+
+/// A handle as `ReadFile` and `WriteFile` take it, which is as a pointer.
+@repr(transparent)
+@derive(Copy)
+priv struct Handle { raw: u64 }
+
+/// To read and to write.
+priv const READ_WRITE: u32 = 0xC000_0000
+priv const OPEN_EXISTING: u32 = 3
+/// Whoever is at the other end may see who this is, but not act as this user.
+priv const IDENTIFICATION_ONLY: u32 = 0x0011_0000
+priv const INVALID_HANDLE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// Writing doesn't wait for room. Reading doesn't matter, because of [[Pipes.waiting]].
+priv const NO_WAIT: u32 = 1
+/// Enough access to a process to ask who runs it: `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY`.
+priv const ASK_PROCESS: u32 = 0x1000
+priv const ASK_TOKEN: u32 = 8
+/// `TokenUser`. The answer starts with the address of the user's id, which comes after it and has up to 68 bytes.
+priv const TOKEN_USER: u32 = 1
+/// The most to read or write at once.
+priv const PIECE: u64 = 65_536
+
+/// The real pipes. Outside of Windows there are none.
+pub layer Pipes.Windows: Pipes needs { Kernel, std.sys.Process } {
+    fn open(path: str) -> Option<Pipe> {
+        if !(std.os.target() is .Windows) { return .None }
+        // The names of Discord's pipes are plain ASCII.
+        let units: Vec<u16> = [byte.to_u16() for byte in std.bytes.of_str(path)]
+        units.push(0)
+        let handle = Kernel.create(units.view_of(), READ_WRITE, 0, .None, OPEN_EXISTING, IDENTIFICATION_ONLY, 0)
+        if handle == INVALID_HANDLE { return .None }
+        let mode = NO_WAIT
+        if Kernel.set_state(handle, mut mode, 0, 0) != 0 && is_mine_too(handle) { return .Some(Pipe { handle }) }
+        let _ = Kernel.close(handle)
+        .None
+    }
+    fn waiting(pipe: Pipe) -> Option<u64> {
+        if !(std.os.target() is .Windows) { return .None }
+        let count: u32 = 0
+        if Kernel.peek(pipe.handle, 0, 0, 0, mut count, 0) == 0 { return .None }
+        .Some(count.to_u64())
+    }
+    fn read(pipe: Pipe, mut into: std.bytes.Bytes) -> bool {
+        if !(std.os.target() is .Windows) { return false }
+        let start = into.len()
+        into.resize(start + PIECE, 0)
+        let done: u32 = 0
+        let tail = into.slice_mut(start, start + PIECE)
+        let is_fine = Kernel.read(.Some(Handle { raw: pipe.handle }), mut tail, PIECE.to_u32(), mut done, .None) != 0
+        into.truncate(start + done.to_u64())
+        is_fine && done > 0
+    }
+    fn write(pipe: Pipe, bytes: [u8]) -> Option<u64> {
+        if !(std.os.target() is .Windows) { return .None }
+        let done: u32 = 0
+        let size = std.num.min(bytes.len(), PIECE).to_u32()
+        if Kernel.write(.Some(Handle { raw: pipe.handle }), bytes, size, mut done, .None) == 0 { return .None }
+        .Some(done.to_u64())
+    }
+    fn close(move pipe: Pipe) {
+        let Pipe { handle } = move pipe
+        if std.os.target() is .Windows { let _ = Kernel.close(handle) }
+    }
+}
+
+/// Whether the program at the other end runs as the same user. Every program on the computer can make a pipe with
+/// Discord's name, and wait there for access tokens.
+priv fn is_mine_too(handle: u64) -> bool needs { Kernel, std.sys.Process } {
+    if !(std.os.target() is .Windows) { return false }
+    let process: u32 = 0
+    if Kernel.server_process(handle, mut process) == 0 { return false }
+    let (theirs, ours): ([u64; 16], [u64; 16]) = ([0; 16], [0; 16])
+    // The ids are in there, and Windows gets only their addresses.
+    defer keep(theirs)
+    defer keep(ours)
+    read_owner(process, mut theirs) && read_owner(std.sys.Process.pid(), mut ours)
+        && Kernel.is_same_user(theirs[0], ours[0]) != 0
+}
+
+priv fn keep(_words: [u64; 16]) {}
+
+/// Asks Windows who runs a process. False if it doesn't say, as for most programs of other users.
+priv fn read_owner(process: u32, mut into: [u64; 16]) -> bool needs { Kernel } {
+    if !(std.os.target() is .Windows) { return false }
+    let opened = Kernel.open_process(ASK_PROCESS, 0, process)
+    if opened == 0 { return false }
+    defer { let _ = Kernel.close(opened) }
+    let token: u64 = 0
+    if Kernel.open_token(opened, ASK_TOKEN, mut token) == 0 { return false }
+    defer { let _ = Kernel.close(token) }
+    let needed: u32 = 0
+    let size = (into.len() * 8).to_u32()
+    Kernel.read_token(token, TOKEN_USER, mut into, size, mut needed) != 0 && into[0] != 0
+}

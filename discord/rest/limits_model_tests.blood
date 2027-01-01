@@ -160,6 +160,12 @@ impl verify.Model<World, Happens> for LimitModel {
 
     fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
         if w.refused > m.refusals { broken.push(rule("Discord refused a request")) }
+        // After too many invalid requests, whatever else the limiter knows.
+        let stopped = to_limiter(w)
+        stopped.invalid_until = NOW + SECOND
+        for r in [route_no(0), route_no(1), route_of(.Post, "/interactions/1/t/callback")] {
+            if !(admit(mut stopped, r, NOW) is .Wait(_)) { broken.push(rule("a request goes out after the stop")) }
+        }
         // `WaitForOthers` needs another request in flight.
         if w.sent.is_empty() {
             for r in 0..m.routes {

@@ -44,8 +44,11 @@ priv struct Book {
     last_id: u64 = 0,
     /// The servers in which someone is calling the bot right now.
     joining: Set<u64> = Set.new(),
-    /// How many calls [[run]] was given.
+    /// How many jobs [[run]] was given, for how many of them it has started a task, and how many of those it has joined
+    /// while it ran.
     posted: u64 = 0,
+    started: u64 = 0,
+    done: u64 = 0,
     is_running: bool = false,
     /// Set for tests, where nothing is sent.
     is_fake: bool = false,
@@ -140,6 +143,12 @@ priv fn close_job(move job: Job) needs { std.sys.Net } {
 
 priv fn close_jobs(move jobs: std.sync.Channel<Job>) needs { std.sys.Net } {
     std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
+}
+
+/// Gives [[run]] something to do.
+priv fn post_job(move job: Job) needs { Calls } {
+    Calls.post(move job)
+    with_book { mut b => b.posted += 1 }
 }
 
 /// Looks at the calls, or changes something about them.
@@ -341,8 +350,7 @@ priv fn connect(
             b.calls.insert(guild.get(), call)
             id
         }
-        Calls.post(.Call(CallJob { guild, id, line: discord.internal.voice_line(client) }))
-        with_book { mut b => b.posted += 1 }
+        post_job(.Call(CallJob { guild, id, line: discord.internal.voice_line(client) }))
     }
     loop {
         let (is_ready, is_over, trouble) = with_book { mut b =>
@@ -497,8 +505,9 @@ pub fn stream(guild: discord.GuildId) -> Stream needs { Calls } fails { discord.
     Stream { guild, number, is_fake: with_book { mut b => b.is_fake } }
 }
 
-/// Adds one Opus packet. While a second of sound is waiting, or the bot is paused, this waits too, so the bot can write
-/// as fast as it likes. False if the stream is over, because something else plays or the bot has left.
+/// Adds one Opus packet. If a second of sound is waiting already, this waits until some of it has been played, so the
+/// bot can write as fast as it likes. During a [[pause]], a stream still takes up to that second. False if the stream
+/// is over, because something else plays or the bot has left.
 pub fn Stream.write(s: Stream, packet: [u8]) -> bool needs { Calls, std.sys.Clock } fails { discord.Error } {
     let samples = check_packet(packet)?
     loop {

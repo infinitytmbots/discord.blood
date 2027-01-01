@@ -47,20 +47,20 @@ At the end of this page, your bot answers `/since` in your own server.
 
 ## 1. Install Blood
 
-[Blood](https://blood-lang.org/) is the language the bot is written in. It needs the C compiler Clang, version 16 or newer.
+[Blood](https://blood-lang.org/) is the language the bot is written in. It needs the C compiler Clang: version 18 or newer, or 17 or newer from Apple.
 
 **macOS** (15 or newer, Apple silicon) **and Linux** (x86-64 or arm64):
 
 ```sh
 xcode-select --install       # only on macOS
 sudo apt install clang curl  # only on Debian 13, Ubuntu 24.04 and newer
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
-sh install.sh --version 0.0.28
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh
+sh install.sh --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line should print `blood 0.0.28`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
+The last line should print `blood 0.0.30`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
 
 **Windows**: Blood has an experimental version. See [its instructions](https://github.com/anomalyco/blood#install).
 
@@ -102,11 +102,11 @@ pub fn main() -> u8 {
 Package {
     name: "mybot"
     entry: "mybot.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -1432,6 +1432,27 @@ assert fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, e
 
 The fake enforces Discord's documented limits, but not every rule, so the real API can still reject a request.
 
+## See what it looks like
+
+This is optional. [BludCord](https://github.com/binoverfl0w/bludcord), a Discord client in Blood, can draw what your bot sends as a picture, without a token or an account. You or your AI agent can then check a message like a web page. It is a separate project, not part of the library.
+
+BludCord's releases don't have this yet, so build [the branch `bot-gaps`](https://github.com/binoverfl0w/bludcord/tree/bot-gaps). Its README says what it needs.
+
+```sh
+blood run -- try --json "/since who:500" > reply.json
+bludcord --preview reply.json --shot reply.png
+```
+
+`try --json` writes the command and every request that the bot made. Pictures and files that the bot uploads aren't in there: put them into a folder and add `--files FOLDER`. `--wide 380` is about as wide as a phone.
+
+`try` stops after one command. To see a message after a click, write the file in a test, after `fake.handle(..)`:
+
+```rust
+std.sys.write_text("reply.json", fake.transcript())?
+```
+
+The pictures come close to Discord, but aren't exact. Polls look different, for example.
+
 ## Stub API responses
 
 Requests that read data, such as old messages, need a stubbed response, or they fail. This one returns an unknown channel:
@@ -1610,6 +1631,7 @@ In the terminal:
 |---|---|
 | `blood run -- try` | Lists the commands |
 | `blood run -- try /since who:500` | Uses one without Discord |
+| `blood run -- try --json /since who:500` | Writes what the bot sent as JSON, to [see what it looks like](https://discord.bloodpkgs.org/guides/testing.html#see-what-it-looks-like) |
 | `blood run -- check` | Tests the login, and changes nothing |
 | `blood run` | Starts the bot |
 | `blood test` | Runs the tests |
@@ -1710,7 +1732,7 @@ Other lines:
 
 **"authority approval required"** from `blood pkg lock`: something is missing in `package.blood`. The message has the exact line to add, after `manifest:` or `grants:`.
 
-**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.28.
+**"missing or invalid package provenance receipt"** or **"dependency pins, capabilities or FFI rejected"**: run `blood pkg fetch`. This happens when you build a project for the first time on another computer. If it stays, `blood --version` must be 0.0.30.
 
 **"Git revision 'refs/tags/..' not found"**: the version in `package.blood` doesn't exist. See the [releases](https://github.com/infinitytmbots/discord.blood/releases).
 
@@ -2039,7 +2061,7 @@ Add the package to `deps` in your [`package.blood`](https://discord.bloodpkgs.or
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -2244,7 +2266,7 @@ Add the package to `deps` in your [`package.blood`](https://discord.bloodpkgs.or
 ```rust
 Dep {
     name: "discord.voice"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "voice" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "voice" }
     allow_ffi: true
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
@@ -2253,7 +2275,7 @@ Dep {
 `allow_ffi` lets it use C. It needs that for [libdave](https://github.com/discord/libdave), the library that Discord's own apps use for the end-to-end encryption of calls. [Security and limits](https://discord.bloodpkgs.org/guides/security-and-limits.html#voice) says who has audited it. A script puts it into the folder `lib` of your project:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.7.0/scripts/install-libdave.sh
+curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.7.1/scripts/install-libdave.sh
 sh install-libdave.sh
 ```
 
@@ -2606,12 +2628,12 @@ Add two packages to `deps` in your [`package.blood`](https://discord.bloodpkgs.o
 ```rust
 Dep {
     name: "discord.brokers"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "brokers" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "brokers" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep {
     name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "redis" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "redis" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -2928,7 +2950,7 @@ Source: https://discord.bloodpkgs.org/guides/rpc.html
 
 `discord.rpc` is for games and other programs on the user's own computer. It talks to the Discord app there, and shows on the user's profile what they are doing. It has nothing to do with bots: a bot sets its status with `client.set_presence`.
 
-It works on macOS and Linux, also with Discord from Flatpak or Snap. **It doesn't work on Windows yet,** because Blood has no way to talk to Discord there without holding up the program.
+It works on macOS, Windows and Linux, also with Discord from Flatpak or Snap. **Windows support is new,** and hasn't been tried with the real app yet. Blood itself is experimental there.
 
 ## Set up
 
@@ -2939,20 +2961,23 @@ Add these to `deps` in your `package.blood`, and run `blood pkg lock`. You also 
 ```rust
 Dep {
     name: "discord"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "discord" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep {
     name: "discord.rpc"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "rpc" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "rpc" }
+    allow_ffi: true
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep { name: "tls", source: .Blood, caps: [.Fs] }
 ```
 
+`allow_ffi` lets it call the functions of Windows for named pipes, which is how Discord listens there. Blood asks for it on every system. The package has no C code.
+
 ## Show what the user is doing
 
-Make a client in `main`, inside `provide { std.sys.Host, std.tasks.PoolTasks } { .. }`. `PoolTasks` is for the `fork` further down:
+Make a client in `main`, inside `provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } { .. }`. `PoolTasks` is for the `fork` further down:
 
 ```rust
 let app = discord.rpc.Client.new(discord.ApplicationId.new(id))
@@ -3048,7 +3073,7 @@ fn log_in(app: discord.rpc.Client, get_token: str -> discord.Token)
 
 ```rust
 test "the profile shows the level" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -3125,7 +3150,7 @@ Since 0.4.0, each release is tried on the real Discord before it comes out.
 | Discord, version 0.7.0 on Blood 0.0.28 | The library has been completely tested. |
 | A fake voice server | Voice on macOS and Linux, with everything above, several people who come and go, and lost sessions. Receiving from several people at once, with key changes, lost, late and duplicate packets, and a bot that reads too slowly. On a Mac under full CPU load, no audio packet was more than a millisecond late. This hasn't been measured on a dedicated Linux machine. |
 | A fake Discord | All of the above again on every change, and what is hard to cause on purpose: rate limits, broken connections and resuming, adding shards while the bot runs, up to 100 shards in one process, and commands over HTTP. |
-| A model of Discord | Model checks of the rate limiter, a gateway session and the cache, in every order of events: about 30,000 situations, with lost answers, dropped connections and expired sessions. No request is refused because the bot sent too many, except the first to a limit that it doesn't know yet. The bot gets each event once, a shard always gets back online, even if Discord never resumes a session, and the cache has the same channels, threads and people in voice as the server. The models are small: two requests per window, two sessions and one lost answer. |
+| A model of Discord | Model checks of the rate limiter, a gateway session, the cache and the tasks that share the shards, in every order of events: about 200,000 situations, with lost answers, dropped connections, expired sessions, slow functions and shards that end. No request is refused because the bot sent too many, except the first to a limit that it doesn't know yet. The bot gets each event once, a shard always gets back online, even if Discord never resumes a session, and the cache has the same channels, threads and people in voice as the server. Each event is handled once, never more at a time than `concurrency` allows, and with `concurrency: 1` in the order of its shard. A slow function holds up no shard, and the client stops as soon as the bot's functions have returned. The models are small: two requests per window, two sessions, one lost answer, and two shards with two events each. |
 | Discord's own description | Each type reads an example of what Discord describes, also with an unexpected `null` in each place. Each request goes to the fake Discord. Discord describes most events only in its guides, so their examples are written by hand. |
 | Redis 7 | Events go through a real Redis stream to workers, and each command is answered once. |
 | Redis 7 | The [brokers](https://discord.bloodpkgs.org/guides/brokers.html). While 3,000 messages went through, a worker was killed, the connections were cut and the server was restarted. None was lost, and up to four came twice. |
@@ -3149,6 +3174,19 @@ To run the tests with Redis yourself, use a server that you don't need for anyth
 Source: https://discord.bloodpkgs.org/guides/migrating.html
 
 # Moving from older versions
+
+## From 0.7.0 to 0.7.1
+
+Install Blood 0.0.30 as in [Set up](https://discord.bloodpkgs.org/guides/setup.html), and write `toolchain: "0.0.30"` and the `tag` `v0.7.1` in `package.blood`. Then run `BLOOD_TOOLCHAIN=local blood pkg update`.
+
+On Macs and on Linux with arm64, Blood now needs Clang 18 or newer, or 17 or newer from Apple.
+
+Programs with `discord.rpc` need two more changes, because it works on Windows now:
+
+| Where | Write |
+|---|---|
+| `package.blood` | `allow_ffi: true` in the `Dep` of `discord.rpc`. It is needed on every system, and there is no C code |
+| `main` and tests | `provide { std.sys.Host, discord.rpc.Live }` in place of `provide { std.sys.Host }` |
 
 ## From 0.6.1 to 0.7.0
 

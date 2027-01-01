@@ -24,16 +24,16 @@ Talks to the Discord app on the same computer.
 This is for programs on the user's own computer. A bot has nothing to do with it, and sets its status with
 `discord.Client.set_presence`.
 
-**Contents:** [`Io`](#io), [`Options`](#options), [`Client`](#client), [`Activity`](#activity), [`Image`](#image), [`Party`](#party), [`Button`](#button), [`AuthorizeOptions`](#authorizeoptions), [`Session`](#session), [`Guild`](#guild), [`Channel`](#channel), [`SelectOptions`](#selectoptions), [`Device`](#device), [`DeviceEdit`](#deviceedit), [`VoiceSettings`](#voicesettings), [`VoiceSettingsEdit`](#voicesettingsedit), [`UserVoiceEdit`](#uservoiceedit), [`Error`](#error), [`Event`](#event), [`Topic`](#topic), [`Fake`](#fake), [`Reply`](#reply), [`Sent`](#sent)
+**Contents:** [`Io`](#io), [`Options`](#options), [`Client`](#client), [`Activity`](#activity), [`Image`](#image), [`Party`](#party), [`Button`](#button), [`AuthorizeOptions`](#authorizeoptions), [`Session`](#session), [`Guild`](#guild), [`Channel`](#channel), [`SelectOptions`](#selectoptions), [`Device`](#device), [`DeviceEdit`](#deviceedit), [`VoiceSettings`](#voicesettings), [`VoiceSettingsEdit`](#voicesettingsedit), [`UserVoiceEdit`](#uservoiceedit), [`Error`](#error), [`Event`](#event), [`Topic`](#topic), [`Fake`](#fake), [`Reply`](#reply), [`Sent`](#sent), [`Pipes`](#pipes), [`Live`](#live)
 {: .contents }
 
 <h2 id="io">Io</h2>
 
 ```rust
-pub bundle Io = { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process }
+pub bundle Io = { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, Pipes }
 ```
 
-Everything that a call may use. `provide { std.sys.Host }` in `main` and in tests has all of it.
+Everything that a call may use. `provide { std.sys.Host, discord.rpc.Live }` in `main` and in tests has all of it.
 
 <h2 id="options">Options</h2>
 
@@ -542,7 +542,7 @@ What to change about how this user hears somebody. What is left out stays.
 pub enum Error {
     /// Discord isn't running, or not where this program can see it.
     NotRunning,
-    /// Discord doesn't let programs talk to it in this way here. On Windows it does, but Blood can't yet.
+    /// There is no Discord app that programs could talk to on this system, such as in a browser.
     Unsupported,
     /// The activity or an argument breaks Discord's rules. Nothing was sent.
     Invalid(str),
@@ -752,5 +752,39 @@ pub struct Sent { pub command: str, pub event: str, pub args: str }
 ```
 
 A command that a [`Fake`](#fake) was sent.
+
+<h2 id="pipes">Pipes</h2>
+
+```rust
+pub shareable service Pipes {
+    // private fields
+}
+```
+
+How a [`Client`](#client) talks to Discord on Windows. On macOS and Linux it uses a socket, and never asks for this.
+
+[`Live`](#live) has the real one, for `main` and for tests.
+
+<h3 id="pipes-windows">Pipes.Windows</h3>
+
+```rust
+pub layer Pipes.Windows: Pipes needs { Kernel, std.sys.Process }
+```
+
+The real pipes. Outside of Windows there are none.
+
+<h2 id="live">Live</h2>
+
+```rust
+pub bundle Live = { Pipes.Windows, Kernel }
+```
+
+Everything for `provide` in `main` and in tests, next to `std.sys.Host`:
+
+```rust
+provide { std.sys.Host, discord.rpc.Live } { .. }
+```
+
+The package needs `allow_ffi: true` in `package.blood` for it, also in a program that never runs on Windows.
 
 {% endraw %}

@@ -621,3 +621,52 @@ test "an answer after more than three seconds comes too late, as on Discord, unl
         }
     }
 }
+
+test "the transcript has the first answer and what a click changed" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert f.transcript() == "[]"
+        f.context().reply("a \"b\"")?
+        f.handle(f.click("x")) { ctx, _: discord.ComponentData => try ctx.update("c") }
+        let all = std.json.decode<Vec<Drawn>>(f.transcript())?
+        assert [d.route.clone() for d in all] == [
+            "POST /interactions/8999/token-8999/callback", "POST /interactions/9000/token-9000/callback",
+        ]
+        assert [(d.body.kind, d.body.data.content.clone()) for d in all] == [(4, "a \"b\""), (7, "c")]
+    }
+}
+
+test "the transcript leaves out what Discord would refuse" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let ctx = f.context()
+        assert (try ctx.reply(std.text.repeat("a", 2001))).is_err()
+        ctx.reply("short")?
+        let all = std.json.decode<Vec<Drawn>>(f.transcript())?
+        assert [d.body.data.content.clone() for d in all] == ["short"]
+    }
+}
+
+test "the transcript is JSON, also with requests that aren't" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        f.client().api().revoke_token(discord.ApplicationId.new(1), discord.Token.new("s"), discord.Token.new("t"))?
+        f.client().api().delete_message(discord.ChannelId.new(5), discord.MessageId.new(6))?
+        let all = std.json.decode<Vec<Plain>>(f.transcript())?
+        assert [(d.route.clone(), d.body.clone()) for d in all] == [
+            ("POST /oauth2/token/revoke", "token=t"), ("DELETE /channels/5/messages/6", ""),
+        ]
+    }
+}
+
+@derive(std.Json)
+struct Drawn { route: str, body: DrawnAnswer }
+
+@derive(std.Json)
+struct DrawnAnswer { @std.Json(rename: "type") kind: u64, data: discord.Said }
+
+@derive(std.Json)
+struct Plain { route: str, body: str }

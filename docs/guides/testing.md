@@ -76,6 +76,27 @@ assert fake.handle(fake.click(Click.Cancel)) { ctx, event => try on_event(ctx, e
 
 The fake enforces Discord's documented limits, but not every rule, so the real API can still reject a request.
 
+## See what it looks like
+
+This is optional. [BludCord](https://github.com/binoverfl0w/bludcord), a Discord client in Blood, can draw what your bot sends as a picture, without a token or an account. You or your AI agent can then check a message like a web page. It is a separate project, not part of the library.
+
+BludCord's releases don't have this yet, so build [the branch `bot-gaps`](https://github.com/binoverfl0w/bludcord/tree/bot-gaps). Its README says what it needs.
+
+```sh
+blood run -- try --json "/since who:500" > reply.json
+bludcord --preview reply.json --shot reply.png
+```
+
+`try --json` writes the command and every request that the bot made. Pictures and files that the bot uploads aren't in there: put them into a folder and add `--files FOLDER`. `--wide 380` is about as wide as a phone.
+
+`try` stops after one command. To see a message after a click, write the file in a test, after `fake.handle(..)`:
+
+```rust
+std.sys.write_text("reply.json", fake.transcript())?
+```
+
+The pictures come close to Discord, but aren't exact. Polls look different, for example.
+
 ## Stub API responses
 
 Requests that read data, such as old messages, need a stubbed response, or they fail. This one returns an unknown channel:

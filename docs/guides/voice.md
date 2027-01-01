@@ -19,7 +19,7 @@ Add the package to `deps` in your [`package.blood`](setup.html#2-make-a-project)
 ```rust
 Dep {
     name: "discord.voice"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "voice" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "voice" }
     allow_ffi: true
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
@@ -28,7 +28,7 @@ Dep {
 `allow_ffi` lets it use C. It needs that for [libdave](https://github.com/discord/libdave), the library that Discord's own apps use for the end-to-end encryption of calls. [Security and limits](security-and-limits.html#voice) says who has audited it. A script puts it into the folder `lib` of your project:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.7.0/scripts/install-libdave.sh
+curl -fsSLO https://raw.githubusercontent.com/infinitytmbots/discord.blood/v0.7.1/scripts/install-libdave.sh
 sh install-libdave.sh
 ```
 

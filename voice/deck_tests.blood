@@ -70,3 +70,14 @@ test "a stream takes a second ahead, is silent when it runs dry, and ends when i
     deck_finish(mut d, other)
     assert deck_ending(d, other) == .Some(.Finished)
 }
+
+test "a paused stream takes up to a second ahead, and then nothing until it goes on" {
+    let d = Deck {}
+    let n = deck_load(mut d, fed())
+    d.is_paused = true
+    for _ in 0..50 { assert deck_feed(mut d, n, numbered(1).view_of(), 960) is .Taken }
+    let _ = next(mut d, 100)
+    assert deck_feed(mut d, n, numbered(2).view_of(), 960) is .Full
+    d.is_paused = false
+    assert next(mut d, 1) == [1] && deck_feed(mut d, n, numbered(2).view_of(), 960) is .Taken
+}
