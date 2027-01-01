@@ -133,7 +133,10 @@ priv const SEND_NS: u64 = 5_000 * MS
 
 /// Sends a frame in one piece.
 priv fn wire_send(wire: Wire, op: Op, json: str) needs { Lines, std.sys.Clock } fails { Error } {
-    if wire is .Fake(desk) { return std.sync.Shared.with_mutex(desk) { mut d => hear(mut d, op, json) } }
+    if wire is .Fake(desk) {
+        std.sync.Shared.with_mutex(desk) { mut d => hear(mut d, op, json) }
+        return
+    }
     let out = std.bytes.Bytes.new()
     write_frame(mut out, op, json)
     let deadline = std.sys.Clock.now() + SEND_NS

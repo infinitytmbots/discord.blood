@@ -11,7 +11,8 @@ Package {
     // Functions of Windows, without any C code: see `pipe.blood`.
     ffi: Ffi {
         symbols: [
-            "CreateFileW", "SetNamedPipeHandleState", "PeekNamedPipe", "ReadFile", "WriteFile", "CloseHandle",
+            "CreateFileW", "PeekNamedPipe", "ReadFile", "WriteFile", "GetOverlappedResult", "CancelIoEx",
+            "GetLastError", "CreateEventW", "SetEvent", "ResetEvent", "WaitForMultipleObjects", "CloseHandle",
             "GetNamedPipeServerProcessId", "OpenProcess", "OpenProcessToken", "GetTokenInformation", "EqualSid",
         ]
         links: [Link { target: "windows", libs: ["advapi32"] }]

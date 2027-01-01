@@ -9,7 +9,8 @@ const OTHER: discord.ChannelId = discord.ChannelId.new(201)
 layer Calls.Scripted(script: Script): Calls needs { std.sys.Net } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
-    defer close_jobs(move jobs)
+    let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer close_jobs(move jobs, move bell)
     fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
     fn post(move job: Job) {
         match move jobs.try_send(move job) {
@@ -18,6 +19,8 @@ layer Calls.Scripted(script: Script): Calls needs { std.sys.Net } {
         }
     }
     fn take(wait_ns: u64) -> Option<Job> { jobs.recv_timeout(wait_ns).ok() }
+    fn wake() { let _ = bell.try_send(()) }
+    fn rest() { bell.recv() ?? () }
     fn dial(_endpoint: str) -> Wire fails { Unreached } { dial_script(script)? }
 }
 

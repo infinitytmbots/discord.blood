@@ -48,15 +48,17 @@ priv bundle Web = { std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.R
 
 /// Starts a task for each new call, and for each connection that a bot listens to, until [[run]] ends.
 priv fn keep_calls() needs { Talk, Steady, std.tasks.Tasks } {
+    let reaped = with_book { mut b => b.ended }
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
         loop {
             let joined = join_finished(mut tasks)
-            let (new_jobs, is_running) = with_book { mut b =>
+            reaped += joined
+            let (new_jobs, has_ended, is_running) = with_book { mut b =>
                 let new_jobs = b.posted - b.started
                 b.started = b.posted
                 b.done += joined
-                (new_jobs, b.is_running)
+                (new_jobs, b.ended > reaped, b.is_running)
             }
             for _ in 0..new_jobs {
                 tasks.push_linear(move fork {
@@ -65,10 +67,17 @@ priv fn keep_calls() needs { Talk, Steady, std.tasks.Tasks } {
                         .Some(.Ear(job)) => keep_ear(move job),
                         .None => (),
                     }
+                    with_book { mut b => b.ended += 1 }
+                    Calls.wake()
                 })
             }
             if !is_running { break }
-            std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+            if new_jobs > 0 { continue }
+            if has_ended {
+                std.sys.Clock.sleep(std.time.millis(1))
+            } else {
+                Calls.rest()
+            }
         }
         std.Vec.drain_with(move tasks) { move one => one.join_ok() }
     }

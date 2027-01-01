@@ -17,7 +17,7 @@ For Blood 0.0.30. Bots need no change in their code, only the new Blood: see [th
 - **Blood 0.0.30 is needed.** On Macs and on Linux with arm64, it needs a newer Clang: version 18, or 17 from Apple.
 - **Programs with `discord.rpc` need two small changes:** `allow_ffi: true` in `package.blood`, and `discord.rpc.Live` next to `std.sys.Host`. See [the migration guide](docs/guides/migrating.md). Bots aren't affected.
 - Reading from the memory store is a bit faster, because the dictionary to unpack entries is made only once ([#19](https://github.com/infinitytmbots/discord.blood/issues/19)).
-- A bot without anything to do wakes up less often: four times a second for each shard, without the five times that came on top ([#16](https://github.com/infinitytmbots/discord.blood/issues/16)).
+- A bot without anything to do wakes up less often: four times a second for each shard, and not at all in `Client.serve`, `discord.voice.run` or between shards ([#16](https://github.com/infinitytmbots/discord.blood/issues/16)).
 
 ### Fixed
 

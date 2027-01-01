@@ -165,10 +165,15 @@ priv fn set_permits(s: std.sync.Semaphore, count: u64) {
     if count > 0 { s.release(count) }
 }
 
+priv fn set_bell(bell: std.sync.Channel<()>, rung: u64) {
+    while bell.try_recv() is .Ok(_) {}
+    if rung > 0 { let _ = bell.try_send(()) }
+}
+
 priv fn set_crew(w: Crew, c: Client, b: Bot) {
     for at in 0..PLACES { set_post(w.posts[at].value, b.places[at]) }
     set_permits(w.permits, b.permits)
-    set_permits(c.alarm.value.bell, b.bell)
+    set_bell(c.alarm.value.bell, b.bell)
     c.alarm.value.is_resting.store(b.is_resting, .Relaxed)
     c.stopping.store(b.is_stopping, .Relaxed)
     for i in 0..b.queue.count { let _ = try_give(c, numbered(b.queue.items[i])) }
@@ -178,7 +183,7 @@ priv fn set_crew(w: Crew, c: Client, b: Bot) {
 priv fn keep_crew(w: Crew, c: Client, mut b: Bot) {
     for at in 0..PLACES { keep_post(w.posts[at].value, mut b.places[at]) }
     b.permits = w.permits.available_permits()
-    b.bell = c.alarm.value.bell.available_permits()
+    b.bell = std.sync.Channel.len(c.alarm.value.bell)
     b.is_resting = c.alarm.value.is_resting.load(.Relaxed)
     b.queued_bytes = c.queued_bytes.load(.Relaxed)
     b.queue = Numbers {}
@@ -275,7 +280,7 @@ priv fn go(m: CrewModel, mut b: Bot, next: Next) -> Option<Next> {
             .Some(.TakeWaiting { back_to: .None, is_reading: false })
         },
         .Rest => {
-            if !with_crew(m, mut b, { _w => m.client.alarm.value.bell.try_acquire_one() }) { return .None }
+            if !with_crew(m, mut b, { _w => m.client.alarm.value.bell.try_recv() is .Ok(_) }) { return .None }
             b.is_resting = false
             .Some(.LookOut)
         },
@@ -697,11 +702,11 @@ priv fn collide(prepare: () -> (), one: () -> (), other: () -> (), check: () -> 
     }
 }
 
-priv fn say_stop(c: Client) { c.stopping.store(true, .Release) }
+priv fn say_stop(c: Client) { c.stopping.store(true, .SeqCst) }
 
 /// Whether somebody has lain down, and nobody has rung.
 priv fn sleeps_on(c: Client, rests: std.sync.Atomic<bool>) -> bool {
-    rests.load(.Acquire) && !c.alarm.value.bell.try_acquire_one()
+    rests.load(.Acquire) && !(c.alarm.value.bell.try_recv() is .Ok(_))
 }
 
 /// The model takes one step after the other. Here two of them overlap: each side writes something, and then looks for

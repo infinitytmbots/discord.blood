@@ -20,11 +20,16 @@ priv struct Crew {
 priv struct Alarm {
     /// True while they rest, until somebody rings.
     is_resting: std.sync.Atomic<bool>,
-    bell: std.sync.Semaphore,
+    bell: std.sync.Channel<()>,
 }
 
 priv fn new_alarm() -> std.sync.CachePadded<Alarm> {
-    std.sync.CachePadded.new(Alarm { is_resting: std.sync.Atomic.new(false), bell: std.sync.Semaphore.new(0) })
+    std.sync.CachePadded.new(Alarm { is_resting: std.sync.Atomic.new(false), bell: std.sync.Channel.new(1) })
+}
+
+priv fn close_alarm(move alarm: std.sync.CachePadded<Alarm>) {
+    let Alarm { bell, .. } = std.sync.CachePadded.into_inner(move alarm)
+    std.sync.Channel.release(move bell)
 }
 
 /// A place for a shard.
@@ -177,7 +182,13 @@ priv fn ring(c: Client) {
 }
 
 /// Wakes the one who watches, or keeps them from resting. For everything else that [[lie_down]] looks at.
-priv fn wake(c: Client) { c.alarm.value.bell.release(1) }
+priv fn wake(c: Client) {
+    std.sync.fence(.SeqCst)
+    if c.alarm.value.bell.try_send(()) is .Err(_) {
+        std.sync.fence(.SeqCst)
+        let _ = c.alarm.value.bell.try_send(())
+    }
+}
 
 /// The next event that waits for a permit, for somebody who has one. If there is none, the permit is given back.
 priv fn next_waiting(w: Crew, c: Client) -> Option<Queued> needs { Observer, std.sys.Clock } {
@@ -271,7 +282,7 @@ priv fn look_out(w: Crew, c: Client) -> Option<Job> needs { Observer, std.sys.Cl
         } else if calm < CALM {
             let _ = c.quit.wait_timeout(WATCH_NS)
         } else {
-            if lie_down(w, c) { c.alarm.value.bell.acquire(1) } else { calm = 0 }
+            if lie_down(w, c) { c.alarm.value.bell.recv() ?? () } else { calm = 0 }
             c.alarm.value.is_resting.store(false, .SeqCst)
         }
         let now = std.sys.Clock.now()
@@ -295,7 +306,7 @@ priv fn is_late(left_at: u64, now: u64) -> bool { left_at != 0 && now.saturating
 /// before this didn't know about the bell. So each side first says what it does, and then looks.
 priv fn lie_down(w: Crew, c: Client) -> bool {
     // Whatever somebody has rung for until now is seen below.
-    let _ = c.alarm.value.bell.try_acquire(c.alarm.value.bell.available_permits())
+    while c.alarm.value.bell.try_recv() is .Ok(_) {}
     c.alarm.value.is_resting.store(true, .SeqCst)
-    !is_anybody_away(w) && std.sync.Channel.len(c.events) == 0 && !c.stopping.load(.Acquire)
+    !is_anybody_away(w) && std.sync.Channel.len(c.events) == 0 && !c.stopping.load(.SeqCst)
 }

@@ -768,7 +768,7 @@ How a [`Client`](#client) talks to Discord on Windows. On macOS and Linux it use
 <h3 id="pipes-windows">Pipes.Windows</h3>
 
 ```rust
-pub layer Pipes.Windows: Pipes needs { Kernel, std.sys.Process }
+pub layer Pipes.Windows: Pipes needs { Kernel, std.sys.Process, std.sys.Threads }
 ```
 
 The real pipes. Outside of Windows there are none.
@@ -776,7 +776,7 @@ The real pipes. Outside of Windows there are none.
 <h2 id="live">Live</h2>
 
 ```rust
-pub bundle Live = { Pipes.Windows, Kernel }
+pub bundle Live = { Pipes.Windows, Kernel, std.sys.Threads.Live }
 ```
 
 Everything for `provide` in `main` and in tests, next to `std.sys.Host`:

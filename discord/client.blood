@@ -148,9 +148,11 @@ pub struct Client {
     /// Set with `stopping`, for those who wait.
     priv quit: std.sync.WaitFlag,
     /// Rung when [[next_shards]] has something to do before its next check.
-    priv growth_bell: std.sync.Semaphore,
+    priv growth_bell: std.sync.Channel<()>,
     /// For the helpers of [[Client.run]].
     priv alarm: std.sync.CachePadded<Alarm>,
+    /// Set while [[Client.serve]] listens for HTTP requests.
+    priv server: std.sync.Mutex<Option<http.ServerHandle>>,
     /// Shards that have a connection or are about to get one.
     priv open_shards: std.sync.Atomic<u64>,
     priv log: std.sync.Shared<std.sync.Mutex<Log>>,
@@ -234,7 +236,8 @@ priv fn assemble(
         events: std.sync.Channel.new(QUEUE), queued_bytes: std.sync.Atomic.new(0u64),
         state: std.sync.Mutex.new(ClientState {}), charge: std.sync.Atomic.new(0u64),
         stopping: std.sync.Atomic.new(false), quit: std.sync.WaitFlag.new(),
-        growth_bell: std.sync.Semaphore.new(0), alarm: new_alarm(),
+        growth_bell: std.sync.Channel.new(1), alarm: new_alarm(),
+        server: std.sync.Mutex.new(.None),
         open_shards: std.sync.Atomic.new(0u64), log: std.sync.Shared.new_mutex(Log {}),
         collecting: std.sync.Shared.new_atomic(false),
         voice: std.sync.Shared.new_mutex(VoiceDesk {}), gateway,
@@ -243,10 +246,13 @@ priv fn assemble(
 
 /// Frees the client. Write `defer client.close()` right after making it.
 pub fn Client.close(move c: Client) {
-    let Client { api, events, state, gateway, log, collecting, voice, quit, .. } = move c
+    let Client { api, events, growth_bell, alarm, server, state, gateway, log, collecting, voice, quit, .. } = move c
     api.close()
     quit.close()
     std.sync.Channel.release(move events)
+    std.sync.Channel.release(move growth_bell)
+    close_alarm(move alarm)
+    release_server(std.sync.Mutex.into_inner(move server))
     let _ = std.sync.Mutex.into_inner(move state)
     std.sync.Shared.release_mutex(move log)
     std.sync.Shared.release_atomic(move collecting)
@@ -369,10 +375,17 @@ priv fn next_queued(c: Client) -> Option<Queued> {
 
 /// Makes [[Client.run]] return, after handling the events that are already waiting. The bot goes offline.
 pub fn Client.stop(c: Client) {
-    c.stopping.store(true, .Release)
+    c.stopping.store(true, .SeqCst)
     c.quit.notify_all()
-    c.growth_bell.release(1)
+    std.sync.Channel.close(c.growth_bell)
     wake(c)
+    let server: Option<http.ServerHandle> = c.server.with { mut slot =>
+        if slot is .Some(h) { .Some(h.share()) } else { .None }
+    }
+    if move server is .Some(h) {
+        h.shutdown()
+        h.release()
+    }
     // Active shards drain held events before connect closes the queue. Standalone workers
     // have no gateway to wake a blocked reader.
     if c.state.with({ mut s => s.running.is_empty() }) {
@@ -511,7 +524,7 @@ priv fn shard_failed(c: Client, e: discord.Error, set: u64) {
             },
         }
     }
-    if handled { c.growth_bell.release(1) } else { give_up(c, e) }
+    if handled { let _ = c.growth_bell.try_send(()) } else { give_up(c, e) }
 }
 
 /// Stops all shards because of `e`. The first reason counts.

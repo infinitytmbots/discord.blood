@@ -42,7 +42,7 @@ Talks to the Discord app on the same computer, over its local socket: Rich Prese
 
 **What was decided on the way**
 
-- **On Windows, Discord listens on a named pipe.** Blood can't open one, so the package names eleven functions of Windows itself. It asks how much is waiting before each read, because a read that waits would hold up every write. Nobody has tried it with the real app yet.
+- **On Windows, Discord listens on a named pipe.** Blood can't open one, so the package names seventeen functions of Windows itself, with overlapped reads and writes so that waiting for events neither polls nor holds up commands. Nobody has tried it with the real app yet.
 - **It has no C.** Blood's own service for Unix sockets opens the connection on macOS and Linux. The program hands over both, with `provide { std.sys.Host, discord.rpc.Live }`.
 - **The client remembers the activity, the subscriptions and the login,** and sets them again after Discord was restarted. That is where users of other libraries have most trouble.
 

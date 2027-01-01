@@ -238,10 +238,10 @@ priv fn next_shards(c: Client, mut g: Growing) -> Option<NewShards> needs { Io }
         }
         // [[Client.stop]] rings too, and so does a shard that Discord has refused.
         if every == 0 {
-            c.growth_bell.acquire(1)
+            c.growth_bell.recv() ?? ()
         } else {
             let left = g.next_check.saturating_sub(std.sys.Clock.now())
-            let _ = c.growth_bell.acquire_timeout(1, std.time.nanos(left))
+            let _ = c.growth_bell.recv_timeout(left)
         }
     }
     .None

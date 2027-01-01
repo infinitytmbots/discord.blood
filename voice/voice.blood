@@ -34,6 +34,8 @@ pub shareable service Calls {
     /// Hands a new call to [[run]].
     priv fn post(move job: Job)
     priv fn take(wait_ns: u64) -> Option<Job>
+    priv fn wake()
+    priv fn rest()
     /// Opens a connection to a voice server.
     priv fn dial(endpoint: str) -> Wire fails { Unreached }
 }
@@ -44,10 +46,11 @@ priv struct Book {
     last_id: u64 = 0,
     /// The servers in which someone is calling the bot right now.
     joining: Set<u64> = Set.new(),
-    /// How many jobs [[run]] was given, for how many of them it has started a task, and how many of those it has joined
-    /// while it ran.
+    /// How many jobs [[run]] was given, for how many of them it has started a task, how many of those tasks have
+    /// ended, and how many [[run]] has joined while it ran.
     posted: u64 = 0,
     started: u64 = 0,
+    ended: u64 = 0,
     done: u64 = 0,
     is_running: bool = false,
     /// Set for tests, where nothing is sent.
@@ -101,7 +104,8 @@ pub layer Calls.Live: Calls
     needs { http.HostLookup, std.sys.Net, tls.Tls, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
-    defer close_jobs(move jobs)
+    let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer close_jobs(move jobs, move bell)
     fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
     fn post(move job: Job) {
         match move jobs.try_send(move job) {
@@ -110,6 +114,8 @@ pub layer Calls.Live: Calls
         }
     }
     fn take(wait_ns: u64) -> Option<Job> { jobs.recv_timeout(wait_ns).ok() }
+    fn wake() { let _ = bell.try_send(()) }
+    fn rest() { bell.recv() ?? () }
     fn dial(endpoint: str) -> Wire fails { Unreached } { dial_server(endpoint)? }
 }
 
@@ -131,6 +137,8 @@ pub layer Calls.Fake: Calls needs { std.sys.Net } {
     fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
     fn post(move job: Job) { close_job(move job) }
     fn take(_wait_ns: u64) -> Option<Job> { .None }
+    fn wake() {}
+    fn rest() {}
     fn dial(_endpoint: str) -> Wire fails { Unreached } { fail Unreached { reason: "this is only a test" } }
 }
 
@@ -141,14 +149,16 @@ priv fn close_job(move job: Job) needs { std.sys.Net } {
     }
 }
 
-priv fn close_jobs(move jobs: std.sync.Channel<Job>) needs { std.sys.Net } {
+priv fn close_jobs(move jobs: std.sync.Channel<Job>, move bell: std.sync.Channel<()>) needs { std.sys.Net } {
     std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
+    std.sync.Channel.release(move bell)
 }
 
 /// Gives [[run]] something to do.
 priv fn post_job(move job: Job) needs { Calls } {
     Calls.post(move job)
     with_book { mut b => b.posted += 1 }
+    Calls.wake()
 }
 
 /// Looks at the calls, or changes something about them.
@@ -202,6 +212,7 @@ pub fn run<T: std.Portable>(body: () -> T) -> T needs { discord.Io, Io } {
         let crew = fork { keep_calls() }
         let out = body()
         with_book { mut b => b.is_running = false }
+        Calls.wake()
         crew.join_ok()
         out
     }

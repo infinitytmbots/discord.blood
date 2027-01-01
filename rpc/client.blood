@@ -43,6 +43,7 @@ pub struct Client {
     priv state: std.sync.Mutex<State>,
     /// Ends the waiting of whoever has `state`, so that others get it.
     priv bell: std.sync.Mutex<Option<std.sys.Waker>>,
+    priv wake_chan: std.sync.Shared<std.sync.Channel<()>>,
     /// How many want `state`.
     priv callers: std.sync.Atomic<u64>,
     /// True while whoever has `state` waits for something.
@@ -53,6 +54,7 @@ pub struct Client {
 priv struct State {
     wire: Option<Wire> = .None,
     poll: Option<std.sys.Poller> = .None,
+    pipe_bell: Option<PipeBell> = .None,
     /// Received, and not yet read.
     rx: std.bytes.Bytes = std.bytes.Bytes.new(),
     /// The last look has left something to read, so there is nothing to wait for.
@@ -129,6 +131,7 @@ priv fn client_on(
     Client {
         app, addresses: addresses.clone(), fake, state: std.sync.Mutex.new(State {}),
         bell: std.sync.Mutex.new(Option<std.sys.Waker>.None),
+        wake_chan: std.sync.Shared.new(std.sync.Channel.new(1)),
         callers: std.sync.Atomic.new(0u64), is_resting: std.sync.Atomic.new(false),
         stopping: std.sync.Atomic.new(false),
     }
@@ -136,8 +139,8 @@ priv fn client_on(
 
 /// Ends the connection, and with it the activity.
 pub fn Client.close(move c: Client) needs { Io } {
-    let Client { fake, state, bell, .. } = move c
-    let State { wire, poll, .. } = std.sync.Mutex.into_inner(move state)
+    let Client { fake, state, bell, wake_chan, .. } = move c
+    let State { wire, poll, pipe_bell, .. } = std.sync.Mutex.into_inner(move state)
     match move wire {
         .Some(w) => {
             wire_send(w, .Close, "{}") ?? ()
@@ -146,18 +149,21 @@ pub fn Client.close(move c: Client) needs { Io } {
         .None => (),
     }
     match move std.sync.Mutex.into_inner(move bell) { .Some(w) => w.release(), .None => () }
+    std.sync.Shared.with(wake_chan) { ch => ch.close() }
+    match move pipe_bell { .Some(b) => Pipes.close_bell(move b), .None => () }
+    release_wake_chan(move wake_chan)
     match move poll { .Some(p) => std.sys.Poll.close(mut p) ?? (), .None => () }
     match move fake { .Some(f) => release_desk(move f), .None => () }
 }
 
 /// Makes [[Client.next_event]] and [[Client.run]] return.
 pub fn Client.stop(c: Client) {
-    c.stopping.store(true, .Release)
+    c.stopping.store(true, .SeqCst)
     ring(c)
 }
 
 /// True after [[Client.stop]].
-pub fn Client.is_stopping(c: Client) -> bool { c.stopping.load(.Acquire) }
+pub fn Client.is_stopping(c: Client) -> bool { c.stopping.load(.SeqCst) }
 
 /// The user whose Discord this is.
 pub fn Client.user(c: Client) -> discord.User needs { Io } fails { Error } {
@@ -275,7 +281,16 @@ pub fn Client.run(c: Client) needs { Io } fails { Error } { while !c.is_stopping
 
 // ---- One at a time ----
 
-priv fn ring(c: Client) { c.bell.with { mut b => if b is .Some(w) { w.wake() } } }
+priv fn ring(c: Client) {
+    let waker: Option<std.sys.Waker> = c.bell.with { mut b =>
+        if b is .Some(w) { .Some(w.share()) } else { .None }
+    }
+    if move waker is .Some(w) {
+        w.wake()
+        w.release()
+    }
+    std.sync.Shared.with(c.wake_chan) { ch => let _ = ch.try_send(()) }
+}
 
 /// Whoever wants the state calls this first, and [[come_in]] once they have it. Whoever waits for something in there is
 /// woken.
@@ -303,32 +318,27 @@ priv fn rest(c: Client, mut s: State, until: u64, ends_with_stop: bool) needs { 
     open_poll(c, mut s)?
     // In this order, and the other way round in [[knock]], so that one of the two notices the other.
     c.is_resting.store(true, .SeqCst)
-    if c.callers.load(.SeqCst) == 0 && !(ends_with_stop && c.is_stopping()) { wait_on_poll(mut s, until - now) }
+    if c.callers.load(.SeqCst) == 0 && !(ends_with_stop && c.is_stopping()) { wait_on_poll(c, mut s, until - now) }
     c.is_resting.store(false, .SeqCst)
 }
 
-priv fn wait_on_poll(mut s: State, wait_ns: u64) needs { std.sys.Poll, std.sys.Clock, Pipes } {
+priv fn wait_on_poll(c: Client, mut s: State, wait_ns: u64) needs { std.sys.Poll, Pipes } {
     if s.has_more { return }
-    if !(s.wire is .Some(.Pipe(_))) {
-        let _ = poll_once(mut s, wait_ns)
-        return
+    if s.wire is .Some(.Fake(desk)) {
+        if std.sync.Shared.with_mutex(desk, { mut d => !d.is_open || !d.out.is_empty() }) { return }
     }
-    // Windows can't watch a pipe together with the bell, so somebody has to look. An answer usually comes at once.
-    let until = std.sys.Clock.now().saturating_add(wait_ns)
-    let nap = MS
-    loop {
-        let left = until.saturating_sub(std.sys.Clock.now())
-        if left == 0 || has_news(s) || poll_once(mut s, std.num.min(nap, left)) { return }
-        nap = std.num.min(nap * 2, LONGEST_NAP_NS)
+    let rx = std.mem.replace(mut s.rx, std.bytes.Bytes.new())
+    let waited_pipe = if s.wire is .Some(.Pipe(pipe)) {
+        if s.pipe_bell is .Some(bell) {
+            std.sync.Shared.with(c.wake_chan) { ch => Pipes.wait(pipe, mut rx, bell, ch, wait_ns) }
+        }
+        true
+    } else {
+        false
     }
-}
-
-/// How long news on a pipe may go unnoticed, if there hasn't been any for a while.
-priv const LONGEST_NAP_NS: u64 = 50 * MS
-
-/// Whether something has arrived on the pipe, or its end.
-priv fn has_news(s: State) -> bool needs { Pipes } {
-    if s.wire is .Some(.Pipe(pipe)) { Pipes.waiting(pipe) != .Some(0) } else { true }
+    s.rx = move rx
+    if waited_pipe { return }
+    let _ = poll_once(mut s, wait_ns)
 }
 
 /// Waits for the socket or the bell. False if the time was up first.
@@ -370,7 +380,14 @@ priv fn watch(mut s: State, on: bool) -> bool needs { std.sys.Poll } {
 
 priv const WIRE: std.sys.Token = std.sys.Token { raw: 1 }
 
-priv fn open_poll(c: Client, mut s: State) needs { std.sys.Poll } fails { Error } {
+priv fn open_poll(c: Client, mut s: State) needs { std.sys.Poll, Pipes } fails { Error } {
+    if s.pipe_bell is .None {
+        let made = Pipes.open_bell(c.wake_chan.share()) ?? fail .Lost { reason: "the system can't wait for it" }
+        match move std.mem.replace(mut s.pipe_bell, .Some(made)) {
+            .Some(old) => Pipes.close_bell(move old),
+            .None => (),
+        }
+    }
     if s.poll is .Some(_) { return }
     let p = std.sys.Poll.open() catch { _ => fail .Lost { reason: "the system can't wait for it" } }
     match (try p.waker(std.sys.WAKE_TOKEN)) {
@@ -402,7 +419,7 @@ priv fn get_ready(c: Client, mut s: State) needs { Io } fails { Error } {
             go_on(mut s)?
             let until = until_of(s) ?? break
             // Nobody else gets in meanwhile, not even if they ring.
-            wait_on_poll(mut s, until.saturating_sub(std.sys.Clock.now()))
+            wait_on_poll(c, mut s, until.saturating_sub(std.sys.Clock.now()))
         }
     }
     if done is .Err(e) {

@@ -17,22 +17,42 @@ struct Far {
     /// How often it has read while nothing was there. On Windows, each would have been the end of the program.
     hangs: u64 = 0,
     closed: u64 = 0,
+    bells: Vec<std.sync.Shared<std.sync.Channel<()>>> = Vec.new_linear(),
 }
 
 /// Shared by the pretended app and the program.
-struct FarEnd { far: std.sync.Shared<std.sync.Mutex<Far>> }
+struct FarEnd {
+    far: std.sync.Shared<std.sync.Mutex<Far>>,
+}
 
 fn far_end(number: u64) -> FarEnd {
-    FarEnd { far: std.sync.Shared.new_mutex(Far { name: pipe_names(.Some(number))[0].clone() }) }
+    FarEnd {
+        far: std.sync.Shared.new_mutex(Far { name: pipe_names(.Some(number))[0].clone() }),
+    }
 }
 
 fn close_far_end(move end: FarEnd) {
     let FarEnd { far } = move end
-    std.sync.Shared.release_mutex(move far)
+    std.sync.Shared.release_mutex_with(move far) { move f =>
+        let Far { bells, .. } = move f
+        std.Vec.drain_with(move bells) { move ch => release_wake_chan(move ch) }
+    }
 }
 
 fn at_far_end<T: std.Portable>(end: FarEnd, change: (mut Far) -> T from {}) -> T {
     std.sync.Shared.with_mutex(end.far, change)
+}
+
+fn wake_far_end(end: FarEnd) {
+    let bells = std.sync.Shared.with_mutex(end.far) { mut f =>
+        let out: Vec<std.sync.Shared<std.sync.Channel<()>>> = Vec.new_linear()
+        for ch in f.bells { out.push_linear(ch.share()) }
+        out
+    }
+    std.Vec.drain_with(move bells) { move ch =>
+        std.sync.Shared.with(ch) { inner => let _ = inner.try_send(()) }
+        release_wake_chan(move ch)
+    }
 }
 
 layer Pipes.Pretend(end: FarEnd): Pipes {
@@ -45,7 +65,11 @@ layer Pipes.Pretend(end: FarEnd): Pipes {
             f.to_program.clear()
             true
         }
-        if is_there { .Some(Pipe { handle: 7 }) } else { .None }
+        if is_there {
+            .Some(Pipe { handle: 7, read_event: 0, write_event: 0 })
+        } else {
+            .None
+        }
     }
     fn waiting(_pipe: Pipe) -> Option<u64> {
         at_far_end(end) { mut f =>
@@ -56,12 +80,26 @@ layer Pipes.Pretend(end: FarEnd): Pipes {
     fn read(_pipe: Pipe, mut into: std.bytes.Bytes) -> bool {
         let got = at_far_end(end) { mut f =>
             if f.to_program.is_empty() { f.hangs += 1 }
-            let got = f.to_program.view_range(0, f.to_program.len()).to_vec()
-            f.to_program.clear()
+            let size = std.num.min(f.to_program.len(), PIECE)
+            let got = f.to_program.view_range(0, size).to_vec()
+            f.to_program.consume(size)
             got
         }
         into.push_bytes(got)
         !got.is_empty()
+    }
+    fn wait(_pipe: Pipe, mut into: std.bytes.Bytes, _bell: PipeBell, wake_chan: std.sync.Channel<()>, wait_ns: u64) {
+        let has_news = at_far_end(end) { mut f => f.is_gone || !f.to_program.is_empty() }
+        if !has_news && wait_ns > 0 {
+            let _ = wake_chan.recv_timeout(wait_ns)
+        }
+        let got = at_far_end(end) { mut f =>
+            let size = std.num.min(f.to_program.len(), PIECE)
+            let got = f.to_program.view_range(0, size).to_vec()
+            f.to_program.consume(size)
+            got
+        }
+        into.push_bytes(got)
     }
     fn write(_pipe: Pipe, bytes: [u8]) -> Option<u64> {
         let sent = bytes.to_vec()
@@ -78,6 +116,14 @@ layer Pipes.Pretend(end: FarEnd): Pipes {
             f.is_open = false
             f.closed += 1
         }
+    }
+    fn open_bell(move wake_chan: std.sync.Shared<std.sync.Channel<()>>) -> Option<PipeBell> {
+        std.sync.Shared.with_mutex(end.far) { mut f => f.bells.push_linear(move wake_chan) }
+        .Some(PipeBell { event: 0, relay: .None })
+    }
+    fn close_bell(move bell: PipeBell) {
+        let PipeBell { relay, .. } = move bell
+        match move relay { .Some(t) => std.sys.Thread.join(move t), .None => () }
     }
 }
 
@@ -101,8 +147,15 @@ fn play_app(end: FarEnd, quits: bool) -> bool needs { std.sys.Clock } {
             .Close => return true,
             _ => {
                 let bytes: [u8] = json
-                let nonce = std.json.Cursor.new(bytes).str_or("nonce", "") ?? ""
-                write_frame(mut say, .Frame, "{\"cmd\":\"x\",\"evt\":null,\"data\":true,\"nonce\":\"$nonce\"}")
+                let c = std.json.Cursor.new(bytes)
+                let nonce = c.str_or("nonce", "") ?? ""
+                let cmd = c.str_or("cmd", "") ?? ""
+                let payload = if cmd == "BIG" {
+                    "\"${std.text.from_utf8_lossy([97u8 for _ in 0..150_000])}\""
+                } else {
+                    "true"
+                }
+                write_frame(mut say, .Frame, "{\"cmd\":\"x\",\"evt\":null,\"data\":$payload,\"nonce\":\"$nonce\"}")
                 quits
             },
         }
@@ -111,6 +164,7 @@ fn play_app(end: FarEnd, quits: bool) -> bool needs { std.sys.Clock } {
             f.to_program.push_bytes(bytes)
             f.is_gone = is_last
         }
+        wake_far_end(end)
         if is_last { return false }
     }
     false
@@ -140,6 +194,8 @@ test "a client finds a pipe, and gets along with it" {
             assert (try c.call("GET_VOICE_SETTINGS")) == .Ok("true")
             assert (try c.next_event(5000)) is .Ok(.Some(.Disconnected { .. }))
             assert (try c.set_activity(.{ details: "Level 3" })) is .Ok(_)
+            // Frames larger than 64 KB arrive in pieces and are put back together.
+            assert (try c.call("BIG")) is .Ok(big) && big.len() == 150_002
             assert std.sys.Clock.now() - start < 3000 * MS
             c.close()
             assert discord_app.join_ok()
@@ -170,7 +226,7 @@ test "while one task waits on a pipe, others get their turn, and a stop ends the
             let start = std.sys.Clock.now()
             for _ in 0..5 { assert (try c.call("GET_VOICE_SETTINGS")) == .Ok("true") }
             assert std.sys.Clock.now() - start < 1000 * MS
-            // At rest it looks about 20 times a second.
+            // At rest it doesn't poll the pipe at all.
             pause()
             let before = at_far_end(end) { mut f => f.looks }
             pause()
@@ -182,7 +238,7 @@ test "while one task waits on a pipe, others get their turn, and a stop ends the
             c.close()
             let _ = discord_app.join_ok()
         }
-        assert looks > 0 && looks < 30
+        assert looks == 0
     }
     assert at_far_end(end) { mut f => f.hangs } == 0
 }

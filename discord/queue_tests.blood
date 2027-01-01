@@ -73,9 +73,9 @@ test "a new shard is read, also if a late helper was still at its place" {
         // The last shard there has ended. The helper finds nothing, but hasn't let go yet.
         assert take_up(w.posts[0].value)
         // Another helper rests, and has to look after the new shard.
-        assert lie_down(w, c) && c.alarm.value.bell.available_permits() == 0
+        assert lie_down(w, c) && std.sync.Channel.len(c.alarm.value.bell) == 0
         assert claim(w.posts[0].value) && open_post(w.posts[0].value, c, 0, 0)
-        assert c.alarm.value.bell.available_permits() == 1
+        assert std.sync.Channel.len(c.alarm.value.bell) == 1
         assert !read_shard(w, c, 0, handle_nothing)
         let_go(w.posts[0].value, false)
         assert left_since(w.posts[0].value) != 0 && look_out(w, c) is .Some(.Shard(0))
@@ -127,9 +127,9 @@ test "the oldest event comes first, wherever it waits, and who handles one goes 
         // once.
         assert !lie_down(w, c)
         handle_all(w, c, waiting(f, now), handle_nothing)
-        assert queued(c) == 0 && w.permits.available_permits() == 1 && c.alarm.value.bell.available_permits() == 1
+        assert queued(c) == 0 && w.permits.available_permits() == 1 && std.sync.Channel.len(c.alarm.value.bell) == 1
         ring(c)
-        assert c.alarm.value.bell.available_permits() == 1
+        assert std.sync.Channel.len(c.alarm.value.bell) == 1
         // Nobody else is there to handle this one.
         assert try_give(c, waiting(f, now)).is_none() && look_out(w, c) is .Some(.Event(_))
         close_crew(move w)
