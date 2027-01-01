@@ -19,13 +19,13 @@ At the end of this page, your bot answers `/since` in your own server.
 ```sh
 xcode-select --install       # only on macOS
 sudo apt install clang curl  # only on Debian 13, Ubuntu 24.04 and newer
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.sh
-sh install.sh --version 0.0.28
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh
+sh install.sh --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-The last line should print `blood 0.0.28`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
+The last line should print `blood 0.0.30`. Add the `export` line to `~/.zshrc` or `~/.bashrc`, so that new terminals find Blood, too. On older versions of Debian and Ubuntu, get a newer Clang from [apt.llvm.org](https://apt.llvm.org/).
 
 **Windows**: Blood has an experimental version. See [its instructions](https://github.com/anomalyco/blood#install).
 
@@ -67,7 +67,7 @@ pub fn main() -> u8 {
 Package {
     name: "mybot"
     entry: "mybot.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "discord"

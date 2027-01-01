@@ -41,7 +41,7 @@ The guides are listed at https://discord.bloodpkgs.org/llms.txt. Blood itself co
 Package {
     name: "mybot"
     entry: "mybot.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "discord"
