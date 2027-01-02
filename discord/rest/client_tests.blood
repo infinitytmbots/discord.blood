@@ -794,6 +794,21 @@ layer SlowOnce: discord.store.Store needs { discord.store.Store, std.sys.Clock }
     ..
 }
 
+test "a slow store doesn't count towards max_wait_ms" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
+        provide { SlowOnce } {
+            let api = discord.rest.FakeApi.new()
+            defer api.close()
+            let client = api.client(discord.rest.Config { max_wait_ms: 100 })?
+            defer client.close()
+            api.reply("GET /users/5", .TooManyRequests { retry_after_ms: 20, global: false })
+            api.reply("GET /users/5", .Json(r#"{"id":"5","username":"ada"}"#))
+            assert client.get_user(discord.UserId.new(5))?.username == "ada"
+            assert api.sent().len() == 2
+        }
+    }
+}
+
 test "a request that runs out of time before it is sent doesn't hold up its route" {
     provide { std.sys.Clock.Test, std.sys.Random.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), discord.store.Memory, discord.Observer.Quiet } {
         provide { SlowOnce } {

@@ -91,15 +91,15 @@ pub fn Fake.reply(f: Fake, command: str, reply: Reply) {
 /// Lets something happen in the app. `name` is Discord's, such as `ACTIVITY_JOIN`, and `json` the event's data. False
 /// if the program hasn't subscribed to it, and so doesn't hear of it.
 pub fn Fake.emit(f: Fake, name: str, json: str) -> bool {
+    let is_heard = false
     let bells = std.sync.Shared.with_mutex(f.desk) { mut d =>
-        if !d.is_open || !d.topics.contains(name) { return Vec.new_linear<std.sys.Waker>() }
+        is_heard = d.is_open && d.topics.contains(name)
+        if !is_heard { return Vec.new_linear<std.sys.Waker>() }
         write_frame(mut d.out, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":${std.json.encode(name)},\"data\":$json,\"nonce\":null}")
         take_bells(d)
     }
-    let sent = !bells.is_empty()
     ring_bells(move bells)
-    if sent { return true }
-    std.sync.Shared.with_mutex(f.desk) { mut d => d.is_open && d.topics.contains(name) }
+    is_heard
 }
 
 /// Closes the app. Clients can't connect until [[Fake.start]].

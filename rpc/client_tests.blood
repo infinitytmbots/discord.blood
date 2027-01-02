@@ -340,7 +340,7 @@ test "one task can wait for events while others send commands, and a stop ends t
     }
 }
 
-test "a call that waits hears at once that Discord was closed, and an activity gets there all the same" {
+test "a call that waits hears at once that Discord was closed" {
     provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
@@ -348,7 +348,6 @@ test "a call that waits hears at once that Discord was closed, and an activity g
         defer app.close()
         let _ = app.user()?
         fake.reply("GET_GUILDS", .Silence)
-        fake.reply("SET_ACTIVITY", .Silence)
         scope {
             let guilds = fork { try app.get_guilds() }
             nap(100)
@@ -357,17 +356,6 @@ test "a call that waits hears at once that Discord was closed, and an activity g
             assert guilds.join_ok() is .Err(.Lost { .. })
             assert std.sys.Clock.now() - start < 2_000_000_000
         }
-        fake.start()
-        scope {
-            let shown = fork { try app.set_activity(.{ details: "Level 3" }) }
-            // Discord restarts before it has answered.
-            for _ in 0..200 { if !fake.sent().any({ s => s.command == "SET_ACTIVITY" }) { nap(5) } }
-            fake.reply("SET_ACTIVITY", .Json("null"))
-            fake.quit()
-            fake.start()
-            assert shown.join_ok() is .Ok(_)
-        }
-        assert fake.activity() is .Some(a) && a.details == "Level 3"
     }
 }
 

@@ -590,3 +590,32 @@ test "an activity that is too long isn't told to the next connection" {
         assert told_again(fake, app)? == 1 && fake.activity() is .Some(a) && a.details == "Level 3"
     }
 }
+
+/// Closes the app and opens it again at once. With [[Fake.quit]] and [[Fake.start]], the client could look in between,
+/// and would rightly say that Discord isn't running.
+fn restart(fake: Fake) {
+    let bells = std.sync.Shared.with_mutex(fake.desk) { mut d =>
+        hang_up(mut d)
+        take_bells(d)
+    }
+    ring_bells(move bells)
+}
+
+test "an activity gets there, also if Discord restarts before it has answered" {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        fake.reply("SET_ACTIVITY", .Silence)
+        scope {
+            let shown = fork { try app.set_activity(.{ details: "Level 3" }) }
+            assert until_true() { fake.sent().any({ s => s.command == "SET_ACTIVITY" }) }
+            fake.reply("SET_ACTIVITY", .Json("null"))
+            restart(fake)
+            assert shown.join_ok() is .Ok(_)
+        }
+        assert fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}

@@ -134,11 +134,13 @@ pub layer Calls.Fake: Calls needs { std.sys.Net } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(
         Book { is_running: true, is_fake: true },
     )
+    let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer drop_bell(move bell)
     fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
     fn post(move job: Job) { close_job(move job) }
     fn take(_wait_ns: u64) -> Option<Job> { .None }
-    fn wake() {}
-    fn rest() {}
+    fn wake() { let _ = bell.try_send(()) }
+    fn rest() { bell.recv() ?? () }
     fn dial(_endpoint: str) -> Wire fails { Unreached } { fail Unreached { reason: "this is only a test" } }
 }
 
@@ -153,6 +155,8 @@ priv fn close_jobs(move jobs: std.sync.Channel<Job>, move bell: std.sync.Channel
     std.sync.Channel.close_drain(move jobs) { move job => close_job(move job) }
     std.sync.Channel.release(move bell)
 }
+
+priv fn drop_bell(move bell: std.sync.Channel<()>) { std.sync.Channel.release(move bell) }
 
 /// Gives [[run]] something to do.
 priv fn post_job(move job: Job) needs { Calls } {

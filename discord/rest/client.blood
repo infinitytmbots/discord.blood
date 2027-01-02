@@ -222,11 +222,10 @@ priv fn client_send(c: Client, r: Route, p: Payload = Payload {}) -> Answer need
     let refusals: u64 = 0
     loop {
         if c.refused.load(.Acquire) { fail refused_token(may_have_worked) }
-        let asked = std.sys.Clock.now()
-        let deadline = std.num.min(end_by, asked.saturating_add(patience))
-        let key = c.wait_turn(r, deadline) catch { e => fail if may_have_worked { after_lost(e) } else { e } }
+        let key = c.wait_turn(r, end_by, mut patience) catch {
+            e => fail if may_have_worked { after_lost(e) } else { e },
+        }
         let admitted = std.sys.Clock.now()
-        patience = patience.saturating_sub(admitted.saturating_sub(asked))
         let remaining_ms = end_by.saturating_sub(admitted) / MS
         if remaining_ms == 0 {
             // Give the place back, or the route would wait for this request forever.
@@ -365,8 +364,11 @@ priv fn Client.count_invalid(c: Client) needs { Sharing } {
     discord.store.Store.delete("$prefix:invalid:$slot") catch { e => discord.internal.store_failed(c, e) }
 }
 
-/// Waits until `r` may be sent. Returns the key to report the answer under.
-priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io } fails { discord.Error } {
+/// Waits until `r` may be sent, but not past `end_by`. Returns the key to report the answer under.
+///
+/// Only the waits come off `patience`. The time that a slow store takes doesn't.
+priv fn Client.wait_turn(c: Client, r: Route, end_by: u64, mut patience: u64) -> str
+    needs { Io } fails { discord.Error } {
     // Discord blocks those who keep calling webhooks that are gone.
     if is_webhook(r) && c.limits.with({ mut l => l.gone.contains(r.major) }) {
         fail .Api(discord.ApiError {
@@ -391,10 +393,12 @@ priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io }
             .Wait(ns) => ns,
             .WaitForOthers => 5 * MS,
         }
-        if now.saturating_add(wait) > deadline {
+        let from = std.sys.Clock.now()
+        if wait > patience || from.saturating_add(wait) > end_by {
             fail .RateLimited { route: r.shown.clone(), retry_after_ms: wait / MS }
         }
         std.sys.Clock.sleep(std.time.nanos(wait))
+        patience = patience.saturating_sub(std.sys.Clock.now().saturating_sub(from))
     }
 }
 

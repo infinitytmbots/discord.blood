@@ -762,3 +762,20 @@ test "a run gives back the task of a call while it goes on" {
         assert is_back.load(.Acquire)
     }
 }
+
+test "with the fake, whoever keeps the calls rests until there is something to do" {
+    provide { discord.Live, tls.Disabled, Calls.Fake } {
+        let rested: std.sync.Channel<()> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move rested)
+        scope {
+            let resting = fork {
+                Calls.rest()
+                let _ = rested.try_send(())
+            }
+            let was_early = rested.recv_timeout(50 * MS).is_ok()
+            Calls.wake()
+            resting.join_ok()
+            assert !was_early
+        }
+    }
+}

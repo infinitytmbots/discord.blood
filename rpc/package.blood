@@ -12,8 +12,9 @@ Package {
     ffi: Ffi {
         symbols: [
             "CreateFileW", "PeekNamedPipe", "ReadFile", "WriteFile", "GetOverlappedResult", "CancelIoEx",
-            "GetLastError", "CreateEventW", "SetEvent", "ResetEvent", "WaitForMultipleObjects", "CloseHandle",
-            "GetNamedPipeServerProcessId", "OpenProcess", "OpenProcessToken", "GetTokenInformation", "EqualSid",
+            "WaitNamedPipeW", "GetLastError", "CreateEventW", "SetEvent", "ResetEvent", "WaitForMultipleObjects",
+            "CloseHandle", "GetNamedPipeServerProcessId", "OpenProcess", "OpenProcessToken", "GetTokenInformation",
+            "EqualSid",
         ]
         links: [Link { target: "windows", libs: ["advapi32"] }]
     }
