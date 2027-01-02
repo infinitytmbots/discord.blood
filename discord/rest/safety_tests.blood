@@ -27,6 +27,76 @@ test "the client stops before Discord bans its address for invalid requests" {
     }
 }
 
+priv fn used(id: u64) -> discord.Interaction fails { std.json.Bad } {
+    discord.Interaction.from_json(std.bytes.of_str(
+        "{\"id\":\"$id\",\"application_id\":\"2\",\"type\":2,\"token\":\"tok-en\",\"user\":{\"id\":\"3\",\"username\":\"u\"},\"data\":{\"id\":\"4\",\"name\":\"ping\"}}",
+    ))?
+}
+
+test "the first answer to an interaction isn't sent either while the client has stopped" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { max_invalid_requests: 3 })?
+        defer client.close()
+        // Its own refusals count like all others.
+        for id in 1u64..4 {
+            api.reply("POST /interactions/$id/tok-en/callback", invalid(403))
+            assert failure(try client.create_response(used(id)?, .DeferredMessage { ephemeral: false })) is .Api(_)
+        }
+        let late = failure(try client.create_response(used(4)?, .DeferredMessage { ephemeral: false }))
+        assert late is .RateLimited { sent: false, .. } && api.sent().len() == 3
+        std.sys.Clock.Test.advance(std.time.seconds(601))
+        assert client.create_response(used(5)?, .DeferredMessage { ephemeral: false })? is .None
+        assert api.sent().len() == 4
+    }
+}
+
+test "a process that only sends first answers learns from others that it has to stop" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let config = discord.rest.Config { max_invalid_requests: 3 }
+        let one = api.client(config)?
+        defer one.close()
+        let two = api.client(config)?
+        defer two.close()
+        for _ in 0..3 {
+            api.reply("GET /channels/7", invalid(403))
+            assert failure(try one.get_channel(discord.ChannelId.new(7))) is .Api(_)
+        }
+        // With its next request to anything else.
+        assert failure(try two.get_channel(discord.ChannelId.new(8))) is .RateLimited { .. }
+        assert failure(try two.create_response(used(1)?, .DeferredMessage { ephemeral: false })) is .RateLimited { .. }
+        assert api.sent().len() == 3
+        // Or with the first one that is refused.
+        let three = api.client(config)?
+        defer three.close()
+        api.reply("POST /interactions/2/tok-en/callback", invalid(403))
+        assert failure(try three.create_response(used(2)?, .DeferredMessage { ephemeral: false })) is .Api(_)
+        let late = failure(try three.create_response(used(3)?, .DeferredMessage { ephemeral: false }))
+        assert late is .RateLimited { .. }
+        assert api.sent().len() == 4
+    }
+}
+
+test "a stop from a computer whose clock is ahead lasts no longer than any other" {
+    provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let api = discord.rest.FakeApi.new()
+        defer api.close()
+        let client = api.client(discord.rest.Config { egress: "shared" })?
+        defer client.close()
+        let an_hour_ahead = (std.sys.Clock.wall().ns / 1_000_000).to_u64() + 3_600_000
+        discord.store.Store.set("discord:egress:shared:blocked", "${an_hour_ahead + 600_000}", 600_000)?
+        assert failure(try client.get_channel(discord.ChannelId.new(7))) is .RateLimited { .. }
+        assert failure(try client.create_response(used(1)?, .DeferredMessage { ephemeral: false })) is .RateLimited { .. }
+        std.sys.Clock.Test.advance(std.time.seconds(601))
+        api.reply("GET /channels/7", .Json(r#"{"id":"7","type":0}"#))
+        assert client.get_channel(discord.ChannelId.new(7))?.id.get() == 7
+        assert client.create_response(used(2)?, .DeferredMessage { ephemeral: false })? is .None
+    }
+}
+
 test "other failures don't count as invalid requests" {
     provide { Simulated, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let api = discord.rest.FakeApi.new()

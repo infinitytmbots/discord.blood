@@ -41,14 +41,35 @@ pub fn Client.serve<A: Events, E: std.Show>(c: Client, endpoint: Endpoint, on: (
 priv fn listen(c: Client, endpoint: Endpoint, key: Verifier) needs { Io, std.sys.Net, std.sys.Poll } fails { Error } {
     // Lets the handlers end, also if the port is taken.
     defer std.sync.Channel.close(c.events)
-    let options = http.ServeOptions {
-        addr: if endpoint.public { http.ANY_ADDR } else { http.LOOPBACK }, tick_ms: .Some(LOOK_MS),
+    let config = http.ServerConfig {
+        addr: if endpoint.public { http.ANY_ADDR } else { http.LOOPBACK }, port: endpoint.port,
     }
-    provide { Web(c, key, endpoint.path.clone()) } {
-        http.serve_with(endpoint.port, options, { _ => if c.stopping.load(.Acquire) { http.TickAction.Stop } else { http.TickAction.Continue } }) catch {
+    let (server, handle) = http.BoundServer.bind(move config) catch {
+        std.sys.IoError { .. } => fail .Config("can't listen on port ${endpoint.port}, because another program does or it isn't allowed"),
+    }
+    defer drop_server(c, move handle)
+    release_server(c.server.with { mut slot => std.mem.replace(mut slot, .Some(handle.share())) })
+    if c.is_stopping() { handle.shutdown() }
+    provide {
+        Web(c, key, endpoint.path.clone()), http.Exchange.FromApp, http.Ticker.None, http.SseHub.None,
+        http.WorkerLane.None, http.PipeLane.None,
+    } {
+        server.run() catch {
             std.sys.IoError { .. } => fail .Config("can't listen on port ${endpoint.port}, because another program does or it isn't allowed"),
             _ => fail .Config("`${endpoint.path}` can't be a path"),
         }
+    }
+}
+
+priv fn drop_server(c: Client, move handle: http.ServerHandle) {
+    release_server(c.server.with { mut slot => std.mem.replace(mut slot, .None) })
+    handle.release()
+}
+
+priv fn release_server(move server: Option<http.ServerHandle>) {
+    match move server {
+        .Some(h) => h.release(),
+        .None => (),
     }
 }
 

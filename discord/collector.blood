@@ -190,13 +190,16 @@ priv fn enter(mut log: Log, item: Queued) {
 /// Queues an event for a handler and shows it to the collectors, or neither if the queue is full. The handler
 /// gets its number with it, and can only ask about that once the collectors have it.
 priv fn publish(c: Client, mut item: Queued) -> bool {
-    std.sync.Shared.with_mutex(c.log) { mut log =>
+    let is_queued = std.sync.Shared.with_mutex(c.log) { mut log =>
         let is_collecting = !log.places.is_empty()
         if is_collecting { item.number = next_number(log) }
         if try_give(c, item.clone()) is .Some(_) { return false }
         if is_collecting { enter(mut log, item) }
         true
     }
+    // No shard brings this one, so a crew that rests wouldn't notice.
+    if is_queued { wake(c) }
+    is_queued
 }
 
 /// Returns whether a collector is active and whether the event belongs to a fetch.

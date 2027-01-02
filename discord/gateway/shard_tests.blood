@@ -5,6 +5,11 @@ priv bundle Quiet = {
     std.sys.Net.Live, tls.Disabled, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Live, discord.store.Memory
 }
 
+/// [[Quiet]], with the first heartbeat always at the same time. By chance, one could be due while a test measures.
+priv bundle Timed = {
+    std.sys.Net.Live, tls.Disabled, std.sys.Poll.Live, std.sys.TlsRoots.Empty, std.sys.Dns.Live, http.DnsLookup, std.sys.Random.Fixed, discord.store.Memory
+}
+
 priv fn next(mut s: discord.gateway.Shard) -> discord.Event needs { discord.gateway.Io } fails { discord.Error } {
     s.next_event(600_000)? ?? .Other { name: "nothing", json: "" }
 }
@@ -417,6 +422,66 @@ test "a heartbeat that is due goes before the next command, also when sending is
             most = std.num.max(most, in_a_row)
         }
         assert most <= 42 && beats >= 2
+    }
+}
+
+test "an event doesn't wait until all commands are sent, also when sending is slow" {
+    for wait_ms in [250u64, 600_000] {
+        provide { std.sys.Clock.Test, Timed } {
+            let gateway = discord.gateway.FakeGateway.new()
+            defer gateway.close()
+            let shard = gateway.shard(discord.gateway.Config {})?
+            defer shard.close()
+            assert next(mut shard)? is .Ready(_)
+            gateway.fail_with(.SlowWrites(100))
+            for _ in 0..50 { shard.request_guild_members(discord.GuildId.new(5))? }
+            let quiet = std.sys.Clock.now()
+            assert shard.next_event(250)? is .None && std.sys.Clock.now() - quiet <= 350_000_000
+            gateway.emit("MESSAGE_CREATE", said("hi"))
+            let start = std.sys.Clock.now()
+            assert shard.next_event(wait_ms)? is .Some(event) && is_message(event, "hi")
+            // One command may be on its way when the time is up.
+            assert std.sys.Clock.now() - start <= 350_000_000
+            assert shard.next_event(10_000)? is .None
+            assert [f.clone() for f in gateway.sent() if f.starts_with("{\"op\":8,")].len() == 50
+        }
+    }
+}
+
+test "with no time to wait, commands still go out one by one" {
+    provide { std.sys.Clock.Test, Timed } {
+        let gateway = discord.gateway.FakeGateway.new()
+        defer gateway.close()
+        let shard = gateway.shard(discord.gateway.Config {})?
+        defer shard.close()
+        assert next(mut shard)? is .Ready(_)
+        gateway.fail_with(.SlowWrites(100))
+        for _ in 0..3 { shard.request_guild_members(discord.GuildId.new(5))? }
+        for _ in 0..3 { assert shard.next_event(0)? is .None }
+        assert shard.command_space() == discord.gateway.MAX_WAITING
+    }
+}
+
+test "a status keeps to its limit, however its JSON is written" {
+    let status = discord.Presence.new(.Idle).to_body()
+    for command in [
+        "{\"op\":3,\"d\":$status}", "{\"op\": 3, \"d\": $status}", " {\n\"op\" : 3,\"d\":$status}",
+        "{\"d\":$status,\"op\":3}",
+    ] {
+        provide { std.sys.Clock.Test, Timed } {
+            let gateway = discord.gateway.FakeGateway.new()
+            defer gateway.close()
+            let shard = gateway.shard(discord.gateway.Config {})?
+            defer shard.close()
+            assert next(mut shard)? is .Ready(_)
+            for _ in 0..6 {
+                shard.send(command)?
+                assert shard.next_event(100)? is .None
+            }
+            assert [f.clone() for f in gateway.sent() if f == command].len() == 5
+            // The sixth one waits, and goes with the others if another shard takes over.
+            assert shard.take_waiting() == [command.clone()] && shard.take_waiting().is_empty()
+        }
     }
 }
 

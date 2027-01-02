@@ -2,6 +2,35 @@
 
 The packages share a version. Upgrade the client and workers together when the store format changes.
 
+## 0.7.1
+
+For Blood 0.0.30. Bots need no change in their code, only the new Blood: see [the migration guide](docs/guides/migrating.md).
+
+### Added
+
+- **Look at what your bot sends.** `blood run -- try --json /command` writes the command and what the bot sent as JSON, and `fake.transcript()` does the same in a test. [BludCord](https://github.com/binoverfl0w/bludcord), a separate and optional program, can draw it as a picture, so that you or an AI agent can check it without Discord. Its releases can't do that yet, only a branch. See [the guide](docs/guides/testing.md#see-what-it-looks-like).
+- **`discord.rpc` works on Windows,** through the named pipe on which Discord listens there. It hasn't been tried with the real app yet ([#17](https://github.com/infinitytmbots/discord.blood/issues/17)).
+- A model check of the tasks that read shards and handle events. See [what has been tested](docs/guides/security-and-limits.md#what-has-been-tested).
+
+### Changed
+
+- **Blood 0.0.30 is needed.** On Macs and on Linux with arm64, it needs a newer Clang: version 18, or 17 from Apple.
+- **Programs with `discord.rpc` need two small changes:** `allow_ffi: true` in `package.blood`, and `discord.rpc.Live` next to `std.sys.Host`. See [the migration guide](docs/guides/migrating.md). Bots aren't affected.
+- Reading from the memory store is a bit faster, because the dictionary to unpack entries is made only once ([#19](https://github.com/infinitytmbots/discord.blood/issues/19)).
+- A bot without anything to do wakes up less often: four times a second for each shard, and not at all in `Client.serve`, `discord.voice.run` or between shards ([#16](https://github.com/infinitytmbots/discord.blood/issues/16)).
+
+### Fixed
+
+- A type with its own `impl discord.Events` never got an event that a variant below it takes, such as `MessageCreate(discord.Message)`. The variants are now tried from the top, as documented, if `wants` names the event.
+- On a slow connection, events waited until all commands were sent, such as requests for members. A shard could also miss the answers to its heartbeats meanwhile, and reconnect.
+- `max_wait_ms` also counted the pauses before a request is tried again, and the time that requests took. Now only waits for rate limits count, as documented. `timeout_total_ms` still limits everything.
+- A status sent as JSON with `Shard.send` only kept to Discord's limit if it was written without spaces.
+- A second `discord.voice.run` in one process took a second longer to end, and the tasks of calls that were over kept their memory until the bot stopped.
+- `discord.gateway.FakeGateway` handed over events after the time to wait was up, which a real connection doesn't.
+- After too many invalid requests, the client stops for ten minutes, but first answers to commands, clicks and forms still went out. They stop too now, and fail with `Error.RateLimited` ([#18](https://github.com/infinitytmbots/discord.blood/issues/18)).
+- When a bot got more shards, one of the new ones could stay unread, and then the client couldn't stop either. This took very unlucky timing, and the new model check found it.
+- For work on the library itself: the daily update of `tools/api` names requests written by hand if the type of an option changes, or whether it is required.
+
 ## 0.7.0
 
 For Blood 0.0.28. **Every bot needs a small change,** because since Blood 0.0.27 the app chooses who does TLS: see [the migration guide](docs/guides/migrating.md).

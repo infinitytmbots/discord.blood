@@ -114,7 +114,7 @@ priv fn pretend(listener: std.os.Fd, quits: bool) -> bool needs { std.sys.Unix, 
 
 @target(os: "macos", os: "linux")
 test "a client finds a real socket, and gets along with it" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
         // The usual folder has too long a name for a socket on macOS.
         let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
         let path = "${folder.path()}/discord-ipc-2"
@@ -151,7 +151,7 @@ test "a client finds a real socket, and gets along with it" {
 
 @target(os: "macos", os: "linux")
 test "writing to an app that is gone is an error, and doesn't end the program" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
         let path = "${folder.path()}/discord-ipc-0"
         let is_error = match move (try std.sys.Unix.listen(path, 4)) {
@@ -162,14 +162,13 @@ test "writing to an app that is gone is an error, and doesn't end the program" {
                         std.sys.Net.close_quiet(move listener)
                         false
                     },
-                    .Ok(fd) => {
+                    .Ok(wire) => {
                         // It takes the connection, and closes it.
                         match move (try std.sys.Unix.accept(listener)) {
                             .Ok(other) => std.sys.Net.close_quiet(move other),
                             .Err(_) => (),
                         }
                         std.sys.Net.close_quiet(move listener)
-                        let wire = Wire.Socket(fd)
                         let sent = try wire_send(wire, .Frame, "{}")
                         close_wire(move wire)
                         sent is .Err(.Lost { .. })
@@ -180,8 +179,8 @@ test "writing to an app that is gone is an error, and doesn't end the program" {
         // Nobody is there any more.
         let is_gone = match move (try find_app([path.clone()])) {
             .Err(e) => e is .NotRunning,
-            .Ok(fd) => {
-                std.sys.Net.close_quiet(move fd)
+            .Ok(wire) => {
+                close_wire(move wire)
                 false
             },
         }
@@ -201,7 +200,7 @@ priv layer Nameless: std.sys.Unix needs { std.sys.Unix } {
 
 @target(os: "macos", os: "linux")
 test "an app whose user isn't known gets nothing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let folder = std.r#test.TempDir.new_in("/tmp", "rpc")?
         let path = "${folder.path()}/discord-ipc-0"
         let (known, unknown) = match move (try std.sys.Unix.listen(path, 4)) {
@@ -218,10 +217,10 @@ test "an app whose user isn't known gets nothing" {
     }
 }
 
-priv fn is_there(path: str) -> bool needs { std.sys.Unix, std.sys.Net } {
+priv fn is_there(path: str) -> bool needs { std.sys.Unix, Lines } {
     match move (try find_app([path.clone()])) {
-        .Ok(fd) => {
-            std.sys.Net.close_quiet(move fd)
+        .Ok(wire) => {
+            close_wire(move wire)
             true
         },
         .Err(_) => false,
@@ -234,7 +233,7 @@ priv fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(300
 priv fn looks(f: Fake) -> u64 { std.sync.Shared.with_mutex(f.desk) { mut d => d.looks } }
 
 test "waiting for events costs nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -257,7 +256,7 @@ test "waiting for events costs nothing" {
 }
 
 test "a login that the user has ended isn't tried again" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -279,7 +278,7 @@ test "a login that the user has ended isn't tried again" {
 }
 
 test "a call hears that Discord was closed, also if another one has tried to connect meanwhile" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -296,7 +295,7 @@ test "a call hears that Discord was closed, also if another one has tried to con
 }
 
 test "a call after a stop waits for its answer without looking all the time" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -312,7 +311,7 @@ test "a call after a stop waits for its answer without looking all the time" {
 }
 
 test "an answer that comes too late is thrown away" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -328,7 +327,7 @@ test "an answer that comes too late is thrown away" {
 }
 
 test "an application id can be made good while the program runs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -344,7 +343,7 @@ test "an application id can be made good while the program runs" {
 priv fn change(f: Fake, how: (mut Desk) -> ()) { std.sync.Shared.with_mutex(f.desk) { mut d => how(mut d) } }
 
 test "a game that looks in each frame never waits, however slow Discord is" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         change(fake) { mut d => d.is_stuck = true }
@@ -363,7 +362,7 @@ test "a game that looks in each frame never waits, however slow Discord is" {
 }
 
 test "a stop ends the waiting for a Discord that hangs" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
         let fake = Fake.new()
         defer fake.close()
         change(fake) { mut d => d.is_stuck = true }
@@ -381,7 +380,7 @@ test "a stop ends the waiting for a Discord that hangs" {
 }
 
 test "a connection counts only once everything is back" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -407,7 +406,7 @@ test "a connection counts only once everything is back" {
 }
 
 test "what happens while a connection is made comes after the news that there is one" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -433,7 +432,7 @@ test "what happens while a connection is made comes after the news that there is
 }
 
 test "a Discord that hangs is given up after a while, and tried again later" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         change(fake) { mut d => d.is_stuck = true }
@@ -448,7 +447,7 @@ test "a Discord that hangs is given up after a while, and tried again later" {
 }
 
 test "an app that never stops talking doesn't keep others out" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -470,7 +469,7 @@ test "an app that never stops talking doesn't keep others out" {
 }
 
 test "what Discord sends may have a `null` anywhere, and what isn't an event is left out" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -489,7 +488,7 @@ test "what Discord sends may have a `null` anywhere, and what isn't an event is 
 }
 
 test "a command's name is text like any other" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -522,7 +521,7 @@ priv fn told_again(f: Fake, app: Client) -> u64 needs { Io } fails { Error } {
 }
 
 test "only what Discord has taken is told to the next connection" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -558,7 +557,7 @@ test "only what Discord has taken is told to the next connection" {
 }
 
 test "a connection that ends right after it was made is told from its start to its end" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         change(fake) { mut d => d.is_stuck = true }
@@ -579,7 +578,7 @@ test "a connection that ends right after it was made is told from its start to i
 }
 
 test "an activity that is too long isn't told to the next connection" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Live } {
         let fake = Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -589,5 +588,34 @@ test "an activity that is too long isn't told to the next connection" {
         assert (try app.call("SET_ACTIVITY", long)) is .Err(.Invalid(_))
         // The one before is still there.
         assert told_again(fake, app)? == 1 && fake.activity() is .Some(a) && a.details == "Level 3"
+    }
+}
+
+/// Closes the app and opens it again at once. With [[Fake.quit]] and [[Fake.start]], the client could look in between,
+/// and would rightly say that Discord isn't running.
+fn restart(fake: Fake) {
+    let bells = std.sync.Shared.with_mutex(fake.desk) { mut d =>
+        hang_up(mut d)
+        take_bells(d)
+    }
+    ring_bells(move bells)
+}
+
+test "an activity gets there, also if Discord restarts before it has answered" {
+    provide { std.sys.Host, Live, std.tasks.PoolTasks } {
+        let fake = Fake.new()
+        defer fake.close()
+        let app = fake.client()
+        defer app.close()
+        let _ = app.user()?
+        fake.reply("SET_ACTIVITY", .Silence)
+        scope {
+            let shown = fork { try app.set_activity(.{ details: "Level 3" }) }
+            assert until_true() { fake.sent().any({ s => s.command == "SET_ACTIVITY" }) }
+            fake.reply("SET_ACTIVITY", .Json("null"))
+            restart(fake)
+            assert shown.join_ok() is .Ok(_)
+        }
+        assert fake.activity() is .Some(a) && a.details == "Level 3"
     }
 }

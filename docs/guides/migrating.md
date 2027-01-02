@@ -9,6 +9,19 @@ redirect_from: /migrating.html
 
 # Moving from older versions
 
+## From 0.7.0 to 0.7.1
+
+Install Blood 0.0.30 as in [Set up](setup.html), and write `toolchain: "0.0.30"` and the `tag` `v0.7.1` in `package.blood`. Then run `BLOOD_TOOLCHAIN=local blood pkg update`.
+
+On Macs and on Linux with arm64, Blood now needs Clang 18 or newer, or 17 or newer from Apple.
+
+Programs with `discord.rpc` need two more changes, because it works on Windows now:
+
+| Where | Write |
+|---|---|
+| `package.blood` | `allow_ffi: true` in the `Dep` of `discord.rpc`. It is needed on every system, and there is no C code |
+| `main` and tests | `provide { std.sys.Host, discord.rpc.Live }` in place of `provide { std.sys.Host }` |
+
 ## From 0.6.1 to 0.7.0
 
 **Every bot needs these changes,** because since Blood 0.0.27 the app chooses who does TLS. Install Blood 0.0.28 as in [Set up](setup.html).

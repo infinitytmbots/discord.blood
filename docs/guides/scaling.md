@@ -172,12 +172,12 @@ Add two packages to `deps` in your [`package.blood`](setup.html#2-make-a-project
 ```rust
 Dep {
     name: "discord.brokers"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "brokers" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "brokers" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep {
     name: "discord.redis"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "redis" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "redis" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```

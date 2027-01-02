@@ -226,17 +226,21 @@ priv fn Shard.next_boxed(mut s: Shard, wait_ms: u64) -> Option<std.Box<discord.E
             if !s.link.write(frame) { return .Some(s.lost("the connection broke", false)) }
             session_login_sent(mut s.session, std.sys.Clock.now())
         }
+        if now >= until { return .None }
+        // A connection reads nothing once its deadline has passed, and writing can take longer than that.
+        let read_by: u64 = 0
         while session_command(mut s.session, now) is .Some(command) {
             if !s.link.write(command) {
-                // For the next connection.
-                s.session.commands.push_front(command)
+                session_unsent(mut s.session, command)
                 return .Some(s.lost("the connection broke", false))
             }
-            // A heartbeat that is due goes first, so that a slow connection can't keep it waiting.
-            if s.session.interval > 0 && std.sys.Clock.now() >= s.session.next_beat { break }
+            // On a slow connection, neither a heartbeat that is due nor events may wait for the other commands.
+            let sent_at = std.sys.Clock.now()
+            read_by = sent_at + MS
+            if s.session.interval > 0 && sent_at >= s.session.next_beat { break }
+            if sent_at >= std.num.min(until, now + LOOK_NS) { break }
         }
-        if now >= until { return .None }
-        let look_again = s.session.wants_identify || !s.session.commands.is_empty()
+        let look_again = s.session.wants_identify || session_has_commands(s.session)
         let wake = std.num.min(
             until,
             if s.session.interval > 0 {
@@ -246,7 +250,7 @@ priv fn Shard.next_boxed(mut s: Shard, wait_ms: u64) -> Option<std.Box<discord.E
                 (s.session.opened_at ?? until).saturating_add(GREETING_NS)
             },
         )
-        match s.link.read(if look_again { std.num.min(wake, now + LOOK_NS) } else { wake }) {
+        match s.link.read(std.num.max(if look_again { std.num.min(wake, now + LOOK_NS) } else { wake }, read_by)) {
             .Nothing => (),
             .Frame(text) => {
                 s.last_frame = text.len()
@@ -369,8 +373,7 @@ pub fn discord.internal.presence_command(presence: discord.Presence) -> str { "{
 /// Discord allows.
 pub fn Shard.send(mut s: Shard, json: str) fails { discord.Error } {
     if json.len() > MAX_COMMAND { fail .NotSent(.TooLarge) }
-    if s.session.commands.len() >= MAX_WAITING { fail .NotSent(.QueueFull) }
-    s.session.commands.push_back(json.clone())
+    if !session_queue(mut s.session, json) { fail .NotSent(.QueueFull) }
 }
 
 /// Maximum commands waiting on one connection.
@@ -383,6 +386,7 @@ pub fn Shard.command_space(s: Shard) -> u64 { MAX_WAITING - s.session.commands.l
 pub fn Shard.take_waiting(mut s: Shard) -> Vec<str> {
     let out: Vec<str> = []
     while s.session.commands.pop_front() is .Some(command) { out.push(command) }
+    if std.mem.replace(mut s.session.status, .None) is .Some(command) { out.push(command) }
     out
 }
 

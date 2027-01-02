@@ -267,6 +267,19 @@ fn listen(token: std.Redacted<str>) needs { discord.gateway.Io, std.sys.Stdio } 
     }
 }
 
+test "what a click changed can be written for a program that draws it" {
+    provide { discord.Live, tls.Disabled, Notes.Memory } {
+        let fake = discord.Fake.new()?
+        defer fake.close()
+        assert fake.run("/colors") { ctx, event => try on_event(ctx, event) }? is .Handled
+        assert fake.handle(fake.click("colors", ["red"])) { ctx, event => try on_event(ctx, event) } is .Handled
+        provide { std.sys.MemFs } {
+            std.sys.write_text("reply.json", fake.transcript())?
+            assert std.sys.Fs.read_text("reply.json")?.contains("You picked red")
+        }
+    }
+}
+
 test "a missing channel is reported" {
     provide { discord.Live, tls.Disabled } {
         let fake = discord.Fake.new()?

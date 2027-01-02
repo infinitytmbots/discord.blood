@@ -114,6 +114,32 @@ test "a slow function doesn't hold up its own shard, even after a quiet time" {
     }
 }
 
+test "after a quiet time, the bot still notices an event from elsewhere, and a stop" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let t = new_tally()
+        let (event_ms, stop_ms) = (0u64, 0u64)
+        scope {
+            let bot = fork { c.run { _ctx, event: Event => Result<(), Error>.Ok(count(t, event, 1000)) }? }
+            // Longer than it takes until the helpers rest, both times.
+            doze(1500)
+            let start = std.sys.Clock.now()
+            let item = Queued { event: std.Box.new(f.message("over HTTP")), bytes: 0, at: start }
+            assert publish(c, mut item)
+            for _ in 0..500 { if how_many(t) == 0 { doze(10) } }
+            event_ms = (std.sys.Clock.now() - start) / 1_000_000
+            doze(1500)
+            start = std.sys.Clock.now()
+            c.stop()
+            let _ = bot.join()
+            stop_ms = (std.sys.Clock.now() - start) / 1_000_000
+        }
+        assert close_tally(move t).len() == 1 && event_ms < 2000 && stop_ms < 2000
+    }
+}
+
 test "what has come in before the end is still handled, even if the queue was full" {
     provide { Live, tls.Disabled } {
         let f = Fake.new(Options { concurrency: 1 })?

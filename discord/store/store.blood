@@ -65,21 +65,22 @@ priv fn new_cache<V>(config: cache.Config) -> cache.Cache<str, V> {
 /// Keeps everything in this process's memory, up to the limits in [[Config]].
 pub layer Memory: Store needs { std.sys.Clock } {
     let shelves: std.sync.Mutex<Shelves> = new_shelves(Config {})
-    fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    let dict: std.compress.zstd.Dict = sample_dict()
+    fn get(key: str) -> Option<str> { shelf_get(shelves, dict, key, std.sys.Clock.now()) }
     fn get_many(keys: Vec<str>) -> Vec<Option<str>> {
         let now = std.sys.Clock.now()
-        [shelf_get(shelves, key, now) for key in keys]
+        [shelf_get(shelves, dict, key, now) for key in keys]
     }
-    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, dict, key, value, ttl_ms, std.sys.Clock.now()) }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool {
         shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now())
     }
     fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) {
         let now = std.sys.Clock.now()
-        for entry in entries { shelf_set(shelves, entry.0, entry.1, ttl_ms, now) }
+        for entry in entries { shelf_set(shelves, dict, entry.0, entry.1, ttl_ms, now) }
     }
     fn increment(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error } {
-        shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) ?? fail Error { reason: NOT_A_NUMBER }
+        shelf_increment(shelves, dict, key, ttl_ms, std.sys.Clock.now(), used) ?? fail Error { reason: NOT_A_NUMBER }
     }
     fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
     fn delete_many(keys: Vec<str>) {
@@ -91,21 +92,22 @@ pub layer Memory: Store needs { std.sys.Clock } {
 /// Like [[Memory]], with your own limits.
 pub layer Bounded(config: Config): Store needs { std.sys.Clock } {
     let shelves: std.sync.Mutex<Shelves> = new_shelves(config)
-    fn get(key: str) -> Option<str> { shelf_get(shelves, key, std.sys.Clock.now()) }
+    let dict: std.compress.zstd.Dict = sample_dict()
+    fn get(key: str) -> Option<str> { shelf_get(shelves, dict, key, std.sys.Clock.now()) }
     fn get_many(keys: Vec<str>) -> Vec<Option<str>> {
         let now = std.sys.Clock.now()
-        [shelf_get(shelves, key, now) for key in keys]
+        [shelf_get(shelves, dict, key, now) for key in keys]
     }
-    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, key, value, ttl_ms, std.sys.Clock.now()) }
+    fn set(key: str, value: str, ttl_ms: u64) { shelf_set(shelves, dict, key, value, ttl_ms, std.sys.Clock.now()) }
     fn set_if_absent(key: str, value: str, ttl_ms: u64) -> bool {
         shelf_set_if_absent(shelves, key, value, ttl_ms, std.sys.Clock.now())
     }
     fn set_many(entries: Vec<(str, str)>, ttl_ms: u64) {
         let now = std.sys.Clock.now()
-        for entry in entries { shelf_set(shelves, entry.0, entry.1, ttl_ms, now) }
+        for entry in entries { shelf_set(shelves, dict, entry.0, entry.1, ttl_ms, now) }
     }
     fn increment(key: str, ttl_ms: u64, used: u64) -> u64 fails { Error } {
-        shelf_increment(shelves, key, ttl_ms, std.sys.Clock.now(), used) ?? fail Error { reason: NOT_A_NUMBER }
+        shelf_increment(shelves, dict, key, ttl_ms, std.sys.Clock.now(), used) ?? fail Error { reason: NOT_A_NUMBER }
     }
     fn delete(key: str) { shelf_delete(shelves, key, std.sys.Clock.now()) }
     fn delete_many(keys: Vec<str>) {
@@ -145,18 +147,30 @@ priv fn start_len(key: str) -> u64 {
     0
 }
 
-priv fn shelf_get(shelves: std.sync.Mutex<Shelves>, key: str, now: u64) -> Option<str> {
+priv fn shelf_get(
+    shelves: std.sync.Mutex<Shelves>,
+    dict: std.compress.zstd.Dict,
+    key: str,
+    now: u64,
+) -> Option<str> {
     let found = shelves.with { mut s =>
         let held = s.locks.get_at(key, now)
         if held is .Some(text) { return (Option<str>.Some(text), Option<Packed>.None) }
         (Option<str>.None, s.entries.get_at(short(mut s, key), now))
     }
     if found.0.is_some() { return found.0 }
-    if found.1 is .Some(packed) { text_of(packed) } else { .None }
+    if found.1 is .Some(packed) { text_of(packed, dict) } else { .None }
 }
 
-priv fn shelf_set(shelves: std.sync.Mutex<Shelves>, key: str, value: str, ttl_ms: u64, now: u64) {
-    let packed = pack(value)
+priv fn shelf_set(
+    shelves: std.sync.Mutex<Shelves>,
+    dict: std.compress.zstd.Dict,
+    key: str,
+    value: str,
+    ttl_ms: u64,
+    now: u64,
+) {
+    let packed = pack(value, dict)
     shelves.with { mut s =>
         let _ = s.locks.remove_at(key, now)
         let place = short(mut s, key)
@@ -187,14 +201,21 @@ priv const NOT_A_NUMBER: str = "the key holds something that isn't a number"
 
 /// The count after this one, or `.None` if the key holds something else. A number that was set counts on,
 /// and keeps its time.
-priv fn shelf_increment(shelves: std.sync.Mutex<Shelves>, key: str, ttl_ms: u64, now: u64, used: u64) -> Option<u64> {
+priv fn shelf_increment(
+    shelves: std.sync.Mutex<Shelves>,
+    dict: std.compress.zstd.Dict,
+    key: str,
+    ttl_ms: u64,
+    now: u64,
+    used: u64,
+) -> Option<u64> {
     shelves.with { mut s =>
         let as_count: Option<Option<u64>> = s.locks.with_get_mut_at(key, now) { mut count => counted(mut count, used) }
         if as_count is .Some(n) { return n }
         let as_set: Option<Option<u64>> = s.entries.with_get_mut_at(short(mut s, key), now) { mut packed =>
-            let count = text_of(packed) ?? return Option<u64>.None
+            let count = text_of(packed, dict) ?? return Option<u64>.None
             let n = counted(mut count, used)
-            packed = pack(count)
+            packed = pack(count, dict)
             n
         }
         if as_set is .Some(n) { return n }

@@ -576,8 +576,9 @@ Sound that comes piece by piece: see [`stream`](#fn-stream).
 pub fn Stream.write(s: Stream, packet: [u8]) -> bool needs { Calls, std.sys.Clock } fails { discord.Error }
 ```
 
-Adds one Opus packet. While a second of sound is waiting, or the bot is paused, this waits too, so the bot can write
-as fast as it likes. False if the stream is over, because something else plays or the bot has left.
+Adds one Opus packet. If a second of sound is waiting already, this waits until some of it has been played, so the
+bot can write as fast as it likes. During a [`pause`](#fn-pause), a stream still takes up to that second. False if the stream
+is over, because something else plays or the bot has left.
 
 <h3 id="stream-finish">Stream.finish</h3>
 

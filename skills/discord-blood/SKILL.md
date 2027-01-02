@@ -41,11 +41,11 @@ The guides are listed at https://discord.bloodpkgs.org/llms.txt. Blood itself co
 Package {
     name: "mybot"
     entry: "mybot.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
@@ -148,7 +148,7 @@ Everyone who sees a button can click it, and Discord checks nothing. So each var
 | music and other audio | the package `discord.voice`: see [the guide](https://discord.bloodpkgs.org/guides/voice.html) before you write any of it, because it needs a dependency with `allow_ffi: true`, the library libdave, and `discord.voice.run() { .. }` in `main`. Then `discord.voice.join(ctx.client, guild, channel)?`, `play(guild, discord.voice.Audio.open("song.opus")?)?`, `wait(guild)`, `stop(guild)` and `leave(guild)`. It plays only Opus: convert with `ffmpeg -i song.mp3 -c:a libopus song.opus`. The queue is the bot's own: copy from `examples/jukebox`. Tests provide `discord.voice.Calls.Fake` |
 | hearing what people say in a voice channel | the same package: `discord.voice.join(ctx.client, guild, channel, self_deaf: false)?`, or `listen` fails. Then `let ears = discord.voice.listen(guild)?`, `defer ears.close()`, and in a loop `match ears.read(timeout_ms: 1000) { .Packet(p) => .., .Nothing => .., .Over => break }`. A packet has `p.user`, `p.opus`, `p.lost`, `p.at_ms` and `p.is_silence()`. It is Opus, and the package decodes nothing. Copy from `examples/echo`. Tests let people speak with `discord.voice.fake_speech(guild, user, packets)?` |
 | events, messages or questions between processes, or messages from another program | the package `discord.brokers`: see [the guide](https://discord.bloodpkgs.org/guides/brokers.html) for its dependencies. In `main`, provide `discord.redis.Broker(.{ url })`. Then `forward(client)?` and `work(client) { ctx, event => .. }?` for events, `publish("topic", x)?` and `subscribe(client, "topic") { x: T => try handle(x) }?` for messages, and `answer(client, "topic") { q: Q => .Ok(a) }?` with `ask` or `ask_all` for questions. Types need `@derive(std.Json)`. A message can come twice, so make that harmless. A loop next to the bot goes into `all { client.run { .. }?, discord.brokers.subscribe(..) { .. }? }`. Tests provide `discord.brokers.Memory` |
-| Rich Presence, for a game or desktop program and **not for a bot** | the package `discord.rpc`: see [the guide](https://discord.bloodpkgs.org/guides/rpc.html). It needs `provide { std.sys.Host, std.tasks.PoolTasks }` in `main`. Tests use `discord.rpc.Fake`, and never `discord.rpc.Client.new`, which changes the user's real Discord status. A bot sets its status with `client.set_presence` |
+| Rich Presence, for a game or desktop program and **not for a bot** | the package `discord.rpc`: see [the guide](https://discord.bloodpkgs.org/guides/rpc.html). It needs `allow_ffi: true` in its `Dep`, and `provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks }` in `main`. Tests use `discord.rpc.Fake`, and never `discord.rpc.Client.new`, which changes the user's real Discord status. A bot sets its status with `client.set_presence` |
 | a server the bot was added to | `GuildCreate(discord.GuildCreate)` with `is_new` |
 
 ## Ready-made parts
@@ -173,7 +173,7 @@ Add it to `deps`:
 ```rust
 Dep {
     name: "discord.kit"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "kit" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "kit" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 ```
@@ -230,6 +230,17 @@ fake.api().reply("GET /guilds/200/members/1", .Json(r#"{"user":{"id":"1"},"roles
 ```
 
 - For `discord.kit.once`, a second click on the same button in one test is a double click, and does nothing.
+
+## Look at it
+
+Optional: if the command `bludcord` is there and knows `--preview`, it draws what the bot sent, without Discord. Look at the picture after you change an embed, a layout or a form:
+
+```sh
+blood run -- try --json "/since who:500" > reply.json
+bludcord --preview reply.json --shot reply.png    # --files FOLDER for uploaded pictures, --wide 380 for a phone
+```
+
+After a click, write the file in a test: `std.sys.write_text("reply.json", fake.transcript())?`. Delete both files when you are done. If `bludcord` isn't there, go on without it, or ask the user before you install it: [the guide](https://discord.bloodpkgs.org/guides/testing.html#see-what-it-looks-like) says how. Polls look different on Discord.
 
 ## What the compiler means
 

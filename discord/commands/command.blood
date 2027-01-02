@@ -119,10 +119,10 @@ pub trait SlashCommand {
 /// top, and what fits none of them is left out.
 @deriver(
     discord.internal.derive_events,
-    outputs: ["default", "const EACH_COMMAND_OF_{T}_HAS_ITS_OWN_NAME"],
+    outputs: ["default", "const FIRST_READER_OF_{T}", "const EACH_COMMAND_OF_{T}_HAS_ITS_OWN_NAME"],
     uses: [
         std.Option, discord.internal.all_commands, discord.internal.all_ids, discord.internal.Payload,
-        discord.internal.own_names, discord.internal.no_clash, Event,
+        discord.internal.own_names, discord.internal.no_clash, discord.internal.reads_events, Event,
     ],
 )
 pub trait Events {
@@ -133,7 +133,8 @@ pub trait Events {
     fn ids() -> Vec<str> { [] }
     /// Whether it takes [[Autocomplete]].
     fn completes() -> bool { false }
-    /// Discord's names for the events it takes, besides interactions, or `*` for all of them.
+    /// Discord's names for the events it takes, besides interactions, or `*` for all of them. It may not get those
+    /// that aren't in here, even if [[Events.read]] would take them.
     fn wants() -> Vec<str> { [] }
     /// The event as this type, or `.None` if it is something else.
     fn read(event: Event) -> Option<Self> fails { Invalid };
@@ -321,6 +322,9 @@ pub fn discord.internal.all_ids(lists: Vec<Vec<str>>) -> Vec<str> {
     for list in lists { out.append_cloned(list) }
     out
 }
+
+/// Whether a type with these [[Events.wants]] takes any events.
+pub fn discord.internal.reads_events(wants: Vec<str>) -> bool { !wants.is_empty() }
 
 pub fn discord.internal.all_commands(lists: Vec<Vec<Command>>) -> Vec<Command> {
     let out: Vec<Command> = []

@@ -14,9 +14,22 @@ priv struct Crew {
     permits: std.sync.Semaphore,
     /// Whoever holds this keeps an eye on the posts. The other helpers wait for it.
     watch: std.sync.Mutex<()>,
-    /// True while the one who watches is resting, until `bell` rings.
+}
+
+/// Ends the rest of the one who watches. It belongs to the client, because not only the crew has reasons to.
+priv struct Alarm {
+    /// True while they rest, until somebody rings.
     is_resting: std.sync.Atomic<bool>,
-    bell: std.sync.Semaphore,
+    bell: std.sync.Channel<()>,
+}
+
+priv fn new_alarm() -> std.sync.CachePadded<Alarm> {
+    std.sync.CachePadded.new(Alarm { is_resting: std.sync.Atomic.new(false), bell: std.sync.Channel.new(1) })
+}
+
+priv fn close_alarm(move alarm: std.sync.CachePadded<Alarm>) {
+    let Alarm { bell, .. } = std.sync.CachePadded.into_inner(move alarm)
+    std.sync.Channel.release(move bell)
 }
 
 /// A place for a shard.
@@ -40,7 +53,6 @@ priv const WATCH_NS: u64 = 10_000_000
 
 /// After so many looks without a single event, there is no need to look before the next one.
 priv const CALM: u64 = 50
-priv const REST_NS: u64 = 250_000_000
 
 priv fn new_crew(concurrency: u64) -> Crew {
     let posts: Vec<std.sync.CachePadded<Post>> = Vec.new_linear()
@@ -55,7 +67,6 @@ priv fn new_crew(concurrency: u64) -> Crew {
     }
     Crew {
         posts, permits: std.sync.Semaphore.new(std.num.max(concurrency, 1)), watch: std.sync.Mutex.new(()),
-        is_resting: std.sync.Atomic.new(false), bell: std.sync.Semaphore.new(0),
     }
 }
 
@@ -93,9 +104,12 @@ priv fn claim(post: Post) -> bool { !post.is_taken.swap(true, .AcqRel) }
 priv fn open_post(post: Post, c: Client, id: u64, set: u64) -> bool needs { Io } {
     let is_open = post.served.with { mut o =>
         open_shard(c, id, set, false, mut o)
+        // A helper who comes too late for the last shard here can turn the first reader away. Then another one takes
+        // over.
+        if !o.is_empty() { leave(post, std.sys.Clock.now()) }
         !o.is_empty()
     }
-    if !is_open { post.is_taken.store(false, .Release) }
+    if is_open { ring(c) } else { post.is_taken.store(false, .Release) }
     is_open
 }
 
@@ -119,59 +133,87 @@ priv fn read_shard<A: Events, E: std.Show>(w: Crew, c: Client, at: u64, on: (Con
 
 /// The next event to handle. `.None` if there will be no more, because the shard has ended or somebody else reads it.
 priv fn next_turn(w: Crew, post: Post, c: Client, mut has_ended: bool) -> Option<Queued> needs { Io } {
-    if post.is_read.swap(true, .AcqRel) { return .None }
-    post.left_at.store(0, .Release)
+    if !take_up(post) { return .None }
     let turn = post.served.with { mut o =>
         // Ended while this one was away.
         if o.is_empty() { return Turn.GoOn }
+        arrive(post)
         let turn = Turn.GoOn
         while turn is .GoOn { turn = go_on(c, mut o[0], .Some(w)) }
-        if turn is .Handle(_) {
-            post.last_at.store(o[0].last_at, .Relaxed)
-            post.left_at.store(o[0].last_at, .SeqCst)
-        }
+        if turn is .Handle(_) { leave(post, o[0].last_at) }
         if turn is .End && (try o.pop_linear()) is .Ok(v) { finish(c, move v) }
         turn
     }
-    match turn {
-        .Handle(item) => {
-            post.is_read.store(false, .Release)
-            .Some(item)
-        },
-        .End => {
-            has_ended = true
-            post.is_read.store(false, .Release)
-            post.is_taken.store(false, .Release)
-            .None
-        },
-        .GoOn => {
-            post.is_read.store(false, .Release)
-            .None
-        },
-    }
+    has_ended = turn is .End
+    let_go(post, has_ended)
+    if turn is .Handle(item) { .Some(item) } else { .None }
+}
+
+/// Whether nobody else reads the shard. The caller does now.
+priv fn take_up(post: Post) -> bool { !post.is_read.swap(true, .AcqRel) }
+
+/// Only for a place with a shard. An empty one may be about to get a new shard, which counts as left.
+priv fn arrive(post: Post) { post.left_at.store(0, .Release) }
+
+/// From `at` on, nobody reads the shard.
+priv fn leave(post: Post, at: u64) {
+    post.last_at.store(at, .Relaxed)
+    post.left_at.store(at, .SeqCst)
+}
+
+/// Somebody else can read the shard now, or have its place if it has ended.
+priv fn let_go(post: Post, has_ended: bool) {
+    post.is_read.store(false, .Release)
+    if has_ended { post.is_taken.store(false, .Release) }
 }
 
 /// Handles an event, and then what has been waiting because there was no permit. The caller has one, which is given
 /// back.
 priv fn handle_all<A: Events, E: std.Show>(w: Crew, c: Client, first: Queued, on: (Context, A) -> Result<(), E>)
     needs { Io } {
-    if w.is_resting.load(.SeqCst) && w.is_resting.swap(false, .SeqCst) { w.bell.release(1) }
+    ring(c)
     handle_now(c, first, on)
     while next_waiting(w, c) is .Some(item) { handle_now(c, item, on) }
+}
+
+/// Wakes the one who watches, if they rest. Whoever has left a shard does this, and so with nearly every event.
+priv fn ring(c: Client) {
+    if c.alarm.value.is_resting.load(.SeqCst) && c.alarm.value.is_resting.swap(false, .SeqCst) { wake(c) }
+}
+
+/// Wakes the one who watches, or keeps them from resting. For everything else that [[lie_down]] looks at.
+priv fn wake(c: Client) {
+    std.sync.fence(.SeqCst)
+    if c.alarm.value.bell.try_send(()) is .Err(_) {
+        std.sync.fence(.SeqCst)
+        let _ = c.alarm.value.bell.try_send(())
+    }
 }
 
 /// The next event that waits for a permit, for somebody who has one. If there is none, the permit is given back.
 priv fn next_waiting(w: Crew, c: Client) -> Option<Queued> needs { Observer, std.sys.Clock } {
     loop {
-        if std.sync.Channel.try_recv(c.events) is .Ok(item) {
-            let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
-            let _ = note_wait(item)
-            return .Some(item)
-        }
-        w.permits.release(1)
-        // One may have come just before that.
-        if std.sync.Channel.len(c.events) == 0 || !w.permits.try_acquire_one() { return .None }
+        if take_waiting(c) is .Some(item) { return .Some(item) }
+        if !give_back(w, c) { return .None }
     }
+}
+
+priv fn take_waiting(c: Client) -> Option<Queued> needs { Observer, std.sys.Clock } {
+    let .Ok(item) = std.sync.Channel.try_recv(c.events) else { return .None }
+    let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
+    let _ = note_wait(item)
+    .Some(item)
+}
+
+/// Gives a permit back. True if the caller has one again, because an event has come just before that.
+priv fn give_back(w: Crew, c: Client) -> bool {
+    w.permits.release(1)
+    may_go_on(w, c)
+}
+
+/// Whether an event waits that can be handled now. If so, the caller has a permit for it.
+priv fn may_go_on(w: Crew, c: Client) -> bool {
+    std.sync.Channel.len(c.events) > 0 && w.permits.try_acquire_one()
 }
 
 /// Whether an event can be handled right now. If so, the caller has a permit for it. Those that wait come first.
@@ -186,17 +228,25 @@ priv fn may_handle(w: Crew, c: Client) -> bool {
 priv fn admit(w: Crew, c: Client, mut held: std.VecDeque<Queued>, mut at: u64) -> Option<Queued>
     needs { Observer, std.sys.Clock } {
     if held.is_empty() { return .None }
-    if may_handle(w, c) {
-        let item = held.pop_front() ?? return .None
-        let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
-        at = note_wait(item)
-        return .Some(item)
-    }
-    hand_over(c, mut held)
-    // Somebody may have given back the last permit just before that.
-    if !w.permits.try_acquire_one() { return .None }
+    if may_handle(w, c) { return take_held(c, mut held, mut at) }
+    if !queue_up(w, c, mut held) { return .None }
     at = std.sys.Clock.now()
     next_waiting(w, c)
+}
+
+priv fn take_held(c: Client, mut held: std.VecDeque<Queued>, mut at: u64) -> Option<Queued>
+    needs { Observer, std.sys.Clock } {
+    let item = held.pop_front() ?? return .None
+    let _ = c.queued_bytes.fetch_sub(item.bytes, .Relaxed)
+    at = note_wait(item)
+    .Some(item)
+}
+
+/// Hands over what waits. Whether the caller has a permit now, because somebody has given back the last one just
+/// before.
+priv fn queue_up(w: Crew, c: Client, mut held: std.VecDeque<Queued>) -> bool {
+    hand_over(c, mut held)
+    w.permits.try_acquire_one()
 }
 
 priv fn left_since(post: Post) -> u64 { post.left_at.load(.SeqCst) }
@@ -232,25 +282,31 @@ priv fn look_out(w: Crew, c: Client) -> Option<Job> needs { Observer, std.sys.Cl
         } else if calm < CALM {
             let _ = c.quit.wait_timeout(WATCH_NS)
         } else {
-            // Nothing happens. The next event rings the bell, or somebody stops the bot meanwhile. Whoever left a shard
-            // just before this didn't know about the bell. So each side first says what it does, and then looks.
-            w.is_resting.store(true, .SeqCst)
-            if !is_anybody_away(w) { let _ = w.bell.acquire_timeout(1, std.time.nanos(REST_NS)) }
-            w.is_resting.store(false, .SeqCst)
+            if lie_down(w, c) { c.alarm.value.bell.recv() ?? () } else { calm = 0 }
+            c.alarm.value.is_resting.store(false, .SeqCst)
         }
         let now = std.sys.Clock.now()
         let (is_somebody_away, newest) = (false, 0u64)
         for at in 0..w.posts.len() {
             newest = std.num.max(newest, last_since(w.posts[at].value))
             let left_at = left_since(w.posts[at].value)
-            if left_at == 0 { continue }
-            is_somebody_away = true
-            if now.saturating_sub(left_at) >= PATIENCE_NS { return .Some(.Shard(at)) }
+            is_somebody_away = is_somebody_away || left_at != 0
+            if is_late(left_at, now) { return .Some(.Shard(at)) }
         }
-        if std.sync.Channel.len(c.events) > 0 && w.permits.try_acquire_one() && next_waiting(w, c) is .Some(item) {
-            return .Some(.Event(item))
-        }
+        if may_go_on(w, c) && next_waiting(w, c) is .Some(item) { return .Some(.Event(item)) }
         calm = if newest == latest && !is_somebody_away { calm + 1 } else { 0 }
         latest = newest
     }
+}
+
+/// Whether a shard has been left for so long that somebody else shall take over.
+priv fn is_late(left_at: u64, now: u64) -> bool { left_at != 0 && now.saturating_sub(left_at) >= PATIENCE_NS }
+
+/// Says that the caller rests until the bell rings, and then returns whether that is fine. Whoever left a shard just
+/// before this didn't know about the bell. So each side first says what it does, and then looks.
+priv fn lie_down(w: Crew, c: Client) -> bool {
+    // Whatever somebody has rung for until now is seen below.
+    while c.alarm.value.bell.try_recv() is .Ok(_) {}
+    c.alarm.value.is_resting.store(true, .SeqCst)
+    !is_anybody_away(w) && std.sync.Channel.len(c.events) == 0 && !c.stopping.load(.SeqCst)
 }

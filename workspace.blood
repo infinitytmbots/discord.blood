@@ -1,6 +1,6 @@
 Workspace {
     members: ["discord", "brokers", "redis", "rpc", "voice", "kit", "examples/first", "examples/moderation", "examples/scaled", "examples/points", "examples/guide", "examples/modules", "examples/jukebox", "examples/echo", "examples/presence"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     grants: [
         Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
         Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }

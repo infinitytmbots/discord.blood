@@ -53,7 +53,7 @@ priv struct Limiter {
     buckets: Map<str, Bucket> = Map.new(),
     /// Nothing may be sent before this.
     global_until: u64 = 0,
-    /// The same after too many invalid requests, which is also for answers to interactions.
+    /// The same after too many invalid requests, which is also for all answers to interactions.
     invalid_until: u64 = 0,
     requests: u64 = 0,
     request_reset: u64 = 0,
@@ -90,9 +90,9 @@ priv fn bucket_key(l: Limiter, r: Route) -> str {
 /// While a limit is unknown only one request goes out, because sending more could already be too
 /// many. After that as many go out as Discord said remain.
 priv fn admit(mut l: Limiter, r: Route, now: u64) -> Verdict {
-    if r.exempt { return .Go }
-    let until = if r.answers { l.invalid_until } else { std.num.max(l.global_until, l.invalid_until) }
+    let until = if r.exempt || r.answers { l.invalid_until } else { std.num.max(l.global_until, l.invalid_until) }
     if now < until { return .Wait(until - now) }
+    if r.exempt { return .Go }
     if l.buckets.len() >= MAX_BUCKETS { l.forget_idle(now) }
     let key = bucket_key(l, r)
     let b = l.buckets.lookup(key) ?? Bucket {}

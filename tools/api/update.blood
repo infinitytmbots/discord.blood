@@ -217,9 +217,13 @@ priv fn Changes.compare_by_hand(mut out: Changes, before: Api, after: Api) {
         // The types that a method uses are compared on their own.
         let generated = after.model.owner_of.contains("body: $name")
         let more = missing(option_names(now), option_names(was))
-        if !more.is_empty() {
-            out.by_hand.push("`$name`: new options ${listed(quoted(more))}")
-        } else if shape(was, generated) != shape(now, generated) {
+        let different = shared(option_names(was), option_names(now)).filter { option =>
+            option_shape(was, option) != option_shape(now, option)
+        }
+        let gone = missing(option_names(was), option_names(now))
+        if !more.is_empty() { out.by_hand.push("`$name`: new options ${listed(quoted(more))}") }
+        if !different.is_empty() { out.by_hand.push("`$name`: other options ${listed(quoted(different))}") }
+        if !gone.is_empty() || shape(was, generated) != shape(now, generated) {
             out.by_hand.push("`$name`: it takes or returns something else")
         }
     }
@@ -231,10 +235,23 @@ priv fn option_names(one: Operation) -> Vec<str> {
     out
 }
 
-/// What a method has to know about a request, as text to compare.
+/// Where an option goes, whether it has to be there and its type, as text to compare.
+priv fn option_shape(one: Operation, name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for given in one.parameters() {
+        if !(text_of(given, "name") is .Some(found) && found == name) { continue }
+        let is_required = if given.get_view("required") is .Some(set) { set.encode() == "true" } else { false }
+        out.push_str("${text_of(given, "in") ?? ""} $is_required ")
+        if given.get_view("schema") is .Some(schema) { push_canonical(mut out, schema, true) }
+        out.push_str("\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// What a method has to know about a request besides its options, as text to compare.
 priv fn shape(one: Operation, generated: bool) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("${one.path} ${std.text.join(option_names(one), " ")}\n")
+    out.push_str("${one.path}\n")
     if !generated && one.about.get_view("requestBody") is .Some(body) { push_schemas(mut out, body, true) }
     out.push_str("\n")
     if one.about.get_view("responses") is .Some(answers) {

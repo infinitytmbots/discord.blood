@@ -9,7 +9,8 @@ const OTHER: discord.ChannelId = discord.ChannelId.new(201)
 layer Calls.Scripted(script: Script): Calls needs { std.sys.Net } {
     let shared: std.sync.Shared<std.sync.Mutex<Book>> = std.sync.Shared.new_mutex(Book {})
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
-    defer close_jobs(move jobs)
+    let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer close_jobs(move jobs, move bell)
     fn book() -> std.sync.Shared<std.sync.Mutex<Book>> { shared.share() }
     fn post(move job: Job) {
         match move jobs.try_send(move job) {
@@ -18,6 +19,8 @@ layer Calls.Scripted(script: Script): Calls needs { std.sys.Net } {
         }
     }
     fn take(wait_ns: u64) -> Option<Job> { jobs.recv_timeout(wait_ns).ok() }
+    fn wake() { let _ = bell.try_send(()) }
+    fn rest() { bell.recv() ?? () }
     fn dial(_endpoint: str) -> Wire fails { Unreached } { dial_script(script)? }
 }
 
@@ -702,5 +705,77 @@ test "a call that has to join again looks as it did after the last move" {
             }
         }
         assert std.sync.Mutex.into_inner(move flags) == [false, true, true]
+    }
+}
+
+test "a second run doesn't wait for the calls of the first" {
+    provide { discord.Live, tls.Disabled, Host, Dave.Pretend } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        for _ in 0..2 {
+            let start = std.sys.Clock.now()
+            run() {
+                let id = with_book { mut b =>
+                    let call = new_call(mut b, CHANNEL, discord.VoiceOptions {})
+                    b.calls.insert(GUILD.get(), call)
+                    b.last_id
+                }
+                post_job(.Call(CallJob { guild: GUILD, id, line: discord.internal.voice_line(f.client()) }))
+            }
+            // The first call has been taken, so only a job that never comes would keep the second run.
+            assert std.sys.Clock.now() - start < 900 * MS && status(GUILD).is_none()
+        }
+        let start = std.sys.Clock.now()
+        run() { () }
+        assert std.sys.Clock.now() - start < 900 * MS
+    }
+}
+
+test "tasks of calls that are over are given back while others go on" {
+    provide { discord.Live, tls.Disabled } {
+        let is_over = std.sync.Atomic.new(false)
+        scope {
+            let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for i in 0..4 {
+                tasks.push_linear(move fork { if i % 2 == 1 { while !is_over.load(.Acquire) { nap(1) } } })
+            }
+            let _ = until() { tasks[0].is_finished() && tasks[2].is_finished() }
+            let joined = join_finished(mut tasks)
+            let left = tasks.len()
+            is_over.store(true, .Release)
+            std.Vec.drain_with(move tasks) { move one => one.join_ok() }
+            assert joined == 2 && left == 2
+        }
+    }
+}
+
+test "a run gives back the task of a call while it goes on" {
+    provide { discord.Live, tls.Disabled, Host, Dave.Pretend } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        let is_back = std.sync.Atomic.new(false)
+        run() {
+            // Nobody knows this call, so its task ends at once.
+            post_job(.Call(CallJob { guild: GUILD, id: 99, line: discord.internal.voice_line(f.client()) }))
+            is_back.store(until() { with_book { mut b => b.done } == 1 }, .Release)
+        }
+        assert is_back.load(.Acquire)
+    }
+}
+
+test "with the fake, whoever keeps the calls rests until there is something to do" {
+    provide { discord.Live, tls.Disabled, Calls.Fake } {
+        let rested: std.sync.Channel<()> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move rested)
+        scope {
+            let resting = fork {
+                Calls.rest()
+                let _ = rested.try_send(())
+            }
+            let was_early = rested.recv_timeout(50 * MS).is_ok()
+            Calls.wake()
+            resting.join_ok()
+            assert !was_early
+        }
     }
 }

@@ -91,21 +91,25 @@ pub fn Fake.reply(f: Fake, command: str, reply: Reply) {
 /// Lets something happen in the app. `name` is Discord's, such as `ACTIVITY_JOIN`, and `json` the event's data. False
 /// if the program hasn't subscribed to it, and so doesn't hear of it.
 pub fn Fake.emit(f: Fake, name: str, json: str) -> bool {
-    std.sync.Shared.with_mutex(f.desk) { mut d =>
-        if !d.is_open || !d.topics.contains(name) { return false }
+    let is_heard = false
+    let bells = std.sync.Shared.with_mutex(f.desk) { mut d =>
+        is_heard = d.is_open && d.topics.contains(name)
+        if !is_heard { return Vec.new_linear<std.sys.Waker>() }
         write_frame(mut d.out, .Frame, "{\"cmd\":\"DISPATCH\",\"evt\":${std.json.encode(name)},\"data\":$json,\"nonce\":null}")
-        ring_all(d)
-        true
+        take_bells(d)
     }
+    ring_bells(move bells)
+    is_heard
 }
 
 /// Closes the app. Clients can't connect until [[Fake.start]].
 pub fn Fake.quit(f: Fake) {
-    std.sync.Shared.with_mutex(f.desk) { mut d =>
+    let bells = std.sync.Shared.with_mutex(f.desk) { mut d =>
         d.is_running = false
         hang_up(mut d)
-        ring_all(d)
+        take_bells(d)
     }
+    ring_bells(move bells)
 }
 
 /// Opens the app again after [[Fake.quit]]. It remembers nothing.
@@ -116,7 +120,18 @@ pub fn Fake.refuse(f: Fake, code: u64, message: str) {
     std.sync.Shared.with_mutex(f.desk) { mut d => d.refusal = .Some((code, message.clone())) }
 }
 
-priv fn ring_all(d: Desk) { for w in d.bells { w.wake() } }
+priv fn take_bells(d: Desk) -> Vec<std.sys.Waker> {
+    let out: Vec<std.sys.Waker> = Vec.new_linear()
+    for w in d.bells { out.push_linear(w.share()) }
+    out
+}
+
+priv fn ring_bells(move bells: Vec<std.sys.Waker>) {
+    std.Vec.drain_with(move bells) { move w =>
+        w.wake()
+        w.release()
+    }
+}
 
 /// A connection takes everything with it that it has set.
 priv fn hang_up(mut d: Desk) {
@@ -159,7 +174,6 @@ priv fn hear(mut d: Desk, op: Op, json: str) {
         .Close => hang_up(mut d),
         .Ping | .Pong => (),
     }
-    ring_all(d)
 }
 
 priv const USER: str = r#"{"id":"500","username":"user500","discriminator":"0","global_name":null,"avatar":null}"#

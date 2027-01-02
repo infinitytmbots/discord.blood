@@ -1,0 +1,373 @@
+/// The named pipe on which the Discord app listens on Windows.
+namespace discord.rpc
+
+/// One end of a named pipe, which has to go through [[Pipes.close]].
+priv linear struct Pipe {
+    handle: u64,
+    read_event: u64,
+    write_event: u64,
+}
+
+/// Wakes whoever is in [[Pipes.wait]].
+priv linear struct PipeBell {
+    event: u64,
+    relay: Option<std.sys.Thread<()>>,
+}
+
+/// How a [[Client]] talks to Discord on Windows. On macOS and Linux it uses a socket, and never asks for this.
+///
+/// [[Live]] has the real one, for `main` and for tests.
+pub shareable service Pipes {
+    /// `.None` if nobody is there, or somebody else than this user.
+    priv fn open(path: str) -> Option<Pipe>
+    /// How many bytes can be read without waiting for more. `.None` once the app is gone and everything has been read.
+    priv fn waiting(pipe: Pipe) -> Option<u64>
+    /// Reads what is waiting. False if the app is gone.
+    priv fn read(pipe: Pipe, mut into: std.bytes.Bytes) -> bool
+    /// Waits up to `wait_ns` for something to arrive on `pipe`, or for `bell` to ring. Anything read goes into `into`.
+    priv fn wait(pipe: Pipe, mut into: std.bytes.Bytes, bell: PipeBell, wake_chan: std.sync.Channel<()>, wait_ns: u64)
+    /// Returns how many bytes the app has taken, which can be fewer or none while it is busy. `.None` if it is gone, or
+    /// if nobody knows how many it has taken.
+    priv fn write(pipe: Pipe, bytes: [u8]) -> Option<u64>
+    priv fn close(move pipe: Pipe)
+    priv fn open_bell(move wake_chan: std.sync.Shared<std.sync.Channel<()>>) -> Option<PipeBell>
+    priv fn close_bell(move bell: PipeBell)
+}
+
+/// Everything for `provide` in `main` and in tests, next to `std.sys.Host`:
+///
+/// ```blood
+/// provide { std.sys.Host, discord.rpc.Live } { .. }
+/// ```
+///
+/// The package needs `allow_ffi: true` in `package.blood` for it, also in a program that never runs on Windows.
+pub bundle Live = { Pipes.Windows, Kernel, std.sys.Threads.Live }
+
+/// What Blood's own library can't do with a pipe. These are functions of Windows, and there is no C code.
+///
+/// The types of the `kernel32.dll` functions shared with `std` match `std.rt.WinKernelSys`, or a program that has both
+/// can't be built in release mode.
+@target(os: "windows")
+pub shareable extern service Kernel {
+    priv fn create(
+        @ptr path: [u16],
+        access: u32,
+        share: u32,
+        security: Option<std.ffi.Ptr<u8>>,
+        how: u32,
+        flags: u32,
+        template: u64,
+    ) -> u64 = "CreateFileW"
+    priv fn peek(handle: u64, buffer: u64, size: u32, read: u64, mut waiting: u32, left: u64) -> i32 = "PeekNamedPipe"
+    priv fn read(
+        handle: Option<Handle>,
+        @ptr mut into: [u8],
+        size: u32,
+        mut done: Option<Out>,
+        @ptr mut overlapped: [u64],
+    ) -> i32 = "ReadFile"
+    priv fn write(
+        handle: Option<Handle>,
+        @ptr bytes: [u8],
+        size: u32,
+        mut done: Option<Out>,
+        @ptr mut overlapped: [u64],
+    ) -> i32 = "WriteFile"
+    priv fn wait_free(@ptr path: [u16], timeout_ms: u32) -> i32 = "WaitNamedPipeW"
+    priv fn overlapped_result(handle: u64, @ptr mut overlapped: [u64], mut done: u32, wait: i32) -> i32
+        = "GetOverlappedResult"
+    priv fn cancel_io(handle: u64, @ptr mut overlapped: [u64]) -> i32 = "CancelIoEx"
+    priv fn last_error() -> u32 = "GetLastError"
+    priv fn create_event(
+        security: Option<std.ffi.Ptr<u8>>,
+        manual_reset: i32,
+        initial: i32,
+        name: Option<std.ffi.Ptr<u8>>,
+    ) -> u64 = "CreateEventW"
+    priv fn set_event(handle: u64) -> i32 = "SetEvent"
+    priv fn reset_event(handle: u64) -> i32 = "ResetEvent"
+    priv fn wait_multiple(count: u32, @ptr handles: [u64], wait_all: i32, timeout_ms: u32) -> u32
+        = "WaitForMultipleObjects"
+    priv fn close(handle: u64) -> i32 = "CloseHandle"
+    priv fn server_process(handle: u64, mut process: u32) -> i32 = "GetNamedPipeServerProcessId"
+    priv fn open_process(access: u32, inherit: i32, process: u32) -> u64 = "OpenProcess"
+    priv fn open_token(process: u64, access: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    priv fn read_token(token: u64, what: u32, @ptr mut into: [u64], size: u32, mut needed: u32) -> i32
+        = "GetTokenInformation"
+    priv fn is_same_user(one: u64, other: u64) -> i32 = "EqualSid"
+}
+
+/// A handle as `ReadFile` and `WriteFile` take it, which is as a pointer.
+@repr(transparent)
+@derive(Copy)
+priv struct Handle { raw: u64 }
+
+/// Nullable `LPDWORD` out-parameter matching `std.rt.WinU32Out`.
+@repr(C)
+@derive(Copy)
+priv struct Out { value: u32 }
+
+/// To read and to write.
+priv const READ_WRITE: u32 = 0xC000_0000
+priv const OPEN_EXISTING: u32 = 3
+/// Whoever is at the other end may see who this is, but not act as this user.
+priv const IDENTIFICATION_ONLY: u32 = 0x0011_0000
+/// Lets `ReadFile` and `WriteFile` wait on an event instead of blocking the handle forever.
+priv const OVERLAPPED: u32 = 0x4000_0000
+priv const INVALID_HANDLE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+priv const ERROR_PIPE_BUSY: u32 = 231
+priv const ERROR_MORE_DATA: u32 = 234
+priv const ERROR_IO_PENDING: u32 = 997
+priv const WAIT_OBJECT_0: u32 = 0
+/// Enough access to a process to ask who runs it: `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY`.
+priv const ASK_PROCESS: u32 = 0x1000
+priv const ASK_TOKEN: u32 = 8
+/// `TokenUser`. The answer starts with the address of the user's id, which comes after it and has up to 68 bytes.
+priv const TOKEN_USER: u32 = 1
+/// The most to read or write at once.
+priv const PIECE: u64 = 65_536
+/// How often to try a pipe whose places are all taken, and how long to wait for a free one each time.
+priv const BUSY_TRIES: u64 = 5
+priv const BUSY_WAIT_MS: u32 = 100
+/// Largest finite timeout in milliseconds (~24.8 days), staying below `INFINITE` (`0xFFFF_FFFF`).
+priv const MAX_WAIT_MS: u64 = 0x7FFF_FFFF
+
+priv fn release_wake_chan(move wake_chan: std.sync.Shared<std.sync.Channel<()>>) {
+    std.sync.Shared.release_with(move wake_chan) { move ch => std.sync.Channel.release(move ch) }
+}
+
+/// The real pipes. Outside of Windows there are none.
+pub layer Pipes.Windows: Pipes needs { Kernel, std.sys.Process, std.sys.Threads } {
+    fn open(path: str) -> Option<Pipe> {
+        if !(std.os.target() is .Windows) { return .None }
+        // The names of Discord's pipes are plain ASCII.
+        let units: Vec<u16> = [byte.to_u16() for byte in std.bytes.of_str(path)]
+        units.push(0)
+        let handle = open_handle(units)
+        if handle == INVALID_HANDLE { return .None }
+        if !is_mine_too(handle) {
+            let _ = Kernel.close(handle)
+            return .None
+        }
+        let read_event = Kernel.create_event(.None, 1, 0, .None)
+        let write_event = Kernel.create_event(.None, 1, 0, .None)
+        if read_event == 0 || write_event == 0 {
+            if read_event != 0 { let _ = Kernel.close(read_event) }
+            if write_event != 0 { let _ = Kernel.close(write_event) }
+            let _ = Kernel.close(handle)
+            return .None
+        }
+        .Some(Pipe { handle, read_event, write_event })
+    }
+    fn waiting(pipe: Pipe) -> Option<u64> {
+        if !(std.os.target() is .Windows) { return .None }
+        let count: u32 = 0
+        if Kernel.peek(pipe.handle, 0, 0, 0, mut count, 0) == 0 { return .None }
+        .Some(count.to_u64())
+    }
+    fn read(pipe: Pipe, mut into: std.bytes.Bytes) -> bool {
+        if !(std.os.target() is .Windows) { return false }
+        read_overlapped(pipe, mut into)
+    }
+    fn wait(pipe: Pipe, mut into: std.bytes.Bytes, bell: PipeBell, _wake_chan: std.sync.Channel<()>, wait_ns: u64) {
+        if !(std.os.target() is .Windows) { return }
+        wait_overlapped(pipe, mut into, bell, wait_ns)
+    }
+    fn write(pipe: Pipe, bytes: [u8]) -> Option<u64> {
+        if !(std.os.target() is .Windows) { return .None }
+        write_overlapped(pipe, bytes)
+    }
+    fn close(move pipe: Pipe) {
+        let Pipe { handle, read_event, write_event } = move pipe
+        if std.os.target() is .Windows {
+            if read_event != 0 { let _ = Kernel.close(read_event) }
+            if write_event != 0 { let _ = Kernel.close(write_event) }
+            let _ = Kernel.close(handle)
+        }
+    }
+    fn open_bell(move wake_chan: std.sync.Shared<std.sync.Channel<()>>) -> Option<PipeBell> {
+        if !(std.os.target() is .Windows) {
+            release_wake_chan(move wake_chan)
+            return .Some(PipeBell { event: 0, relay: .None })
+        }
+        open_win_bell(move wake_chan)
+    }
+    fn close_bell(move bell: PipeBell) {
+        let PipeBell { event, relay } = move bell
+        match move relay { .Some(t) => std.sys.Thread.join(move t), .None => () }
+        if std.os.target() is .Windows && event != 0 {
+            let _ = Kernel.close(event)
+        }
+    }
+}
+
+/// Opens the pipe with this name, which ends with a 0. When several programs connect at the same moment, all its places
+/// can be taken until the app makes a new one.
+priv fn open_handle(name: Vec<u16>) -> u64 needs { Kernel } {
+    for _ in 0..BUSY_TRIES {
+        let handle = Kernel.create(
+            name.view_of(), READ_WRITE, 0, .None, OPEN_EXISTING, IDENTIFICATION_ONLY | OVERLAPPED, 0,
+        )
+        if handle != INVALID_HANDLE || Kernel.last_error() != ERROR_PIPE_BUSY { return handle }
+        // Somebody else can be faster again, so this only says when to try.
+        let _ = Kernel.wait_free(name.view_of(), BUSY_WAIT_MS)
+    }
+    INVALID_HANDLE
+}
+
+priv struct BellRelay {
+    event: u64,
+    wake_chan: std.sync.Shared<std.sync.Channel<()>>,
+}
+
+priv fn open_win_bell(move wake_chan: std.sync.Shared<std.sync.Channel<()>>) -> Option<PipeBell>
+    needs { Kernel, std.sys.Threads } {
+    let event = Kernel.create_event(.None, 0, 0, .None)
+    if event == 0 {
+        release_wake_chan(move wake_chan)
+        return .None
+    }
+    let spawned = std.sys.Thread.spawn(BellRelay { event, wake_chan }, std.sys.Thread.Options {}, { move relay =>
+        let BellRelay { event, wake_chan: chan } = move relay
+        loop {
+            let closed = std.sync.Shared.with(chan) { ch => (try ch.recv()).is_err() }
+            if closed { break }
+            let _ = Kernel.set_event(event)
+        }
+        release_wake_chan(move chan)
+    })
+    match move spawned {
+        .Ok(thread) => .Some(PipeBell { event, relay: .Some(thread) }),
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move err
+            let BellRelay { wake_chan: chan, .. } = move arg
+            release_wake_chan(move chan)
+            let _ = Kernel.close(event)
+            .None
+        },
+    }
+}
+
+priv fn timeout_ms_of(wait_ns: u64) -> u32 {
+    if wait_ns == 0 { return 0 }
+    std.num.min(wait_ns.saturating_add(MS - 1) / MS, MAX_WAIT_MS).to_u32()
+}
+
+priv fn read_overlapped(pipe: Pipe, mut into: std.bytes.Bytes) -> bool needs { Kernel } {
+    let start = into.len()
+    into.resize(start + PIECE, 0)
+    let _ = Kernel.reset_event(pipe.read_event)
+    let overlapped: [u64; 4] = [0, 0, 0, pipe.read_event]
+    let no_done: Option<Out> = .None
+    let done: u32 = 0
+    let tail = into.slice_mut(start, start + PIECE)
+    let started = Kernel.read(.Some(Handle { raw: pipe.handle }), mut tail, PIECE.to_u32(), mut no_done, mut overlapped)
+    let is_fine = if started != 0 {
+        let ok = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 0)
+        (ok != 0 || Kernel.last_error() == ERROR_MORE_DATA) && done > 0
+    } else {
+        let err = Kernel.last_error()
+        if err == ERROR_MORE_DATA {
+            let _ = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 0)
+            done > 0
+        } else if err == ERROR_IO_PENDING {
+            let _ = Kernel.cancel_io(pipe.handle, mut overlapped)
+            let ok = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 1)
+            (ok != 0 || Kernel.last_error() == ERROR_MORE_DATA) && done > 0
+        } else {
+            false
+        }
+    }
+    if !is_fine { done = 0 }
+    into.truncate(start + done.to_u64())
+    is_fine
+}
+
+priv fn wait_overlapped(pipe: Pipe, mut into: std.bytes.Bytes, bell: PipeBell, wait_ns: u64) needs { Kernel } {
+    let available: u32 = 0
+    if Kernel.peek(pipe.handle, 0, 0, 0, mut available, 0) == 0 || available > 0 { return }
+    let start = into.len()
+    into.resize(start + PIECE, 0)
+    let _ = Kernel.reset_event(pipe.read_event)
+    let overlapped: [u64; 4] = [0, 0, 0, pipe.read_event]
+    let no_done: Option<Out> = .None
+    let done: u32 = 0
+    let tail = into.slice_mut(start, start + PIECE)
+    let started = Kernel.read(.Some(Handle { raw: pipe.handle }), mut tail, PIECE.to_u32(), mut no_done, mut overlapped)
+    let is_fine = if started != 0 {
+        let ok = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 0)
+        (ok != 0 || Kernel.last_error() == ERROR_MORE_DATA) && done > 0
+    } else {
+        let err = Kernel.last_error()
+        if err == ERROR_MORE_DATA {
+            let _ = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 0)
+            done > 0
+        } else if err == ERROR_IO_PENDING {
+            let handles: [u64; 2] = [pipe.read_event, bell.event]
+            let count: u32 = if bell.event != 0 { 2 } else { 1 }
+            let woken = Kernel.wait_multiple(count, handles, 0, timeout_ms_of(wait_ns))
+            if woken != WAIT_OBJECT_0 {
+                let _ = Kernel.cancel_io(pipe.handle, mut overlapped)
+            }
+            let ok = Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 1)
+            (ok != 0 || Kernel.last_error() == ERROR_MORE_DATA) && done > 0
+        } else {
+            false
+        }
+    }
+    if !is_fine { done = 0 }
+    into.truncate(start + done.to_u64())
+}
+
+/// The app may have read a part of a write that is cancelled, and Windows doesn't say how much. So it can't be sent
+/// again, and the connection is lost.
+priv fn write_overlapped(pipe: Pipe, bytes: [u8]) -> Option<u64> needs { Kernel } {
+    if bytes.is_empty() { return .Some(0) }
+    let _ = Kernel.reset_event(pipe.write_event)
+    let overlapped: [u64; 4] = [0, 0, 0, pipe.write_event]
+    let no_done: Option<Out> = .None
+    let done: u32 = 0
+    let size = std.num.min(bytes.len(), PIECE).to_u32()
+    let started = Kernel.write(.Some(Handle { raw: pipe.handle }), bytes, size, mut no_done, mut overlapped)
+    if started != 0 {
+        if Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 0) == 0 { return .None }
+        return .Some(done.to_u64())
+    }
+    if Kernel.last_error() != ERROR_IO_PENDING { return .None }
+    let handles: [u64; 1] = [pipe.write_event]
+    if Kernel.wait_multiple(1, handles, 0, timeout_ms_of(SEND_NS)) != WAIT_OBJECT_0 {
+        let _ = Kernel.cancel_io(pipe.handle, mut overlapped)
+    }
+    if Kernel.overlapped_result(pipe.handle, mut overlapped, mut done, 1) == 0 { return .None }
+    .Some(done.to_u64())
+}
+
+/// Whether the program at the other end runs as the same user. Every program on the computer can make a pipe with
+/// Discord's name, and wait there for access tokens.
+priv fn is_mine_too(handle: u64) -> bool needs { Kernel, std.sys.Process } {
+    if !(std.os.target() is .Windows) { return false }
+    let process: u32 = 0
+    if Kernel.server_process(handle, mut process) == 0 { return false }
+    let (theirs, ours): ([u64; 16], [u64; 16]) = ([0; 16], [0; 16])
+    // The ids are in there, and Windows gets only their addresses.
+    defer keep(theirs)
+    defer keep(ours)
+    read_owner(process, mut theirs) && read_owner(std.sys.Process.pid(), mut ours)
+        && Kernel.is_same_user(theirs[0], ours[0]) != 0
+}
+
+priv fn keep(_words: [u64; 16]) {}
+
+/// Asks Windows who runs a process. False if it doesn't say, as for most programs of other users.
+priv fn read_owner(process: u32, mut into: [u64; 16]) -> bool needs { Kernel } {
+    if !(std.os.target() is .Windows) { return false }
+    let opened = Kernel.open_process(ASK_PROCESS, 0, process)
+    if opened == 0 { return false }
+    defer { let _ = Kernel.close(opened) }
+    let token: u64 = 0
+    if Kernel.open_token(opened, ASK_TOKEN, mut token) == 0 { return false }
+    defer { let _ = Kernel.close(token) }
+    let needed: u32 = 0
+    let size = (into.len() * 8).to_u32()
+    Kernel.read_token(token, TOKEN_USER, mut into, size, mut needed) != 0 && into[0] != 0
+}

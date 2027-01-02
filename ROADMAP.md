@@ -1,6 +1,6 @@
 # Roadmap
 
-Last changed on 31 December 2026, before 0.7.0.
+Last changed on 1 January 2027, before 0.7.1.
 
 | Version | What came |
 |---|---|
@@ -42,8 +42,8 @@ Talks to the Discord app on the same computer, over its local socket: Rich Prese
 
 **What was decided on the way**
 
-- **It works on macOS and Linux.** Blood can open a named pipe on Windows only as a file, where a waiting read would hold up every write. Windows needs C code of ours, and a Windows computer to test it.
-- **It has no C.** Blood's own service for Unix sockets opens the connection, and the program hands it over with `provide { std.sys.Host }`.
+- **On Windows, Discord listens on a named pipe.** Blood can't open one, so the package names eighteen functions of Windows itself, with overlapped reads and writes so that waiting for events neither polls nor holds up commands. Nobody has tried it with the real app yet.
+- **It has no C.** Blood's own service for Unix sockets opens the connection on macOS and Linux. The program hands over both, with `provide { std.sys.Host, discord.rpc.Live }`.
 - **The client remembers the activity, the subscriptions and the login,** and sets them again after Discord was restarted. That is where users of other libraries have most trouble.
 
 ## 5. `discord.brokers` (0.6.0)

@@ -1,4 +1,4 @@
-/// The local socket of the Discord app, and the frames on it.
+/// The way to the Discord app, and the frames on it.
 namespace discord.rpc
 
 /// What a frame is for.
@@ -43,8 +43,11 @@ priv fn read_u32(bytes: [u8], at: u64) -> u32 {
     bytes[at].to_u32() + (bytes[at + 1].to_u32() << 8) + (bytes[at + 2].to_u32() << 16) + (bytes[at + 3].to_u32() << 24)
 }
 
-/// The way to the app: a socket, or [[Fake]].
-priv enum Wire { Socket(std.os.Fd), Fake(std.sync.Shared<std.sync.Mutex<Desk>>) }
+/// The way to the app: a socket, a pipe on Windows, or [[Fake]].
+priv enum Wire { Socket(std.os.Fd), Pipe(Pipe), Fake(std.sync.Shared<std.sync.Mutex<Desk>>) }
+
+/// What it takes to use a [[Wire]].
+priv bundle Lines = { std.sys.Net, Pipes }
 
 /// How many Discord apps can run at the same time.
 priv const PIPES: u64 = 10
@@ -56,8 +59,17 @@ priv const PLACES: [str; 9] = [
     ".flatpak/com.discordapp.DiscordPTB/xdg-run", "snap.discord", "snap.discord-canary",
 ]
 
+/// What the names of all pipes on Windows start with.
+priv const PIPE_START: str = "\\\\.\\pipe\\"
+
+/// Every pipe on which the app may listen on Windows. `pipe` leaves only the one with this number.
+priv fn pipe_names(pipe: Option<u64>) -> Vec<str> {
+    ["${PIPE_START}discord-ipc-$number" for number in 0..PIPES if (pipe ?? number) == number]
+}
+
 /// Every address at which the app may listen, the likeliest first. `pipe` leaves only those with this number.
 priv fn addresses(pipe: Option<u64>) -> Vec<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows { return pipe_names(pipe) }
     let folders: Vec<str> = []
     for name in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
         if std.sys.Env.var(name) is .Some(folder) && !folder.is_empty() && !folders.contains(folder) {
@@ -80,10 +92,16 @@ priv fn addresses(pipe: Option<u64>) -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-/// Opens the first socket behind which this user's Discord is.
-priv fn find_app(addresses: Vec<str>) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { Error } {
-    if std.os.target() is .Windows { fail .Unsupported }
-    for path in addresses { if dial(path) is .Some(fd) { return fd } }
+/// Opens the first socket or pipe behind which this user's Discord is.
+priv fn find_app(addresses: Vec<str>) -> Wire needs { std.sys.Unix, Lines } fails { Error } {
+    if std.os.target() is .Wasm { fail .Unsupported }
+    for path in addresses {
+        if path.starts_with(PIPE_START) {
+            if Pipes.open(path) is .Some(pipe) { return .Pipe(pipe) }
+        } else if dial(path) is .Some(fd) {
+            return .Socket(fd)
+        }
+    }
     fail .NotRunning
 }
 
@@ -114,37 +132,51 @@ priv fn is_mine(fd: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net } fails
 priv const SEND_NS: u64 = 5_000 * MS
 
 /// Sends a frame in one piece.
-priv fn wire_send(wire: Wire, op: Op, json: str) needs { std.sys.Net, std.sys.Clock } fails { Error } {
+priv fn wire_send(wire: Wire, op: Op, json: str) needs { Lines, std.sys.Clock } fails { Error } {
+    if wire is .Fake(desk) {
+        std.sync.Shared.with_mutex(desk) { mut d => hear(mut d, op, json) }
+        return
+    }
     let out = std.bytes.Bytes.new()
     write_frame(mut out, op, json)
+    let deadline = std.sys.Clock.now() + SEND_NS
+    let at: u64 = 0
+    while at < out.len() {
+        let taken = wire_give(wire, out, at)?
+        at += taken
+        if taken == 0 {
+            if std.sys.Clock.now() >= deadline { fail .Lost { reason: "it takes nothing any more" } }
+            std.sys.Clock.sleep(std.time.nanos(MS))
+        }
+    }
+}
+
+/// Hands over what comes from `at` on. Returns how many bytes the app has taken, or 0 if it is busy.
+priv fn wire_give(wire: Wire, out: std.bytes.Bytes, at: u64) -> u64 needs { Lines } fails { Error } {
     match wire {
-        .Fake(desk) => std.sync.Shared.with_mutex(desk) { mut d => hear(mut d, op, json) },
-        .Socket(fd) => {
-            let deadline = std.sys.Clock.now() + SEND_NS
-            let at: u64 = 0
-            while at < out.len() {
-                match (try std.sys.Net.send_from(fd, out, at)) {
-                    .Ok(0) => fail .Lost { reason: "it was closed" },
-                    .Ok(n) => at += n,
-                    .Err(e) if e.kind is .WouldBlock => {
-                        if std.sys.Clock.now() >= deadline { fail .Lost { reason: "it takes nothing any more" } }
-                        std.sys.Clock.sleep(std.time.nanos(MS))
-                    },
-                    .Err(_) => fail .Lost { reason: "it was closed" },
-                }
-            }
+        .Fake(_) => 0,
+        .Pipe(pipe) => Pipes.write(pipe, out.view_range(at, out.len())) ?? fail .Lost { reason: "it was closed" },
+        .Socket(fd) => match (try std.sys.Net.send_from(fd, out, at)) {
+            .Ok(n) if n > 0 => n,
+            .Err(e) if e.kind is .WouldBlock => 0,
+            _ => fail .Lost { reason: "it was closed" },
         },
     }
 }
 
 /// Reads what has arrived. False if there was nothing.
-priv fn wire_receive(wire: Wire, mut rx: std.bytes.Bytes) -> bool needs { std.sys.Net } fails { Error } {
+priv fn wire_receive(wire: Wire, mut rx: std.bytes.Bytes) -> bool needs { Lines } fails { Error } {
     match wire {
         .Fake(desk) => {
             let got: Result<Vec<u8>, Error> = std.sync.Shared.with_mutex(desk) { mut d => try say_next(mut d) }
             let bytes = got?
             rx.push_bytes(bytes)
             !bytes.is_empty()
+        },
+        .Pipe(pipe) => match Pipes.waiting(pipe) {
+            .Some(0) => false,
+            .Some(_) => if Pipes.read(pipe, mut rx) { true } else { fail .Lost { reason: "it was closed" } },
+            .None => fail .Lost { reason: "it was closed" },
         },
         .Socket(fd) => match (try std.sys.Net.recv_upto(fd, mut rx, 65_536)) {
             .Ok(0) => fail .Lost { reason: "it was closed" },
@@ -155,8 +187,9 @@ priv fn wire_receive(wire: Wire, mut rx: std.bytes.Bytes) -> bool needs { std.sy
     }
 }
 
-priv fn close_wire(move wire: Wire) needs { std.sys.Net } {
+priv fn close_wire(move wire: Wire) needs { Lines } {
     match move wire {
+        .Pipe(pipe) => Pipes.close(move pipe),
         .Socket(fd) => std.sys.Net.close_quiet(move fd),
         .Fake(desk) => {
             std.sync.Shared.with_mutex(desk) { mut d => d.is_open = false }

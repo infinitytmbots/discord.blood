@@ -10,7 +10,7 @@ nav_order: 10
 
 `discord.rpc` is for games and other programs on the user's own computer. It talks to the Discord app there, and shows on the user's profile what they are doing. It has nothing to do with bots: a bot sets its status with `client.set_presence`.
 
-It works on macOS and Linux, also with Discord from Flatpak or Snap. **It doesn't work on Windows yet,** because Blood has no way to talk to Discord there without holding up the program.
+It works on macOS, Windows and Linux, also with Discord from Flatpak or Snap. **Windows support is new,** and hasn't been tried with the real app yet. Blood itself is experimental there.
 
 ## Set up
 
@@ -21,20 +21,23 @@ Add these to `deps` in your `package.blood`, and run `blood pkg lock`. You also 
 ```rust
 Dep {
     name: "discord"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "discord" }
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep {
     name: "discord.rpc"
-    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "rpc" }
+    source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "rpc" }
+    allow_ffi: true
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }
 Dep { name: "tls", source: .Blood, caps: [.Fs] }
 ```
 
+`allow_ffi` lets it call the functions of Windows for named pipes, which is how Discord listens there. Blood asks for it on every system. The package has no C code.
+
 ## Show what the user is doing
 
-Make a client in `main`, inside `provide { std.sys.Host, std.tasks.PoolTasks } { .. }`. `PoolTasks` is for the `fork` further down:
+Make a client in `main`, inside `provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } { .. }`. `PoolTasks` is for the `fork` further down:
 
 ```rust
 let app = discord.rpc.Client.new(discord.ApplicationId.new(id))
@@ -130,7 +133,7 @@ fn log_in(app: discord.rpc.Client, get_token: str -> discord.Token)
 
 ```rust
 test "the profile shows the level" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()

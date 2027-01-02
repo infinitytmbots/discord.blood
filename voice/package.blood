@@ -2,7 +2,7 @@
 /// see `scripts/install-libdave.sh`.
 Package {
     name: "discord.voice"
-    version: "0.7.0"
+    version: "0.7.1"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
@@ -12,7 +12,18 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["discord_voice_*"]
-        macos: Link { c_sources: ["dave.c", "steady.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"] }
-        linux: Link { c_sources: ["dave.c", "steady.c"], c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"], libs: ["dl"] }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["dave.c", "steady.c"]
+                c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            }
+            Link {
+                target: "linux"
+                c_sources: ["dave.c", "steady.c"]
+                c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+                libs: ["dl"]
+            }
+        ]
     }
 }

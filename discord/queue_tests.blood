@@ -53,9 +53,34 @@ test "a shard has one reader, and its place is free once it has ended" {
         set_read(w.posts[0].value, false)
         c.stop()
         assert read_shard(w, c, 0, handle_nothing)
-        // A helper who comes too late doesn't keep the place from the next shard.
+        // A helper who comes too late doesn't keep the place from the next shard, or hide that nobody reads that one.
+        leave(w.posts[0].value, 1)
         assert !read_shard(w, c, 0, handle_nothing) && !is_read(w.posts[0].value)
+        assert left_since(w.posts[0].value) == 1 && last_since(w.posts[0].value) == 1
         assert claim(w.posts[0].value)
+        close_crew(move w)
+    }
+}
+
+test "a new shard is read, also if a late helper was still at its place" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        c.prepare<OnlyPins>()?
+        let _ = get_ready(c)?
+        let w = new_crew(1)
+        // The last shard there has ended. The helper finds nothing, but hasn't let go yet.
+        assert take_up(w.posts[0].value)
+        // Another helper rests, and has to look after the new shard.
+        assert lie_down(w, c) && std.sync.Channel.len(c.alarm.value.bell) == 0
+        assert claim(w.posts[0].value) && open_post(w.posts[0].value, c, 0, 0)
+        assert std.sync.Channel.len(c.alarm.value.bell) == 1
+        assert !read_shard(w, c, 0, handle_nothing)
+        let_go(w.posts[0].value, false)
+        assert left_since(w.posts[0].value) != 0 && look_out(w, c) is .Some(.Shard(0))
+        c.stop()
+        assert read_shard(w, c, 0, handle_nothing)
         close_crew(move w)
     }
 }
@@ -77,6 +102,36 @@ test "events that wait come first, and are counted until they are taken" {
         assert next_waiting(w, c) is .Some(_) && queued(c) == 0
         // Nothing is left, so the permit is back.
         assert next_waiting(w, c) is .None && may_handle(w, c)
+        close_crew(move w)
+    }
+}
+
+priv fn size_of(item: Option<Queued>) -> u64 { if item is .Some(x) { x.bytes } else { 0 } }
+
+test "the oldest event comes first, wherever it waits, and who handles one goes on with the rest" {
+    provide { Live, tls.Disabled } {
+        let f = Fake.new()?
+        defer f.close()
+        let c = f.client()
+        let w = new_crew(1)
+        let held: std.VecDeque<Queued> = std.VecDeque.new()
+        let now = std.sys.Clock.now()
+        let at = now
+        for bytes in 1..4 { held.push_back(waiting(f, now, bytes)) }
+        set_queued(c, 10)
+        assert size_of(admit(w, c, mut held, mut at)) == 1 && size_of(admit(w, c, mut held, mut at)) == 0
+        held.push_back(waiting(f, now, 4))
+        w.permits.release(1)
+        assert size_of(admit(w, c, mut held, mut at)) == 2
+        // Nobody rests while something waits. Whoever has the permit now wakes a helper who has just tried, but only
+        // once.
+        assert !lie_down(w, c)
+        handle_all(w, c, waiting(f, now), handle_nothing)
+        assert queued(c) == 0 && w.permits.available_permits() == 1 && std.sync.Channel.len(c.alarm.value.bell) == 1
+        ring(c)
+        assert std.sync.Channel.len(c.alarm.value.bell) == 1
+        // Nobody else is there to handle this one.
+        assert try_give(c, waiting(f, now)).is_none() && look_out(w, c) is .Some(.Event(_))
         close_crew(move w)
     }
 }

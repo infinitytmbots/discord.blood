@@ -111,6 +111,7 @@ discord.Fake.handle discord.html#fake-handle Lets the bot handle an event, as `C
 discord.Fake.run discord.html#fake-run Types a command and lets the bot handle it, from reading its options to the answer:
 discord.Fake.typing discord.html#fake-typing The event of that person typing in the last option of a command, for `Autocomplete`
 discord.Fake.reply discord.html#fake-reply What the bot said last in the latest run, handle or context, or an empty text if it said nothing there
+discord.Fake.transcript discord.html#fake-transcript Every request that the fake took since it was made, oldest first, as JSON for programs that draw what Discord would show: `[{"route":"POST /interactions/..","body":{..}}]`
 discord.Fake.form discord.html#fake-form The form that the bot opened in the latest run, handle or context, if the fake took it
 discord.Fake.suggestions discord.html#fake-suggestions The names that the bot suggested in the latest run, handle or context, if the fake took them
 discord.Client.intents discord.html#client-intents What the client asks Discord for, or has asked for if it is connected
@@ -1406,6 +1407,9 @@ discord.rpc.Fake.emit discord-rpc.html#fake-emit Lets something happen in the ap
 discord.rpc.Fake.quit discord-rpc.html#fake-quit Closes the app
 discord.rpc.Fake.start discord-rpc.html#fake-start Opens the app again after `Fake.quit`
 discord.rpc.Fake.refuse discord-rpc.html#fake-refuse Refuses everyone who connects, as Discord does with 4000 if the application id doesn't exist
+discord.rpc.Pipes discord-rpc.html#pipes How a `Client` talks to Discord on Windows
+discord.rpc.Live discord-rpc.html#live Everything for `provide` in `main` and in tests, next to `std.sys.Host`:
+discord.rpc.Pipes.Windows discord-rpc.html#pipes-windows The real pipes
 
 ## discord.voice
 discord.voice.Audio discord-voice.html#audio Opus audio, ready to be played with `play`

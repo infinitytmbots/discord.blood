@@ -16,7 +16,7 @@ pub bundle Live = { http.Client.Host, discord.store.Memory, discord.Observer.Log
 /// What it takes to share limits with other processes. The observer hears if the store fails.
 priv bundle Sharing = { discord.store.Store, std.sys.Clock, discord.Observer }
 
-priv const VERSION: str = "0.7.0"
+priv const VERSION: str = "0.7.1"
 priv const MS: u64 = 1_000_000
 
 /// How a [[Client]] behaves.
@@ -214,15 +214,19 @@ priv fn client_send(c: Client, r: Route, p: Payload = Payload {}) -> Answer need
         .None => std.u64.MAX,
     }
     if r.exempt { end_by = std.num.min(end_by, arrived.saturating_add(3000 * MS)) }
-    let deadline = std.num.min(end_by, start.saturating_add(c.config.max_wait_ms.saturating_mul(MS)))
+    // How much longer this call may wait for rate limits.
+    let patience = c.config.max_wait_ms.saturating_mul(MS)
     let lost: u64 = 0
     // Whether a try without an answer may have arrived.
     let may_have_worked = false
     let refusals: u64 = 0
     loop {
         if c.refused.load(.Acquire) { fail refused_token(may_have_worked) }
-        let key = c.wait_turn(r, deadline) catch { e => fail if may_have_worked { after_lost(e) } else { e } }
-        let remaining_ms = end_by.saturating_sub(std.sys.Clock.now()) / MS
+        let key = c.wait_turn(r, end_by, mut patience) catch {
+            e => fail if may_have_worked { after_lost(e) } else { e },
+        }
+        let admitted = std.sys.Clock.now()
+        let remaining_ms = end_by.saturating_sub(admitted) / MS
         if remaining_ms == 0 {
             // Give the place back, or the route would wait for this request forever.
             c.limits.with { mut l => finish(mut l, r, key, .None, .NotSent, std.sys.Clock.now()) }
@@ -256,12 +260,15 @@ priv fn client_send(c: Client, r: Route, p: Payload = Payload {}) -> Answer need
             let wait = a.retry_after_ns ?? 1000 * MS
             c.hold_back(r, wait, a.global)
             discord.Observer.observe(.RateLimited { route: r.shown.clone(), wait_ms: wait / MS })
-            if refusals > MAX_REFUSALS || std.sys.Clock.now().saturating_add(wait) >= deadline {
+            if refusals > MAX_REFUSALS || wait >= patience || std.sys.Clock.now().saturating_add(wait) >= end_by {
                 let e = discord.Error.RateLimited { route: r.shown.clone(), retry_after_ms: wait / MS }
                 fail if may_have_worked { after_lost(e) } else { e }
             }
             // Initial callbacks bypass the global limiter, but their own Retry-After still applies.
-            if r.exempt { std.sys.Clock.sleep(std.time.nanos(wait)) }
+            if r.exempt {
+                std.sys.Clock.sleep(std.time.nanos(wait))
+                patience -= wait
+            }
             continue
         }
         if a.status >= 200 && a.status < 300 { return a }
@@ -323,6 +330,8 @@ priv const INVALID_WINDOW_MS: u64 = 600_000
 /// Across processes, include the two previous five-minute buckets conservatively.
 priv fn Client.count_invalid(c: Client) needs { Sharing } {
     let prefix = "discord:egress:${c.config.egress}"
+    // A process that only sends first answers to interactions hears of it here.
+    let _ = c.shared_stop()
     let slot = wall_ms() / (INVALID_WINDOW_MS / 2)
     let now = std.sys.Clock.now()
     let local = c.limits.with { mut l =>
@@ -355,9 +364,11 @@ priv fn Client.count_invalid(c: Client) needs { Sharing } {
     discord.store.Store.delete("$prefix:invalid:$slot") catch { e => discord.internal.store_failed(c, e) }
 }
 
-/// Waits until `r` may be sent. Returns the key to report the answer under.
-priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io } fails { discord.Error } {
-    if r.exempt { return "" }
+/// Waits until `r` may be sent, but not past `end_by`. Returns the key to report the answer under.
+///
+/// Only the waits come off `patience`. The time that a slow store takes doesn't.
+priv fn Client.wait_turn(c: Client, r: Route, end_by: u64, mut patience: u64) -> str
+    needs { Io } fails { discord.Error } {
     // Discord blocks those who keep calling webhooks that are gone.
     if is_webhook(r) && c.limits.with({ mut l => l.gone.contains(r.major) }) {
         fail .Api(discord.ApiError {
@@ -369,6 +380,8 @@ priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io }
         let (verdict, key) = c.limits.with { mut l => (admit(mut l, r, now), bucket_key(l, r)) }
         let wait: u64 = match verdict {
             .Go => {
+                // This one has three seconds, which a slow store could use up. See [[Client.shared_stop]].
+                if r.exempt { return "" }
                 // The store may be far away, so it is only asked once this process has nothing against it.
                 let others = c.shared_wait(r)
                 let held = if others == 0 && !r.answers { c.count_request() } else { others }
@@ -380,10 +393,12 @@ priv fn Client.wait_turn(c: Client, r: Route, deadline: u64) -> str needs { Io }
             .Wait(ns) => ns,
             .WaitForOthers => 5 * MS,
         }
-        if now.saturating_add(wait) > deadline {
+        let from = std.sys.Clock.now()
+        if wait > patience || from.saturating_add(wait) > end_by {
             fail .RateLimited { route: r.shown.clone(), retry_after_ms: wait / MS }
         }
         std.sys.Clock.sleep(std.time.nanos(wait))
+        patience = patience.saturating_sub(std.sys.Clock.now().saturating_sub(from))
     }
 }
 
@@ -423,15 +438,26 @@ priv fn Client.shared_key(c: Client, r: Route) -> str {
 
 /// How long other processes said to wait, in nanoseconds.
 priv fn Client.shared_wait(c: Client, r: Route) -> u64 needs { Sharing } {
-    let wait: u64 = 0
-    let keys: Vec<str> = ["discord:egress:${c.config.egress}:blocked", c.shared_key(r)]
-    if !r.answers { keys.push("${c.prefix}:limit:all") }
-    for key in keys {
-        if c.ask_store(key) is .Some(until) {
-            wait = std.num.max(wait, (std.num.parse_u64(until) ?? 0).saturating_sub(wall_ms()))
-        }
+    let wait = std.num.max(c.shared_stop(), c.told_to_wait(c.shared_key(r)))
+    if r.answers { wait } else { std.num.max(wait, c.told_to_wait("${c.prefix}:limit:all")) }
+}
+
+/// How long this address may send nothing at all, because of too many invalid requests of any process. It is remembered
+/// here as well, for the first answers to interactions, which don't ask the store.
+priv fn Client.shared_stop(c: Client) -> u64 needs { Sharing } {
+    // Another computer's clock can be ahead by more than any stop lasts.
+    let wait = std.num.min(c.told_to_wait("discord:egress:${c.config.egress}:blocked"), INVALID_WINDOW_MS * MS)
+    if wait > 0 {
+        let until = std.sys.Clock.now().saturating_add(wait)
+        c.limits.with { mut l => l.invalid_until = std.num.max(l.invalid_until, until) }
     }
-    std.num.min(wait.saturating_mul(MS), MAX_WAIT_NS)
+    wait
+}
+
+/// How long another process said to wait under this key, in nanoseconds.
+priv fn Client.told_to_wait(c: Client, key: str) -> u64 needs { Sharing } {
+    let until = c.ask_store(key) ?? return 0
+    std.num.min((std.num.parse_u64(until) ?? 0).saturating_sub(wall_ms()).saturating_mul(MS), MAX_WAIT_NS)
 }
 
 /// Remembers a refusal, and tells the bot's other processes.

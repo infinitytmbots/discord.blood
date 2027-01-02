@@ -258,3 +258,64 @@ test "of two that take the same event, the first one gets it" {
         assert hits.load(.Acquire) == 4
     }
 }
+
+/// A message that is a command of the old kind, read by hand.
+struct Typed { word: str }
+
+impl discord.Events for Typed {
+    fn wants() -> Vec<str> { ["MESSAGE_CREATE"] }
+    fn read(event: discord.Event) -> Option<Self> fails { discord.Invalid } {
+        let .MessageCreate(m) = event else { return .None }
+        if m.content.starts_with("!") { .Some(Typed { word: m.content[1..].clone() }) } else { .None }
+    }
+}
+
+/// The same as an enum, which says nothing about events by itself.
+@derive(Copy)
+enum Shout { Loud, Louder }
+
+impl discord.Events for Shout {
+    fn wants() -> Vec<str> { ["*"] }
+    fn read(event: discord.Event) -> Option<Self> fails { discord.Invalid } {
+        if event is .MessageCreate(m) && m.content.ends_with("!") { .Some(.Loud) } else { .None }
+    }
+}
+
+@derive(discord.Events)
+enum TypedGroup { Typed(Typed) }
+
+@derive(discord.Events)
+enum TypedFirst { Command(Slash), Typed(Typed), MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum TypedInGroup { Group(TypedGroup), MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum ShoutFirst { Shout(Shout), MessageCreate(discord.Message) }
+
+@derive(discord.Events)
+enum TypedLast { Command(Slash), MessageCreate(discord.Message), Typed(Typed) }
+
+test "a type that reads events by hand has its turn, too" {
+    provide { discord.Live, tls.Disabled } {
+        let f = discord.Fake.new()?
+        defer f.close()
+        assert (try discord.Events.read<TypedFirst>(f.message("!hi"))) is .Ok(.Some(.Typed(t))) && t.word == "hi"
+        assert (try discord.Events.read<TypedFirst>(f.message("hi"))) is .Ok(.Some(.MessageCreate(_)))
+        assert (try discord.Events.read<TypedInGroup>(f.message("!hi"))) is .Ok(.Some(.Group(.Typed(_))))
+        assert (try discord.Events.read<TypedInGroup>(f.message("hi"))) is .Ok(.Some(.MessageCreate(_)))
+        assert (try discord.Events.read<ShoutFirst>(f.message("hi!"))) is .Ok(.Some(.Shout(_)))
+        assert (try discord.Events.read<ShoutFirst>(f.message("hi"))) is .Ok(.Some(.MessageCreate(_)))
+        assert (try discord.Events.read<TypedLast>(f.message("!hi"))) is .Ok(.Some(.MessageCreate(_)))
+        let hits = std.sync.Atomic.new(0u64)
+        let _ = f.client().handle(f.message("!hi")) { _ctx, action: TypedFirst =>
+            if action is .Typed(_) { let _ = hits.fetch_add(1, .AcqRel) }
+            Result<(), discord.Error>.Ok(())
+        }
+        assert hits.load(.Acquire) == 1
+        // Only those below such a type have to wait for their turn.
+        let (first, last) = (Option<TypedFirst>.None, Option<TypedLast>.None)
+        assert !discord.Events.fill<TypedFirst>(f.message("hi"), mut first) && first is .None
+        assert discord.Events.fill<TypedLast>(f.message("!hi"), mut last) && last is .Some(.MessageCreate(_))
+    }
+}

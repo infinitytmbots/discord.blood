@@ -281,6 +281,21 @@ priv fn is_private_answer(sent: Vec<discord.rest.SentRequest>, at: u64) -> bool 
     false
 }
 
+/// Every request that the fake took since it was made, oldest first, as JSON for programs that draw what Discord would
+/// show: `[{"route":"POST /interactions/..","body":{..}}]`. What Discord would refuse isn't in it.
+///
+/// [[Fake.reply]] is what a test needs. This is for looking at messages: see
+/// [the guide](https://discord.bloodpkgs.org/guides/testing.html#see-what-it-looks-like).
+pub fn Fake.transcript(f: Fake) -> str {
+    "[${std.text.join([transcript_line(r) for r in f.api.sent() if r.is_accepted()], ",\n")}]"
+}
+
+priv fn transcript_line(r: discord.rest.SentRequest) -> str {
+    // Form fields and an empty body aren't JSON, so they go in as a text.
+    let body = if r.body.starts_with("{") || r.body.starts_with("[") { r.body.clone() } else { std.json.encode(r.body) }
+    "{\"route\":${std.json.encode(r.route)},\"body\":$body}"
+}
+
 /// The form that the bot opened in the latest run, handle or context, if the fake took it.
 pub fn Fake.form(f: Fake) -> Option<Modal> {
     let sent = discord.internal.accepted(f.api)

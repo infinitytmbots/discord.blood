@@ -50,7 +50,7 @@ pub fn main() -> u8 {
 
 ## Run it
 
-You need Blood 0.0.28. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
+You need Blood 0.0.30. The [setup guide](https://discord.bloodpkgs.org/guides/setup.html) shows how to install it.
 
 **1. Make a project.** Run `blood new mybot`, and put the code above into `mybot/main.blood`. Then replace `mybot/package.blood` with this:
 
@@ -58,11 +58,11 @@ You need Blood 0.0.28. The [setup guide](https://discord.bloodpkgs.org/guides/se
 Package {
     name: "mybot"
     entry: "mybot.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "discord"
-            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.0", path: "discord" }
+            source: .Git { url: "https://github.com/infinitytmbots/discord.blood", tag: "v0.7.1", path: "discord" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

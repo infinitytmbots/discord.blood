@@ -39,7 +39,7 @@ fn log_in(app: discord.rpc.Client, get_token: str -> discord.Token)
 }
 
 test "the profile shows the level" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -50,7 +50,7 @@ test "the profile shows the level" {
 }
 
 test "somebody who asks may join" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, discord.rpc.Live, std.tasks.PoolTasks } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
@@ -71,7 +71,7 @@ test "somebody who asks may join" {
 }
 
 test "after the login, the program may mute the user" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, discord.rpc.Live } {
         let fake = discord.rpc.Fake.new()
         defer fake.close()
         let app = fake.client()
